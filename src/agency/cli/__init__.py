@@ -10,6 +10,9 @@ Exposes the Typer application defined in :mod:`agency.cli.main` so both
 
 from __future__ import annotations
 
+from agency.acp.cli import register as _register_acp
 from agency.cli.main import app, main
+
+_register_acp(app)
 
 __all__ = ["app", "main"]

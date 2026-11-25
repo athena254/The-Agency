@@ -19,7 +19,10 @@ stdio-only: no socket is bound and no network surface is opened.
 
 The pieces stay composable: the transport owns bytes, this dispatcher owns
 sessions and JSON-RPC, the injected prompt handler owns work, and the kernel
-owns the task lifecycle.
+owns the task lifecycle. An optional :class:`~agency.acp.runtime.AcpRuntime`
+binds each session to one registered agent and to the shared kernel queue, so
+ACP admits work into the existing runtime instead of a parallel one; the
+binding resolves identity only and never authorizes execution.
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agency import __version__
+from agency.acp.runtime import AcpRuntime, AcpRuntimeError
 
 if TYPE_CHECKING:
     from agency.kernel.tasks import TaskManager
@@ -78,6 +82,7 @@ class NewSessionParams(BaseModel):
 
     cwd: str = Field(default="", max_length=4096)
     mcpServers: list[dict[str, Any]] = Field(default_factory=list)
+    agentId: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class PromptMessage(BaseModel):
@@ -113,10 +118,46 @@ class PromptOutcome(BaseModel):
 PromptHandler = Callable[[str, str, asyncio.Event], Awaitable[PromptOutcome]]
 
 
+class TextContent(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: Literal["text"] = "text"
+    text: str
+
+
+class AgentMessageChunk(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    sessionUpdate: Literal["agent_message_chunk"] = "agent_message_chunk"
+    content: TextContent
+
+
+class SessionUpdateParams(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    sessionId: str = Field(min_length=1, max_length=128)
+    update: AgentMessageChunk
+
+
+class SessionUpdateNotification(BaseModel):
+    """A wire-valid ACP ``session/update`` notification.
+
+    ``extra="forbid"`` on every layer makes the shape a guarantee at the
+    emission point rather than a convention a client has to re-check.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    jsonrpc: Literal["2.0"] = "2.0"
+    method: Literal["session/update"] = "session/update"
+    params: SessionUpdateParams
+
+
 @dataclass(slots=True)
 class _Session:
     session_id: str
     cwd: str
+    agent_id: str | None = None
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
 
 
@@ -143,15 +184,26 @@ class AcpServer:
         config: AcpConfig | None = None,
         *,
         tasks: TaskManager | None = None,
+        runtime: AcpRuntime | None = None,
         prompt_handler: PromptHandler | None = None,
     ) -> None:
         self.config = config or AcpConfig()
         from agency.kernel.tasks import TaskManager
 
-        self._tasks: TaskManager = tasks if tasks is not None else TaskManager()
+        self._runtime = runtime
+        self._tasks: TaskManager = (
+            runtime.tasks
+            if runtime is not None
+            else (tasks if tasks is not None else TaskManager())
+        )
         self._prompt_handler = prompt_handler or self._kernel_prompt
         self._sessions: dict[str, _Session] = {}
         self._lock = asyncio.Lock()
+
+    @property
+    def tasks(self) -> TaskManager:
+        """The kernel queue prompts are admitted into."""
+        return self._tasks
 
     def capabilities(self) -> dict[str, Any]:
         return {
@@ -198,12 +250,23 @@ class AcpServer:
 
     async def _new_session(self, params: dict[str, Any]) -> dict[str, Any]:
         parsed = _parse(NewSessionParams, params)
+        agent_id: str | None = None
+        if self._runtime is not None:
+            try:
+                agent_id = self._runtime.bind_agent(parsed.agentId)
+            except AcpRuntimeError as exc:
+                raise AcpError(-32602, str(exc)) from exc
         async with self._lock:
             if len(self._sessions) >= self.config.max_sessions:
                 raise AcpError(-32000, "session limit reached")
             session_id = str(uuid4())
-            self._sessions[session_id] = _Session(session_id=session_id, cwd=parsed.cwd)
-        return {"sessionId": session_id}
+            self._sessions[session_id] = _Session(
+                session_id=session_id, cwd=parsed.cwd, agent_id=agent_id
+            )
+        result: dict[str, Any] = {"sessionId": session_id}
+        if agent_id is not None:
+            result["agentId"] = agent_id
+        return result
 
     def _session(self, session_id: str) -> _Session:
         session = self._sessions.get(session_id)
@@ -242,10 +305,19 @@ class AcpServer:
     ) -> PromptOutcome:
         if cancel_event.is_set():
             return PromptOutcome(caveats=["cancelled"])
+        agent_id = self._session(session_id).agent_id
+        if self._runtime is not None and agent_id is not None:
+            try:
+                agent_id = self._runtime.bind_agent(agent_id)
+            except AcpRuntimeError as exc:
+                raise AcpError(-32602, str(exc)) from exc
+        task_input: dict[str, Any] = {"sessionId": session_id, "prompt": text}
+        if agent_id is not None:
+            task_input["agentId"] = agent_id
         task = await self._tasks.create_task(
             title=text[:TASK_TITLE_CHARS],
-            created_by="acp",
-            input={"sessionId": session_id, "prompt": text},
+            created_by=agent_id or "acp",
+            input=task_input,
         )
         return PromptOutcome(
             text=f"Task {task.task_id} accepted into the Agency kernel.",
@@ -257,19 +329,13 @@ class AcpServer:
     def _emit_update(notify: Notify | None, session_id: str, text: str) -> None:
         if notify is None:
             return
-        notify(
-            {
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": session_id,
-                    "update": {
-                        "sessionUpdate": "agent_message_chunk",
-                        "content": {"type": "text", "text": text},
-                    },
-                },
-            }
+        frame = SessionUpdateNotification(
+            params=SessionUpdateParams(
+                sessionId=session_id,
+                update=AgentMessageChunk(content=TextContent(text=text)),
+            )
         )
+        notify(frame.model_dump())
 
 
 def _error_envelope(code: int, message: str, rpc_id: Any) -> dict[str, Any]:
@@ -330,7 +396,11 @@ __all__ = [
     "AcpConfig",
     "AcpError",
     "AcpServer",
+    "AgentMessageChunk",
     "PromptOutcome",
+    "SessionUpdateNotification",
+    "SessionUpdateParams",
+    "TextContent",
     "process_stream",
     "serve_stdio",
 ]
