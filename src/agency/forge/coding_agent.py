@@ -20,6 +20,7 @@ from uuid import uuid4
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
+from agency.core.sqlite_store import open_store
 from agency.forge.inspection import (
     MAX_FILE_BYTES,
     MAX_FILES,
@@ -79,15 +80,7 @@ class CodingAgentStore:
 
     def __init__(self, db_path: str | Path = "forge_coding_agent.db") -> None:
         self._db_path = Path(db_path)
-        if str(self._db_path) != ":memory:":
-            self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        import sqlite3
-
-        self._sqlite3 = sqlite3
-        self._conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.executescript(_SCHEMAS["coding_agent"])
-        self._conn.commit()
+        self._conn = open_store(self._db_path, _SCHEMAS["coding_agent"])
 
     def save(self, report: CodingAgentReport) -> str:
         self._conn.execute(
