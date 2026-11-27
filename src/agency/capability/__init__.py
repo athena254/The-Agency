@@ -3,6 +3,7 @@ from agency.capability.adapters import (
     CapabilityAdapter,
     PromptCapabilityAdapter,
     SkillCapabilityAdapter,
+    ToolCapabilityAdapter,
     WorkflowCapabilityAdapter,
 )
 from agency.capability.attestation import (
@@ -102,6 +103,7 @@ __all__ = [
     "ResolvedNode",
     "ResolverError",
     "SkillCapabilityAdapter",
+    "ToolCapabilityAdapter",
     "UnsupportedCapabilityTypeError",
     "WorkflowCapabilityAdapter",
     "canonical_sha256",

@@ -187,6 +187,48 @@ class PromptCapabilityAdapter(_BaseAdapter):
             raise CorruptCapabilityError(f"corrupt prompt record: {exc}") from exc
 
 
+class ToolCapabilityAdapter(_BaseAdapter):
+    capability_type = CapabilityType.TOOL_ADAPTER
+    version = "1.0.0"
+
+    def list_refs(self) -> list[CapabilityRef]:
+        return [
+            CapabilityRef(self.capability_type, spec.name, self.version)
+            for spec in self._registry.list_specs()
+        ]
+
+    def get(self, capability_id: str, version: str) -> CapabilityContract:
+        if version != self.version:
+            raise CapabilityNotFoundError(f"unknown capability: {(capability_id, version)!r}.")
+        specs = [s for s in self._registry.list_specs() if s.name == capability_id]
+        if not specs:
+            raise CapabilityNotFoundError(f"unknown capability: {(capability_id, version)!r}.")
+        spec = specs[0]
+        try:
+            contract = CapabilityContract(
+                1,
+                CapabilityRef(self.capability_type, capability_id, version),
+                spec.name,
+                spec.description,
+                "REGISTERED_UNVERIFIED",
+                "REGISTERED_UNVERIFIED",
+                copy.deepcopy(spec.parameters),
+                None,
+                (),
+                None,
+                (),
+                (),
+                ProvenanceRef("agency_native", source_id="tool_registry"),
+                "",
+                {"risk": _native_status(spec.risk)},
+            )
+            return _finalize(contract, self._attestation_lookup, apply_attestation=False)
+        except Exception as exc:
+            if isinstance(exc, (CapabilityNotFoundError, CorruptCapabilityError)):
+                raise
+            raise CorruptCapabilityError(f"corrupt tool capability record: {exc}") from exc
+
+
 class WorkflowCapabilityAdapter(_BaseAdapter):
     capability_type = CapabilityType.WORKFLOW
 
@@ -285,5 +327,6 @@ __all__ = [
     "CapabilityAdapter",
     "PromptCapabilityAdapter",
     "SkillCapabilityAdapter",
+    "ToolCapabilityAdapter",
     "WorkflowCapabilityAdapter",
 ]

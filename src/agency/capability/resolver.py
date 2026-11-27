@@ -26,6 +26,7 @@ _SUPPORTED_TYPES = frozenset(
         CapabilityType.SKILL,
         CapabilityType.WORKFLOW,
         CapabilityType.PROMPT,
+        CapabilityType.TOOL_ADAPTER,
     }
 )
 _GOVERNED_ALLOWED = frozenset({"PUBLISHED", "APPROVED", "ACTIVE"})
