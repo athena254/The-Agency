@@ -74,6 +74,7 @@ from agency.bridges.coordinator import ExternalCoordinator
 from agency.capability.attestation import AttestationStore
 from agency.capability.index import build_capability_index
 from agency.consensus.fencing_commit import GrantFencingCommit
+from agency.consensus.finality_proof import load_attestation_verifier
 from agency.core.loopback import require_loopback_bind_host
 from agency.evidence.store.store import EvidenceStore
 from agency.factory.prompts import PromptRegistry
@@ -281,6 +282,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         "fencing_commit",
         "capability_index",
         "attestation_store",
+        "agent_intake_finality_verifier",
     )
     for name in state_names:
         setattr(application.state, name, None)
@@ -431,6 +433,18 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         # ballot route, the grant-verifying HTTP dependency and — gaps.md #18
         # route swap — the grant path on the intake routes).
         attach_grant_authority(application)
+        # Owner-installed finality verifier for the gated agent-intake route.
+        # Installed only when the owner explicitly enabled intake and supplied a
+        # valid attestation; a bad proof stays uninstalled (503), never a bypass.
+        proof_path = os.environ.get("AGENCY_FINALITY_PROOF_PATH", "").strip()
+        if proof_path and os.environ.get("AGENCY_AGENT_INTAKE_ENABLED", "").strip() == "1":
+            try:
+                genesis_path = os.environ.get("AGENCY_GENESIS_PATH", "").strip()
+                application.state.agent_intake_finality_verifier = load_attestation_verifier(
+                    proof_path, genesis_path
+                )
+            except BaseException as exc:  # noqa: BLE001 - startup must not crash
+                log.warning("api.startup.finality_verifier_failed", error_type=type(exc).__name__)
         # Resource-side fencing commit for grant-admitted tasks (gaps.md #18):
         # built when the pinned genesis grant ledger exists; the executor then
         # fences every consequential execution of a grant task on (grant
