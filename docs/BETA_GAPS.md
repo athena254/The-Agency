@@ -81,3 +81,10 @@ Fifth slice — Lattice governance and governed memory (ADR-005):
 - Governance decision rules implemented: general decisions require majority AND approve threshold 0.66, deny is recorded evidence; memory-access decisions add owner/consumer deny veto; missing input blocks until deadline then fails closed; ballots are version-bound with sequence and idempotency keys.
 - Governed memory: per-field policy none/metadata/read/write over content/title/tags/tier/created_at, time-limited decision-bound scopes with SQL binding, no unscoped fallback, and grant issuance bound to a passed decision id.
 - Still open: durable/replicated peer runtimes, real signed ballots from independent processes, actuator fencing wiring, product/UI wiring, and the four-process CometBFT staging. No host-independent claim.
+
+Sixth slice — remaining lattice work (single-host staging only):
+- Durable SQLite replication: signed decision/ballot history replayed into >=3 peer stores; all derive the same outcome; replay, conflict, forged signature and split-brain fail closed.
+- Real Ed25519 ballot verification with proposal-version, sequence and idempotency checks; integration with GovernanceEngine's verifier seam.
+- Actuator bridge: passed decision -> task-scoped grant -> fencing token -> durable receipt; crash-to-receipt reconciles as UNCERTAIN without re-execution.
+- Read-only decision API: affected set, ballots/evidence, missing inputs and honest status; no route casts a ballot or mutates policy.
+- Four-process CometBFT staging preparation: config generation, digest-pinned binary gate, loopback ABCI hosts, honest caveats; no real binary was run and no host-independent claim.
