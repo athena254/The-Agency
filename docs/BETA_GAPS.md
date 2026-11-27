@@ -75,3 +75,9 @@ Fourth slice — beta MVP hardening:
 - **ADRs**: ADR-002 accepts B-08 as no-L2/no-hostile-code for beta; ADR-003 accepts B-17 as genesis-validation-only.
 
 Still open (owner/infra, not code): B-01/02/03/05/09/15/16 live probes, B-08 real isolation, B-17 real peer authority, and `POST /v1/agents` (503).
+
+Fifth slice — Lattice governance and governed memory (ADR-005):
+- Relationship graph + immutable versioned affected-set snapshots with one reason per member; silent voter substitution rejected.
+- Governance decision rules implemented: general decisions require majority AND approve threshold 0.66, deny is recorded evidence; memory-access decisions add owner/consumer deny veto; missing input blocks until deadline then fails closed; ballots are version-bound with sequence and idempotency keys.
+- Governed memory: per-field policy none/metadata/read/write over content/title/tags/tier/created_at, time-limited decision-bound scopes with SQL binding, no unscoped fallback, and grant issuance bound to a passed decision id.
+- Still open: durable/replicated peer runtimes, real signed ballots from independent processes, actuator fencing wiring, product/UI wiring, and the four-process CometBFT staging. No host-independent claim.
