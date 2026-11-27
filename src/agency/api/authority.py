@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+from collections.abc import Callable
 from typing import Any, Final, NoReturn
 
 import structlog
@@ -138,6 +139,64 @@ def require_peer_authority(request: Request) -> None:
 
     if not is_read:
         _verify_finality(request)
+
+
+# --------------------------------------------------------------------------- #
+# Agent-intake verifier swap (gaps.md #21e)
+# --------------------------------------------------------------------------- #
+
+AGENT_INTAKE_ENABLE_ENV: Final = "AGENCY_AGENT_INTAKE_ENABLED"
+AGENT_INTAKE_SCOPE: Final = "POST /v1/agents"
+AGENT_INTAKE_FINALITY_STATE: Final = "agent_intake_finality_verifier"
+
+# The owner installs a real verifier on app.state; it returns True only after
+# verifying the proof against committed chain state (signature, height, app
+# hash). No implicit verifier is bundled, so an unset verifier stays 503.
+AgentFinalityVerifier = Callable[[str], bool]
+
+
+def require_agent_intake_authority(request: Request) -> None:
+    """Verifier swap for agent creation: fail closed unless explicitly enabled.
+
+    Replaces the generic peer-authority check on ``POST /v1/agents``. Authority
+    requires the owner flag, a pinned genesis, an installed finality verifier
+    and a grant scoped to this exact route. ``Authorization`` is never read and
+    no principal is fabricated; the grant is enforced at the point of use so
+    its nonce is consumed and a replay is refused.
+    """
+    if os.environ.get(AGENT_INTAKE_ENABLE_ENV, "").strip() != "1":
+        _deny()
+
+    ledger = getattr(request.app.state, "grant_ledger", None)
+    membership = getattr(request.app.state, "peer_membership", None)
+    bft_time = getattr(request.app.state, "grant_bft_time_ms", None)
+    verifier: AgentFinalityVerifier | None = getattr(
+        request.app.state, AGENT_INTAKE_FINALITY_STATE, None
+    )
+    if ledger is None or membership is None or not isinstance(bft_time, int) or verifier is None:
+        _deny("Agent intake requires a pinned genesis and an installed finality verifier.")
+
+    raw = request.headers.get(GRANT_HEADER, "")
+    if not raw:
+        _deny("Signed grant is required.")
+    try:
+        payload = json.loads(base64.b64decode(raw, validate=True).decode("utf-8"))
+        grant = grant_from_payload(payload)
+    except (ValueError, KeyError, TypeError, GrantError):
+        _deny("Malformed signed grant.")
+    if grant.task_id != AGENT_INTAKE_SCOPE:
+        _deny("Grant is not scoped to agent intake.")
+
+    verification = enforce_grant(grant, ledger=ledger, bft_time_ms=bft_time)
+    if not verification.ok:
+        _deny(f"Grant rejected: {verification.reason.value if verification.reason else 'unknown'}")
+
+    proof = request.headers.get("X-Agency-Finality", "")
+    if not proof or not verifier(proof):
+        _deny("Finality verification failed; agent intake remains closed.")
+
+    request.state.auth_kind = "grant"
+    request.state.grant_id = verification.grant_digest
 
 
 # --------------------------------------------------------------------------- #

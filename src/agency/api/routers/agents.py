@@ -19,13 +19,15 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from agency.api.authority import require_peer_authority
+from agency.api.authority import require_agent_intake_authority, require_peer_authority
 from agency.kernel.identity import Agent, Capability, TrustLevel
 from agency.kernel.registry import AgentRegistry
 
 log = structlog.get_logger(__name__)
 
-router = APIRouter(tags=["agents"], dependencies=[Depends(require_peer_authority)])
+# POST /v1/agents uses the swapped, owner-gated verifier (gaps.md #21e). Every
+# other route keeps the unchanged peer-authority gate.
+router = APIRouter(tags=["agents"])
 
 
 # --------------------------------------------------------------------------- #
@@ -75,7 +77,12 @@ def _registry(request: Request) -> AgentRegistry:
 # --------------------------------------------------------------------------- #
 
 
-@router.get("", response_model=list[Agent], summary="List agents")
+@router.get(
+    "",
+    response_model=list[Agent],
+    summary="List agents",
+    dependencies=[Depends(require_peer_authority)],
+)
 def list_agents(
     request: Request,
     domain: str | None = Query(default=None, description="Restrict to a single domain."),
@@ -88,7 +95,11 @@ def list_agents(
 
 
 @router.post(
-    "", response_model=Agent, status_code=status.HTTP_201_CREATED, summary="Register an agent"
+    "",
+    response_model=Agent,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register an agent",
+    dependencies=[Depends(require_agent_intake_authority)],
 )
 def register_agent(payload: AgentCreateRequest, request: Request) -> Agent:
     """Register a new agent identity (grants no permissions by itself)."""
@@ -103,7 +114,12 @@ def register_agent(payload: AgentCreateRequest, request: Request) -> Agent:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
-@router.get("/{agent_id}", response_model=Agent, summary="Get an agent")
+@router.get(
+    "/{agent_id}",
+    response_model=Agent,
+    summary="Get an agent",
+    dependencies=[Depends(require_peer_authority)],
+)
 def get_agent(agent_id: str, request: Request) -> Agent:
     """Fetch one agent by id."""
     registry = _registry(request)
@@ -115,7 +131,12 @@ def get_agent(agent_id: str, request: Request) -> Agent:
     return agent
 
 
-@router.delete("/{agent_id}", response_model=Agent, summary="Revoke an agent")
+@router.delete(
+    "/{agent_id}",
+    response_model=Agent,
+    summary="Revoke an agent",
+    dependencies=[Depends(require_peer_authority)],
+)
 def revoke_agent(agent_id: str, request: Request) -> Agent:
     """Revoke an agent identity in place (record retained for audit)."""
     registry = _registry(request)
@@ -127,7 +148,12 @@ def revoke_agent(agent_id: str, request: Request) -> Agent:
     return agent
 
 
-@router.patch("/{agent_id}/capabilities", response_model=Agent, summary="Update capabilities")
+@router.patch(
+    "/{agent_id}/capabilities",
+    response_model=Agent,
+    summary="Update capabilities",
+    dependencies=[Depends(require_peer_authority)],
+)
 def update_capabilities(agent_id: str, payload: CapabilityUpdateRequest, request: Request) -> Agent:
     """Merge or replace an agent's capability set."""
     registry = _registry(request)
