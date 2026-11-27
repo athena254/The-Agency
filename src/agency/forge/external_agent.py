@@ -47,6 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agency.core.sqlite_store import open_store
 from agency.forge.inspection import InspectionReport, inspect_changes
 from agency.forge.pipeline import CAVEATS as _PIPELINE_CAVEATS
+from agency.forge.protected_paths import is_protected
 from agency.forge.reviewer import ReviewReport, run_review
 from agency.forge.security_scan import SecurityReport, scan_changes
 from agency.forge.test_runner import MAX_TEST_TIMEOUT_S, TestReport, run_tests
@@ -202,6 +203,12 @@ class ExternalAgentStore:
         if row is None:
             return None
         return ExternalAgentReport.model_validate_json(row[0])
+
+    def list_reports(self) -> list[ExternalAgentReport]:
+        rows = self._conn.execute(
+            "SELECT document FROM forge_external_agent_reports ORDER BY created_at, report_id"
+        ).fetchall()
+        return [ExternalAgentReport.model_validate_json(row[0]) for row in rows]
 
     def close(self) -> None:
         self._conn.commit()
@@ -525,11 +532,9 @@ def run_external_agent(
     if not has_task_placeholder:
         cmd_list = cmd_list + [task]
 
-    protected = (
-        tuple(str(p).replace("\\", "/") for p in protected_paths)
-        if protected_paths is not None
-        else PROTECTED_TRACKED_PATHS
-    )
+    explicit_protection = protected_paths is not None
+    protected_values = protected_paths if protected_paths is not None else PROTECTED_TRACKED_PATHS
+    protected = tuple(str(p).replace("\\", "/") for p in protected_values)
 
     report_id = str(uuid4())
     created_at = datetime.now(UTC)
@@ -594,7 +599,9 @@ def run_external_agent(
         post_repo_state = _tracked_changes(real_repo)
         baseline = set(pre_repo_state)
         main_repo_changes = tuple(p for p in post_repo_state if p not in baseline)
-        protected_hits = tuple(p for p in changed if p in protected)
+        protected_hits = tuple(
+            p for p in changed if (p in protected or (not explicit_protection and is_protected(p)))
+        )
 
         overall: ExternalAgentGate = "PASS"
         if exit_code not in (0, None):

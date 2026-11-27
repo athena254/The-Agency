@@ -262,6 +262,8 @@ TOOL_DEFS: tuple[ToolDef, ...] = (
                 "run_tests": {"type": "boolean"},
                 "run_review": {"type": "boolean"},
                 "test_paths": _paths_prop(),
+                "db": {"type": "string"},
+                "timeout_s": {"type": "integer", "minimum": 1, "maximum": 300},
             },
             ["root", "changed_paths"],
         ),
@@ -626,17 +628,46 @@ class ForgeMcpServer:
         }
 
     def _t_forge_pipeline(self, args: dict[str, Any]) -> dict[str, Any]:
-        from agency.forge.pipeline import run_pipeline
+        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import TimeoutError as FutureTimeout
+
+        from agency.forge.pipeline import ForgePipelineStore, run_pipeline
 
         root = self._abs(str(args["root"]), field="root")
         paths = [str(p) for p in args["changed_paths"]]
-        report = run_pipeline(
-            root,
-            paths,
-            run_tests_flag=bool(args.get("run_tests", False)),
-            test_paths=[str(p) for p in args.get("test_paths", [])],
-            run_review_flag=bool(args.get("run_review", True)),
-        )
+        db = str(args.get("db") or "")
+        timeout_s = int(args.get("timeout_s", 0))
+        store = ForgePipelineStore(db) if db else None
+
+        def _run() -> Any:
+            return run_pipeline(
+                root,
+                paths,
+                run_tests_flag=bool(args.get("run_tests", False)),
+                test_paths=[str(p) for p in args.get("test_paths", [])],
+                run_review_flag=bool(args.get("run_review", True)),
+                store=store,
+            )
+
+        try:
+            if timeout_s > 0:
+                pool = ThreadPoolExecutor(max_workers=1)
+                future = pool.submit(_run)
+                try:
+                    report = future.result(timeout=timeout_s)
+                except FutureTimeout:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    return {
+                        "ok": False,
+                        "error": "pipeline_timeout",
+                        "caveats": ["pipeline_timeout", "release_not_authorized"],
+                    }
+                pool.shutdown(wait=False)
+            else:
+                report = _run()
+        finally:
+            if store is not None:
+                store.close()
         return {
             "ok": report.gate == "PASS",
             "report": report.model_dump(mode="python"),

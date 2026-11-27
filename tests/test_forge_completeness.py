@@ -1,0 +1,125 @@
+"""Forge completeness: entry point, report persistence, timeout and protection."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+from agency.forge import cli as forge_cli
+from agency.forge.mcp_server import ForgeMcpServer
+from agency.forge.pipeline import ForgePipelineStore, run_pipeline
+from tests.test_forge_external_agent import _git_repo, _write_agent
+
+
+def test_forge_cli_delegates_mcp_subcommand(monkeypatch) -> None:
+    seen: list[list[str]] = []
+
+    class FakeApp:
+        def __call__(self, args: list[str]) -> None:
+            seen.append(args)
+
+    import importlib
+
+    agency_main = importlib.import_module("agency.cli.main")
+
+    monkeypatch.setattr(agency_main, "app", FakeApp())
+    monkeypatch.setattr(sys, "argv", ["forge", "mcp", "--transport", "stdio"])
+
+    forge_cli.main()
+
+    assert seen == [["forge", "mcp", "--transport", "stdio"]]
+
+
+def test_pipeline_persists_report_when_store_given(tmp_path: Path) -> None:
+    db = tmp_path / "pipeline.db"
+    store = ForgePipelineStore(str(db))
+    try:
+        report = run_pipeline(
+            tmp_path, ["README.md"], run_tests_flag=False, run_review_flag=False, store=store
+        )
+        assert store.load(report.report_id) is not None
+    finally:
+        store.close()
+
+
+def test_mcp_pipeline_persists_report_with_db(tmp_path: Path) -> None:
+    (tmp_path / "README.md").write_text("hi\n")
+    db = str(tmp_path / "reports.db")
+    payload = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "forge_pipeline",
+            "arguments": {
+                "root": str(tmp_path),
+                "changed_paths": ["README.md"],
+                "run_review": False,
+                "db": db,
+            },
+        },
+    }
+    response = asyncio.run(ForgeMcpServer().handle(payload))
+    assert response is not None
+    body = response["result"]["structuredContent"]
+    assert body["ok"] is True
+    store = ForgePipelineStore(db)
+    try:
+        assert len(store.list_reports()) == 1
+    finally:
+        store.close()
+
+
+def test_external_agent_default_protected_paths_cover_nested_secrets(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    agent = _write_agent(
+        tmp_path,
+        "from pathlib import Path\n"
+        "p = Path('secrets') / 'api.key'\n"
+        "p.parent.mkdir(exist_ok=True)\n"
+        "p.write_text('k')\n",
+    )
+    from agency.forge.external_agent import run_external_agent
+
+    report = run_external_agent(
+        str(repo),
+        [sys.executable, str(agent)],
+        "touch secrets",
+        cleanup=True,
+    )
+
+    assert report.gate == "FAIL"
+    assert "secrets/api.key" in report.protected_paths
+    assert "protected_file_modified" in report.caveats
+
+
+def test_mcp_pipeline_timeout_is_explicit(tmp_path: Path, monkeypatch) -> None:
+    import agency.forge.pipeline as pipeline_module
+
+    def slow(*_args: object, **_kwargs: object) -> object:
+        import time
+
+        time.sleep(5)
+        raise AssertionError("should not complete")
+
+    monkeypatch.setattr(pipeline_module, "run_pipeline", slow)
+    payload = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": "forge_pipeline",
+            "arguments": {
+                "root": str(tmp_path),
+                "changed_paths": ["README.md"],
+                "run_review": False,
+                "timeout_s": 1,
+            },
+        },
+    }
+    response = asyncio.run(ForgeMcpServer().handle(payload))
+    assert response is not None
+    body = response["result"]["structuredContent"]
+    assert body["ok"] is False
+    assert "pipeline_timeout" in body["caveats"]

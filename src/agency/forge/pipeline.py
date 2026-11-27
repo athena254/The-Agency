@@ -83,6 +83,12 @@ class ForgePipelineStore:
             return None
         return ForgePipelineReport.model_validate_json(row[0])
 
+    def list_reports(self) -> list[ForgePipelineReport]:
+        rows = self._conn.execute(
+            "SELECT document FROM forge_pipeline_reports ORDER BY created_at, report_id"
+        ).fetchall()
+        return [ForgePipelineReport.model_validate_json(row[0]) for row in rows]
+
     def close(self) -> None:
         self._conn.commit()
         self._conn.close()
@@ -104,6 +110,7 @@ def run_pipeline(
     run_review_flag: bool = True,
     llm: Any = None,
     shadow_llm: Any = None,
+    store: ForgePipelineStore | None = None,
 ) -> ForgePipelineReport:
     real_root = Path(root)
     if not real_root.is_absolute():
@@ -157,5 +164,7 @@ def run_pipeline(
         review=review,
         caveats=tuple(caveats),
     )
+    if store is not None:
+        store.save(report)
     logger.info("forge.pipeline", root=str(real_root), gate=overall)
     return report
