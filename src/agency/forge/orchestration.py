@@ -88,6 +88,8 @@ class ForgeJob(BaseModel):
     verify_command: str = Field(default="", max_length=512)
     verify_endpoints: tuple[str, ...] = ()
     risky_critics: tuple[str, ...] = ()
+    critic_families: tuple[str, ...] = ()
+    holdout_scenarios: tuple[dict[str, object], ...] = ()
     risky_gold_file: str = ""
     risky_results_file: str = ""
     attempts: int = Field(default=0, ge=0)
@@ -363,6 +365,8 @@ class BlacksmithOps:
         verify_command: str = "",
         verify_endpoints: tuple[str, ...] = (),
         risky_critics: tuple[str, ...] = (),
+        critic_families: tuple[str, ...] = (),
+        holdout_scenarios: tuple[dict[str, object], ...] = (),
         risky_gold_file: str = "",
         risky_results_file: str = "",
     ) -> ForgeJob:
@@ -393,6 +397,11 @@ class BlacksmithOps:
             verify_endpoints=tuple(
                 str(x).strip()[:512] for x in verify_endpoints if str(x).strip()
             )[:8],
+            risky_critics=tuple(str(x)[:32] for x in risky_critics)[:4],
+            critic_families=tuple(str(x).strip()[:32] for x in critic_families)[:4],
+            holdout_scenarios=tuple(dict(x) for x in holdout_scenarios)[:8],
+            risky_gold_file=str(risky_gold_file or "")[:512],
+            risky_results_file=str(risky_results_file or "")[:512],
             state=JobState.QUEUED,
             created_at=now,
             updated_at=now,
@@ -500,6 +509,10 @@ class BlacksmithOps:
             runner_kwargs["verify_endpoints"] = list(job.verify_endpoints)
         if job.risky_critics:
             runner_kwargs["risky_critics"] = job.risky_critics
+        if job.critic_families:
+            runner_kwargs["critic_families"] = job.critic_families
+        if job.holdout_scenarios:
+            runner_kwargs["holdout_scenarios"] = job.holdout_scenarios
         if job.risky_gold_file:
             runner_kwargs["risky_gold_file"] = job.risky_gold_file
         if job.risky_results_file:

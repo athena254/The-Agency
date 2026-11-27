@@ -1178,6 +1178,17 @@ def forge_submit(
         "--critic",
         help="Risky-job critic verdict (APPROVE/REJECT/UNCERTAIN); repeat for two families.",
     ),
+    critic_family: list[str] = typer.Option(  # noqa: B008
+        (),
+        "--critic-family",
+        help="Named live critic preset; repeat with a second distinct family for risky jobs.",
+    ),
+    feature: str = typer.Option(
+        "", "--feature", help="Feature name whose spec gate must pass before dispatch."
+    ),
+    holdout: list[str] = typer.Option(  # noqa: B008
+        (), "--holdout", help="JSON holdout scenario object; repeat for more."
+    ),
     gold_file: str = typer.Option(
         "", "--gold-file", help="Human-owned gold set JSON for risky jobs."
     ),
@@ -1206,6 +1217,9 @@ def forge_submit(
             verify_command=verify_command,
             verify_endpoints=tuple(verify_endpoint),
             risky_critics=tuple(critic),
+            critic_families=tuple(critic_family),
+            feature=feature,
+            holdout_scenarios=tuple(json.loads(item) for item in holdout),
             risky_gold_file=gold_file,
             risky_results_file=results_file,
         )

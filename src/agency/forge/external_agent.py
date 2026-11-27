@@ -47,15 +47,18 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agency.core.sqlite_store import open_store
 from agency.forge.apprentice_policy import enforce_apprentice_policy
+from agency.forge.critic_providers import CriticUnavailableError, build_live_critics
 from agency.forge.diff_budget import DiffBudgetReport, FileChange, check_diff_budget
 from agency.forge.env_config import discover_env_file, load_env_file
 from agency.forge.gold_set import GoldSet
+from agency.forge.holdout import run_holdout
 from agency.forge.human_gates import required_human_gates
 from agency.forge.inspection import InspectionReport, inspect_changes
 from agency.forge.observability import PhaseTiming
 from agency.forge.parallel_gates import ParallelGateReport, run_parallel_gates
 from agency.forge.pipeline import CAVEATS as _PIPELINE_CAVEATS
 from agency.forge.planning import check_plan, path_allowed
+from agency.forge.quorum import CriticLike
 from agency.forge.regression_first import RegressionVerdict, check_regression_first
 from agency.forge.reviewer import (
     ReviewReport,
@@ -150,6 +153,7 @@ class ExternalAgentReport(BaseModel):
     regression: RegressionVerdict | None = None
     parallel: ParallelGateReport | None = None
     risky_review: RiskyReviewReport | None = None
+    holdout_gate: str = ""
     phases: tuple[PhaseTiming, ...] = ()
     gate: ExternalAgentGate
     caveats: tuple[str, ...] = _BASE_CAVEATS
@@ -561,6 +565,8 @@ def run_external_agent(
     diff_budget_required: bool = False,
     parallel_gates_flag: bool = False,
     risky_critics: tuple[str, ...] = (),
+    critic_families: tuple[str, ...] = (),
+    holdout_scenarios: tuple[dict[str, object], ...] = (),
     risky_gold_file: str = "",
     risky_results_file: str = "",
 ) -> ExternalAgentReport:
@@ -838,7 +844,9 @@ def run_external_agent(
                 )
 
         risky_report: RiskyReviewReport | None = None
-        if effective_route.job_class == "risky" and risky_critics:
+        critic_error = ""
+        holdout_gate = ""
+        if effective_route.job_class == "risky" and (risky_critics or critic_families):
             gold_set: GoldSet | None = None
             if risky_gold_file:
                 try:
@@ -857,19 +865,42 @@ def run_external_agent(
                     observed = json.loads(Path(risky_results_file).read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     observed = {}
-            critics = [
-                {"critic_id": f"critic-{i}", "model_family": f"family-{i}", "verdict": verdict}
-                for i, verdict in enumerate(risky_critics[:4], start=1)
-            ]
-            diff_text = "\n".join(changed)
-            risky_report = apply_risky_review(
-                branch,
-                diff_text,
-                critics=critics,
-                gold_set=gold_set,
-                run=observed,
+            if critic_families:
+                try:
+                    live_critics = build_live_critics(critic_families)
+                except CriticUnavailableError as exc:
+                    critic_error = exc.reason
+                    caveats.append(exc.reason)
+                    live_critics = ()
+                else:
+                    caveats.append("two_family_live_critics")
+                critics: list[CriticLike] = list(live_critics)
+            else:
+                critics = [
+                    {
+                        "critic_id": f"critic-{i}",
+                        "model_family": f"family-{i}",
+                        "verdict": verdict,
+                    }
+                    for i, verdict in enumerate(risky_critics[:4], start=1)
+                ]
+            if critics:
+                diff_text = "\n".join(changed)
+                risky_report = apply_risky_review(
+                    branch,
+                    diff_text,
+                    critics=critics,
+                    gold_set=gold_set,
+                    run=observed,
+                )
+                caveats.extend(risky_report.caveats)
+
+        if effective_route.job_class == "risky" and holdout_scenarios:
+            holdout_report = run_holdout(
+                worktree_path, [dict(item) for item in holdout_scenarios], timeout_s=120
             )
-            caveats.extend(risky_report.caveats)
+            holdout_gate = str(holdout_report.gate)
+            caveats.append("holdout_unseen")
 
         post_repo_state = _tracked_changes(real_repo)
         baseline = set(pre_repo_state)
@@ -888,6 +919,10 @@ def run_external_agent(
         if regression_verdict is not None and not regression_verdict.ok:
             overall = "FAIL"
         if parallel_report is not None and parallel_report.gate != "PASS":
+            overall = "FAIL"
+        if critic_error:
+            overall = "FAIL"
+        if holdout_gate and holdout_gate != "PASS":
             overall = "FAIL"
         if risky_report is not None and not risky_report.allowed:
             overall = "FAIL"
@@ -1008,6 +1043,7 @@ def run_external_agent(
             regression=regression_verdict,
             parallel=parallel_report,
             risky_review=risky_report,
+            holdout_gate=holdout_gate,
             phases=tuple(
                 PhaseTiming(name=name, duration_s=round(max(0.0, float(value)), 3))
                 for name, value in {
