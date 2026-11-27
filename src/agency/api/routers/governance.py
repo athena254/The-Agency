@@ -96,6 +96,72 @@ async def list_proposals(request: Request) -> dict[str, Any]:
     }
 
 
+@router.get("/proposals/{proposal_id}/decision")
+async def get_decision_snapshot(proposal_id: str, request: Request) -> dict[str, Any]:
+    """Expose a recorded ADR-005 decision snapshot without changing it.
+
+    Reads only the governance engine's recorded policy, affected set, ballots
+    and outcome. No ballot is cast, no user/Butler vote is synthesized, and no
+    policy is changed; unknown or unavailable decisions fail closed.
+    """
+    lattice = _get_lattice(request)
+    governance: Any = lattice.governance
+    if not all(
+        callable(getattr(governance, name, None))
+        for name in ("get_decision_snapshot", "get_decision_outcome")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Decision snapshots are not available from this Lattice.",
+        )
+    try:
+        snapshot = await governance.get_decision_snapshot(proposal_id)
+        outcome = await governance.get_decision_outcome(proposal_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    policy = snapshot["policy"]
+    return {
+        "decision_id": proposal_id,
+        "policy": {
+            "policy_version": policy.policy_version,
+            "proposal_version": policy.proposal_version,
+            "approve_threshold": policy.approve_threshold,
+            "kind": policy.kind,
+            "owner_id": policy.owner_id,
+            "consumers": list(policy.consumers),
+        },
+        "affected": [
+            {"identity": identity, "reason": reason}
+            for identity, reason in sorted(snapshot["affected"].items())
+        ],
+        "ballots": [
+            {
+                "voter_id": ballot.voter_id,
+                "decision": ballot.decision,
+                "sequence": ballot.sequence,
+                "evidence": list(ballot.evidence),
+                "policy_version": ballot.policy_version,
+                "proposal_version": ballot.proposal_version,
+                "idempotency_key": ballot.idempotency_key,
+                "signature": ballot.signature,
+            }
+            for ballot in snapshot["ballots"]
+        ],
+        "missing_affected": list(outcome.missing_voters),
+        "outcome": {
+            "status": outcome.status,
+            "granted": outcome.granted,
+            "approve_count": outcome.approve_count,
+            "deny_count": outcome.deny_count,
+            "abstain_count": outcome.abstain_count,
+            "affected_count": outcome.affected_count,
+            "reasons": list(outcome.reasons),
+        },
+        "deadline": snapshot["deadline"].isoformat(),
+    }
+
+
 @router.post("/propose")
 async def propose_agent(payload: ProposeAgentRequest, request: Request) -> dict[str, Any]:
     """Propose a new agent via governance."""
