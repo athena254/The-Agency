@@ -69,6 +69,7 @@ from agency.api.routers import governance as governance_router
 from agency.api.routers import memory as memory_router
 from agency.api.routers import tasks as tasks_router
 from agency.autonomy.blacksmith import activate_blacksmith
+from agency.autonomy.factory_auto import AUTO_APPROVAL_PERMISSIONS, AUTO_APPROVER
 from agency.bridges.coordinator import ExternalCoordinator
 from agency.consensus.fencing_commit import GrantFencingCommit
 from agency.evidence.store.store import EvidenceStore
@@ -207,7 +208,13 @@ def _build_requested_agent_service(
         ),
     )
     return RequestedAgentService(
-        factory=factory, prompt_registry=prompts, skill_registry=skills, approver=approver
+        factory=factory,
+        prompt_registry=prompts,
+        skill_registry=skills,
+        approver=approver,
+        self_improve_authorizer=lambda actor, permission: (
+            actor == AUTO_APPROVER and permission in AUTO_APPROVAL_PERMISSIONS
+        ),
     )
 
 

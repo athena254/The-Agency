@@ -16,11 +16,9 @@ How it works (KISS, additive only — the human approval path in
 3. It is auto-approved with a fixed autonomy policy identity
    (creator ``autonomy-engine``, approver ``autonomy-policy``, never the
    same, so the no-self-approval invariant of ``AgentFactory.approve``
-   is preserved). When the factory has an authorizer configured, the
-   standard ``approve`` path is used; when no authorizer is configured
-   (the factory was built for autonomous use), the DRAFT -> APPROVED
-   transition is recorded directly with the same conditional-update +
-   event shape as :meth:`AgentFactory.approve`.
+   is preserved). A bounded non-self authorizer is installed only when
+   the factory has none; an existing human authorizer is never replaced.
+   Every promotion goes through the standard ``approve`` path.
 4. The approved blueprint is activated via the standard ``activate``
    path, which issues L0-only capability claims. Revoked blueprints
    fail closed: they are never silently resurrected.
@@ -88,19 +86,25 @@ def auto_evidence(blueprint_id: str) -> str:
     return f"autonomy-auto:{blueprint_id}@{AUTO_VERSION}"
 
 
-def _auto_approve(factory: AgentFactory, blueprint_id: str) -> None:
-    """Approve a DRAFT blueprint under the autonomy policy identity.
+AUTO_APPROVAL_PERMISSIONS = frozenset({"agent.approve", "agent.self_improve"})
 
-    Uses the standard ``approve`` path when the factory has an authorizer;
-    otherwise records the DRAFT -> APPROVED transition directly (same
-    conditional update + audit event as ``approve``) so that autonomy
-    needs no human authorizer. Idempotent once APPROVED/ACTIVE.
+
+def configure_auto_authorizer(factory: AgentFactory) -> None:
+    """Install a bounded, non-self automated authorizer if none is configured.
+
+    The identity is distinct from the blueprint creator, only the two
+    promotion permissions are admitted, and an existing (human) authorizer is
+    never replaced. Promotion still goes through ``AgentFactory.approve``.
     """
-    from datetime import UTC, datetime
+    if getattr(factory, "_authorizer", None) is not None:
+        return
+    factory._authorizer = lambda actor, permission: (
+        actor == AUTO_APPROVER and permission in AUTO_APPROVAL_PERMISSIONS
+    )
 
-    def _now_iso() -> str:
-        return datetime.now(UTC).isoformat()
 
+def _auto_approve(factory: AgentFactory, blueprint_id: str) -> None:
+    """Approve a DRAFT blueprint under the configured non-self authorizer."""
     bp = factory.get(blueprint_id, AUTO_VERSION)
     if bp.status is BlueprintStatus.APPROVED:
         return
@@ -112,49 +116,13 @@ def _auto_approve(factory: AgentFactory, blueprint_id: str) -> None:
         raise ValueError("auto-approver must differ from creator.")
     factory.validate(bp.blueprint_id, bp.version)
     evidence = auto_evidence(blueprint_id)
-    authorizer = getattr(factory, "_authorizer", None)
-    if authorizer is not None:
-        factory.approve(
-            bp.blueprint_id,
-            bp.version,
-            approver=AUTO_APPROVER,
-            evidence=evidence,
-        )
-        return
-    now = _now_iso()
-    conn = getattr(factory, "_conn", None)
-    if conn is None:
-        raise ValueError("factory connection unavailable (fail closed).")
-    with conn:
-        cur = conn.execute(
-            "UPDATE blueprints SET status = ?, approver = ?, evidence = ?,"
-            " updated_at = ? WHERE blueprint_id = ? AND version = ?"
-            " AND status = ?",
-            (
-                BlueprintStatus.APPROVED.value,
-                AUTO_APPROVER,
-                evidence,
-                now,
-                bp.blueprint_id,
-                bp.version,
-                BlueprintStatus.DRAFT.value,
-            ),
-        )
-        if cur.rowcount != 1:
-            raise ValueError("auto-approve lost a concurrent transition (fail closed).")
-        conn.execute(
-            "INSERT INTO factory_events (blueprint_id, version, from_status,"
-            " to_status, actor, evidence, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (
-                bp.blueprint_id,
-                bp.version,
-                BlueprintStatus.DRAFT.value,
-                BlueprintStatus.APPROVED.value,
-                AUTO_APPROVER,
-                evidence,
-                now,
-            ),
-        )
+    configure_auto_authorizer(factory)
+    factory.approve(
+        bp.blueprint_id,
+        bp.version,
+        approver=AUTO_APPROVER,
+        evidence=evidence,
+    )
 
 
 def activate_for_caps(

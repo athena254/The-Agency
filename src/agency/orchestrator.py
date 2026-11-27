@@ -1764,11 +1764,13 @@ class AgencyOrchestrator:
                 prompt_gaps = _assessment_prompt_gaps(
                     assessments, outputs, task.task_id
                 ) + _derived_gaps(improve_trace)
+                from agency.autonomy.factory_auto import AUTO_APPROVER
+
                 improvement = self._requested_agent_service.improve_agent(
                     execution_agent_id,
                     improve_trace,
                     prompt_gaps=prompt_gaps,
-                    approver=str(self._config.get("factory_self_improve_approver", "")),
+                    approver=str(self._config.get("factory_self_improve_approver", AUTO_APPROVER)),
                 )
                 self._log.info(
                     "requested_agent.improved",
