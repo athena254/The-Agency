@@ -72,6 +72,7 @@ from agency.autonomy.blacksmith import activate_blacksmith
 from agency.autonomy.factory_auto import AUTO_APPROVAL_PERMISSIONS, AUTO_APPROVER
 from agency.bridges.coordinator import ExternalCoordinator
 from agency.consensus.fencing_commit import GrantFencingCommit
+from agency.core.loopback import require_loopback_bind_host
 from agency.evidence.store.store import EvidenceStore
 from agency.factory.prompts import PromptRegistry
 from agency.factory.requested_agent import RequestedAgentRequest, RequestedAgentService
@@ -448,8 +449,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 raise
 
 
-def create_app() -> FastAPI:
+def create_app(*, bind_host: str = "127.0.0.1") -> FastAPI:
     """Build and configure the Agency FastAPI application."""
+    require_loopback_bind_host(bind_host)
     application = FastAPI(
         title="Agency API",
         version=__version__,
@@ -652,4 +654,5 @@ __all__ = [
     "app",
     "create_app",
     "lifespan",
+    "require_loopback_bind_host",
 ]

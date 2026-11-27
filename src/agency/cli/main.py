@@ -53,6 +53,7 @@ from agency.autonomy.loop_workers import (
     PiWorker,
     striker_label,
 )
+from agency.core.loopback import LOOPBACK_BIND_ERROR, require_loopback_bind_host
 from agency.forge.external_agent import run_external_agent
 from agency.forge.tool_catalog import get_tool, is_available, list_tools
 
@@ -169,6 +170,10 @@ def start(
     workers: int = typer.Option(1, "--workers", min=1, help="Uvicorn worker processes."),
 ) -> None:
     """Launch the Agency API server."""
+    try:
+        host = require_loopback_bind_host(host)
+    except ValueError:
+        _fail(LOOPBACK_BIND_ERROR)
     if daemon:
         PID_FILE.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
