@@ -96,3 +96,10 @@ Seventh slice — activation work (Hermes CLI workers, skill brief applied):
 - POST /v1/agents verifier-swap path implemented but NOT enabled: default 503; requires explicit owner flag, pinned genesis and an owner-installed finality verifier. See docs/AGENT_INTAKE_ENABLEMENT.md.
 
 Still open: independent hosts (no machines), real credentials for live probes, owner decision to enable agent intake, and host-independent/quorum/finality claims.
+
+Eighth slice — owner decision and activation preparation:
+- Owner approved agent intake enablement with gates intact (recorded in ADR-001 and docs/AGENT_INTAKE_ENABLEMENT.md). NOT activated: flag, genesis and proof still operator-supplied.
+- Added a real 3-of-4 Ed25519 quorum attestation verifier over chain_id/policy_version/height/app_hash, installed at startup only with explicit flag + pinned genesis + valid proof; bad proof stays uninstalled (503).
+- Added scripts/make_finality_proof.py so an owner can sign a proof from private-key PEM paths; private keys never appear in the proof.
+- This is application-level single-host staging evidence, not CometBFT light-client finality or host-independent authority.
+- Live probe prerequisites: none of TELEGRAM_BOT_TOKEN / AGENCY_API_TOKENS / AGENCY_AGENT_REQUEST_APPROVER / AGENCY_GENESIS_PATH are set here; the operator will set them and run scripts/live_probe_runbook.py.

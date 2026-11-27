@@ -1,8 +1,11 @@
 # Agent intake enablement (verifier swap) — owner decision and steps
 
-Scope: single-host staging only. This document records how `POST /v1/agents`
-can be enabled. It does **not** enable it in this repository: no flag is set,
-no verifier is installed, and no deployment, merge or release is performed.
+Scope: single-host staging only. Owner decision recorded 2026-11-27: agent
+intake MAY be enabled with all gates intact. This document records how; it does
+**not** enable it in this repository: no flag is set, no proof is installed, and
+no deployment, merge or release is performed. The decision is conditional —
+the flag, pinned genesis, proof and signed grant must still be supplied by the
+operator.
 
 ## What changed
 
@@ -31,14 +34,18 @@ The decision is actionable only after the owner has:
    canonical document) and pointed `AGENCY_GENESIS_PATH` at it. A missing,
    malformed or mismatched document leaves the route at 503; there is no
    implicit or locally generated genesis.
-2. installed a real finality verifier on the application state under
-   `app.state.agent_intake_finality_verifier`. It must be a callable
-   `(proof: str) -> bool` that verifies the `X-Agency-Finality` proof against
-   committed chain state — validator signatures, committed height and an
-   `app_hash` produced by the ABCI application's own committed state — and
-   returns `True` only after real verification. No verifier is bundled in this
-   repository, so an uninstalled verifier keeps the route at 503. The existing
-   presence-only `AGENCY_FINALITY_POLICY` placeholder is not used by this path.
+2. installed the finality verifier on `app.state.agent_intake_finality_verifier`.
+   The repository now provides a verifier based on a 3-of-4 Ed25519 quorum
+   attestation over `(chain_id, policy_version, height, app_hash)` from the
+   pinned Agency validators (`src/agency/consensus/finality_proof.py`). It is
+   installed at startup ONLY when `AGENCY_AGENT_INTAKE_ENABLED=1`,
+   `AGENCY_GENESIS_PATH` points to a valid pinned genesis, and
+   `AGENCY_FINALITY_PROOF_PATH` points to a valid signed proof. A missing or
+   invalid proof leaves the route at 503. This is an application-level staging
+   attestation, NOT CometBFT light-client finality or host-independent authority.
+   Generate a proof with:
+   `python scripts/make_finality_proof.py --genesis <genesis.json> --keys-json <fingerprint-to-PEM.json> --height H --app-hash <sha256> --out <proof.json>`.
+   The existing presence-only `AGENCY_FINALITY_POLICY` placeholder is not used.
 3. set the explicit flag `AGENCY_AGENT_INTAKE_ENABLED=1`. Any other value
    (including unset) keeps the route at 503.
 4. set `AGENCY_V1_OPEN_WRITES=1` so the existing `create_app` default-deny

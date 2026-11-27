@@ -80,7 +80,9 @@ CometBFT lab (`lab/comet_agency_net.py`). None of these is authoritative today:
    `0.38.26` binary is pinned by digest.
 3. A4/A7 single-host and independent-host evidence is recorded with honest
    caveats (Byzantine proofs remain pending until run).
-4. `POST /v1/agents` enablement is a separate owner decision.
+4. `POST /v1/agents` enablement: owner approved 2026-11-27 with gates intact;
+   activation still requires the operator to set the flag, pinned genesis and
+   finality proof. See `AGENT_INTAKE_ENABLEMENT.md`.
 
 ## Alternatives considered
 
