@@ -88,3 +88,11 @@ Sixth slice — remaining lattice work (single-host staging only):
 - Actuator bridge: passed decision -> task-scoped grant -> fencing token -> durable receipt; crash-to-receipt reconciles as UNCERTAIN without re-execution.
 - Read-only decision API: affected set, ballots/evidence, missing inputs and honest status; no route casts a ballot or mutates policy.
 - Four-process CometBFT staging preparation: config generation, digest-pinned binary gate, loopback ABCI hosts, honest caveats; no real binary was run and no host-independent claim.
+
+Seventh slice — activation work (Hermes CLI workers, skill brief applied):
+- REAL CometBFT v0.38.26 binary built with Go and pinned by SHA-256. Four local validator processes + four Agency ABCI hosts were started on loopback; independent re-run reached committed height 3 with a real app_hash and confirmed cleanup. Evidence: docs/COMETBFT_LOCAL_STAGING.md and D:\agency-staging\verify-run-2\report.json. This is SINGLE-HOST STAGING only.
+- Portable multi-host contract validates peer ids, addresses, separate key/store paths, transport authentication and clock-skew; it emits commands but never executes them. No independent hosts were deployed.
+- Live probe harness checks credentials/config, runs bounded read-only probes, records digests and refuses to send without --execute. No real credentials exist here; operator must run it with them.
+- POST /v1/agents verifier-swap path implemented but NOT enabled: default 503; requires explicit owner flag, pinned genesis and an owner-installed finality verifier. See docs/AGENT_INTAKE_ENABLEMENT.md.
+
+Still open: independent hosts (no machines), real credentials for live probes, owner decision to enable agent intake, and host-independent/quorum/finality claims.
