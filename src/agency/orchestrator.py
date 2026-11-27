@@ -54,7 +54,7 @@ from agency.evidence.store.models import (
 from agency.evidence.store.store import EvidenceStore
 from agency.factory.requested_agent import RequestedAgentService, _derived_gaps
 from agency.forge.orchestration import BlacksmithOps, JobState
-from agency.kernel.audit import AuditEntry, AuditLog
+from agency.kernel.audit import AuditEntry, AuditLog, BetaAuditLog
 from agency.kernel.identity import Agent, Capability, TrustLevel
 from agency.kernel.policies import ActionClass, Permission, PolicyEngine
 from agency.kernel.registry import AgentRegistry
@@ -1414,7 +1414,7 @@ class AgencyOrchestrator:
             output += f"; detail={done.failure_detail}"
         if done.state is JobState.AWAITING_HUMAN:
             output += "; awaiting human ship approval"
-        await self._audit_log.append(
+        audit_ok = await self._append_execution_audit(
             AuditEntry(
                 timestamp=datetime.now(UTC),
                 agent=task.created_by,
@@ -1431,6 +1431,9 @@ class AgencyOrchestrator:
                 environment={"name": "default"},
             )
         )
+        if not audit_ok:
+            passed = False
+            output = "forge result withheld: beta audit unavailable"
         await self._task_manager.update_status(
             task_id, TaskStatus.COMPLETED if passed else TaskStatus.FAILED
         )
@@ -1438,9 +1441,26 @@ class AgencyOrchestrator:
             task_id=task_id,
             status=ExecutionStatus.COMPLETED if passed else ExecutionStatus.FAILED,
             output=output,
+            error=None if audit_ok else "beta_audit_unavailable",
             attempts=done.attempts,
             duration_s=0.0,
         )
+
+    async def _append_execution_audit(self, entry: AuditEntry) -> bool:
+        """Append one execution audit entry, failing closed for beta sinks.
+
+        Non-beta logs keep their original exception-on-failure behavior. A beta
+        audit log must durably acknowledge the append before the task may be
+        reported complete or written to success memory (B-13).
+        """
+        audit = self._audit_log
+        if isinstance(audit, BetaAuditLog):
+            acknowledged = await audit.append_verified(entry)
+            if not acknowledged:
+                self._log.error("beta_execution_audit_unacknowledged", task_id=entry.task)
+            return acknowledged
+        await audit.append(entry)
+        return True
 
     async def _execute_running(
         self,
@@ -1472,6 +1492,7 @@ class AgencyOrchestrator:
         # for the improvement hook; only completed entries feed dependents.
         outputs_by_id: dict[str, str] = {}
         total_subtasks = len(graph.subtasks)
+        audit_ok = True
 
         # Tool-capable agents run the tool-driver loop instead of a single
         # LLM call: the agent plans with tools (search/fetch/memory), acts,
@@ -1693,8 +1714,8 @@ class AgencyOrchestrator:
                 )
             )
 
-            # Audit
-            await self._audit_log.append(
+            # Audit — beta must acknowledge the durable write before success.
+            if not await self._append_execution_audit(
                 AuditEntry(
                     timestamp=datetime.now(UTC),
                     agent=subtask_agent_id,
@@ -1710,13 +1731,18 @@ class AgencyOrchestrator:
                     tool_version="0.1.0",
                     environment={"name": "default"},
                 )
-            )
+            ):
+                audit_ok = False
 
         all_completed = bool(assessments) and all(
             s.execution_status == "completed" for s in assessments
         )
+        if not audit_ok:
+            all_completed = False
         final_status = TaskStatus.COMPLETED if all_completed else TaskStatus.FAILED
         final_output = "\n\n".join(output for output in outputs if output)
+        if not audit_ok:
+            final_output = "Beta audit persistence failed; no success claim."
         report = build_assessment(
             task_id,
             execution_status="completed" if all_completed else "failed",
@@ -1798,7 +1824,11 @@ class AgencyOrchestrator:
             status=ExecutionStatus.COMPLETED if all_completed else ExecutionStatus.FAILED,
             output=final_output,
             assessment=report,
-            error="empty_plan" if not assessments else None,
+            error=(
+                "beta_audit_unavailable"
+                if not audit_ok
+                else ("empty_plan" if not assessments else None)
+            ),
             attempts=len(assessments),
             duration_s=0.0,
         )
