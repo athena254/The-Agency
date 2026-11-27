@@ -198,7 +198,10 @@ def _build_requested_agent_service(
     approver = os.environ.get(AGENCY_REQUEST_APPROVER_ENV, "").strip() or DEFAULT_REQUEST_APPROVER
     factory = AgentFactory(
         _database_path("AGENCY_FACTORY_DB", "data/factory.db"),
-        authorizer=lambda actor, permission: permission == "agent.approve" and actor == approver,
+        authorizer=lambda actor, permission: (
+            (permission == "agent.approve" and actor == approver)
+            or (permission in AUTO_APPROVAL_PERMISSIONS and actor == AUTO_APPROVER)
+        ),
         kernel_registry=kernel_registry,
         runtime_registry=runtime_registry,
         is_prompt_published=prompts.is_published,

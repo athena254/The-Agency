@@ -46,3 +46,16 @@ def test_existing_human_authorizer_is_not_replaced() -> None:
 
 def test_promotion_permissions_are_exactly_two() -> None:
     assert AUTO_APPROVAL_PERMISSIONS == frozenset({"agent.approve", "agent.self_improve"})
+
+
+def test_api_built_factory_accepts_bounded_auto_promotion() -> None:
+    from agency.api.server import _build_requested_agent_service
+
+    service = _build_requested_agent_service(KernelRegistry(), RuntimeRegistry())
+    authorizer = service._factory._authorizer
+    assert authorizer is not None
+    assert authorizer(AUTO_APPROVER, "agent.approve") is True
+    assert authorizer(AUTO_APPROVER, "agent.self_improve") is True
+    assert authorizer("untrusted", "agent.approve") is False
+    assert service._self_improve_authorizer is not None
+    assert service._self_improve_authorizer(AUTO_APPROVER, "agent.self_improve") is True
