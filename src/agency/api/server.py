@@ -71,6 +71,7 @@ from agency.api.routers import tasks as tasks_router
 from agency.autonomy.blacksmith import activate_blacksmith
 from agency.autonomy.factory_auto import AUTO_APPROVAL_PERMISSIONS, AUTO_APPROVER
 from agency.bridges.coordinator import ExternalCoordinator
+from agency.capability.attestation import AttestationStore
 from agency.capability.index import build_capability_index
 from agency.consensus.fencing_commit import GrantFencingCommit
 from agency.core.loopback import require_loopback_bind_host
@@ -212,11 +213,18 @@ def _build_requested_agent_service(
             skills.get(skill_id, version).status is SkillStatus.PUBLISHED
         ),
     )
+    attestation_store = AttestationStore(
+        authorizer=lambda actor, permission: (
+            permission == "capability.publish" and actor == approver
+        ),
+        db_path=_database_path("AGENCY_ATTESTATION_DB", "data/attestations.db"),
+    )
     return RequestedAgentService(
         factory=factory,
         prompt_registry=prompts,
         skill_registry=skills,
         approver=approver,
+        attestation_store=attestation_store,
         self_improve_authorizer=lambda actor, permission: (
             actor == AUTO_APPROVER and permission in AUTO_APPROVAL_PERMISSIONS
         ),
@@ -250,6 +258,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     lease: LatticeLease | None = None
     skills_registry: SkillRegistry | None = None
     prompts_registry: PromptRegistry | None = None
+    attestation_store: AttestationStore | None = None
     primary: BaseException | None = None
     state_names = (
         "task_store",
@@ -271,6 +280,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         "grant_bft_time_ms",
         "fencing_commit",
         "capability_index",
+        "attestation_store",
     )
     for name in state_names:
         setattr(application.state, name, None)
@@ -383,6 +393,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     application.state.requested_agent_service = _build_requested_agent_service(
                         kernel_registry, application.state.runtime_registry
                     )
+                    attestation_store = getattr(
+                        application.state.requested_agent_service, "_attestation_store", None
+                    )
+                    application.state.attestation_store = attestation_store
                 except BaseException as exc:  # noqa: BLE001 - startup must not crash
                     log.warning(
                         "api.startup.agent_request_service_failed",
@@ -405,6 +419,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 skills=skills_registry,
                 prompts=prompts_registry,
                 tools=getattr(orchestrator, "_tool_registry", None),
+                attestation_lookup=(
+                    attestation_store.lookup if attestation_store is not None else None
+                ),
             )
         except BaseException as exc:  # noqa: BLE001 - startup must not crash
             application.state.capability_index = None
@@ -462,6 +479,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     prompts_registry.close()
 
             closers.append(close_capability_registries)
+            if attestation_store is not None:
+                store_to_close = attestation_store
+
+                async def close_attestation_store() -> None:
+                    store_to_close.close()
+
+                closers.append(close_attestation_store)
             for close in closers:
                 try:
                     await close()

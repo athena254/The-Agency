@@ -158,7 +158,9 @@ class CapabilityIndex:
         return len(self._index)
 
 
-def build_capability_index(*, skills: Any, prompts: Any, tools: Any) -> CapabilityIndex:
+def build_capability_index(
+    *, skills: Any, prompts: Any, tools: Any, attestation_lookup: Any = None
+) -> CapabilityIndex:
     """Project the native skills, prompts and tools registries into one index."""
 
     def skill_ids() -> list[str]:
@@ -170,8 +172,12 @@ def build_capability_index(*, skills: Any, prompts: Any, tools: Any) -> Capabili
 
     index = CapabilityIndex(
         [
-            SkillCapabilityAdapter(skills, list_ids=skill_ids),
-            PromptCapabilityAdapter(prompts, list_ids=prompt_ids),
+            SkillCapabilityAdapter(
+                skills, attestation_lookup=attestation_lookup, list_ids=skill_ids
+            ),
+            PromptCapabilityAdapter(
+                prompts, attestation_lookup=attestation_lookup, list_ids=prompt_ids
+            ),
             ToolCapabilityAdapter(tools),
         ]
     )
