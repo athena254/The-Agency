@@ -81,6 +81,8 @@ class ForgeJob(BaseModel):
     language: str = Field(default="", max_length=32)
     role: str = Field(default="striker", max_length=32)
     route: str = Field(default="standard", max_length=32)
+    feature: str = Field(default="", max_length=64)
+    spec_required: bool = False
     model: str = Field(default="", max_length=120)
     tool_budget: int = Field(default=40, ge=1, le=200)
     verify_command: str = Field(default="", max_length=512)
@@ -354,6 +356,8 @@ class BlacksmithOps:
         language: str = "",
         role: str = "striker",
         route: str = "standard",
+        feature: str = "",
+        spec_required: bool | None = None,
         model: str = "",
         tool_budget: int = 40,
         verify_command: str = "",
@@ -381,6 +385,8 @@ class BlacksmithOps:
             language=str(language or "").strip()[:32],
             role=str(role or "striker").strip()[:32],
             route=str(route or "standard").strip()[:32],
+            feature=str(feature or "").strip()[:64],
+            spec_required=bool(spec_required) if spec_required is not None else bool(feature),
             model=str(model or "").strip()[:120],
             tool_budget=max(1, min(200, int(tool_budget))),
             verify_command=str(verify_command or "").strip()[:512],
@@ -432,6 +438,20 @@ class BlacksmithOps:
         if row is None:
             return None
         job = ForgeJob.model_validate_json(row[0])
+        if job.spec_required:
+            try:
+                from agency.forge.spec_gate import check_spec_gate
+
+                bundle = check_spec_gate(Path(job.repo), job.feature)
+            except ValueError as exc:
+                job = self._transition(
+                    job, JobState.BLOCKED, "spec_gate_blocked", str(exc)[:MAX_DETAIL_CHARS]
+                )
+                return job
+            if not bundle.complete:
+                detail = f"spec gate failed: {', '.join(bundle.reasons)}"[:MAX_DETAIL_CHARS]
+                job = self._transition(job, JobState.BLOCKED, "spec_gate_blocked", detail)
+                return job
         job = self._transition(
             job.model_copy(update={"attempts": job.attempts + 1}),
             JobState.DISPATCHED,
@@ -457,6 +477,7 @@ class BlacksmithOps:
             role=job.role or "striker",
             plan_required=True,
             plan_path="PLAN.md",
+            spec_ref=f"specs/{job.feature}" if job.spec_required and job.feature else "",
         )
         # Optional kwargs are only forwarded when set so custom runners with
         # fixed signatures keep working.

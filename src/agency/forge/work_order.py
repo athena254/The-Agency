@@ -56,6 +56,7 @@ class WorkOrder(BaseModel):
     role: str = "striker"
     plan_required: bool = False
     plan_path: str = "PLAN.md"
+    spec_ref: str = Field(default="", max_length=400)
     # Apprentice-policy inputs; defaults keep existing striker orders unchanged.
     job_class: str = ""
     tool_budget: int = 0
@@ -83,6 +84,16 @@ def render_work_order(order: WorkOrder) -> str:
         f"- repo: {order.repo}",
         "- You work only inside the isolated worktree the dispatcher gives you.",
         "",
+    ]
+    if order.spec_ref:
+        lines += [
+            "SPEC (hard):",
+            f"- approved spec: {order.spec_ref}",
+            f"- coverage recipe: {order.spec_ref.rstrip('/')}/coverage.md",
+            "- Held-out tests live in .factory/holdout/ and are never shown to you.",
+            "",
+        ]
+    lines += [
         "BOUNDARIES (hard):",
         "- Never touch protected paths: " + ", ".join(protected_paths()),
         (
@@ -144,7 +155,7 @@ def render_work_order(order: WorkOrder) -> str:
         task_id=f"{order.title[:24]}-{order.attempt}",
         from_="orchestrator",
         to=order.role,
-        spec_ref=order.repo,
+        spec_ref=order.spec_ref or order.repo,
         producer="blacksmith",
         parent_id=None,
         risk_class=cast(

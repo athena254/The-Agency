@@ -1519,6 +1519,56 @@ def forge_health_cmd(
     console.print(health.render())
 
 
+@forge_app.command("spec")
+def forge_spec_cmd(
+    feature: Annotated[str, typer.Option("--feature", help="Feature name under specs/.")],
+    repo: Annotated[Path, typer.Option("--repo", help="Repository root; defaults to cwd.")] = Path(
+        "."
+    ),
+) -> None:
+    """Check that a feature has a complete, held-out-tested spec."""
+    from agency.forge.spec_gate import check_spec_gate
+
+    try:
+        bundle = check_spec_gate(repo.resolve(), feature)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print(f"feature: {bundle.feature} | complete: {bundle.complete}")
+    for name, ok in bundle.required_files.items():
+        console.print(f"  {'ok' if ok else 'MISSING'}: {name}")
+    for path in bundle.heldout_paths:
+        console.print(f"  holdout: {path}")
+    for reason in bundle.reasons:
+        console.print(f"  reason: {reason}")
+    if not bundle.complete:
+        raise typer.Exit(code=1)
+
+
+@forge_app.command("plan")
+def forge_plan_cmd(
+    feature: Annotated[str, typer.Option("--feature", help="Feature name under specs/.")],
+    repo: Annotated[Path, typer.Option("--repo", help="Repository root; defaults to cwd.")] = Path(
+        "."
+    ),
+) -> None:
+    """Print the ordered task waves for a feature spec (read-only)."""
+    from agency.forge.spec_plan import read_task_waves
+
+    try:
+        bundle = read_task_waves(repo.resolve(), feature)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print(f"feature: {bundle.feature} | source: {bundle.source}")
+    for wave in bundle.waves:
+        console.print(f"Wave {wave.index}: {wave.title}")
+        for task in wave.tasks:
+            console.print(f"  - {task}")
+    for caveat in bundle.caveats:
+        console.print(f"caveat: {caveat}")
+
+
 @forge_app.command("adopt")
 def forge_adopt(
     repo: Annotated[

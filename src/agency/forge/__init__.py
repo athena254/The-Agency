@@ -124,6 +124,8 @@ from agency.forge.security_scan import (
 )
 from agency.forge.ship import ShipReport, ship_branch
 from agency.forge.smoke import SmokeReport, smoke_app
+from agency.forge.spec_gate import SpecBundle, check_spec_gate
+from agency.forge.spec_plan import PlanBundle, TaskWave, read_task_waves
 from agency.forge.test_runner import TestReport, build_test_command, detect_language, run_tests
 from agency.forge.tool_catalog import (
     CATALOG,
@@ -181,6 +183,7 @@ __all__ = [
     "MergeQueueEntry",
     "MergeQueueReport",
     "MergeQueueStore",
+    "PlanBundle",
     "RejectedRecord",
     "ReviewFinding",
     "ReviewReport",
@@ -192,6 +195,8 @@ __all__ = [
     "SecurityReport",
     "ShipReport",
     "SmokeReport",
+    "SpecBundle",
+    "TaskWave",
     "TestReport",
     "ToolSpec",
     "WorktreeError",
@@ -201,6 +206,7 @@ __all__ = [
     "build_diff_bundle",
     "build_test_command",
     "capture_evidence",
+    "check_spec_gate",
     "compute_metrics",
     "create_worktree",
     "delta_paths",
@@ -223,6 +229,7 @@ __all__ = [
     "load_adapter",
     "missing_tools",
     "rea_prompt_params",
+    "read_task_waves",
     "record_cost",
     "remove_worktree",
     "run_apprentice",
