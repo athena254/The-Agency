@@ -71,6 +71,7 @@ from agency.api.routers import tasks as tasks_router
 from agency.autonomy.blacksmith import activate_blacksmith
 from agency.autonomy.factory_auto import AUTO_APPROVAL_PERMISSIONS, AUTO_APPROVER
 from agency.bridges.coordinator import ExternalCoordinator
+from agency.capability.index import build_capability_index
 from agency.consensus.fencing_commit import GrantFencingCommit
 from agency.core.loopback import require_loopback_bind_host
 from agency.evidence.store.store import EvidenceStore
@@ -247,6 +248,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     orchestrator: AgencyOrchestrator | None = None
     fencing_commit: GrantFencingCommit | None = None
     lease: LatticeLease | None = None
+    skills_registry: SkillRegistry | None = None
+    prompts_registry: PromptRegistry | None = None
     primary: BaseException | None = None
     state_names = (
         "task_store",
@@ -267,6 +270,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         "grant_ledger",
         "grant_bft_time_ms",
         "fencing_commit",
+        "capability_index",
     )
     for name in state_names:
         setattr(application.state, name, None)
@@ -385,6 +389,27 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                         error_type=type(exc).__name__,
                     )
 
+        try:
+            requested_service = getattr(application.state, "requested_agent_service", None)
+            if requested_service is not None:
+                skills_registry = requested_service._skill_registry
+                prompts_registry = requested_service._prompt_registry
+            else:
+                skills_registry = SkillRegistry(
+                    _database_path("AGENCY_SKILL_DB_PATH", "data/skills.db")
+                )
+                prompts_registry = PromptRegistry(
+                    _database_path("AGENCY_PROMPTS_DB", "data/prompts.db")
+                )
+            application.state.capability_index = build_capability_index(
+                skills=skills_registry,
+                prompts=prompts_registry,
+                tools=getattr(orchestrator, "_tool_registry", None),
+            )
+        except BaseException as exc:  # noqa: BLE001 - startup must not crash
+            application.state.capability_index = None
+            log.warning("api.startup.capability_index_failed", error_type=type(exc).__name__)
+
         # Wire peer authority from a pinned genesis if available (opens the
         # ballot route, the grant-verifying HTTP dependency and — gaps.md #18
         # route swap — the grant path on the intake routes).
@@ -429,6 +454,14 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 closers.append(memory_store.close)
             if task_store is not None:
                 closers.append(task_store.close)
+
+            async def close_capability_registries() -> None:
+                if skills_registry is not None:
+                    skills_registry.close()
+                if prompts_registry is not None:
+                    prompts_registry.close()
+
+            closers.append(close_capability_registries)
             for close in closers:
                 try:
                     await close()
