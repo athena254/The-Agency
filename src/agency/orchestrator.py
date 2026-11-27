@@ -300,9 +300,13 @@ class AgencyOrchestrator:
         audit_db_path: str | None = None,
         evidence_db_path: str | None = None,
         grant_fencing: GrantFencingCommit | None = None,
+        factory: Any = None,
+        tool_specs: dict[str, tuple[str, str]] | None = None,
     ) -> None:
         self._config = config or {}
         self._blacksmith_ops = blacksmith_ops
+        self._factory = factory
+        self._tool_specs = tool_specs
         # Resource-side grant fencing (gaps.md #18): commits a fencing token
         # bound to (grant digest, task id) around the consequential execution
         # of a grant-admitted task. ``None`` keeps every grant-admitted task
@@ -1109,6 +1113,10 @@ class AgencyOrchestrator:
             tools,
             required_tools=required_tools,
             budget=budget,
+            factory=self._factory,
+            ops=self._blacksmith_ops,
+            tool_specs=self._tool_specs,
+            tool_registry=self._tool_registry,
         )
         # Mirror runtime spawns into identity registry + lattice.
         for spawn in result.spawns:
@@ -1387,9 +1395,7 @@ class AgencyOrchestrator:
         repo = str(self._config["forge_repo"])
         test_paths = tuple(str(p) for p in self._config.get("forge_test_paths", ()))
         job = ops.submit(task.title, description, repo, test_paths=test_paths)
-        done = ops.dispatch_next()
-        if done is None:
-            done = ops.get(job.job_id)
+        done = ops.dispatch_job(job.job_id)
         passed = done.state in (JobState.PASSED, JobState.AWAITING_HUMAN)
         output = (
             f"forge job {done.job_id}: {done.state.value}; gate={done.gate or 'n/a'}; "

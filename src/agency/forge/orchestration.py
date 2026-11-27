@@ -244,7 +244,17 @@ class BlacksmithOps:
         ).fetchone()
         if row is None:
             return None
-        job = ForgeJob.model_validate_json(row[0])
+        return self._dispatch(ForgeJob.model_validate_json(row[0]))
+
+    def dispatch_job(self, job_id: str) -> ForgeJob:
+        """Dispatch one exact job, never a different queued job."""
+        job = self.get(job_id)
+        retryable = job.state is JobState.FAILED and job.attempts < self._max_attempts
+        if job.state is not JobState.QUEUED and not retryable:
+            raise ValueError(f"job {job_id!r} is not dispatchable ({job.state.value})")
+        return self._dispatch(job)
+
+    def _dispatch(self, job: ForgeJob) -> ForgeJob:
         job = self._transition(
             job.model_copy(update={"attempts": job.attempts + 1}),
             JobState.DISPATCHED,
