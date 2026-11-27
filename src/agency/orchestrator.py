@@ -528,14 +528,23 @@ class AgencyOrchestrator:
     def _build_tool_layer(self) -> None:
         """Wire the tool registry with live services (idempotent).
 
-        External tools are opt-in for separately constructed registries
-        (``agency.tools.builtin.register_opt_in_external_tools``) and never
-        advertised by this legacy-open registry (fail closed).
+        External and local opt-in tools are registered only when the operator
+        enables them with ``tools_enable_optin_external`` /
+        ``tools_enable_optin_local``; otherwise this legacy-open registry advertises
+        them never (fail closed).
         """
         if self._tool_registry is not None:
             return
         registry = ToolRegistry(audit=self._audit_log)
         register_builtin_tools(registry)
+        if self._config.get("tools_enable_optin_local") is True:
+            from agency.tools.builtin import register_opt_in_local_tools
+
+            register_opt_in_local_tools(registry)
+        if self._config.get("tools_enable_optin_external") is True:
+            from agency.tools.builtin import register_opt_in_external_tools
+
+            register_opt_in_external_tools(registry)
         registry.register(SkillInvokeTool(self.execute_skill))
         # Agent-to-agent delegation: available to every tool-capable agent;
         # depth/cycle guards live in delegate_task itself.
