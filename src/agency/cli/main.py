@@ -1583,6 +1583,67 @@ def forge_plan_cmd(
         console.print(f"caveat: {caveat}")
 
 
+@forge_app.command("deploy")
+def forge_deploy(
+    release: str = typer.Option(..., "--release", help="Release identifier."),
+    target: str = typer.Option(..., "--target", help="Target environment."),
+    step: str = typer.Option("staging", "--step", help="staging, smoke, canary or prod."),
+    dry_run: bool = typer.Option(True, "--dry-run/--execute", help="Dry-run by default."),
+    approver: str = typer.Option("", "--approver", help="Named human approver for prod."),
+    rollback_file: str = typer.Option(
+        "", "--rollback-file", help="JSON rollback plan required before prod."
+    ),
+    evidence: list[str] = typer.Option(  # noqa: B008
+        (), "--evidence", help="Earlier step evidence as step=PASS; repeat."
+    ),
+) -> None:
+    """Plan and check one deployment step. Never merges, ships or deploys by itself."""
+    from agency.forge.deployment import execute_deployment_step, plan_deployment
+
+    observed: dict[str, str] = {}
+    for item in evidence:
+        if "=" not in item:
+            console.print(f"[red]invalid evidence: {item} (expected step=PASS)[/red]")
+            raise typer.Exit(code=1)
+        name, value = item.split("=", 1)
+        observed[name.strip()] = value.strip()
+
+    rollback_ref = ""
+    if rollback_file:
+        from agency.forge.rollback_plan import load_rollback_plan, validate_rollback_plan
+
+        try:
+            plan = load_rollback_plan(rollback_file, base_dir=Path.cwd())
+        except (OSError, ValueError) as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(code=1) from exc
+        ok, reasons = validate_rollback_plan(plan)
+        if not ok:
+            for reason in reasons:
+                console.print(f"[red]rollback: {reason}[/red]")
+            raise typer.Exit(code=1)
+        rollback_ref = rollback_file
+
+    try:
+        planned = plan_deployment(
+            release,
+            target,
+            approver=approver,
+            rollback_ref=rollback_ref,
+            dry_run=dry_run,
+        )
+        result = execute_deployment_step(planned, step, evidence=observed)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"{result.step}: {result.status} | evidence: {result.evidence_ref} | {result.detail}"
+    )
+    if result.status == "FAIL":
+        raise typer.Exit(code=1)
+
+
 @forge_app.command("adopt")
 def forge_adopt(
     repo: Annotated[

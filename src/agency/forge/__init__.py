@@ -53,6 +53,13 @@ from agency.forge.critic_providers import (
     resolve_critic_specs,
     verdict_from_text,
 )
+from agency.forge.deployment import (
+    CANONICAL_STEPS,
+    DeploymentPlan,
+    DeploymentStepResult,
+    execute_deployment_step,
+    plan_deployment,
+)
 from agency.forge.diff import (
     DiffBundle,
     build_diff_bundle,
@@ -127,6 +134,12 @@ from agency.forge.reviewer import (
     ReviewStore,
     run_review,
 )
+from agency.forge.rollback_plan import (
+    RollbackPlan,
+    load_rollback_plan,
+    mark_rehearsed,
+    validate_rollback_plan,
+)
 from agency.forge.scheduler import (
     MAX_COMMAND_CHARS,
     MAX_SCHEDULE_CHARS,
@@ -164,6 +177,7 @@ from agency.forge.worktree import WorktreeError, WorktreeInfo, create_worktree, 
 
 __all__ = [
     "AVAILABILITY_PROMPT_ID",
+    "CANONICAL_STEPS",
     "CATALOG",
     "CAVEATS",
     "CRITIC_FAMILIES_ENV",
@@ -189,6 +203,8 @@ __all__ = [
     "CostReport",
     "CostStore",
     "CriticUnavailableError",
+    "DeploymentPlan",
+    "DeploymentStepResult",
     "DiffBundle",
     "EvidenceReport",
     "EvidenceStore",
@@ -219,6 +235,7 @@ __all__ = [
     "ReviewLoopReport",
     "ReviewReport",
     "ReviewStore",
+    "RollbackPlan",
     "SchedulerConfig",
     "SchedulerReport",
     "SchedulerStore",
@@ -248,6 +265,7 @@ __all__ = [
     "detect_language",
     "detect_revival_mode",
     "evaluate_merge",
+    "execute_deployment_step",
     "forge_tool_params",
     "format_metrics",
     "generate_app",
@@ -261,7 +279,10 @@ __all__ = [
     "is_infrastructure_failure",
     "list_tools",
     "load_adapter",
+    "load_rollback_plan",
+    "mark_rehearsed",
     "missing_tools",
+    "plan_deployment",
     "rea_prompt_params",
     "read_task_waves",
     "record_cost",
@@ -281,6 +302,7 @@ __all__ = [
     "slice_prd",
     "smoke_app",
     "validate_adapter",
+    "validate_rollback_plan",
     "verdict_from_text",
     "write_adapter",
 ]
