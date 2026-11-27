@@ -59,3 +59,11 @@ Second slice â€” beta blockers addressed in code (still requiring live owner pro
 - **ADR-001**: owner-accepted revisions (4 validators, `>2/3` weighted quorum, f=1 Byzantine with crash-only beta evidence, digest-pinned CometBFT 0.38.26, native Ed25519/STS P2P with mTLS deferred).
 
 Still open: B-01/02/03/05/06/09/15/16 live owner probes; B-08 hostile-code isolation; B-17 real peer authority (keys/genesis, digest-pinned binary, multi-host evidence); B-18 caller authentication. `POST /v1/agents` remains 503.
+
+Third slice — remaining code blockers addressed (owner probes still required):
+- **B-06/B-07**: `reserve_model_call` now runs on the real model dispatch path; exact binding/store types and exact `True` acknowledgement are required; Butler raw model seams refuse unmetered dispatch when a principal is present.
+- **B-17 (partial)**: a strict owner-pinned genesis loader validates exactly 4 distinct Ed25519 validators with equal power, chain ID and matching digest; absent/invalid genesis leaves grant authority detached (503). This is configuration validation, not consensus or finality. Real keys/genesis, digest-pinned CometBFT and multi-host evidence remain owner work.
+- **Forge self-improve**: `agency forge self-improve` wired to the guarded loop; dry-run is side-effect free, publication requires an operator-provisioned approver (`AGENCY_FORGE_ISSUE_APPROVER`), allow-listed repo and explicit `--execute`, report detail is redacted, the issue URL is validated, and jobs are queued but never dispatched.
+- **Capability projection**: `CapabilityIndex` is built at API startup from shared skill/prompt/tool registries (including `TOOL_ADAPTER`) and stored on app state, fail-closed on error; no authorization change.
+
+Still open: B-01/02/03/05/09/15/16 live owner probes, B-08 hostile-code isolation, B-17 real peer authority (owner keys/genesis, digest-pinned binary, multi-host evidence), B-18 caller authentication, and live forge first-pass metrics. `POST /v1/agents` remains 503.

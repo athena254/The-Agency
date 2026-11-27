@@ -48,6 +48,7 @@ def test_publish_requires_approval_and_allowlist(
     assert "human_approval_required" in blocked.blocked_reasons
 
     monkeypatch.setenv("AGENCY_FORGE_ALLOWED_ISSUE_REPOS", "owner/repo")
+    monkeypatch.setenv("AGENCY_FORGE_ISSUE_APPROVER", "alice")
     planned = publish_issue(
         draft, approved_by="alice", dry_run=True, proof_log=tmp_path / "proof.jsonl"
     )
