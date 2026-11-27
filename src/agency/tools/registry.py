@@ -36,6 +36,8 @@ _BETA_AUDIT_ERROR = "beta audit unavailable"
 # Fixed error vocabulary for per-agent allowlist denials (PLAN §3.5): the
 # caller gets a stable message, never the allowlist or its own input.
 _NOT_PROVISIONED_ERROR = "tool not provisioned for this agent"
+_BETA_TOOL_DENIED_ERROR = "beta: tool denied without strict policy"
+_BETA_SAFE_TOOLS = frozenset({"calculator", "utc_time"})
 
 
 def _type_matches(value: Any, expected: str) -> bool:
@@ -274,6 +276,14 @@ class ToolRegistry:
         allowed = ctx.metadata.get("allowed_tools")
         if isinstance(allowed, (frozenset, set)) and name not in allowed:
             result = ToolResult(tool=name, ok=False, error=_NOT_PROVISIONED_ERROR)
+            await self._audit_call(ctx, name, result)
+            return result
+
+        # A beta principal on a legacy-open registry must not reach unscoped
+        # memory or arbitrary side effects (B-04/B-14). Strict registries keep
+        # their own policy gate; harmless read-only legacy behavior is intact.
+        if ctx.beta_principal is not None and not self._strict and name not in _BETA_SAFE_TOOLS:
+            result = ToolResult(tool=name, ok=False, error=_BETA_TOOL_DENIED_ERROR)
             await self._audit_call(ctx, name, result)
             return result
 
@@ -694,9 +704,12 @@ def build_default_registry(
     ``Tool`` instances to pre-register them. An explicitly supplied
     beta policy must survive this factory. A concrete owner policy is exclusive
     with beta; its explicitly supplied audit survives the factory as well.
-    Other ``ctx_kwargs`` remain ignored for compatibility.
+    Unknown ``ctx_kwargs`` are rejected instead of silently ignored; only an
+    explicit ``audit`` is accepted alongside an owner policy.
     """
-    _ = ctx_kwargs
+    unexpected = set(ctx_kwargs) - {"audit"}
+    if unexpected:
+        raise ValueError(f"unsupported registry kwargs: {sorted(unexpected)}")
     registry = ToolRegistry(
         beta_policy=beta_policy,
         owner_policy=owner_policy,
