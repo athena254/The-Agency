@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import timedelta
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 import structlog
@@ -36,11 +38,155 @@ PROPOSAL_TYPES: frozenset[str] = frozenset(
 #: Vote decisions accepted by :meth:`GovernanceEngine.cast_vote`.
 VOTE_DECISIONS: frozenset[str] = frozenset({"approve", "deny", "abstain"})
 
+#: ADR-005 combined decision rule defaults.
+DEFAULT_APPROVE_THRESHOLD: float = 0.66
+DEFAULT_POLICY_VERSION: str = "lattice-policy/1"
+DECISION_KINDS: frozenset[str] = frozenset({"general", "memory_access"})
+
 log = structlog.get_logger(__name__)
 
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex}"
+
+
+@dataclass(frozen=True)
+class DecisionPolicy:
+    """Version-bound policy snapshot for one consequential decision (ADR-005)."""
+
+    policy_version: str
+    proposal_version: int
+    approve_threshold: float
+    kind: str
+    owner_id: str = ""
+    consumers: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.policy_version:
+            raise ValueError("policy_version must not be empty.")
+        if self.proposal_version < 1:
+            raise ValueError("proposal_version must be >= 1.")
+        if not 0.0 < self.approve_threshold <= 1.0:
+            raise ValueError("approve_threshold must be within (0.0, 1.0].")
+        if self.kind not in DECISION_KINDS:
+            raise ValueError(f"kind {self.kind!r} must be general|memory_access.")
+
+
+@dataclass(frozen=True)
+class SignedBallot:
+    """Attributed, version-bound ballot with monotonic sequence and idempotency key."""
+
+    voter_id: str
+    proposal_id: str
+    policy_version: str
+    proposal_version: int
+    decision: str
+    sequence: int
+    idempotency_key: str
+    signature: str
+    evidence: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.voter_id:
+            raise ValueError("voter_id must not be empty.")
+        if not self.proposal_id:
+            raise ValueError("proposal_id must not be empty.")
+        if not self.policy_version:
+            raise ValueError("policy_version must not be empty.")
+        if self.decision not in VOTE_DECISIONS:
+            raise ValueError(f"decision {self.decision!r} must be approve|deny|abstain.")
+        if self.sequence < 1:
+            raise ValueError("sequence must be >= 1.")
+        if not self.idempotency_key:
+            raise ValueError("idempotency_key must not be empty.")
+        if not self.signature:
+            raise ValueError("signature must not be empty.")
+
+
+@dataclass(frozen=True)
+class DecisionOutcome:
+    """Deterministic result derived only from a recorded decision's evidence."""
+
+    status: str
+    granted: bool
+    approve_count: int
+    deny_count: int
+    abstain_count: int
+    affected_count: int
+    missing_voters: tuple[str, ...]
+    reasons: tuple[str, ...]
+    decision_id: str = ""
+
+
+def evaluate_decision(
+    policy: DecisionPolicy,
+    affected: Mapping[str, str],
+    ballots: Iterable[SignedBallot],
+    deadline: datetime,
+    *,
+    now: datetime | None = None,
+    decision_id: str = "",
+) -> DecisionOutcome:
+    """Tally a decision from recorded evidence only; never from caller input."""
+    voter_ids = tuple(affected)
+    recorded: dict[str, SignedBallot] = {}
+    for ballot in ballots:
+        if ballot.voter_id not in affected:
+            continue
+        previous = recorded.get(ballot.voter_id)
+        if previous is None or ballot.sequence > previous.sequence:
+            recorded[ballot.voter_id] = ballot
+
+    missing = tuple(voter for voter in voter_ids if voter not in recorded)
+    approve = sum(1 for ballot in recorded.values() if ballot.decision == "approve")
+    deny = sum(1 for ballot in recorded.values() if ballot.decision == "deny")
+    abstain = sum(1 for ballot in recorded.values() if ballot.decision == "abstain")
+    affected_count = len(voter_ids)
+    majority = approve * 2 > affected_count
+    threshold_ok = affected_count > 0 and approve / affected_count >= policy.approve_threshold
+
+    reasons: list[str] = []
+    veto = False
+    if policy.kind == "memory_access":
+        for voter, ballot in recorded.items():
+            if ballot.decision != "deny":
+                continue
+            if voter == policy.owner_id:
+                veto = True
+                reasons.append("owner deny veto")
+            elif voter in policy.consumers:
+                veto = True
+                reasons.append("consumer deny veto")
+
+    counts = (approve, deny, abstain, affected_count, missing)
+    expired = (now if now is not None else utc_now()) >= ensure_utc(deadline)
+    if missing and not expired:
+        return DecisionOutcome("open", False, *counts, ("missing affected input",), decision_id)
+    if expired:
+        return DecisionOutcome(
+            "expired", False, *counts, (*reasons, "deadline exceeded"), decision_id
+        )
+    if veto:
+        return DecisionOutcome("denied", False, *counts, tuple(reasons), decision_id)
+    if majority and threshold_ok:
+        return DecisionOutcome(
+            "passed", True, *counts, ("majority and approve threshold met",), decision_id
+        )
+    if not majority:
+        reasons.append("no simple majority")
+    if not threshold_ok:
+        reasons.append("approve threshold not met")
+    return DecisionOutcome("denied", False, *counts, tuple(reasons), decision_id)
+
+
+@dataclass
+class _DecisionRecord:
+    policy: DecisionPolicy
+    affected: dict[str, str]
+    deadline: datetime
+    proposal: ConsensusProposal
+    ballots: list[SignedBallot] = field(default_factory=list)
+    result: dict[str, Any] | None = None
 
 
 class GovernanceEngine:
@@ -50,11 +196,16 @@ class GovernanceEngine:
         self,
         lattice: LatticeBackend,
         reputation: ReputationEngine | None = None,
+        ballot_verifier: Callable[[SignedBallot], bool] | None = None,
     ) -> None:
         self.lattice = lattice
         self.reputation = reputation if reputation is not None else ReputationEngine(lattice)
         self._proposals: dict[str, ConsensusProposal] = {}
         self._payloads: dict[str, dict[str, Any]] = {}
+        self._decisions: dict[str, _DecisionRecord] = {}
+        self._ballot_keys: dict[tuple[str, str], tuple[str, str, int]] = {}
+        self._ballot_seq: dict[tuple[str, str], int] = {}
+        self._ballot_verifier = ballot_verifier
         self._lock = asyncio.Lock()
 
     async def submit_proposal(
@@ -212,6 +363,172 @@ class GovernanceEngine:
                 if p.status == "open"
             ]
 
+    # -- ADR-005 combined decision rule ---------------------------------- #
+
+    def _require_decision(self, decision_id: str) -> _DecisionRecord:
+        try:
+            return self._decisions[decision_id]
+        except KeyError:
+            raise KeyError(f"unknown decision: {decision_id}") from None
+
+    async def open_decision(
+        self,
+        proposer_id: str,
+        *,
+        kind: str,
+        affected: Mapping[str, str],
+        policy_version: str = DEFAULT_POLICY_VERSION,
+        proposal_version: int = 1,
+        approve_threshold: float = DEFAULT_APPROVE_THRESHOLD,
+        owner_id: str | None = None,
+        consumers: Iterable[str] = (),
+        ttl_seconds: int = 3600,
+        deadline: datetime | None = None,
+    ) -> str:
+        """Snapshot the affected set, policy version and threshold for a decision."""
+        if not proposer_id:
+            raise ValueError("proposer_id must not be empty.")
+        if kind not in DECISION_KINDS:
+            raise ValueError(f"kind {kind!r} must be general|memory_access.")
+        if not affected:
+            raise ValueError("affected set must not be empty.")
+        if any(not member or not reason for member, reason in affected.items()):
+            raise ValueError("affected members and reasons must not be empty.")
+        if ttl_seconds <= 0:
+            raise ValueError("ttl_seconds must be > 0.")
+
+        policy = DecisionPolicy(
+            policy_version=policy_version,
+            proposal_version=proposal_version,
+            approve_threshold=approve_threshold,
+            kind=kind,
+            owner_id=owner_id or "",
+            consumers=tuple(consumers),
+        )
+        if kind == "memory_access":
+            if not policy.owner_id or policy.owner_id not in affected:
+                raise ValueError("owner_id must be a member of the affected set.")
+            if any(consumer not in affected for consumer in policy.consumers):
+                raise ValueError("consumers must be members of the affected set.")
+
+        expires = (
+            ensure_utc(deadline)
+            if deadline is not None
+            else ensure_utc(utc_now() + timedelta(seconds=ttl_seconds))
+        )
+        proposal = ConsensusProposal(
+            proposal_id=_new_id("prop"),
+            proposer_id=proposer_id,
+            proposal_type=kind,
+            quorum_required=policy.approve_threshold,
+            votes=[],
+            eligible_voters=list(affected),
+            status="open",
+            expires_at=expires,
+        )
+        record = _DecisionRecord(policy, dict(affected), expires, proposal)
+        async with self._lock:
+            self._decisions[proposal.proposal_id] = record
+            self._proposals[proposal.proposal_id] = proposal
+        await self._mirror_proposal(
+            proposal,
+            {
+                "kind": kind,
+                "policy_version": policy.policy_version,
+                "proposal_version": policy.proposal_version,
+                "affected": dict(affected),
+            },
+        )
+        return proposal.proposal_id
+
+    async def cast_ballot(self, decision_id: str, ballot: SignedBallot) -> dict[str, Any]:
+        """Record a signed, version-bound ballot; resolve only from recorded evidence."""
+        if ballot.proposal_id != decision_id:
+            raise ValueError("ballot proposal_id does not match the decision.")
+        record = self._require_decision(decision_id)
+        if ballot.policy_version != record.policy.policy_version:
+            raise ValueError("ballot policy_version does not match the recorded policy.")
+        if ballot.proposal_version != record.policy.proposal_version:
+            raise ValueError("ballot proposal_version does not match the recorded policy.")
+        if ballot.voter_id not in record.affected:
+            raise ValueError("ballot voter is not in the affected set.")
+        if self._ballot_verifier is not None and not self._ballot_verifier(ballot):
+            raise ValueError("ballot signature rejected.")
+
+        key = (decision_id, ballot.idempotency_key)
+        async with self._lock:
+            if key in self._ballot_keys:
+                if self._ballot_keys[key] != (ballot.voter_id, ballot.decision, ballot.sequence):
+                    raise ValueError("idempotency key reused for a different ballot.")
+                assert record.result is not None
+                return dict(record.result)
+            seq_key = (decision_id, ballot.voter_id)
+            if ballot.sequence <= self._ballot_seq.get(seq_key, 0):
+                raise ValueError("ballot sequence must be strictly monotonic per voter.")
+            record.ballots.append(ballot)
+            self._ballot_keys[key] = (ballot.voter_id, ballot.decision, ballot.sequence)
+            self._ballot_seq[seq_key] = ballot.sequence
+            outcome = evaluate_decision(
+                record.policy,
+                record.affected,
+                record.ballots,
+                record.deadline,
+                decision_id=decision_id,
+            )
+            record.proposal.status = outcome.status
+            record.result = {
+                "status": outcome.status,
+                "outcome": outcome,
+                "quorum_reached": outcome.granted,
+            }
+            result = dict(record.result)
+        await self._mirror_vote(
+            decision_id, ballot.voter_id, ballot.decision, 1.0, list(ballot.evidence)
+        )
+        if result["status"] != "open":
+            await self._mirror_resolution(decision_id)
+        return result
+
+    async def resolve_decision(self, decision_id: str) -> str:
+        """Resolve a decision from its recorded ballots; blocked decisions stay open."""
+        record = self._require_decision(decision_id)
+        async with self._lock:
+            outcome = evaluate_decision(
+                record.policy,
+                record.affected,
+                record.ballots,
+                record.deadline,
+                decision_id=decision_id,
+            )
+            record.proposal.status = outcome.status
+            status = outcome.status
+        if status != "open":
+            await self._mirror_resolution(decision_id)
+        return status
+
+    async def get_decision_outcome(self, decision_id: str) -> DecisionOutcome:
+        """Compute the current outcome without mutating the decision."""
+        record = self._require_decision(decision_id)
+        async with self._lock:
+            return evaluate_decision(
+                record.policy,
+                record.affected,
+                record.ballots,
+                record.deadline,
+                decision_id=decision_id,
+            )
+
+    async def get_decision_snapshot(self, decision_id: str) -> dict[str, Any]:
+        """Return the recorded policy, affected set with reasons, deadline and ballots."""
+        record = self._require_decision(decision_id)
+        async with self._lock:
+            return {
+                "policy": record.policy,
+                "affected": dict(record.affected),
+                "deadline": record.deadline,
+                "ballots": list(record.ballots),
+            }
+
     # -- tally helpers (call with self._lock held) ---------------------- #
 
     def _require_locked(self, proposal_id: str) -> ConsensusProposal:
@@ -350,4 +667,15 @@ class GovernanceEngine:
             log.debug("lattice.governance.mirror_resolution_skipped", error=str(exc))
 
 
-__all__ = ["PROPOSAL_TYPES", "VOTE_DECISIONS", "GovernanceEngine"]
+__all__ = [
+    "DECISION_KINDS",
+    "DEFAULT_APPROVE_THRESHOLD",
+    "DEFAULT_POLICY_VERSION",
+    "PROPOSAL_TYPES",
+    "VOTE_DECISIONS",
+    "DecisionOutcome",
+    "DecisionPolicy",
+    "GovernanceEngine",
+    "SignedBallot",
+    "evaluate_decision",
+]
