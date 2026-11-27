@@ -908,9 +908,8 @@ def _check_type(tool_name: str, key: str, value: Any, spec: dict[str, Any]) -> N
         item_spec = spec.get("items", {})
         for index, item in enumerate(value):
             _check_type(tool_name, f"{key}[{index}]", item, item_spec)
-    elif expected == "object":
-        if not isinstance(value, dict):
-            raise _err(-32602, f"{tool_name}.{key} must be an object")
+    elif expected == "object" and not isinstance(value, dict):
+        raise _err(-32602, f"{tool_name}.{key} must be an object")
 
 
 # --------------------------------------------------------------------------- #

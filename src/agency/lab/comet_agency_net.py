@@ -1334,9 +1334,8 @@ def validate_report(report: dict[str, Any]) -> None:
             raise LabError(f"PASS report with cleanup errors: {cleanup['errors']}")
         if cleanup.get("confirmed_stopped") is not True:
             raise LabError("PASS report without confirmed child cleanup")
-    elif status == "FAIL":
-        if not failures:
-            raise LabError("FAIL report with no recorded failure")
+    elif status == "FAIL" and not failures:
+        raise LabError("FAIL report with no recorded failure")
 
 
 def run_lab(
