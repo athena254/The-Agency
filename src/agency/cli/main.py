@@ -30,6 +30,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
@@ -1029,6 +1030,124 @@ def forge_code(
         console.print(f"Tests: {report.tests.gate}")
     if report.gate != "PASS":
         raise typer.Exit(1)
+
+
+@forge_app.command("self-improve")
+def forge_self_improve(
+    reports: Path = typer.Option(  # noqa: B008
+        ..., "--reports", help="JSON file holding a list of Forge report objects."
+    ),
+    repo: str = typer.Option(..., "--repo", help="owner/repo to file issues against."),
+    repo_path: Path = typer.Option(  # noqa: B008
+        ..., "--repo-path", help="Absolute local repository directory for queued jobs."
+    ),
+    approved_by: str = typer.Option(
+        "", "--approved-by", help="Named human approver (required to publish)."
+    ),
+    execute: bool = typer.Option(
+        False, "--execute", help="Publish issues; without it every run is a dry run."
+    ),
+    db: str = typer.Option("forge_jobs.db", "--db", help="Blacksmith job database path."),
+    proof_log: Path | None = typer.Option(  # noqa: B008
+        None, "--proof-log", help="Append-only publication proof."
+    ),
+    limit: int = typer.Option(10, "--limit", min=1, max=100, help="Max problems to process."),
+    output_json: bool = typer.Option(False, "--json", help="Emit proof/caveats as JSON."),
+) -> None:
+    """Detect failed Forge gates, draft issues and queue jobs (never dispatch)."""
+    from agency.forge.orchestration import BlacksmithOps
+    from agency.forge.self_improve import (
+        bridge_issue_to_job,
+        detect_problems,
+        plan_issue,
+        publish_issue,
+    )
+
+    try:
+        raw = json.loads(reports.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        _fail(f"cannot read --reports JSON: {exc}")
+        return
+    if not isinstance(raw, list) or not all(isinstance(row, dict) for row in raw):
+        _fail("--reports must contain a JSON list of report objects")
+        return
+    local_repo = repo_path.resolve()
+    if not local_repo.is_dir():
+        _fail(f"repo not found: {local_repo}")
+        return
+
+    dry_run = not execute
+    candidates = detect_problems(raw)[:limit]
+    proof: list[dict[str, Any]] = []
+    caveats: set[str] = {"job_queued_never_dispatched" if execute else "no_job_queued_dry_run"}
+    ops: BlacksmithOps | None = None
+    with redirect_stdout(sys.stderr) if output_json else nullcontext():
+        try:
+            for candidate in candidates:
+                draft = plan_issue(candidate, repo=repo)
+                published = publish_issue(
+                    draft,
+                    approved_by=approved_by,
+                    dry_run=dry_run,
+                    proof_log=str(proof_log) if proof_log else None,
+                )
+                caveats.update(published.caveats)
+                job_id = ""
+                job_state = ""
+                if published.published:
+                    if ops is None:
+                        ops = BlacksmithOps(db)
+                    try:
+                        job = bridge_issue_to_job(
+                            ops,
+                            issue_url=published.issue_url,
+                            repo_path=str(local_repo),
+                            task_id=candidate.task_id,
+                            title=candidate.title,
+                        )
+                    except ValueError as exc:
+                        _fail(f"cannot queue job: {exc}")
+                        return
+                    job_id = job.job_id
+                    job_state = job.state.value
+                proof.append(
+                    {
+                        "key": published.key,
+                        "task_id": candidate.task_id,
+                        "title": candidate.title,
+                        "gate": published.gate,
+                        "published": published.published,
+                        "issue_url": published.issue_url,
+                        "approved_by": published.approved_by,
+                        "blocked_reasons": list(published.blocked_reasons),
+                        "commands": list(draft.commands),
+                        "job_id": job_id,
+                        "job_state": job_state,
+                    }
+                )
+        finally:
+            if ops is not None:
+                ops.close()
+
+    result: dict[str, Any] = {
+        "dry_run": dry_run,
+        "approved_by": approved_by.strip(),
+        "repo": repo,
+        "problem_count": len(candidates),
+        "proof": proof,
+        "caveats": sorted(caveats),
+    }
+    if output_json:
+        _print_json(result)
+        return
+    console.print(f"Forge self-improve: {len(candidates)} problem(s) (dry_run={dry_run})")
+    for item in proof:
+        console.print(
+            f"  {item['gate']} {item['key']} published={item['published']} job={item['job_id'] or '-'}"
+        )
+        if item["blocked_reasons"]:
+            console.print(f"    blocked: {', '.join(item['blocked_reasons'])}")
+    console.print("Caveats: " + ", ".join(result["caveats"]))
 
 
 @forge_app.command("mcp")

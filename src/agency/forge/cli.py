@@ -2,7 +2,8 @@
 
 Non-interactive subcommands delegate to the agency CLI's forge app:
 `forge code <task>`, `forge tools`, `forge tool <name>`, `forge status`,
-`forge ship` (gated local fast-forward; Tier6 salvage from 2dc83cb).
+`forge self-improve` (gated issue drafts + queued jobs), `forge ship`
+(gated local fast-forward; Tier6 salvage from 2dc83cb).
 Use `-yolo` / `--yolo` to bypass human approvals (audited, session-only).
 """
 
@@ -34,6 +35,7 @@ def main() -> None:
         "tool",
         "ship",
         "status",
+        "self-improve",
         "metrics",
         "calibrate-export",
         "calibrate-score",
@@ -44,7 +46,7 @@ def main() -> None:
         return
     if argv and argv[0] in ("--help", "-h", "help"):
         print(
-            "forge — Forge TUI (full software factory)\n\nUsage: forge [-yolo] [--model M] [--repo PATH]\n       forge code <task> | forge tools | forge tool <name>\n"
+            "forge — Forge TUI (full software factory)\n\nUsage: forge [-yolo] [--model M] [--repo PATH]\n       forge code <task> | forge tools | forge tool <name>\n       forge self-improve --reports F --repo OWNER/NAME --repo-path PATH\n"
         )
         return
     model: str | None = None

@@ -18,10 +18,12 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency.forge.correlation import make_key
+from agency.forge.external_agent import _redact_secrets
 from agency.forge.orchestration import BlacksmithOps, ForgeJob
 
 MAX_DETAIL_CHARS = 1000
 ALLOW_REPOS_ENV = "AGENCY_FORGE_ALLOWED_ISSUE_REPOS"
+APPROVER_ENV = "AGENCY_FORGE_ISSUE_APPROVER"
 _NON_HUMAN = frozenset({"agent", "forge", "auto", "system", "cli", "bot", "none"})
 
 
@@ -78,7 +80,9 @@ def detect_problems(reports: list[dict[str, Any]]) -> tuple[ProblemCandidate, ..
         task_id = str(report.get("task_id") or "").strip()
         source = str(report.get("source") or report.get("kind") or "forge_report").strip()
         title = f"Forge gate {gate}: {task_id or source}"[:200]
-        detail = str(report.get("note") or report.get("failure_detail") or "")[:MAX_DETAIL_CHARS]
+        detail = _redact_secrets(
+            str(report.get("note") or report.get("failure_detail") or "")[:MAX_DETAIL_CHARS]
+        )
         key = make_key(task_id or source, f"issue:{gate}:{detail[:80]}")
         if key in seen:
             continue
@@ -129,8 +133,11 @@ def publish_issue(
     """Publish only with named human approval, allow-listed repo and execute=true."""
     blocked: list[str] = []
     approver = str(approved_by).strip()
+    configured = os.environ.get(APPROVER_ENV, "").strip()
     if not approver or approver.lower() in _NON_HUMAN:
         blocked.append("human_approval_required")
+    if not configured or approver != configured:
+        blocked.append("approver_not_provisioned")
     if draft.repo.lower() not in _allowed_repos():
         blocked.append("repo_not_allowlisted")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", draft.repo):
@@ -154,12 +161,18 @@ def publish_issue(
                 check=True,
                 timeout=60,
             )
-            url = proc.stdout.strip().splitlines()[-1]
+            match = re.search(
+                rf"https://github\.com/{re.escape(draft.repo)}/issues/\d+",
+                proc.stdout,
+            )
+            url = match.group(0) if match else ""
         except (OSError, subprocess.SubprocessError):
             blocked.append("issue_create_failed")
             url = ""
     else:
         url = ""
+    if not dry_run and not blocked and not url:
+        blocked.append("issue_create_failed")
     proof = Path(proof_log) if proof_log else Path("data/forge_self_improve_proof.jsonl")
     if not dry_run and not blocked:
         proof.parent.mkdir(parents=True, exist_ok=True)
