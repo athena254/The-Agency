@@ -291,11 +291,9 @@ async def test_bearer_task_executes_without_fencing() -> None:
 
 
 def _write_genesis(tmp_path: Path, members: list[dict[str, Any]]) -> str:
-    path = tmp_path / "genesis.json"
-    path.write_text(
-        json.dumps({"policy_version": POLICY_VERSION, "members": members}), encoding="utf-8"
-    )
-    return str(path)
+    from tests._genesis_fixture import write_strict_genesis
+
+    return str(write_strict_genesis(tmp_path / "genesis.json", members, POLICY_VERSION))
 
 
 def _write_tokens(tmp_path: Path) -> str:

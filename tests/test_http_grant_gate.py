@@ -26,10 +26,9 @@ def _genesis(tmp_path: Path):
         for i in ids
     ]
     mem = derive_genesis_membership(members, policy_version="peer-policy/1")
-    path = tmp_path / "genesis.json"
-    path.write_text(
-        json.dumps({"policy_version": "peer-policy/1", "members": members}), encoding="utf-8"
-    )
+    from tests._genesis_fixture import write_strict_genesis
+
+    path = write_strict_genesis(tmp_path / "genesis.json", members, policy_version="peer-policy/1")
     return ids, mem, path
 
 
