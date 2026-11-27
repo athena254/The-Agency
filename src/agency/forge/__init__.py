@@ -6,6 +6,17 @@ v2: static security scan + bounded isolated test runner + composed pipeline.
 
 from __future__ import annotations
 
+from agency.forge.adapter_manifest import (
+    AdapterManifest,
+    load_adapter,
+    validate_adapter,
+    write_adapter,
+)
+from agency.forge.adoption import (
+    AdapterDraft,
+    detect_revival_mode,
+    inspect_repository,
+)
 from agency.forge.apprentice import (
     build_apprentice_llm,
     detect_apprentice_language,
@@ -138,6 +149,8 @@ __all__ = [
     "MAX_ROUNDS",
     "MAX_SCHEDULE_CHARS",
     "REA_TOOL_PARAM_NAMES",
+    "AdapterDraft",
+    "AdapterManifest",
     "BacklogItem",
     "BacklogReport",
     "BacklogStore",
@@ -193,6 +206,7 @@ __all__ = [
     "delta_paths",
     "detect_apprentice_language",
     "detect_language",
+    "detect_revival_mode",
     "evaluate_merge",
     "forge_tool_params",
     "format_metrics",
@@ -201,10 +215,12 @@ __all__ = [
     "get_tool",
     "head_sha",
     "inspect_changes",
+    "inspect_repository",
     "install_hint",
     "is_available",
     "is_infrastructure_failure",
     "list_tools",
+    "load_adapter",
     "missing_tools",
     "rea_prompt_params",
     "record_cost",
@@ -220,4 +236,6 @@ __all__ = [
     "ship_branch",
     "slice_prd",
     "smoke_app",
+    "validate_adapter",
+    "write_adapter",
 ]

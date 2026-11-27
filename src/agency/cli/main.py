@@ -1519,6 +1519,53 @@ def forge_health_cmd(
     console.print(health.render())
 
 
+@forge_app.command("adopt")
+def forge_adopt(
+    repo: Annotated[
+        Path, typer.Option("--repo", help="Repository to adopt; pass an absolute path.")
+    ],
+    write: Annotated[
+        bool, typer.Option("--write", help="Write .factory/adapter.yaml (print-only default).")
+    ] = False,
+) -> None:
+    """Inspect a repo and emit an adapter draft. Never overwrites an adapter."""
+    from agency.forge.adapter_manifest import AdapterManifest, load_adapter, write_adapter
+    from agency.forge.adoption import inspect_repository
+
+    target = repo.resolve()
+    try:
+        draft = inspect_repository(target)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print(f"repo: {draft.repo_path}")
+    console.print(f"languages: {', '.join(draft.languages) or 'none detected'}")
+    console.print(f"test: {draft.test_command or 'none detected'}")
+    console.print(f"lint: {draft.lint_command or 'none detected'}")
+    console.print(
+        f"ci: {draft.ci_detected} | readme: {draft.readme_present} | revival: {draft.revival_mode}"
+    )
+    for item in draft.evidence:
+        console.print(f"  - {item}")
+    if not write:
+        console.print("dry-run: nothing written (pass --write to create the adapter)")
+        return
+    manifest = AdapterManifest(
+        test_command=draft.test_command,
+        lint_command=draft.lint_command,
+    )
+    try:
+        path = write_adapter(target, manifest)
+    except FileExistsError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    stored = load_adapter(target)
+    console.print(
+        f"wrote: {path} (test={stored.test_command or 'none'}, "
+        f"lint={stored.lint_command or 'none'})"
+    )
+
+
 @forge_app.command("schedule")
 def forge_schedule_cmd(
     command: str = typer.Option(..., "--command", help="Command the generated unit would run."),
