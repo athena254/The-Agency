@@ -67,3 +67,11 @@ Third slice — remaining code blockers addressed (owner probes still required):
 - **Capability projection**: `CapabilityIndex` is built at API startup from shared skill/prompt/tool registries (including `TOOL_ADAPTER`) and stored on app state, fail-closed on error; no authorization change.
 
 Still open: B-01/02/03/05/09/15/16 live owner probes, B-08 hostile-code isolation, B-17 real peer authority (owner keys/genesis, digest-pinned binary, multi-host evidence), B-18 caller authentication, and live forge first-pass metrics. `POST /v1/agents` remains 503.
+
+Fourth slice — beta MVP hardening:
+- **B-18**: `/api/session` remains the data-free loopback CSRF bootstrap (returns only `csrf_token`); every operational `/api/*` except the pilot bootstrap set requires the injected `OwnerAuthenticator` bearer. Browser flow stays working; tests pin 401 on missing/wrong bearer for pilot APIs.
+- **Forge metrics**: a deterministic local runner applies a real patch in an isolated worktree; existing gates compute genuine verdicts. Seeded jobs are marked `language="local-deterministic"` and `forge metrics` reports `local_deterministic_jobs` with caveat `local_deterministic_jobs` — never live-striker performance.
+- **Attestation**: `AttestationStore` is SQLite-backed with `synchronous=FULL`; prompt publication now shares one attestation-gated helper with skills; production API wires a durable store and an attestation lookup into the capability index. Unattested published prompts project as `PUBLISHED_UNATTESTED`.
+- **ADRs**: ADR-002 accepts B-08 as no-L2/no-hostile-code for beta; ADR-003 accepts B-17 as genesis-validation-only.
+
+Still open (owner/infra, not code): B-01/02/03/05/09/15/16 live probes, B-08 real isolation, B-17 real peer authority, and `POST /v1/agents` (503).
