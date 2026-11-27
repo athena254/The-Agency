@@ -1295,6 +1295,32 @@ def forge_metrics_cmd(
     console.print(format_metrics(metrics))
 
 
+@forge_app.command("seed-metrics")
+def forge_seed_metrics(
+    db: str = typer.Option("forge_jobs.db", "--db", help="Blacksmith job database path."),
+    repo: str = typer.Option(
+        ".", "--repo", help="Repository to seed (resolved to an absolute path)."
+    ),
+    jobs: int = typer.Option(
+        3,
+        "--jobs",
+        "-n",
+        min=1,
+        max=20,
+        help="Number of bounded deterministic local jobs.",
+    ),
+) -> None:
+    """Seed real Forge metrics with local patches (no external agent or paid provider)."""
+    import io
+
+    from agency.forge.local_runner import seed_local_metrics
+
+    # Keep stdout machine-readable: Forge logs are discarded, JSON comes last.
+    with redirect_stdout(io.StringIO()):
+        payload = seed_local_metrics(db, repo, jobs)
+    _print_json(payload)
+
+
 @forge_app.command("calibrate-export")
 def forge_calibrate_export(
     db: str = typer.Option("forge_review.db", "--db", help="Review report database path."),

@@ -37,6 +37,7 @@ def main() -> None:
         "status",
         "self-improve",
         "metrics",
+        "seed-metrics",
         "calibrate-export",
         "calibrate-score",
     ):
