@@ -51,4 +51,11 @@ This section records the current branch only. It does **not** promote any `Open`
 - **Peer delegation**: ACP server/runtime and strict A2A canonical envelopes merged from `agency-loop`; `delegate_over_a2a` carries a validated delegation over the existing local task lifecycle and fails closed for unknown remote agents. This is **not** peer authority.
 - **Tools**: opt-in local/external registration is explicit via config flags; nothing is advertised implicitly.
 
-Still open: B-01/02/03/05/06/09/12/13/15/16 live owner probes; B-04 tool authorization; B-08 hostile-code isolation; B-17 real peer authority (fault model/quorum/validator set, PKI, production CometBFT); B-18 enforced loopback bind. `POST /v1/agents` remains 503. See [ADR-001-peer-authority-defaults.md](ADR-001-peer-authority-defaults.md).
+Second slice — beta blockers addressed in code (still requiring live owner probes):
+- **B-04/B-14**: a `BetaPrincipal` on a legacy-open registry is limited to an explicit safe-tool allowlist (`calculator`, `utc_time`); self-declared `READ_ONLY` is not authorization; unknown factory kwargs are rejected.
+- **B-13**: a shared `BetaAuditLog.append_verified` acknowledgement gate now covers classic and Forge execution; an unacknowledged append forces FAILED with scrubbed output and no success memory.
+- **B-18**: one shared loopback validator is enforced in `create_app`, the pilot launcher and `agency start --host`; `localhost` resolves to `127.0.0.1` at validation time. Caller authentication is still open.
+- **B-12**: beta webhook startup stays refused even with a Butler wired; polling-only beta remains the safe path.
+- **ADR-001**: owner-accepted revisions (4 validators, `>2/3` weighted quorum, f=1 Byzantine with crash-only beta evidence, digest-pinned CometBFT 0.38.26, native Ed25519/STS P2P with mTLS deferred).
+
+Still open: B-01/02/03/05/06/09/15/16 live owner probes; B-08 hostile-code isolation; B-17 real peer authority (keys/genesis, digest-pinned binary, multi-host evidence); B-18 caller authentication. `POST /v1/agents` remains 503.
