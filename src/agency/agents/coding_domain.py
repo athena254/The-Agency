@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from agency.agents.skill_bundle import dynamic_skill_prompt
+from agency.agents.skill_mixin import SkillAwareAgent
 from agency.forge.agent_skills import skill_for
 from agency.forge.coding_router import AUTO, CodingRouter, CodingTask
 
@@ -31,7 +32,7 @@ Rules:
 7. Do not invent test results, costs or evidence; say plainly what was not run."""
 
 
-class CodingAgent:
+class CodingAgent(SkillAwareAgent):
     """Domain agent for coding work; a facade over the Forge coding router."""
 
     def __init__(
@@ -69,7 +70,7 @@ class CodingAgent:
 
     def prompt_for(self, task: str = "") -> str:
         """Build the prompt; with a task, disclose only relevant skills."""
-        prompt = CODING_SYSTEM_PROMPT + "\n\n" + skill_for("coding")
+        prompt = self.with_skills(CODING_SYSTEM_PROMPT + "\n\n" + skill_for("coding"))
         dynamic = dynamic_skill_prompt(self.skill_refs, registry=self.skill_registry, task=task)
         return prompt + "\n\n" + dynamic if dynamic else prompt
 
