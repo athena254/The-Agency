@@ -6,6 +6,7 @@ import asyncio
 import json
 import math
 import os
+import threading
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field, replace
 from ipaddress import ip_address
@@ -27,6 +28,18 @@ _PROVIDER_RETRY_STATUSES = frozenset({402, 429, 500, 502, 503, 504, 529})
 _PROVIDER_MAX_ATTEMPTS = 3
 _PROVIDER_BACKOFF_BASE_S = 1.0
 _PROVIDER_BACKOFF_CAP_S = 15.0
+
+# Optional multi-key ring (comma-separated). Free tiers meter per key, so a
+# adapter holding several keys rotates one key per call and the group behaves
+# as a single larger budget. Unset means the configured key is used alone.
+RING_KEYS_ENV = "AGENCY_LLM_API_KEYS"
+
+
+def api_key_ring() -> list[str]:
+    """API keys for the shared per-call rotation, in configured order."""
+
+    raw = os.environ.get(RING_KEYS_ENV, "")
+    return [part.strip() for part in raw.split(",") if part.strip()]
 
 
 def _provider_retry_delay(response: Any, attempt: int) -> float:
@@ -260,6 +273,24 @@ class LLMAdapter:
             has_api_key=bool(self._api_key),
         )
 
+        # Multi-key ring: clones share this adapter's resolved dispatch but
+        # carry one key each, so a call rotates across the group. Echo/offline
+        # and keyless providers are excluded (nothing to rotate).
+        self._key_ring: list[LLMAdapter] = []
+        self._key_ring_next = 0
+        self._key_ring_lock = threading.Lock()
+        ring_keys = api_key_ring()
+        if ring_keys and self._provider != "echo" and self._api_key:
+            for key in ring_keys:
+                clone = object.__new__(LLMAdapter)
+                clone.__dict__.update(self.__dict__)
+                clone._api_key = key
+                clone._key_ring = []
+                clone._key_ring_next = 0
+                clone._key_ring_lock = threading.Lock()
+                self._key_ring.append(clone)
+            self._log.info("llm_key_ring", slots=len(self._key_ring))
+
     def freeze_dispatch(self) -> LLMDispatchSnapshot:
         """Freeze effective configuration for a separate owner-only dispatch."""
         if not self._dispatch_explicit:
@@ -374,6 +405,16 @@ class LLMAdapter:
         return defaults.get(self._provider, "openai-fast")
 
     async def generate(self, prompt: str, context: dict[str, Any] | None = None) -> str:
+        """Generate a response, rotating across the configured key ring."""
+
+        if self._key_ring:
+            with self._key_ring_lock:
+                adapter = self._key_ring[self._key_ring_next % len(self._key_ring)]
+                self._key_ring_next += 1
+            return await adapter._generate_single(prompt, context)
+        return await self._generate_single(prompt, context)
+
+    async def _generate_single(self, prompt: str, context: dict[str, Any] | None = None) -> str:
         """Generate a response from the LLM."""
         import httpx
 

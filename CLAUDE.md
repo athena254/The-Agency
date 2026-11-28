@@ -29,3 +29,17 @@ tree SHA is new/changed. Add `--emit-plan data/repo_imports.txt` to write a
 newline-delimited plan; run `agency loop run repos:data/repo_imports.txt` so the
 autonomous loop imports each repo through the governed pipeline. Import with
 `--promote` only after reviewing the catalog; never execute upstream code.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live on GitHub at `athena254/The-Agency`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Five canonical roles: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout: one `GLOSSARY.md` at the repo root and ADRs in `docs/adr/`. See `docs/agents/domain.md`.
