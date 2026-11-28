@@ -19,10 +19,15 @@ from agency.capability.contract import (
     CapabilityType,
 )
 
+MAX_SCAN_REFS = 200
 MAX_DYNAMIC_SKILLS = 12
+MAX_DETAIL_SKILLS = 3
 MAX_BUNDLE_CHARS = 2400
 MAX_FIELD_CHARS = 300
 PUBLISHED = "PUBLISHED"
+_STOPWORDS = frozenset(
+    {"the", "a", "an", "and", "or", "to", "of", "in", "for", "with", "on", "please"}
+)
 
 
 @dataclass(frozen=True)
@@ -50,7 +55,7 @@ def load_dynamic_skills(
     adapter: Any | None = None,
 ) -> tuple[DynamicSkill, ...]:
     """Load published skill metadata for the given (id, version) refs."""
-    pairs = tuple((str(a), str(b)) for a, b in refs[:MAX_DYNAMIC_SKILLS])
+    pairs = tuple((str(a), str(b)) for a, b in refs[:MAX_SCAN_REFS])
     if not pairs:
         return ()
     if adapter is None:
@@ -97,22 +102,90 @@ def render_dynamic_skills(skills: Sequence[DynamicSkill]) -> str:
     return "\n".join(lines)[:MAX_BUNDLE_CHARS]
 
 
+def _tokens(task: str) -> tuple[str, ...]:
+    return tuple(
+        word
+        for word in task.casefold().replace("_", " ").split()
+        if len(word) >= 3 and word not in _STOPWORDS
+    )
+
+
+def score_for(task: str, skill: DynamicSkill) -> int:
+    haystack = f"{skill.skill_id} {skill.name} {skill.description}".casefold()
+    return sum(1 for token in _tokens(task) if token in haystack)
+
+
+def rank_skills(task: str, skills: Sequence[DynamicSkill]) -> tuple[DynamicSkill, ...]:
+    """Rank by task-word overlap in name, description and id; deterministic ties."""
+    if not _tokens(task):
+        return tuple(skills)
+    return tuple(sorted(skills, key=lambda s: (-score_for(task, s), s.skill_id, s.version)))
+
+
+def select_relevant_skills(
+    task: str, skills: Sequence[DynamicSkill], *, limit: int = MAX_DETAIL_SKILLS
+) -> tuple[DynamicSkill, ...]:
+    """Return the strongest matches only; no match means no disclosure."""
+    if limit < 1:
+        raise ValueError("limit must be positive")
+    return tuple(s for s in rank_skills(task, skills)[:limit] if score_for(task, s) > 0)
+
+
+def render_progressive_skills(
+    task: str,
+    skills: Sequence[DynamicSkill],
+    *,
+    catalog_limit: int = MAX_DYNAMIC_SKILLS,
+    detail_limit: int = MAX_DETAIL_SKILLS,
+) -> str:
+    """Catalog first, then details for the strongest few matches."""
+    ranked = rank_skills(task, skills)
+    relevant = [skill for skill in ranked if score_for(task, skill) > 0]
+    if not relevant:
+        return ""
+    catalog = relevant[: min(catalog_limit, MAX_DYNAMIC_SKILLS)]
+    details = relevant[: min(detail_limit, MAX_DETAIL_SKILLS)]
+    lines = ["RELEVANT SKILLS (capability layer, metadata only):"]
+    lines.extend(f"- {s.skill_id}@{s.version}: {s.name}" for s in catalog)
+    lines.append("DETAIL:")
+    lines.extend(
+        f"- {s.skill_id}: {s.description} [implementation: {s.implementation_ref}]" for s in details
+    )
+    return "\n".join(lines)[:MAX_BUNDLE_CHARS]
+
+
 def dynamic_skill_prompt(
     refs: Sequence[tuple[str, str]],
     *,
     registry: object | None = None,
     adapter: Any | None = None,
+    task: str = "",
+    catalog_limit: int = MAX_DYNAMIC_SKILLS,
+    detail_limit: int = MAX_DETAIL_SKILLS,
 ) -> str:
-    """One call for agents: load and render, or return empty string."""
-    return render_dynamic_skills(load_dynamic_skills(refs, registry=registry, adapter=adapter))
+    """One call for agents: load, rank and render within a fixed budget."""
+    skills = load_dynamic_skills(refs, registry=registry, adapter=adapter)
+    if not skills:
+        return ""
+    if task.strip():
+        return render_progressive_skills(
+            task, skills, catalog_limit=catalog_limit, detail_limit=detail_limit
+        )
+    return render_dynamic_skills(skills[:catalog_limit])
 
 
 __all__ = [
     "MAX_BUNDLE_CHARS",
+    "MAX_DETAIL_SKILLS",
     "MAX_DYNAMIC_SKILLS",
+    "MAX_SCAN_REFS",
     "PUBLISHED",
     "DynamicSkill",
     "dynamic_skill_prompt",
     "load_dynamic_skills",
+    "rank_skills",
     "render_dynamic_skills",
+    "render_progressive_skills",
+    "score_for",
+    "select_relevant_skills",
 ]

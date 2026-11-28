@@ -212,6 +212,58 @@ def test_coding_agent_appends_dynamic_skills_when_given_refs() -> None:
     assert "review.skill@1.0.0" in prompt
 
 
+def test_progressive_disclosure_ranks_relevant_skills(tmp_path) -> None:
+    import asyncio
+
+    from agency.agents.skill_bundle import dynamic_skill_prompt
+    from agency.skills.registry import SkillSpec, SkillStatus
+
+    class Registry:
+        def __init__(self) -> None:
+            self.data = {
+                "payment.refund": SkillSpec(
+                    skill_id="payment.refund",
+                    version="1.0.0",
+                    name="Refund handling",
+                    description="Refund payment charges safely",
+                    status=SkillStatus.PUBLISHED,
+                ),
+                "docs.write": SkillSpec(
+                    skill_id="docs.write",
+                    version="1.0.0",
+                    name="Documentation",
+                    description="Write user documentation",
+                    status=SkillStatus.PUBLISHED,
+                ),
+                "api.smoke": SkillSpec(
+                    skill_id="api.smoke",
+                    version="1.0.0",
+                    name="Smoke test",
+                    description="Smoke test a running API",
+                    status=SkillStatus.PUBLISHED,
+                ),
+            }
+
+        def get(self, skill_id: str, version: str) -> SkillSpec:
+            return self.data[skill_id]
+
+    registry = Registry()
+    refs = tuple((key, "1.0.0") for key in registry.data)
+    text = dynamic_skill_prompt(refs, registry=registry, task="fix refund payment bug")
+    assert "RELEVANT SKILLS" in text
+    assert "payment.refund@1.0.0" in text
+    assert "Refund payment charges safely" in text
+    assert "docs.write" not in text
+    assert "api.smoke" not in text
+
+    assert dynamic_skill_prompt(refs, registry=registry, task="zzz unrelated qqq") == ""
+
+    agent = CodingAgent(skill_refs=refs, skill_registry=registry)
+    prompt = asyncio.run(agent.handle("fix refund payment bug"))
+    assert "RELEVANT SKILLS" in prompt
+    assert "payment.refund" in prompt
+
+
 def test_coding_agent_reads_skill_refs_from_a_blueprint() -> None:
     class Blueprint:
         skill_refs = (("review.skill", "1.0.0"),)

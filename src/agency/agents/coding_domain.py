@@ -67,16 +67,20 @@ class CodingAgent:
             skill_registry=skill_registry,
         )
 
-    def system_prompt(self) -> str:
-        """Base rules, static coding skill, and published capability skills."""
+    def prompt_for(self, task: str = "") -> str:
+        """Build the prompt; with a task, disclose only relevant skills."""
         prompt = CODING_SYSTEM_PROMPT + "\n\n" + skill_for("coding")
-        dynamic = dynamic_skill_prompt(self.skill_refs, registry=self.skill_registry)
+        dynamic = dynamic_skill_prompt(self.skill_refs, registry=self.skill_registry, task=task)
         return prompt + "\n\n" + dynamic if dynamic else prompt
+
+    def system_prompt(self) -> str:
+        """Default prompt: base rules plus static and bounded dynamic skills."""
+        return self.prompt_for()
 
     async def handle(self, message: str, context: dict[str, Any] | None = None) -> str:
         """Chat-facing surface: the prompt plus the request, like other domains."""
         _ = context
-        return f"{CODING_SYSTEM_PROMPT}\n\n{message}"
+        return f"{self.prompt_for(message)}\n\n{message}"
 
     def run(
         self,
