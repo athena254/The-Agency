@@ -81,6 +81,23 @@ class ButlerReply:
     task_id: str | None = None
 
 
+@dataclass(frozen=True)
+class ButlerTurn:
+    """One routed turn with the agent that actually executed it.
+
+    Transport adapters build their payloads from this single result. The
+    agent is ``None`` only for deterministic thread commands, which never
+    route or execute a task. ``task_id`` is present when execution created
+    one. No adapter may route again to fill response metadata.
+    """
+
+    text: str
+    status: str
+    agent: Agent | None = None
+    task_id: str | None = None
+    thread_id: str | None = None
+
+
 class ButlerExecutionError(RuntimeError):
     """Non-completed orchestrator execution without raw output or secrets."""
 
@@ -349,15 +366,41 @@ class ButlerService:
         beta_principal: BetaPrincipal | None = None,
         commands_enabled: bool = False,
     ) -> str:
-        """Validate and execute a turn; anonymous channels disable memory.
+        """String compatibility API: return the reply text of one turn.
 
-        Only trusted in-process admission may supply ``beta_principal``. Beta
-        execution is dormant: reject it before startup, routing or persistence.
+        Transports that need response metadata must call
+        :meth:`handle_message_turn` instead so they report the agent that
+        actually ran, from the same single routing decision.
+        """
+        turn = await self.handle_message_turn(
+            message,
+            sender,
+            context,
+            memory_enabled=memory_enabled,
+            beta_principal=beta_principal,
+            commands_enabled=commands_enabled,
+        )
+        return turn.text
+
+    async def handle_message_turn(
+        self,
+        message: str,
+        sender: str,
+        context: dict[str, Any],
+        *,
+        memory_enabled: bool = True,
+        beta_principal: BetaPrincipal | None = None,
+        commands_enabled: bool = False,
+    ) -> ButlerTurn:
+        """Validate and execute one turn; return typed, honest metadata.
+
+        Anonymous channels disable memory. Only trusted in-process admission
+        may supply ``beta_principal``; beta execution is dormant and rejected
+        before startup, routing or persistence.
 
         ``commands_enabled`` opts a trusted channel into deterministic thread
-        commands (``/new``, ``/threads``, ``/switch``, ``/current``) and the
-        persisted active-thread fallback. Unauthenticated channels must leave
-        it off: commands create and mutate owner-scoped thread state.
+        commands and the persisted active-thread fallback. Unauthenticated
+        channels must leave it off: commands create and mutate owner state.
         """
         if beta_principal is not None and not isinstance(beta_principal, BetaPrincipal):
             raise TypeError("beta_principal must be a BetaPrincipal")
@@ -397,7 +440,8 @@ class ButlerService:
         parsed = ThreadCommands.parse(text) if commands_enabled else None
         if parsed is not None:
             command, args = parsed
-            return await self._run_command(sender, command, args, started)
+            reply = await self._run_command(sender, command, args, started)
+            return ButlerTurn(text=reply, status="command", thread_id=thread_id)
 
         # Effective thread: an explicit authorized thread_id wins; otherwise a
         # persisted active thread applies only when the caller opted into
@@ -436,9 +480,10 @@ class ButlerService:
             evidence={"message_length": len(text)},
         )
 
+        task_id: str | None = None
         try:
-            execution = self.execute(agent, text, merged)
-            response = await asyncio.wait_for(execution, timeout=self._config.timeout)
+            execution = self._execute_result(agent, text, merged)
+            response, task_id = await asyncio.wait_for(execution, timeout=self._config.timeout)
             result = "completed"
         except (ButlerAuditError, MeteredDenied, MeteredError):
             raise
@@ -492,7 +537,13 @@ class ButlerService:
             self.thread_store.append_message(sender, thread_id, "assistant", response)
         elif memory_enabled:
             await self._store_turn(sender, agent, text, response)
-        return response
+        return ButlerTurn(
+            text=response,
+            status=result,
+            agent=agent,
+            task_id=task_id,
+            thread_id=thread_id,
+        )
 
     async def handle_owner_coding(
         self,
@@ -866,10 +917,23 @@ class ButlerService:
         *,
         beta_principal: BetaPrincipal | None = None,
     ) -> str:
-        """Run a turn; refuse beta before creating a task on the legacy registry.
+        """Run a turn; the string API stays compatible with existing callers."""
+        output, _task_id = await self._execute_result(
+            agent, message, context, beta_principal=beta_principal
+        )
+        return output
 
-        This typed argument is reserved for future authenticated admission,
-        budget and policy gates. Context and sender are never identity grants.
+    async def _execute_result(
+        self,
+        agent: Agent,
+        message: str,
+        context: dict[str, Any],
+        beta_principal: BetaPrincipal | None = None,
+    ) -> tuple[str, str | None]:
+        """Run a turn and return its output with the real durable task ID.
+
+        Refuse beta before creating a task on the legacy registry. Context and
+        sender are never identity grants.
         """
         if beta_principal is not None and not isinstance(beta_principal, BetaPrincipal):
             raise TypeError("beta_principal must be a BetaPrincipal")
@@ -962,7 +1026,7 @@ class ButlerService:
         self._log.info(
             "butler.executed", agent_id=agent.id, task_id=task.task_id, status=status_value
         )
-        return output
+        return output, task.task_id
 
     # ------------------------------------------------------------------ #
     # LLM routing
@@ -1121,5 +1185,6 @@ __all__ = [
     "ButlerExecutionError",
     "ButlerReply",
     "ButlerService",
+    "ButlerTurn",
     "LLMCallable",
 ]

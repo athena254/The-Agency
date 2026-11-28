@@ -276,8 +276,11 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
         # path, the verified grant issuer — so thread selection and
         # sender-scoped memory recall are safe to enable.
         sender = principal.caller_id
-        agent = await service.route(payload.message, {"sender": sender})
-        response = await service.handle_message(payload.message, sender, payload.context)
+        # One real turn produces the reply and the identity of the agent that
+        # actually ran. No second route() call for response metadata: a
+        # classifier may be nondeterministic, and the reported agent must be
+        # the executor's.
+        turn = await service.handle_message_turn(payload.message, sender, payload.context)
         log.info(
             "butler.api.message",
             sender=sender,
@@ -285,8 +288,16 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             auth_kind=getattr(request.state, "auth_kind", "unknown"),
             grant_id=getattr(request.state, "grant_id", None),
         )
+        if turn.agent is None:  # commands are not admitted on this endpoint.
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No routed agent for this message.",
+            )
         return MessageResponse(
-            response=response, agent_id=agent.id, agent_name=agent.name, domain=agent.domain
+            response=turn.text,
+            agent_id=turn.agent.id,
+            agent_name=turn.agent.name,
+            domain=turn.agent.domain,
         )
 
     @application.get(

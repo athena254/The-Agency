@@ -1,0 +1,155 @@
+"""Offline tests for the shared gateway contract (no network, no credentials)."""
+
+from __future__ import annotations
+
+import pytest
+
+from agency.gateway.contract import (
+    AuthorizationError,
+    EventKind,
+    GatewayStore,
+    render_events,
+    status_link,
+)
+
+
+@pytest.fixture
+def store(tmp_path) -> GatewayStore:
+    gateway = GatewayStore(str(tmp_path / "gateway.db"))
+    try:
+        yield gateway
+    finally:
+        gateway.close()
+
+
+def test_binding_is_verified_scoped_and_revocable(store: GatewayStore) -> None:
+    binding = store.bind_account("owner-1", "telegram", "12345", "private")
+    assert binding.active is True
+    assert store.resolve_principal("telegram", "12345", "private") == binding
+
+    # A binding is scoped to the installation: another bot cannot use it.
+    assert store.resolve_principal("telegram", "12345", "other-bot") is None
+    assert store.revoke_binding("telegram", "12345", "private") is True
+    assert store.resolve_principal("telegram", "12345", "private") is None
+    assert store.revoke_binding("telegram", "12345", "private") is False
+
+
+def test_rebinding_an_account_revokes_the_previous_owner(store: GatewayStore) -> None:
+    first = store.bind_account("owner-1", "telegram", "12345", "private")
+    second = store.bind_account("owner-2", "telegram", "12345", "private")
+    assert first.owner_id == "owner-1"
+    assert second.owner_id == "owner-2"
+    assert store.resolve_principal("telegram", "12345", "private") == second
+
+
+def test_thread_authorization_requires_membership_and_destination(store: GatewayStore) -> None:
+    store.bind_account("owner-1", "telegram", "12345", "private")
+    store.grant_thread_access("owner-1", "thread-1", "12345")
+    store.allow_destination("owner-1", "thread-1", "telegram", "12345")
+
+    common = dict(
+        owner_id="owner-1",
+        thread_id="thread-1",
+        principal_id="12345",
+        platform="telegram",
+        destination_id="12345",
+    )
+    assert store.authorize_thread(**common) == "private"
+    with pytest.raises(AuthorizationError) as write_denied:
+        store.authorize_thread(**common, write=True)
+    assert write_denied.value.code == "thread_not_allowed"
+
+    with pytest.raises(AuthorizationError) as other_thread:
+        store.authorize_thread(**{**common, "thread_id": "thread-secret"})
+    assert other_thread.value.code == "thread_not_allowed"
+
+    with pytest.raises(AuthorizationError) as other_destination:
+        store.authorize_thread(**{**common, "destination_id": "999-group"})
+    assert other_destination.value.code == "destination_not_allowed"
+
+
+def test_group_member_cannot_read_owner_thread(store: GatewayStore) -> None:
+    store.bind_account("owner-1", "telegram", "12345", "private")
+    store.bind_account("member-1", "telegram", "999", "private")
+    # The group member is admitted to exactly one shared thread.
+    store.grant_thread_access("owner-1", "thread-1", "999")
+    store.allow_destination("owner-1", "thread-1", "telegram", "999", audience="shared")
+    assert store.authorize_thread(
+        owner_id="owner-1", thread_id="thread-1", principal_id="999",
+        platform="telegram", destination_id="999",
+    ) == "shared"
+    # The owner's private thread is not reachable from the group destination.
+    with pytest.raises(AuthorizationError) as denied:
+        store.authorize_thread(
+            owner_id="owner-1", thread_id="thread-secret", principal_id="999",
+            platform="telegram", destination_id="999",
+        )
+    assert denied.value.code == "thread_not_allowed"
+
+
+def test_admission_is_replay_safe_and_fingerprint_bound(store: GatewayStore) -> None:
+    kwargs = dict(
+        request_id="req-1",
+        fingerprint="abc123",
+        owner_id="owner-1",
+        platform="local",
+        sender_id="owner-1",
+        conversation_id="local-owner",
+        thread_id="thread-1",
+        destination_id="local-owner",
+    )
+    record, replayed = store.admit_request(**kwargs)
+    assert replayed is False
+    assert record.state == "admitted"
+    same, replayed = store.admit_request(**kwargs)
+    assert replayed is True
+    assert same == record
+    with pytest.raises(AuthorizationError) as conflict:
+        store.admit_request(**{**kwargs, "fingerprint": "different"})
+    assert conflict.value.code == "conflict"
+    assert status_link("req-1") == "gateway://request/req-1"
+
+
+def test_events_are_sequenced_resumable_and_publish_gated(store: GatewayStore) -> None:
+    store.admit_request(
+        request_id="req-1", fingerprint="fp", owner_id="owner-1", platform="local",
+        sender_id="owner-1", conversation_id="local", thread_id="thread-1",
+        destination_id="local",
+    )
+    ack = store.append_event("req-1", kind=EventKind.ACKNOWLEDGED, text="accepted")
+    draft = store.append_event(
+        "req-1", kind=EventKind.DECISION_NEEDED, text="draft details"
+    )
+    done = store.append_event(
+        "req-1", kind=EventKind.RESULT, text="completed", published=True
+    )
+    assert (ack.sequence, draft.sequence, done.sequence) == (1, 2, 3)
+    assert [event.sequence for event in store.events_since("req-1", 1)] == [2, 3]
+    assert [event.sequence for event in store.events_since("req-1", shared=True)] == [3]
+
+    # A retry resumes from the last acknowledged event, not from zero.
+    store.ack_delivery("req-1", "local", 1)
+    assert store.last_acknowledged("req-1", "local") == 1
+    assert [event.sequence for event in store.events_since("req-1", 1)] == [2, 3]
+    assert store.publish_event("req-1", 2).published is True
+    assert [event.sequence for event in store.events_since("req-1", shared=True)] == [2, 3]
+
+
+def test_render_events_is_bounded_and_has_no_hidden_trace(store: GatewayStore) -> None:
+    store.admit_request(
+        request_id="req-1", fingerprint="fp", owner_id="owner-1", platform="local",
+        sender_id="owner-1", conversation_id="local", thread_id="thread-1",
+        destination_id="local",
+    )
+    for index in range(30):
+        store.append_event(
+            "req-1", kind=EventKind.PROGRESS, text=f"step {index}: " + "x" * 300
+        )
+    events = store.events_since("req-1")
+    rendered = render_events(events, limit=5, max_chars=2000)
+    assert rendered.count("[") == 5
+    assert "traceback" not in rendered.lower()
+    # Adapters can cap rendering without ever emitting a hidden trace.
+    assert len(render_events(events, limit=5, max_chars=200)) <= 200
+    with pytest.raises(ValueError):
+        render_events(events, limit=100)

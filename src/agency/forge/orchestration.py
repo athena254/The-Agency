@@ -134,6 +134,11 @@ CREATE TABLE IF NOT EXISTS forge_job_events (
     at         TEXT NOT NULL,
     detail     TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS forge_request_keys (
+    request_key TEXT PRIMARY KEY,
+    job_id      TEXT NOT NULL,
+    fingerprint TEXT NOT NULL
+);
 """
 
 
@@ -411,6 +416,79 @@ class BlacksmithOps:
         self._notify(job, "job_submitted", "", JobState.QUEUED.value, "")
         logger.info("blacksmith.job_submitted", job_id=job.job_id, title=job.title)
         return job
+
+    def submit_once(
+        self,
+        *,
+        request_key: str,
+        fingerprint: str,
+        title: str,
+        task: str,
+        repo: str,
+        acceptance: tuple[str, ...] | list[str] = (),
+        test_paths: tuple[str, ...] | list[str] = (),
+        language: str = "",
+    ) -> tuple[ForgeJob, bool]:
+        """Insert a job and its request key in one transaction.
+
+        An interruption between job insertion and receipt insertion used to
+        leave a job a retry could not find by request ID. Both rows now live
+        in the same SQLite transaction; a repeated key replays the same job,
+        and a changed fingerprint is a conflict rather than a second job.
+        """
+        allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-")
+        if (
+            not isinstance(request_key, str)
+            or not 1 <= len(request_key) <= 128
+            or not set(request_key) <= allowed
+            or not isinstance(fingerprint, str)
+            or not 1 <= len(fingerprint) <= 128
+            or not set(fingerprint) <= allowed
+        ):
+            raise ValueError("invalid request key or fingerprint")
+        with self._conn:
+            row = self._conn.execute(
+                "SELECT job_id, fingerprint FROM forge_request_keys WHERE request_key = ?",
+                (request_key,),
+            ).fetchone()
+            if row is not None:
+                if row[1] != fingerprint:
+                    raise ValueError("request key fingerprint conflict")
+                return self.get(row[0]), True
+            if not isinstance(repo, str) or not Path(repo).is_absolute():
+                raise ValueError(f"repo must be an absolute path, got {repo!r}.")
+            if not isinstance(title, str) or not title.strip():
+                raise ValueError("title must be a nonblank string.")
+            if not isinstance(task, str) or not task.strip():
+                raise ValueError("task must be a nonblank string.")
+            now = _now()
+            job = ForgeJob(
+                job_id=str(uuid4()),
+                title=title.strip()[:MAX_TITLE_CHARS],
+                task=task.strip()[:MAX_TASK_CHARS],
+                repo=repo,
+                acceptance=tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE],
+                test_paths=tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS],
+                language=str(language or "").strip()[:32],
+                state=JobState.QUEUED,
+                created_at=now,
+                updated_at=now,
+            )
+            self._conn.execute(
+                "INSERT INTO forge_jobs (job_id, state, attempts, document, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (job.job_id, job.state.value, job.attempts, job.model_dump_json(),
+                 job.created_at, job.updated_at),
+            )
+            self._conn.execute(
+                "INSERT INTO forge_request_keys (request_key, job_id, fingerprint)"
+                " VALUES (?, ?, ?)",
+                (request_key, job.job_id, fingerprint),
+            )
+        self._event(job, "job_submitted", "", JobState.QUEUED.value, "")
+        self._notify(job, "job_submitted", "", JobState.QUEUED.value, "")
+        logger.info("blacksmith.job_submitted", job_id=job.job_id, title=job.title)
+        return job, False
 
     def ingest_backlog(
         self,
