@@ -70,14 +70,14 @@ def env(tmp_path):  # type: ignore[no-untyped-def]
 
 
 def _admit_kwargs(thread_id: str, request_id: str = "req-1") -> dict[str, Any]:
-    return dict(
-        request_id=request_id,
-        fingerprint="fp-1",
-        message="scan the firewall",
-        thread_id=thread_id,
-        destination_id="local-owner",
-        conversation_id="local-owner",
-    )
+    return {
+        "request_id": request_id,
+        "fingerprint": "fp-1",
+        "message": "scan the firewall",
+        "thread_id": thread_id,
+        "destination_id": "local-owner",
+        "conversation_id": "local-owner",
+    }
 
 
 @pytest.mark.asyncio
@@ -103,7 +103,7 @@ async def test_local_owner_turn_is_authorized_once_and_has_a_stable_status(env) 
 
 @pytest.mark.asyncio
 async def test_unbound_or_revoked_principal_never_reaches_the_model(env) -> None:  # type: ignore[no-untyped-def]
-    gateway, _store, _threads, thread, butler = env
+    gateway, _store, _threads, _thread, butler = env
     with pytest.raises(AuthorizationError) as unbound:
         gateway.resolve("telegram", "999", "private")
     assert unbound.value.code == "unbound_principal"
@@ -185,8 +185,8 @@ async def test_weather_tool_draft_queues_exactly_once_after_owner_approval(env) 
         )
     assert forge.calls == []
 
-    decision = [event for event in store.events_since(request_id)
-                if event.kind is EventKind.DECISION_NEEDED][0]
+    decision = next(event for event in store.events_since(request_id)
+                if event.kind is EventKind.DECISION_NEEDED)
     gateway.approve_draft(binding, request_id, decision.sequence)
     result = gateway.submit_approved_draft(binding, draft, forge, request_id=request_id)
     assert result["replayed"] is False
@@ -200,7 +200,7 @@ async def test_weather_tool_draft_queues_exactly_once_after_owner_approval(env) 
 
 @pytest.mark.asyncio
 async def test_bridge_status_carries_project_and_turn_counters(env) -> None:  # type: ignore[no-untyped-def]
-    gateway, store, _threads, thread, _butler = env
+    gateway, _store, _threads, thread, _butler = env
     binding = gateway.resolve("local", "owner-1", "local")
     await gateway.admit_turn(binding=binding, **_admit_kwargs(thread.id))
     await gateway.admit_turn(binding=binding, **_admit_kwargs(thread.id))

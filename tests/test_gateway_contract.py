@@ -47,13 +47,13 @@ def test_thread_authorization_requires_membership_and_destination(store: Gateway
     store.grant_thread_access("owner-1", "thread-1", "12345")
     store.allow_destination("owner-1", "thread-1", "telegram", "12345")
 
-    common = dict(
-        owner_id="owner-1",
-        thread_id="thread-1",
-        principal_id="12345",
-        platform="telegram",
-        destination_id="12345",
-    )
+    common = {
+        "owner_id": "owner-1",
+        "thread_id": "thread-1",
+        "principal_id": "12345",
+        "platform": "telegram",
+        "destination_id": "12345",
+    }
     assert store.authorize_thread(**common) == "private"
     with pytest.raises(AuthorizationError) as write_denied:
         store.authorize_thread(**common, write=True)
@@ -88,16 +88,16 @@ def test_group_member_cannot_read_owner_thread(store: GatewayStore) -> None:
 
 
 def test_admission_is_replay_safe_and_fingerprint_bound(store: GatewayStore) -> None:
-    kwargs = dict(
-        request_id="req-1",
-        fingerprint="abc123",
-        owner_id="owner-1",
-        platform="local",
-        sender_id="owner-1",
-        conversation_id="local-owner",
-        thread_id="thread-1",
-        destination_id="local-owner",
-    )
+    kwargs = {
+        "request_id": "req-1",
+        "fingerprint": "abc123",
+        "owner_id": "owner-1",
+        "platform": "local",
+        "sender_id": "owner-1",
+        "conversation_id": "local-owner",
+        "thread_id": "thread-1",
+        "destination_id": "local-owner",
+    }
     record, replayed = store.admit_request(**kwargs)
     assert replayed is False
     assert record.state == "admitted"

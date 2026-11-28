@@ -85,6 +85,8 @@ def decide(
     if decision not in ("approve", "reject"):
         raise ApprovalError("decision must be approve or reject")
     job = ops.get(str(job_id).strip())
+    if job is None:
+        raise ApprovalError(f"job not found: {job_id}")
     if job.state is not JobState.AWAITING_HUMAN:
         raise ApprovalError(f"job is not awaiting a human decision: {job.state.value}")
 
@@ -99,6 +101,8 @@ def decide(
         state_after = JobState.AWAITING_HUMAN.value
     else:
         updated = ops._transition(job, JobState.BLOCKED, "human_rejection", detail)
+        if updated is None:
+            raise ApprovalError("rejection fenced: job state changed before the decision")
         state_after = updated.state.value
     return ApprovalRecord(
         job_id=job.job_id,

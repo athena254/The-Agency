@@ -218,13 +218,16 @@ def run_staged_dry_run(
             at=at,
         )
 
-    base = {
-        "release_id": plan.release_id,
-        "target": plan.target,
-        "artifact_sha": plan.artifact_sha,
-    }
     if not plan.dry_run:
-        return StagedDryRunProof(**base, steps=(), decisions=(), gate="BLOCKED")
+        return StagedDryRunProof(
+            release_id=plan.release_id,
+            target=plan.target,
+            artifact_sha=plan.artifact_sha,
+            dry_run=plan.dry_run,
+            steps=(),
+            decisions=(),
+            gate="BLOCKED",
+        )
 
     results: list[DeploymentStepResult] = []
     decisions: list[str] = []
@@ -243,7 +246,10 @@ def run_staged_dry_run(
             break
     gate = "PASS" if results and all(item.status == "PASS" for item in results) else "FAIL"
     return StagedDryRunProof(
-        **base,
+        release_id=plan.release_id,
+        target=plan.target,
+        artifact_sha=plan.artifact_sha,
+        dry_run=plan.dry_run,
         steps=tuple(results),
         decisions=tuple(decisions),
         gate=gate,

@@ -546,7 +546,7 @@ class GatewayStore:
         """Append one event. ``published`` is an explicit approval decision."""
         request = _require_id(request_id, "request_id")
         if not isinstance(kind, EventKind):
-            raise ValueError("kind must be an EventKind")
+            raise TypeError("kind must be an EventKind")
         if type(published) is not bool:
             raise ValueError("published must be a bool")
         if task_id is not None:

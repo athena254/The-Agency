@@ -1403,7 +1403,7 @@ class AgencyOrchestrator:
         assert ops is not None
         repo = str(self._config["forge_repo"])
         test_paths = tuple(str(p) for p in self._config.get("forge_test_paths", ()))
-        job = ops.submit(task.title, description, repo, test_paths=test_paths)
+        ops.submit(task.title, description, repo, test_paths=test_paths)
         done = ops.dispatch_next()
         if done is None:
             reason = "forge job was not dispatched; claim fenced or queue empty"
