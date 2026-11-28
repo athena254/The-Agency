@@ -1,0 +1,155 @@
+"""Tests for the single coding domain agent and its reusable Forge router."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agency.agents.coding_domain import CODING_SYSTEM_PROMPT, CodingAgent
+from agency.factory.default_agents import DEFAULT_AGENT_DOMAINS
+from agency.forge import coding_router as router_mod
+from agency.forge.coding_router import (
+    APPRENTICE,
+    BOUNDED,
+    STRIKER,
+    CodingRouter,
+    CodingTask,
+)
+
+
+class FakeBackend:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.calls: list[CodingTask] = []
+
+    def run(self, task: CodingTask) -> str:
+        self.calls.append(task)
+        return f"ran:{self.name}"
+
+
+def _task(tmp_path: Path, **kwargs: Any) -> CodingTask:
+    return CodingTask(repo=tmp_path, task="do the work", **kwargs)
+
+
+def test_auto_mode_routes_by_available_inputs(tmp_path) -> None:
+    router = CodingRouter()
+    assert (
+        router.resolve(_task(tmp_path, edits=({"path": "a", "old": "x", "new": "y"},))) == BOUNDED
+    )
+    assert router.resolve(_task(tmp_path, command=("fake-agent",))) == STRIKER
+    assert router.resolve(_task(tmp_path)) == APPRENTICE
+
+
+def test_explicit_mode_is_honoured_and_unknown_mode_rejected(tmp_path) -> None:
+    router = CodingRouter()
+    assert router.resolve(_task(tmp_path, mode=STRIKER)) == STRIKER
+    with pytest.raises(ValueError, match="unknown coding mode"):
+        _task(tmp_path, mode="magic")
+
+
+def test_router_runs_exactly_one_backend(tmp_path) -> None:
+    bounded = FakeBackend(BOUNDED)
+    apprentice = FakeBackend(APPRENTICE)
+    router = CodingRouter({BOUNDED: bounded, APPRENTICE: apprentice})
+    result = router.run(_task(tmp_path, edits=({"path": "a"},)))
+    assert result == "ran:bounded"
+    assert len(bounded.calls) == 1
+    assert apprentice.calls == []
+
+
+def test_bounded_backend_calls_forge_run_coding_agent(tmp_path, monkeypatch) -> None:
+    import agency.forge.coding_agent as ca
+
+    seen: dict[str, Any] = {}
+
+    def fake(repo, *, edits, **options):
+        seen.update(repo=repo, edits=edits, options=options)
+        return "PASS"
+
+    monkeypatch.setattr(ca, "run_coding_agent", fake)
+    result = CodingRouter().run(_task(tmp_path, edits=({"path": "a", "old": "x", "new": "y"},)))
+    assert result == "PASS"
+    assert seen["repo"] == tmp_path
+    assert len(seen["edits"]) == 1
+
+
+def test_striker_backend_calls_external_agent(tmp_path, monkeypatch) -> None:
+    import agency.forge.external_agent as ea
+
+    seen: dict[str, Any] = {}
+
+    def fake(repo, command, task, **options):
+        seen.update(repo=repo, command=command, task=task)
+        return "PASS"
+
+    monkeypatch.setattr(ea, "run_external_agent", fake)
+    result = CodingRouter().run(_task(tmp_path, command=("fake", "run")))
+    assert result == "PASS"
+    assert seen["command"] == ["fake", "run"]
+    assert seen["task"] == "do the work"
+
+
+def test_apprentice_backend_calls_apprentice(tmp_path, monkeypatch) -> None:
+    import agency.forge.apprentice as ap
+
+    seen: dict[str, Any] = {}
+
+    def fake(repo, command, task, **options):
+        seen.update(repo=repo, command=command, task=task)
+        return "PASS"
+
+    monkeypatch.setattr(ap, "run_apprentice", fake)
+    result = CodingRouter().run(_task(tmp_path))
+    assert result == "PASS"
+    assert seen["task"] == "do the work"
+
+
+def test_coding_agent_is_a_domain_agent_and_delegates_once(tmp_path) -> None:
+    backend = FakeBackend(BOUNDED)
+    agent = CodingAgent(
+        workspace=tmp_path,
+        router=CodingRouter({BOUNDED: backend, APPRENTICE: FakeBackend(APPRENTICE)}),
+    )
+    assert agent.domain == "coding"
+    assert "code" in agent.capabilities
+    result = agent.run(
+        "fix the bug",
+        mode=BOUNDED,
+        edits=({"path": "a", "old": "x", "new": "y"},),
+    )
+    assert result == "ran:bounded"
+    assert len(backend.calls) == 1
+    assert backend.calls[0].repo == tmp_path
+
+
+def test_chat_surface_uses_the_coding_prompt() -> None:
+    agent = CodingAgent()
+    assert agent.system_prompt() == CODING_SYSTEM_PROMPT
+    assert "never merge" in agent.system_prompt().lower()
+
+
+def test_coding_domain_is_registered_with_its_prompt() -> None:
+    assert "coding" in DEFAULT_AGENT_DOMAINS
+    prompt = (
+        Path(__file__).parents[1]
+        / "src/agency/factory/prompts_builtin/default_agents/default-agent-coding.md"
+    )
+    assert prompt.is_file()
+    assert "Coding Agent" in prompt.read_text(encoding="utf-8")
+
+
+def test_coding_domain_is_reachable_from_chat_routing() -> None:
+    from agency.butler.router import DOMAIN_KEYWORDS
+    from agency.orchestrator import TOOL_CAPABLE_DOMAINS
+
+    assert "coding" in DOMAIN_KEYWORDS
+    assert "refactor" in DOMAIN_KEYWORDS["coding"]
+    assert "coding" in TOOL_CAPABLE_DOMAINS
+
+
+def test_router_source_has_no_process_execution() -> None:
+    source = (Path(router_mod.__file__)).read_text(encoding="utf-8")
+    for forbidden in ("subprocess", "os.system", "eval(", "exec(", "importlib"):
+        assert forbidden not in source

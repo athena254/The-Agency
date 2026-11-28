@@ -410,6 +410,16 @@
       "provenance": "builtin:agency-factory/default-agents/default-agent-research"
     },
     {
+      "id": "default-agent-coding",
+      "version": "1.0.0",
+      "name": "Coding Default Agent",
+      "description": "Default coding-domain agent system prompt; routes all coding work through the Forge coding router.",
+      "domain": "coding",
+      "kind": "BASE",
+      "file": "default_agents/default-agent-coding.md",
+      "provenance": "builtin:agency-factory/default-agents/default-agent-coding"
+    },
+    {
       "id": "default-agent-general",
       "version": "1.0.0",
       "name": "General Default Agent",
