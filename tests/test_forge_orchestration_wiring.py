@@ -44,12 +44,31 @@ def test_dispatch_job_targets_exact_submitted_job(tmp_path) -> None:
         evidence=EvidenceStore(":memory:"),
     )
     try:
-        first = ops.submit("older", "older task", "C:/repo")
-        second = ops.submit("newer", "newer task", "C:/repo")
-        ops.dispatch_job(second.job_id)
+        older, _ = ops.submit_once(
+            request_key="older",
+            fingerprint="fp-older",
+            title="older",
+            task="older task",
+            repo=str(tmp_path),
+        )
+        newer, replayed = ops.submit_once(
+            request_key="newer",
+            fingerprint="fp-newer",
+            title="newer",
+            task="newer task",
+            repo=str(tmp_path),
+        )
+        assert not replayed
+        # A prior controller already owns the older job; the CAS claim excludes it.
+        assert ops._claim_job(ops.get(older.job_id)) is not None
+
+        claimed = ops.dispatch_next()
+
+        assert claimed is not None and claimed.job_id == newer.job_id
+        assert len(seen) == 1
         assert any("newer task" in text for text in seen)
         assert not any("older task" in text for text in seen)
-        assert ops.get(first.job_id).state is JobState.QUEUED
+        assert ops.get(older.job_id).state is JobState.DISPATCHED
     finally:
         ops.close()
 

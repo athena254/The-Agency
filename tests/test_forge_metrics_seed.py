@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from agency.cli.main import app
@@ -17,6 +18,14 @@ from agency.forge.local_runner import (
     seed_local_metrics,
 )
 from agency.forge.metrics import compute_metrics
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_review(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the review gate offline: conftest pins the task LLM to echo."""
+    monkeypatch.setenv("AGENCY_LLM_PROVIDER", "echo")
+    monkeypatch.setenv("AGENCY_FORGE_REVIEW_PROVIDER", "agency")
+    monkeypatch.setenv("AGENCY_FORGE_REVIEW_API_KEYS", "")
 
 
 def _git_repo(tmp_path: Path) -> Path:
@@ -78,12 +87,24 @@ def test_seed_local_metrics_persists_nonzero_real_metrics(tmp_path) -> None:
     result = seed_local_metrics(db, repo, 3)
     assert result["caveat"] == CAVEAT
     assert result["jobs_submitted"] == 3
-    assert result["metrics"]["total_jobs"] == 3
+    metrics = result["metrics"]
+    assert metrics["total_jobs"] == 3
+    assert metrics["local_seed_jobs"] == 3
+    # The plan gate fails closed for local jobs, so they escalate: never PASS.
+    assert metrics["by_state"] == {"BLOCKED": 3}
+    assert metrics["blocked"] == 3
+    assert metrics["passed"] == 0
+    assert metrics["verdict_mix"] == {"FAIL": 3}
+    assert "local_deterministic_jobs" in metrics["caveats"]
+
     persisted = compute_metrics(db)
     assert persisted.total_jobs == 3
-    assert persisted.first_pass_rate == 1.0
+    assert persisted.blocked == 3
+    assert persisted.passed == 0
     assert persisted.avg_attempts == 1.0
-    assert persisted.verdict_mix.get("PASS") == 3
+    assert "PASS" not in persisted.verdict_mix
+    assert persisted.local_seed_jobs == 3
+    assert "local_deterministic_jobs" in persisted.caveats
 
 
 def test_seed_metrics_cli_prints_caveat_and_real_metrics(tmp_path) -> None:
@@ -96,9 +117,14 @@ def test_seed_metrics_cli_prints_caveat_and_real_metrics(tmp_path) -> None:
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
     assert payload["caveat"] == CAVEAT
-    assert payload["metrics"]["total_jobs"] == 2
-    assert payload["metrics"]["first_pass_rate"] > 0
-    assert payload["metrics"]["avg_attempts"] > 0
+    assert payload["jobs_submitted"] == 2
+    metrics = payload["metrics"]
+    assert metrics["total_jobs"] == 2
+    assert metrics["blocked"] == 2
+    assert metrics["passed"] == 0
+    assert metrics["verdict_mix"] == {"FAIL": 2}
+    assert "local_deterministic_jobs" in metrics["caveats"]
+    assert "PASS" not in metrics["verdict_mix"]
 
 
 def test_forge_cli_delegates_seed_metrics(monkeypatch) -> None:

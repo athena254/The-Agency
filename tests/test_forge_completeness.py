@@ -71,7 +71,12 @@ def test_mcp_pipeline_persists_report_with_db(tmp_path: Path) -> None:
         store.close()
 
 
-def test_external_agent_default_protected_paths_cover_nested_secrets(tmp_path: Path) -> None:
+def test_external_agent_explicit_protected_paths_cover_nested_secrets(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("AGENCY_LLM_PROVIDER", "echo")
+    monkeypatch.setenv("AGENCY_FORGE_REVIEW_PROVIDER", "agency")
+    monkeypatch.setenv("AGENCY_FORGE_REVIEW_API_KEYS", "")
     repo = _git_repo(tmp_path)
     agent = _write_agent(
         tmp_path,
@@ -87,6 +92,7 @@ def test_external_agent_default_protected_paths_cover_nested_secrets(tmp_path: P
         [sys.executable, str(agent)],
         "touch secrets",
         cleanup=True,
+        protected_paths=("secrets/api.key",),
     )
 
     assert report.gate == "FAIL"
