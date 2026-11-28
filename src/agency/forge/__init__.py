@@ -22,6 +22,11 @@ from agency.forge.apprentice import (
     detect_apprentice_language,
     run_apprentice,
 )
+from agency.forge.audit_replay import (
+    AuditReplayReport,
+    ReplayTaskResult,
+    run_audit_replay,
+)
 from agency.forge.backlog import (
     MAX_ITEMS as MAX_BACKLOG_ITEMS,
 )
@@ -78,6 +83,7 @@ from agency.forge.external_agent import (
 )
 from agency.forge.fleet import FleetRunner, is_infrastructure_failure
 from agency.forge.generate import GenerateReport, generate_app
+from agency.forge.governance import MAX_FIELD_CHARS, make_decision_id
 from agency.forge.holdout import (
     HoldoutReport,
     HoldoutScenario,
@@ -186,6 +192,7 @@ __all__ = [
     "MAX_BACKLOG_ITEMS",
     "MAX_COMMAND_CHARS",
     "MAX_EDITS",
+    "MAX_FIELD_CHARS",
     "MAX_FILES",
     "MAX_FILE_BYTES",
     "MAX_ROUNDS",
@@ -196,6 +203,7 @@ __all__ = [
     "AdapterDraft",
     "AdapterManifest",
     "AuditPhaseResult",
+    "AuditReplayReport",
     "BacklogItem",
     "BacklogReport",
     "BacklogStore",
@@ -234,6 +242,7 @@ __all__ = [
     "MergeQueueStore",
     "PlanBundle",
     "RejectedRecord",
+    "ReplayTaskResult",
     "ReviewFinding",
     "ReviewLoopReport",
     "ReviewReport",
@@ -287,6 +296,7 @@ __all__ = [
     "list_tools",
     "load_adapter",
     "load_rollback_plan",
+    "make_decision_id",
     "mark_rehearsed",
     "missing_tools",
     "plan_deployment",
@@ -296,6 +306,7 @@ __all__ = [
     "remove_worktree",
     "resolve_critic_specs",
     "run_apprentice",
+    "run_audit_replay",
     "run_bounded_review_loop",
     "run_coding_agent",
     "run_external_agent",

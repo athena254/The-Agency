@@ -96,9 +96,7 @@ def test_gold_set_unchanged_after_replay() -> None:
     gold_set = _gold_set()
     before = gold_set.model_dump_json()
 
-    report = run_audit_replay(
-        gold_set, owner=OWNER, runner=lambda task_id: "WRONG", now=FIXED_NOW
-    )
+    report = run_audit_replay(gold_set, owner=OWNER, runner=lambda task_id: "WRONG", now=FIXED_NOW)
 
     assert gold_set.model_dump_json() == before
     assert report.gate == "FAIL"
@@ -116,20 +114,29 @@ def test_models_are_bounded_and_frozen() -> None:
     with pytest.raises(ValueError):
         ReplayTaskResult(task_id="", expected="", observed="", gate="MAYBE", evidence_ref="r")
     with pytest.raises(ValueError):
-        ReplayTaskResult(task_id="t", expected="e", observed="o", gate="PASS", evidence_ref="x" * 201)
+        ReplayTaskResult(
+            task_id="t", expected="e", observed="o", gate="PASS", evidence_ref="x" * 201
+        )
     with pytest.raises(ValueError):
-        ReplayTaskResult(task_id="t", expected="x" * 20_001, observed="", gate="PASS", evidence_ref="r")
+        ReplayTaskResult(
+            task_id="t", expected="x" * 20_001, observed="", gate="PASS", evidence_ref="r"
+        )
     with pytest.raises(ValueError):
-        ReplayTaskResult(task_id="t", expected="", observed="", gate="PASS", evidence_ref="r", extra=1)
+        ReplayTaskResult(
+            task_id="t", expected="", observed="", gate="PASS", evidence_ref="r", extra=1
+        )
 
     with pytest.raises(ValueError):
         AuditReplayReport(
             report_id="r",
             at=FIXED_NOW,
             owner=OWNER,
-            tasks=(ReplayTaskResult(
-                task_id="t", expected="", observed="", gate="PASS", evidence_ref="r"
-            ),) * 51,
+            tasks=(
+                ReplayTaskResult(
+                    task_id="t", expected="", observed="", gate="PASS", evidence_ref="r"
+                ),
+            )
+            * 51,
             gate="PASS",
         )
     result = ReplayTaskResult(task_id="t", expected="", observed="", gate="PASS", evidence_ref="r")
@@ -152,7 +159,10 @@ def test_runner_exception_fails_closed() -> None:
 
 def test_non_string_runner_output_fails_closed() -> None:
     report = run_audit_replay(
-        _gold_set(), owner=OWNER, runner=lambda _: None, now=FIXED_NOW  # type: ignore[return-value]
+        _gold_set(),
+        owner=OWNER,
+        runner=lambda _: None,
+        now=FIXED_NOW,  # type: ignore[return-value]
     )
 
     assert report.gate == "FAIL"
@@ -179,9 +189,7 @@ def test_audit_caveats_record_task_id_keyed_replay() -> None:
 
 
 def test_oversized_gold_set_rejected() -> None:
-    tasks = tuple(
-        GoldTask(task_id=f"t{i}", prompt=f"p{i}", expected="e") for i in range(51)
-    )
+    tasks = tuple(GoldTask(task_id=f"t{i}", prompt=f"p{i}", expected="e") for i in range(51))
     gold = GoldSet(set_id="big", owner=OWNER, tasks=tasks)
 
     with pytest.raises(ValueError, match="bound"):

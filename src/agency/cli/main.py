@@ -1772,6 +1772,52 @@ def forge_deploy(
         raise typer.Exit(code=1)
 
 
+@forge_app.command("decision-id")
+def forge_decision_id(
+    task: str = typer.Option(..., "--task", help="Decision packet task id."),
+    rubric: str = typer.Option(..., "--rubric", help="Rubric identifier."),
+    subject: str = typer.Option(..., "--subject", help="Subject identifier."),
+) -> None:
+    """Derive a stable decision id. Never approves or records a decision."""
+    from agency.forge.governance import make_decision_id
+
+    try:
+        decision_id = make_decision_id(task, rubric, subject)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print(f"decision_id: {decision_id}")
+    console.print("caveat: identity only; no approval and no audit record")
+
+
+@forge_app.command("audit-replay")
+def forge_audit_replay(
+    gold_file: str = typer.Option(..., "--gold-file", help="Human-owned gold set JSON."),
+    owner: str = typer.Option(..., "--owner", help="Named human owner of the gold set."),
+) -> None:
+    """Replay a gold set for an audit. No runner is wired here, so it fails closed."""
+    from agency.forge.audit_replay import run_audit_replay
+    from agency.forge.gold_set import GoldSet
+
+    try:
+        payload = json.loads(Path(gold_file).read_text(encoding="utf-8"))
+        gold = GoldSet(**payload)
+    except (OSError, ValueError, TypeError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    try:
+        report = run_audit_replay(gold, owner=owner, runner=None)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print(f"gate: {report.gate} | report_id: {report.report_id}")
+    console.print(f"drift: {', '.join(report.drift) or 'none'}")
+    for caveat in report.caveats:
+        console.print(f"caveat: {caveat}")
+    if report.gate != "PASS":
+        raise typer.Exit(code=1)
+
+
 @forge_app.command("adopt")
 def forge_adopt(
     repo: Annotated[
