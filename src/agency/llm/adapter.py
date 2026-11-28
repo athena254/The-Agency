@@ -242,7 +242,11 @@ class LLMAdapter:
         else:
             self._provider = provider or os.environ.get("AGENCY_LLM_PROVIDER", "")
             self._model = model or os.environ.get("AGENCY_LLM_MODEL", "")
-            self._api_key = api_key or os.environ.get("AGENCY_LLM_API_KEY", "")
+            self._api_key = (
+                api_key
+                or os.environ.get("AGENCY_LLM_API_KEY", "")
+                or os.environ.get("NVIDIA_API_KEY", "")
+            )
             self._base_url = base_url or os.environ.get("AGENCY_LLM_BASE_URL", "")
             self._max_tokens = max_tokens
             # Reasoning models spend hidden tokens on reasoning_content before

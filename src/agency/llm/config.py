@@ -265,7 +265,11 @@ def load_config(
     resolved_model = model or _get(env, "LLM_MODEL", "AGENCY_LLM_MODEL")
 
     if kind is ProviderKind.OPENAI:
-        api_key = api_key or _get(env, "OPENAI_API_KEY", _prefixed("OPENAI_API_KEY"))
+        api_key = (
+            api_key
+            or _get(env, "OPENAI_API_KEY", _prefixed("OPENAI_API_KEY"))
+            or env.get("NVIDIA_API_KEY", "")
+        )
         base_url = base_url or _get(env, "OPENAI_BASE_URL", _prefixed("OPENAI_BASE_URL"))
         resolved_model = (
             resolved_model

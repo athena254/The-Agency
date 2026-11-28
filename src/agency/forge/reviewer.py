@@ -134,8 +134,9 @@ def build_review_llm() -> Any | None:
     rate-limited: the default path would otherwise fail every review closed.
     """
     try:
+        from agency.forge.model_config import load_forge_config
         from agency.llm.adapter import LLMAdapter
-        from agency.llm.config import ProviderKind, load_config, load_named_provider
+        from agency.llm.config import ProviderKind, load_named_provider
         from agency.llm.serious_models import serious_model
 
         mode = review_provider_mode()
@@ -149,7 +150,9 @@ def build_review_llm() -> Any | None:
                 google_config = candidate
         if google_config is not None and mode != "agency":
             return LLMAdapter(config=google_config.model_copy(update={"model": serious_model()}))
-        config = load_config()
+        if mode == "google":
+            return None
+        config = load_forge_config()
         if config.provider is ProviderKind.ECHO:
             return None
         if config.provider is ProviderKind.GOOGLE and mode != "agency":

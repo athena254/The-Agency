@@ -433,10 +433,11 @@ def detect_apprentice_language(root: str | Path) -> str:
 def build_apprentice_llm() -> Any | None:
     """The task LLM drives the apprentice; echo/offline means not configured."""
     try:
+        from agency.forge.model_config import load_forge_config
         from agency.llm.adapter import LLMAdapter
-        from agency.llm.config import ProviderKind, load_config
+        from agency.llm.config import ProviderKind
 
-        config = load_config()
+        config = load_forge_config()
         if config.provider is ProviderKind.ECHO:
             return None
         return LLMAdapter(config=config)

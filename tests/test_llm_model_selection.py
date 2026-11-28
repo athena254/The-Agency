@@ -76,8 +76,8 @@ def test_build_review_llm_google_uses_serious_model(monkeypatch: pytest.MonkeyPa
 def test_build_review_llm_keeps_model_for_non_google_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("AGENCY_LLM_PROVIDER", "ollama")
-    monkeypatch.setenv("AGENCY_LLM_MODEL", "qwen3.5:0.8b")
+    monkeypatch.setenv("AGENCY_FORGE_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("AGENCY_FORGE_LLM_MODEL", "qwen3.5:0.8b")
     monkeypatch.setattr("agency.llm.adapter.LLMAdapter", _CaptureAdapter)
     _CaptureAdapter.captured = {}
     assert reviewer.build_review_llm() is not None
