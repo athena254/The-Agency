@@ -8,8 +8,8 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 was qualified the same day; details below); gap 18 is partially closed (§12 grant path live
 on the authed intake routes, fenced downstream at the executor, live 4-peer actuator demo
 PASS; an optional fail-closed TLS-termination path with a local test-CA harness landed
-`0fe1d0c`/`4810b82`/`5d328fa`; real-PKI certificates remain external). Gap 17 remains open
-for an external reason (no real PAK repository to wire against); gaps 18-20 were added by
+`0fe1d0c`/`4810b82`/`5d328fa`; real-PKI certificates remain external). Gap 17 is CLOSED 2026-11-28 (`b238386`) after
+wiring a real catalog; gaps 18-20 were added by
 the intake workstream (2026-11-20). Gap 21 is partially closed: (d) and now (f) are closed
 (commit references below); (e) stays deliberately blocked.
 
@@ -188,11 +188,21 @@ reason. PLAN.json per agent was skipped (YAGNI, nothing consumes it);
 `scripts/setup_autonomous_loop.sh` was not created — it is referenced nowhere outside this
 file (the documented loop entry is `agency loop run|resume|status`).
 
-## 17. PAK sync is modelled but not wired to an external PAK repository — OPEN (external blocker)
+## 17. PAK sync — CLOSED `b238386` (read-only catalog adapter wired)
 The local install/invert/merge model is complete and tested, but no real PAK
 repository/manifest format is available to wire against (`docs/opensource/pak.md` and the
 A2-Security-Advisors-LTD `pak`/`schema` docs were 404 at implementation time). Connect a real
 PAK repository and verify the sync flow against its manifest format when one exists.
+
+**Closed 2026-11-28 (`b238386`, commit `96fa044`):** a real catalog was supplied at
+`https://github.com/msitarzewski/agency-agents.git` (cloned read-only to `D:/pak-candidate`).
+`src/agency/factory/pak_catalog.py` maps its Markdown agent files and `divisions.json`
+onto the existing `InstalledAgent` / `PAKSyncInstallPlan` model; unknown divisions,
+missing frontmatter and oversized files are skipped. `forge pak-sync --repo PATH` is a
+dry-run preview that installs nothing and requires a named human decision to apply.
+Live probe: 268 agents parsed, 11 non-agent documents skipped. Tests: 4 passed;
+ruff/format/mypy green. No startup requirement was added — Agency starts normally
+without a PAK repository.
 
 ## 18. External HTTP intake — route swap live on the authed intake routes — PARTIALLY CLOSED `8604f8a`, `11854fa`, `37095b9`, `f981282`, `fada9cb`, `2566588`
 Landed: the §12 actuator-side enforcement primitives — a grant-verifying HTTP dependency,
