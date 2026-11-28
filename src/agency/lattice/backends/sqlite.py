@@ -30,6 +30,12 @@ from typing import Any, TypeVar
 import aiosqlite
 
 from agency.lattice.audit_chain import GENESIS_HASH, compute_event_hash
+from agency.lattice.governance import (
+    DecisionOutcome,
+    DecisionPolicy,
+    SignedBallot,
+    evaluate_decision,
+)
 from agency.lattice.models import (
     ConsensusProposal,
     EdgeType,
@@ -109,6 +115,33 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
         timestamp TEXT NOT NULL,
         FOREIGN KEY (proposal_id) REFERENCES proposals(id)
     )""",
+    """CREATE TABLE IF NOT EXISTS decisions (
+        decision_id TEXT PRIMARY KEY,
+        policy_version TEXT NOT NULL,
+        proposal_version INTEGER NOT NULL,
+        approve_threshold REAL NOT NULL,
+        kind TEXT NOT NULL,
+        owner_id TEXT NOT NULL DEFAULT '',
+        consumers TEXT NOT NULL DEFAULT '[]',
+        affected TEXT NOT NULL,
+        deadline TEXT NOT NULL,
+        event_hash TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS ballots (
+        id TEXT PRIMARY KEY,
+        decision_id TEXT NOT NULL,
+        voter_id TEXT NOT NULL,
+        policy_version TEXT NOT NULL,
+        proposal_version INTEGER NOT NULL,
+        decision TEXT NOT NULL,
+        sequence INTEGER NOT NULL,
+        idempotency_key TEXT NOT NULL,
+        signature TEXT NOT NULL,
+        evidence TEXT NOT NULL DEFAULT '[]',
+        event_hash TEXT NOT NULL,
+        FOREIGN KEY (decision_id) REFERENCES decisions(decision_id),
+        UNIQUE (decision_id, idempotency_key)
+    )""",
     """CREATE TABLE IF NOT EXISTS reputations (
         agent_id TEXT PRIMARY KEY,
         score REAL NOT NULL DEFAULT 0.5,
@@ -132,6 +165,7 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(target_id)",
     "CREATE INDEX IF NOT EXISTS idx_events_target ON events(target_id)",
     "CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp)",
+    "CREATE INDEX IF NOT EXISTS idx_ballots_decision ON ballots(decision_id)",
     "CREATE INDEX IF NOT EXISTS idx_vectors_collection ON vectors(collection)",
 )
 
@@ -1250,6 +1284,197 @@ class SQLiteLattice:
         except Exception as exc:
             logger.exception("get_audit_trail failed for %s", node_id)
             raise RuntimeError(f"get_audit_trail failed for {node_id}: {exc}") from exc
+
+    # -- peer decision records ----------------------------------------- #
+
+    async def append_signed_event(self, event: LatticeEvent) -> None:
+        """Persist one pre-chained signed event; reject breaks and replays."""
+        try:
+            async with self._lock:
+                db = self._require_db()
+                duplicate = await db.execute("SELECT 1 FROM events WHERE id = ?", (event.event_id,))
+                if await duplicate.fetchone() is not None:
+                    raise ValueError(f"duplicate event id (replay): {event.event_id}")
+                cursor = await db.execute(
+                    "SELECT event_hash FROM events ORDER BY rowid DESC LIMIT 1"
+                )
+                head = await cursor.fetchone()
+                expected = str(head["event_hash"]) if head and head["event_hash"] else GENESIS_HASH
+                if event.prev_hash != expected:
+                    raise ValueError("event does not follow the stored hash chain")
+                if compute_event_hash(event.prev_hash, event.to_dict()) != event.event_hash:
+                    raise ValueError("event hash does not match its signed payload")
+                await db.execute(
+                    """INSERT INTO events (id, event_type, actor, target_id, payload,
+                                           prior_state, timestamp, prev_hash, event_hash)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        event.event_id,
+                        event.event_type,
+                        event.actor,
+                        event.target_id,
+                        json.dumps(event.payload),
+                        json.dumps(event.prior_state) if event.prior_state is not None else None,
+                        event.timestamp.isoformat(),
+                        event.prev_hash,
+                        event.event_hash,
+                    ),
+                )
+                if event.event_type == "decision_opened":
+                    await self._persist_decision_locked(db, event)
+                elif event.event_type == "ballot_cast":
+                    await self._persist_ballot_locked(db, event)
+                await db.commit()
+        except ValueError:
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(f"conflicting signed event: {exc}") from exc
+        except Exception as exc:
+            logger.exception("append_signed_event failed for %s", event.event_id)
+            raise RuntimeError(f"append_signed_event failed: {exc}") from exc
+
+    async def _persist_decision_locked(self, db: aiosqlite.Connection, event: LatticeEvent) -> None:
+        payload = dict(event.payload)
+        policy = DecisionPolicy(
+            policy_version=str(payload["policy_version"]),
+            proposal_version=int(payload["proposal_version"]),
+            approve_threshold=float(payload["approve_threshold"]),
+            kind=str(payload["kind"]),
+            owner_id=str(payload.get("owner_id") or ""),
+            consumers=tuple(payload.get("consumers") or ()),
+        )
+        affected = dict(payload["affected"])
+        await db.execute(
+            """INSERT INTO decisions (decision_id, policy_version, proposal_version,
+                                      approve_threshold, kind, owner_id, consumers,
+                                      affected, deadline, event_hash)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                event.target_id,
+                policy.policy_version,
+                policy.proposal_version,
+                policy.approve_threshold,
+                policy.kind,
+                policy.owner_id,
+                json.dumps(list(policy.consumers)),
+                json.dumps(affected),
+                _parse_ts(payload["deadline"]).isoformat(),
+                event.event_hash,
+            ),
+        )
+
+    async def _persist_ballot_locked(self, db: aiosqlite.Connection, event: LatticeEvent) -> None:
+        payload = dict(event.payload)
+        ballot = SignedBallot(
+            voter_id=str(payload["voter_id"]),
+            proposal_id=str(payload["proposal_id"]),
+            policy_version=str(payload["policy_version"]),
+            proposal_version=int(payload["proposal_version"]),
+            decision=str(payload["decision"]),
+            sequence=int(payload["sequence"]),
+            idempotency_key=str(payload["idempotency_key"]),
+            signature=str(payload["signature"]),
+            evidence=tuple(payload.get("evidence") or ()),
+        )
+        if ballot.proposal_id != event.target_id:
+            raise ValueError("ballot proposal_id does not match the event target")
+        cursor = await db.execute(
+            "SELECT voter_id, decision, sequence FROM ballots"
+            " WHERE decision_id = ? AND idempotency_key = ?",
+            (event.target_id, ballot.idempotency_key),
+        )
+        prior = await cursor.fetchone()
+        if prior is not None:
+            same = (
+                str(prior["voter_id"]) == ballot.voter_id
+                and str(prior["decision"]) == ballot.decision
+                and int(prior["sequence"]) == ballot.sequence
+            )
+            if not same:
+                raise ValueError("conflicting ballot for idempotency key")
+            return
+        seq_cursor = await db.execute(
+            "SELECT MAX(sequence) FROM ballots WHERE decision_id = ? AND voter_id = ?",
+            (event.target_id, ballot.voter_id),
+        )
+        max_row = await seq_cursor.fetchone()
+        if max_row is not None and max_row[0] is not None and ballot.sequence <= int(max_row[0]):
+            raise ValueError("ballot sequence must be strictly monotonic")
+        await db.execute(
+            """INSERT INTO ballots (id, decision_id, voter_id, policy_version,
+                                    proposal_version, decision, sequence,
+                                    idempotency_key, signature, evidence, event_hash)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                event.event_id,
+                event.target_id,
+                ballot.voter_id,
+                ballot.policy_version,
+                ballot.proposal_version,
+                ballot.decision,
+                ballot.sequence,
+                ballot.idempotency_key,
+                ballot.signature,
+                json.dumps(list(ballot.evidence)),
+                event.event_hash,
+            ),
+        )
+
+    async def get_decision_record(
+        self, decision_id: str
+    ) -> tuple[DecisionPolicy, dict[str, str], datetime, list[SignedBallot]]:
+        """Rebuild a decision and its ballots from persisted records only."""
+        try:
+            db = self._require_db()
+            cursor = await db.execute(
+                "SELECT * FROM decisions WHERE decision_id = ?", (decision_id,)
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                raise KeyError(f"Unknown decision: {decision_id}")
+            policy = DecisionPolicy(
+                policy_version=str(row["policy_version"]),
+                proposal_version=int(row["proposal_version"]),
+                approve_threshold=float(row["approve_threshold"]),
+                kind=str(row["kind"]),
+                owner_id=str(row["owner_id"]),
+                consumers=tuple(json.loads(row["consumers"] or "[]")),
+            )
+            affected = dict(json.loads(row["affected"]))
+            deadline = _parse_ts(row["deadline"])
+            ballot_cursor = await db.execute(
+                "SELECT * FROM ballots WHERE decision_id = ? ORDER BY voter_id ASC, sequence ASC",
+                (decision_id,),
+            )
+            ballots = [
+                SignedBallot(
+                    voter_id=str(ballot["voter_id"]),
+                    proposal_id=str(ballot["decision_id"]),
+                    policy_version=str(ballot["policy_version"]),
+                    proposal_version=int(ballot["proposal_version"]),
+                    decision=str(ballot["decision"]),
+                    sequence=int(ballot["sequence"]),
+                    idempotency_key=str(ballot["idempotency_key"]),
+                    signature=str(ballot["signature"]),
+                    evidence=tuple(json.loads(ballot["evidence"] or "[]")),
+                )
+                for ballot in await ballot_cursor.fetchall()
+            ]
+            return policy, affected, deadline, ballots
+        except KeyError:
+            raise
+        except Exception as exc:
+            logger.exception("get_decision_record failed for %s", decision_id)
+            raise RuntimeError(f"get_decision_record failed for {decision_id}: {exc}") from exc
+
+    async def derive_outcome(
+        self, decision_id: str, *, now: datetime | None = None
+    ) -> DecisionOutcome:
+        """Derive the decision deterministically from this store's records only."""
+        policy, affected, deadline, ballots = await self.get_decision_record(decision_id)
+        return evaluate_decision(
+            policy, affected, ballots, deadline, now=now, decision_id=decision_id
+        )
 
     # -- 4.7 health & status ------------------------------------------ #
 

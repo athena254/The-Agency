@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+from collections.abc import Callable
 from typing import Any, Final, NoReturn
 
 import structlog
@@ -35,6 +36,7 @@ from agency.consensus.grants import (
     GrantRejection,
     grant_from_payload,
 )
+from agency.peers.genesis import GenesisError, load_genesis_from_env
 
 log = structlog.get_logger(__name__)
 
@@ -137,6 +139,64 @@ def require_peer_authority(request: Request) -> None:
 
     if not is_read:
         _verify_finality(request)
+
+
+# --------------------------------------------------------------------------- #
+# Agent-intake verifier swap (gaps.md #21e)
+# --------------------------------------------------------------------------- #
+
+AGENT_INTAKE_ENABLE_ENV: Final = "AGENCY_AGENT_INTAKE_ENABLED"
+AGENT_INTAKE_SCOPE: Final = "POST /v1/agents"
+AGENT_INTAKE_FINALITY_STATE: Final = "agent_intake_finality_verifier"
+
+# The owner installs a real verifier on app.state; it returns True only after
+# verifying the proof against committed chain state (signature, height, app
+# hash). No implicit verifier is bundled, so an unset verifier stays 503.
+AgentFinalityVerifier = Callable[[str], bool]
+
+
+def require_agent_intake_authority(request: Request) -> None:
+    """Verifier swap for agent creation: fail closed unless explicitly enabled.
+
+    Replaces the generic peer-authority check on ``POST /v1/agents``. Authority
+    requires the owner flag, a pinned genesis, an installed finality verifier
+    and a grant scoped to this exact route. ``Authorization`` is never read and
+    no principal is fabricated; the grant is enforced at the point of use so
+    its nonce is consumed and a replay is refused.
+    """
+    if os.environ.get(AGENT_INTAKE_ENABLE_ENV, "").strip() != "1":
+        _deny()
+
+    ledger = getattr(request.app.state, "grant_ledger", None)
+    membership = getattr(request.app.state, "peer_membership", None)
+    bft_time = getattr(request.app.state, "grant_bft_time_ms", None)
+    verifier: AgentFinalityVerifier | None = getattr(
+        request.app.state, AGENT_INTAKE_FINALITY_STATE, None
+    )
+    if ledger is None or membership is None or not isinstance(bft_time, int) or verifier is None:
+        _deny("Agent intake requires a pinned genesis and an installed finality verifier.")
+
+    raw = request.headers.get(GRANT_HEADER, "")
+    if not raw:
+        _deny("Signed grant is required.")
+    try:
+        payload = json.loads(base64.b64decode(raw, validate=True).decode("utf-8"))
+        grant = grant_from_payload(payload)
+    except (ValueError, KeyError, TypeError, GrantError):
+        _deny("Malformed signed grant.")
+    if grant.task_id != AGENT_INTAKE_SCOPE:
+        _deny("Grant is not scoped to agent intake.")
+
+    verification = enforce_grant(grant, ledger=ledger, bft_time_ms=bft_time)
+    if not verification.ok:
+        _deny(f"Grant rejected: {verification.reason.value if verification.reason else 'unknown'}")
+
+    proof = request.headers.get("X-Agency-Finality", "")
+    if not proof or not verifier(proof):
+        _deny("Finality verification failed; agent intake remains closed.")
+
+    request.state.auth_kind = "grant"
+    request.state.grant_id = verification.grant_digest
 
 
 # --------------------------------------------------------------------------- #
@@ -252,39 +312,42 @@ def intake_dependency(http_scope: str, required_scope: str):  # type: ignore[no-
     return dependency
 
 
-GENESIS_PATH_ENV: Final = "AGENCY_GENESIS_PATH"
 GRANT_STORE_DB_ENV: Final = "AGENCY_GRANT_STORE_DB"
 GRANT_BFT_TIME_ENV: Final = "AGENCY_GRANT_BFT_TIME_MS"
 DEFAULT_GRANT_BFT_TIME_MS: Final = 1000
 
 
 def attach_grant_authority(application: FastAPI) -> None:
-    """Load pinned genesis membership + the grant ledger onto ``app.state``.
+    """Attach grant state only when a strict, pinned genesis validates.
 
-    Shared by the api and butler lifespans (gaps.md #18): sets
-    ``peer_authority`` / ``peer_membership`` / ``grant_ledger`` /
-    ``grant_bft_time_ms`` when ``AGENCY_GENESIS_PATH`` exists. The ledger is a
-    :class:`~agency.consensus.grant_store.DurableGrantStore` when
-    ``AGENCY_GRANT_STORE_DB`` is configured (durable replay/revocation state),
-    else the in-memory :class:`~agency.consensus.grants.GrantLedger`. Any
-    failure leaves every attribute ``None`` (fail closed) and logs a warning.
+    Shared by the api and butler lifespans (gaps.md #18). The genesis path must
+    be named by ``AGENCY_GENESIS_PATH``; there is no implicit fallback. The
+    document is checked by :func:`agency.peers.genesis.load_genesis_from_env`
+    (four distinct Ed25519 validator keys, equal voting power, chain ID and a
+    matching digest) before any membership, registry or ledger is installed.
+    A missing, malformed or mismatched genesis leaves every attribute ``None``,
+    so the gated routes keep returning 503. This pins who may sign; it asserts
+    no quorum and no finality.
     """
 
     for name in ("peer_authority", "peer_membership", "grant_ledger", "grant_bft_time_ms"):
         setattr(application.state, name, None)
-    genesis_path = os.environ.get(GENESIS_PATH_ENV, "data/consensus/genesis.json")
-    if not os.path.exists(genesis_path):
+    try:
+        genesis = load_genesis_from_env()
+    except GenesisError as exc:
+        log.warning("api.authority.genesis_failed", error_type=type(exc).__name__)
+        return
+    if genesis is None:
         return
     try:
-        from agency.consensus.genesis import load_genesis
         from agency.consensus.grant_store import DurableGrantStore
         from agency.consensus.grants import GrantLedger
         from agency.peers.authority import PeerAuthority, PeerRegistry
 
-        membership = load_genesis(genesis_path)
+        membership = genesis.membership
         registry = PeerRegistry()
-        for member in membership.members:
-            registry.register_public_key(member.peer_id, member.public_key)
+        for validator in genesis.validators:
+            registry.register_public_key(validator.peer_id, validator.public.fingerprint)
         application.state.peer_authority = PeerAuthority(membership, registry)
         application.state.peer_membership = membership
         store_db = os.environ.get(GRANT_STORE_DB_ENV, "").strip()
@@ -297,7 +360,11 @@ def attach_grant_authority(application: FastAPI) -> None:
         application.state.grant_bft_time_ms = int(
             os.environ.get(GRANT_BFT_TIME_ENV, str(DEFAULT_GRANT_BFT_TIME_MS))
         )
-        log.info("api.authority.genesis_loaded", path=genesis_path)
+        log.info(
+            "api.authority.genesis_loaded",
+            chain_id=genesis.chain_id,
+            digest=genesis.digest,
+        )
     except BaseException as exc:  # noqa: BLE001 - startup must not crash
         application.state.peer_authority = None
         application.state.peer_membership = None

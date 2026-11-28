@@ -12,9 +12,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
-from agency.capability.adapters import SkillCapabilityAdapter
+from agency.capability.adapters import PromptCapabilityAdapter, SkillCapabilityAdapter
 from agency.capability.attestation import AttestationError
 from agency.capability.contract import CapabilityRef, CapabilityType
 from agency.core.hashing import canonical_sha256
@@ -628,44 +628,86 @@ class RequestedAgentService:
         elif spec.status is not SkillStatus.TESTING:
             raise ValueError(f"cannot promote {(skill_id, version)!r} from {spec.status.value}")
 
+    def _publish_with_attestation(
+        self,
+        registry: Any,
+        adapter: Any,
+        status_cls: Any,
+        capability_type: CapabilityType,
+        capability_id: str,
+        version: str,
+        *,
+        approver: str,
+        evidence: str,
+    ) -> Any:
+        """One governed publication path for skills and prompts (gaps.md #5)."""
+        kind = capability_type.value
+        target = (capability_id, version)
+        if registry.get(capability_id, version).status is status_cls.PUBLISHED:
+            raise ValueError(f"{kind} is already published")
+        if self._attestation_store is None:
+            raise AttestationError(
+                f"publication of {target!r} requires a configured attestation store (fail closed)."
+            )
+        digest = adapter(registry).get(capability_id, version).content_digest
+        ref = CapabilityRef(capability_type, capability_id, version)
+        if self._attestation_store.get(ref, digest) is None:
+            raise AttestationError(f"publication of {target!r} requires attestation")
+        current = registry.get(capability_id, version)
+        if current.status is status_cls.DRAFT:
+            registry.transition(
+                capability_id,
+                version,
+                status_cls.TESTING,
+                evidence=evidence or "Promoted to TESTING before publish",
+            )
+            current = registry.get(capability_id, version)
+        if current.status is status_cls.TESTING:
+            registry.transition(
+                capability_id,
+                version,
+                status_cls.APPROVED,
+                evidence=evidence or "Approved before publish",
+            )
+        return registry.publish(
+            capability_id,
+            version,
+            evidence or "Published by requested-agent service",
+            approver=approver,
+        )
+
     def publish_skill(
         self, skill_id: str, version: str, *, approver: str, evidence: str = ""
     ) -> SkillSpec:
-        spec = self._skill_registry.get(skill_id, version)
-        if spec.status is SkillStatus.PUBLISHED:
-            raise ValueError("skill is already published")
-        # Mandatory publication gate (gaps.md #5): an unattested skill can
-        # never be promoted DRAFT -> PUBLISHED by this service.
-        if self._attestation_store is None:
-            raise AttestationError(
-                f"publication of {(skill_id, version)!r} requires a configured "
-                "attestation store (fail closed)."
-            )
-        digest = SkillCapabilityAdapter(self._skill_registry).get(skill_id, version).content_digest
-        ref = CapabilityRef(CapabilityType.SKILL, skill_id, version)
-        if self._attestation_store.get(ref, digest) is None:
-            raise AttestationError(f"publication of {(skill_id, version)!r} requires attestation")
-        current = self._skill_registry.get(skill_id, version)
-        if current.status is SkillStatus.DRAFT:
-            self._skill_registry.transition(
+        return cast(
+            "SkillSpec",
+            self._publish_with_attestation(
+                self._skill_registry,
+                SkillCapabilityAdapter,
+                SkillStatus,
+                CapabilityType.SKILL,
                 skill_id,
                 version,
-                SkillStatus.TESTING,
-                evidence=evidence or "Promoted to TESTING before publish",
-            )
-            current = self._skill_registry.get(skill_id, version)
-        if current.status is SkillStatus.TESTING:
-            self._skill_registry.transition(
-                skill_id,
+                approver=approver,
+                evidence=evidence,
+            ),
+        )
+
+    def publish_prompt(
+        self, prompt_id: str, version: str, *, approver: str, evidence: str = ""
+    ) -> PromptSpec:
+        return cast(
+            "PromptSpec",
+            self._publish_with_attestation(
+                self._prompt_registry,
+                PromptCapabilityAdapter,
+                PromptStatus,
+                CapabilityType.PROMPT,
+                prompt_id,
                 version,
-                SkillStatus.APPROVED,
-                evidence=evidence or "Approved before publish",
-            )
-        return self._skill_registry.publish(
-            skill_id,
-            version,
-            evidence=evidence or "Published by requested-agent service",
-            approver=approver,
+                approver=approver,
+                evidence=evidence,
+            ),
         )
 
 

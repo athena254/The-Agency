@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from agency.capability.contract import (
     CapabilityContract,
     CapabilityError,
     CapabilityRef,
+    CapabilityType,
     PublicationAttestation,
 )
 from agency.capability.resolver import ResolvedCapabilityGraph
@@ -28,6 +31,19 @@ def _sort_key(ref: CapabilityRef) -> tuple[str, str, str, str]:
     return (*_identity(ref), ref.digest or "")
 
 
+def _row_to_attestation(row: Any) -> PublicationAttestation:
+    ref = CapabilityRef(CapabilityType.from_value(str(row[0])), str(row[1]), str(row[2]))
+    return PublicationAttestation(
+        ref,
+        str(row[3]),
+        str(row[4]),
+        str(row[5]),
+        str(row[6]),
+        int(row[7]),
+        str(row[8]),
+    )
+
+
 def _nonblank(value: object, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise AttestationError(f"invalid {name}: {value!r}")
@@ -35,11 +51,49 @@ def _nonblank(value: object, name: str) -> str:
 
 
 class AttestationStore:
-    """In-memory attestation store (no DB)."""
+    """Attestation store; SQLite-backed (durable) or in-memory.
 
-    def __init__(self, authorizer: Callable[[str, str], bool] | None = None) -> None:
+    ``db_path=None`` uses ``:memory:``. All validation and the
+    ``capability.publish`` authorization gate are unchanged from the original
+    in-memory store; only persistence moved into SQLite (WAL).
+    """
+
+    def __init__(
+        self,
+        authorizer: Callable[[str, str], bool] | None = None,
+        db_path: str | None = None,
+    ) -> None:
+        path = db_path if db_path is not None else ":memory:"
+        if path != ":memory:":
+            parent = Path(path).parent
+            if str(parent) and not parent.exists():
+                parent.mkdir(parents=True, exist_ok=True)
+        self._conn: sqlite3.Connection | None = sqlite3.connect(path)
+        if self._conn is not None:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA synchronous=FULL")
         self._authorizer = authorizer
-        self._by_key: dict[tuple[str, str, str, str], PublicationAttestation] = {}
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS attestations ("
+            "capability_type TEXT NOT NULL, capability_id TEXT NOT NULL, "
+            "version TEXT NOT NULL, content_digest TEXT NOT NULL, "
+            "approver TEXT NOT NULL, decision_ref TEXT NOT NULL, "
+            "evidence_ref TEXT NOT NULL, schema_version INTEGER NOT NULL, "
+            "decided_at TEXT NOT NULL, "
+            "PRIMARY KEY (capability_type, capability_id, version, content_digest))"
+        )
+        self._conn.commit()
+
+    def _conn_required(self) -> sqlite3.Connection:
+        if self._conn is None:
+            raise RuntimeError("attestation store is closed.")
+        return self._conn
+
+    def close(self) -> None:
+        """Close the underlying SQLite connection (idempotent)."""
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            conn.close()
 
     def issue(
         self,
@@ -78,28 +132,63 @@ class AttestationStore:
             raise AttestationError(f"authorizer failed: {exc}") from exc
         if allowed is not True:
             raise AttestationError(f"approver not authorized: {approver!r}")
-        key = (*_identity(ref), content_digest)
-        if key in self._by_key:
-            raise AttestationError(f"duplicate attestation for {ref} {content_digest}")
         normalized = CapabilityRef(ref.capability_type, ref.capability_id, ref.version)
         attestation = PublicationAttestation(
             normalized, content_digest, approver, decision_ref, evidence_ref, 1, decided_at
         )
-        self._by_key[key] = attestation
+        conn = self._conn_required()
+        try:
+            with conn:
+                conn.execute(
+                    "INSERT INTO attestations (capability_type, capability_id, version,"
+                    " content_digest, approver, decision_ref, evidence_ref,"
+                    " schema_version, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        *_identity(normalized),
+                        content_digest,
+                        approver,
+                        decision_ref,
+                        evidence_ref,
+                        1,
+                        decided_at,
+                    ),
+                )
+        except sqlite3.IntegrityError as exc:
+            raise AttestationError(f"duplicate attestation for {ref} {content_digest}") from exc
         return attestation
 
     def get(self, ref: CapabilityRef, content_digest: str) -> PublicationAttestation | None:
         if not isinstance(ref, CapabilityRef) or not isinstance(content_digest, str):
             return None
-        return self._by_key.get((*_identity(ref), content_digest))
+        row = (
+            self._conn_required()
+            .execute(
+                "SELECT capability_type, capability_id, version, content_digest, approver,"
+                " decision_ref, evidence_ref, schema_version, decided_at FROM attestations"
+                " WHERE capability_type = ? AND capability_id = ? AND version = ?"
+                " AND content_digest = ?",
+                (*_identity(ref), content_digest),
+            )
+            .fetchone()
+        )
+        if row is None:
+            return None
+        return _row_to_attestation(row)
 
     def lookup(self, ref: CapabilityRef, content_digest: str) -> PublicationAttestation | None:
         return self.get(ref, content_digest)
 
     def list_all(self) -> tuple[PublicationAttestation, ...]:
-        return tuple(
-            sorted(self._by_key.values(), key=lambda a: (_identity(a.ref), a.content_digest))
+        rows = (
+            self._conn_required()
+            .execute(
+                "SELECT capability_type, capability_id, version, content_digest, approver,"
+                " decision_ref, evidence_ref, schema_version, decided_at FROM attestations"
+                " ORDER BY capability_type, capability_id, version, content_digest"
+            )
+            .fetchall()
         )
+        return tuple(_row_to_attestation(row) for row in rows)
 
 
 def requested_permissions(contracts: Iterable[CapabilityContract]) -> tuple[str, ...]:

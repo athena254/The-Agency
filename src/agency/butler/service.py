@@ -1097,9 +1097,21 @@ class ButlerService:
         self._log.warning("butler.unknown_llm_provider", provider=provider)
         return None
 
+    @staticmethod
+    def _reject_unmetered_model_dispatch(context: dict[str, Any]) -> None:
+        """Refuse a raw model dispatch when the caller carries a real principal.
+
+        Butler's classification/research LLM seams have no budget store and
+        cannot reserve. A trusted beta principal or owner grant must use the
+        metered dispatch path instead; no identity is synthesized here.
+        """
+        if context.get("beta_principal") is not None or context.get("owner_grant") is not None:
+            raise MeteredDenied("metered: budget unavailable")
+
     async def _llm_route(
         self, llm: LLMCallable, message: str, context: dict[str, Any]
     ) -> str | None:
+        self._reject_unmetered_model_dispatch(context)
         domains = sorted({a.domain for a in self._router.list_agents()} or set(_DEFAULT_DOMAINS))
         prompt = (
             "Classify the user message into exactly one of these domains: "
@@ -1118,6 +1130,7 @@ class ButlerService:
 
     async def _ollama_llm(self, prompt: str, context: dict[str, Any]) -> str:
         """Route via a local Ollama server (lazy import so core stays light)."""
+        self._reject_unmetered_model_dispatch(context)
         _ = context
         try:
             import ollama  # type: ignore[import-not-found]
@@ -1141,6 +1154,7 @@ class ButlerService:
         must leave room for reasoning models, whose hidden reasoning tokens
         count against the budget before any visible content is produced.
         """
+        self._reject_unmetered_model_dispatch(context)
         _ = context
         api_key = os.environ.get(self._config.api_key_env_var, "")
         if not api_key:

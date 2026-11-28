@@ -445,9 +445,24 @@ class BetaAuditLog(AuditLog):
             "SELECT result, evidence FROM audit_entries WHERE entry_id = ?", (entry_id,)
         )
         row = await cursor.fetchone()
-        if entry_id != entry.entry_id or row != (entry.result, _json(entry.evidence)):
+        if not self.is_acknowledged(entry, entry_id, row):
             raise RuntimeError("beta audit append was not acknowledged")
         return entry_id
+
+    @staticmethod
+    def is_acknowledged(
+        entry: AuditEntry, acknowledgement: str, row: Any
+    ) -> bool:
+        """One shared definition of a durable, readable beta acknowledgement."""
+        return acknowledgement == entry.entry_id and row == (entry.result, _json(entry.evidence))
+
+    async def append_verified(self, entry: AuditEntry) -> bool:
+        """Append and return whether a durable acknowledgement was read back."""
+        try:
+            await self.append_beta(entry)
+        except Exception:  # noqa: BLE001 - callers decide how to fail closed
+            return False
+        return True
 
 
 def _json(value: Any) -> str | None:

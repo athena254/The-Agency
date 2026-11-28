@@ -9,10 +9,34 @@ boundaries so SQLite, Neo4j, and Qdrant backends can share them.
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
+
+from agency.peers.canonical import (
+    SchemaError,
+    digest_json,
+    validate_consumer_id,
+    validate_peer_id,
+    validate_string,
+)
+
+_PRINCIPAL_ID_RE = re.compile(r"principal:[0-9a-f]{32}\Z")
+
+
+def validate_identity(value: Any, field: str = "identity") -> str:
+    """Accept only derived peer, consumer, or principal identities (ADR-005)."""
+    if type(value) is not str:
+        raise SchemaError(f"invalid {field}")
+    if value.startswith("peer_"):
+        return validate_peer_id(value, field)
+    if value.startswith("consumer_"):
+        return validate_consumer_id(value, field)
+    if _PRINCIPAL_ID_RE.fullmatch(value) is not None:
+        return value
+    raise SchemaError(f"invalid {field}")
 
 
 def utc_now() -> datetime:
@@ -53,6 +77,83 @@ class EdgeType(str, Enum):
     MEMBER_OF = "member_of"
     TRUSTS = "trusts"
     SUPERSEDES = "supersedes"
+
+
+class RelationshipKind(str, Enum):
+    """Directed relationship kinds for affected-set accounting (ADR-005)."""
+
+    OWNER = "owner"
+    CONSUMER = "consumer"
+
+
+@dataclass(frozen=True, slots=True)
+class Relationship:
+    """Directed resource-to-identity edge carrying a reason and a version."""
+
+    source: str
+    target: str
+    kind: RelationshipKind
+    reason: str
+    version: int = 1
+
+    def __post_init__(self) -> None:
+        validate_string(self.source, "source", maximum=256)
+        validate_identity(self.target, "target")
+        if type(self.kind) is not RelationshipKind:
+            raise SchemaError("invalid relationship kind")
+        validate_string(self.reason, "reason", maximum=256)
+        if type(self.version) is not int or self.version < 1:
+            raise SchemaError("invalid relationship version")
+
+
+@dataclass(frozen=True, slots=True)
+class AffectedMember:
+    """One affected identity and its recorded reason (ADR-005)."""
+
+    identity: str
+    reason: str
+
+    def __post_init__(self) -> None:
+        validate_identity(self.identity, "identity")
+        validate_string(self.reason, "reason", maximum=1024)
+
+
+@dataclass(frozen=True, slots=True)
+class AffectedSetSnapshot:
+    """Immutable, versioned affected set bound to one proposal (ADR-005)."""
+
+    proposal_id: str
+    version: int
+    members: tuple[AffectedMember, ...]
+
+    def __post_init__(self) -> None:
+        validate_string(self.proposal_id, "proposal_id", maximum=128)
+        if type(self.version) is not int or self.version < 1:
+            raise SchemaError("invalid snapshot version")
+        if type(self.members) is not tuple:
+            raise SchemaError("invalid snapshot members")
+        seen: set[str] = set()
+        identities: list[str] = []
+        for member in self.members:
+            if type(member) is not AffectedMember:
+                raise SchemaError("invalid snapshot member")
+            if member.identity in seen:
+                raise SchemaError("duplicate affected member")
+            seen.add(member.identity)
+            identities.append(member.identity)
+        if identities != sorted(identities):
+            raise SchemaError("snapshot members must be sorted")
+
+    def body(self) -> dict[str, Any]:
+        return {
+            "proposal_id": self.proposal_id,
+            "version": self.version,
+            "members": [{"identity": m.identity, "reason": m.reason} for m in self.members],
+        }
+
+    @property
+    def digest(self) -> str:
+        return digest_json(self.body())
 
 
 @dataclass(frozen=True)
@@ -305,13 +406,18 @@ class LatticeConfig:
 
 
 __all__ = [
+    "AffectedMember",
+    "AffectedSetSnapshot",
     "ConsensusProposal",
     "EdgeType",
     "LatticeConfig",
     "LatticeEvent",
     "NodeType",
+    "Relationship",
+    "RelationshipKind",
     "Reputation",
     "Vote",
     "ensure_utc",
     "utc_now",
+    "validate_identity",
 ]

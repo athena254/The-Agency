@@ -26,15 +26,21 @@ from agency.lattice.audit_chain import GENESIS_HASH, compute_event_hash
 from agency.lattice.backends.base import Embedder, LatticeBackend
 from agency.lattice.config import get_config
 from agency.lattice.models import (
+    AffectedMember,
+    AffectedSetSnapshot,
     ConsensusProposal,
     EdgeType,
     LatticeConfig,
     LatticeEvent,
     NodeType,
+    Relationship,
+    RelationshipKind,
     Reputation,
     Vote,
     utc_now,
 )
+from agency.memory.sms.scope import PrincipalScope
+from agency.peers.canonical import SchemaError, digest_json, validate_string
 
 log = structlog.get_logger(__name__)
 
@@ -78,6 +84,131 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
     if denom == 0.0:
         return 0.0
     return sum(x * y for x, y in zip(a, b)) / denom
+
+
+class RelationshipGraph:
+    """Directed resource-to-identity graph with immutable affected-set snapshots.
+
+    Owner edges accept only derived peer or principal identities; a caller
+    cannot install a raw agent id as an owner (ADR-005).
+    """
+
+    def __init__(self) -> None:
+        self._edges: dict[tuple[str, str, RelationshipKind], Relationship] = {}
+        self._resource_state: dict[str, tuple[str, int]] = {}
+        self._snapshots: dict[str, AffectedSetSnapshot] = {}
+
+    @staticmethod
+    def _identity(value: str | PrincipalScope) -> str:
+        return value.agent_id if isinstance(value, PrincipalScope) else value
+
+    @staticmethod
+    def _kind(value: RelationshipKind | str) -> RelationshipKind:
+        if isinstance(value, RelationshipKind):
+            return value
+        try:
+            return RelationshipKind(value)
+        except (TypeError, ValueError) as exc:
+            raise SchemaError("invalid relationship kind") from exc
+
+    @staticmethod
+    def _fingerprint(members: tuple[AffectedMember, ...]) -> str:
+        return digest_json([[member.identity, member.reason] for member in members])
+
+    def record(
+        self,
+        source: str,
+        target: str | PrincipalScope,
+        kind: RelationshipKind | str,
+        reason: str,
+    ) -> Relationship:
+        """Record an edge; a changed reason creates the next edge version."""
+        validate_string(source, "source", maximum=256)
+        identity = self._identity(target)
+        coerced = self._kind(kind)
+        if (
+            coerced is RelationshipKind.OWNER
+            and isinstance(identity, str)
+            and identity.startswith("consumer_")
+        ):
+            raise SchemaError("owner identity must be a peer or principal")
+        key = (source, identity, coerced)
+        existing = self._edges.get(key)
+        if existing is not None and existing.reason == reason:
+            return existing
+        version = existing.version + 1 if existing is not None else 1
+        edge = Relationship(source, identity, coerced, reason, version)
+        self._edges[key] = edge
+        return edge
+
+    def edges(self, source: str) -> tuple[Relationship, ...]:
+        """Edges directed out of ``source`` in insertion order."""
+        validate_string(source, "source", maximum=256)
+        return tuple(
+            edge
+            for (edge_source, _target, _kind), edge in self._edges.items()
+            if edge_source == source
+        )
+
+    def remove(
+        self,
+        source: str,
+        target: str | PrincipalScope,
+        kind: RelationshipKind | str,
+    ) -> bool:
+        """Remove an edge; ``False`` when no edge was present."""
+        validate_string(source, "source", maximum=256)
+        key = (source, self._identity(target), self._kind(kind))
+        return self._edges.pop(key, None) is not None
+
+    def snapshot_for(self, source: str, proposal_id: str) -> AffectedSetSnapshot:
+        """Freeze the current affected set; version bumps only when it changes."""
+        validate_string(source, "source", maximum=256)
+        validate_string(proposal_id, "proposal_id", maximum=128)
+        reasons: dict[str, list[str]] = {}
+        for (edge_source, identity, _kind), edge in self._edges.items():
+            if edge_source == source:
+                reasons.setdefault(identity, []).append(edge.reason)
+        if not reasons:
+            raise SchemaError("no recorded relationships for affected set")
+        members = tuple(
+            AffectedMember(identity, "; ".join(sorted(values)))
+            for identity, values in sorted(reasons.items())
+        )
+        fingerprint = self._fingerprint(members)
+        previous = self._resource_state.get(source)
+        if previous is not None and previous[0] == fingerprint:
+            version = previous[1]
+        else:
+            version = 1 if previous is None else previous[1] + 1
+            self._resource_state[source] = (fingerprint, version)
+        existing = self._snapshots.get(proposal_id)
+        if (
+            existing is not None
+            and existing.version == version
+            and self._fingerprint(existing.members) == fingerprint
+        ):
+            return existing
+        snapshot = AffectedSetSnapshot(proposal_id, version, members)
+        self._snapshots[proposal_id] = snapshot
+        return snapshot
+
+    def snapshot(self, proposal_id: str) -> AffectedSetSnapshot:
+        """The recorded snapshot for ``proposal_id``."""
+        snapshot = self._snapshots.get(proposal_id)
+        if snapshot is None:
+            raise SchemaError("unknown affected-set snapshot")
+        return snapshot
+
+    def validate_voter(self, proposal_id: str, voter_id: str, version: int) -> AffectedMember:
+        """Reject stale versions and substituted voters; return the member."""
+        snapshot = self.snapshot(proposal_id)
+        if type(version) is not int or version != snapshot.version:
+            raise SchemaError("stale affected-set version")
+        for member in snapshot.members:
+            if member.identity == voter_id:
+                return member
+        raise SchemaError("voter is not in the affected set")
 
 
 class InMemoryLatticeBackend:
@@ -898,6 +1029,7 @@ class Lattice:
         )
         self.governance = governance_cls(self.backend)
         self.reputation = reputation_cls(self.backend)
+        self.relationships = RelationshipGraph()
         log.info("lattice.api.created", backend=self.config.backend)
 
     def _set_managed(self, key: object, loop: asyncio.AbstractEventLoop) -> None:
@@ -1370,4 +1502,5 @@ __all__ = [
     "GovernanceEngine",
     "InMemoryLatticeBackend",
     "Lattice",
+    "RelationshipGraph",
 ]

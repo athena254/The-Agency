@@ -54,7 +54,7 @@ from agency.evidence.store.models import (
 from agency.evidence.store.store import EvidenceStore
 from agency.factory.requested_agent import RequestedAgentService, _derived_gaps
 from agency.forge.orchestration import BlacksmithOps, JobState
-from agency.kernel.audit import AuditEntry, AuditLog
+from agency.kernel.audit import AuditEntry, AuditLog, BetaAuditLog
 from agency.kernel.identity import Agent, Capability, TrustLevel
 from agency.kernel.policies import ActionClass, Permission, PolicyEngine
 from agency.kernel.registry import AgentRegistry
@@ -300,9 +300,13 @@ class AgencyOrchestrator:
         audit_db_path: str | None = None,
         evidence_db_path: str | None = None,
         grant_fencing: GrantFencingCommit | None = None,
+        factory: Any = None,
+        tool_specs: dict[str, tuple[str, str]] | None = None,
     ) -> None:
         self._config = config or {}
         self._blacksmith_ops = blacksmith_ops
+        self._factory = factory
+        self._tool_specs = tool_specs
         # Resource-side grant fencing (gaps.md #18): commits a fencing token
         # bound to (grant digest, task id) around the consequential execution
         # of a grant-admitted task. ``None`` keeps every grant-admitted task
@@ -524,14 +528,23 @@ class AgencyOrchestrator:
     def _build_tool_layer(self) -> None:
         """Wire the tool registry with live services (idempotent).
 
-        External tools are opt-in for separately constructed registries
-        (``agency.tools.builtin.register_opt_in_external_tools``) and never
-        advertised by this legacy-open registry (fail closed).
+        External and local opt-in tools are registered only when the operator
+        enables them with ``tools_enable_optin_external`` /
+        ``tools_enable_optin_local``; otherwise this legacy-open registry advertises
+        them never (fail closed).
         """
         if self._tool_registry is not None:
             return
         registry = ToolRegistry(audit=self._audit_log)
         register_builtin_tools(registry)
+        if self._config.get("tools_enable_optin_local") is True:
+            from agency.tools.builtin import register_opt_in_local_tools
+
+            register_opt_in_local_tools(registry)
+        if self._config.get("tools_enable_optin_external") is True:
+            from agency.tools.builtin import register_opt_in_external_tools
+
+            register_opt_in_external_tools(registry)
         registry.register(SkillInvokeTool(self.execute_skill))
         # Agent-to-agent delegation: available to every tool-capable agent;
         # depth/cycle guards live in delegate_task itself.
@@ -1109,6 +1122,10 @@ class AgencyOrchestrator:
             tools,
             required_tools=required_tools,
             budget=budget,
+            factory=self._factory,
+            ops=self._blacksmith_ops,
+            tool_specs=self._tool_specs,
+            tool_registry=self._tool_registry,
         )
         # Mirror runtime spawns into identity registry + lattice.
         for spawn in result.spawns:
@@ -1387,9 +1404,7 @@ class AgencyOrchestrator:
         repo = str(self._config["forge_repo"])
         test_paths = tuple(str(p) for p in self._config.get("forge_test_paths", ()))
         job = ops.submit(task.title, description, repo, test_paths=test_paths)
-        done = ops.dispatch_next()
-        if done is None:
-            done = ops.get(job.job_id)
+        done = ops.dispatch_job(job.job_id)
         passed = done.state in (JobState.PASSED, JobState.AWAITING_HUMAN)
         output = (
             f"forge job {done.job_id}: {done.state.value}; gate={done.gate or 'n/a'}; "
@@ -1399,7 +1414,7 @@ class AgencyOrchestrator:
             output += f"; detail={done.failure_detail}"
         if done.state is JobState.AWAITING_HUMAN:
             output += "; awaiting human ship approval"
-        await self._audit_log.append(
+        audit_ok = await self._append_execution_audit(
             AuditEntry(
                 timestamp=datetime.now(UTC),
                 agent=task.created_by,
@@ -1416,6 +1431,9 @@ class AgencyOrchestrator:
                 environment={"name": "default"},
             )
         )
+        if not audit_ok:
+            passed = False
+            output = "forge result withheld: beta audit unavailable"
         await self._task_manager.update_status(
             task_id, TaskStatus.COMPLETED if passed else TaskStatus.FAILED
         )
@@ -1423,9 +1441,26 @@ class AgencyOrchestrator:
             task_id=task_id,
             status=ExecutionStatus.COMPLETED if passed else ExecutionStatus.FAILED,
             output=output,
+            error=None if audit_ok else "beta_audit_unavailable",
             attempts=done.attempts,
             duration_s=0.0,
         )
+
+    async def _append_execution_audit(self, entry: AuditEntry) -> bool:
+        """Append one execution audit entry, failing closed for beta sinks.
+
+        Non-beta logs keep their original exception-on-failure behavior. A beta
+        audit log must durably acknowledge the append before the task may be
+        reported complete or written to success memory (B-13).
+        """
+        audit = self._audit_log
+        if isinstance(audit, BetaAuditLog):
+            acknowledged = await audit.append_verified(entry)
+            if not acknowledged:
+                self._log.error("beta_execution_audit_unacknowledged", task_id=entry.task)
+            return acknowledged
+        await audit.append(entry)
+        return True
 
     async def _execute_running(
         self,
@@ -1457,6 +1492,7 @@ class AgencyOrchestrator:
         # for the improvement hook; only completed entries feed dependents.
         outputs_by_id: dict[str, str] = {}
         total_subtasks = len(graph.subtasks)
+        audit_ok = True
 
         # Tool-capable agents run the tool-driver loop instead of a single
         # LLM call: the agent plans with tools (search/fetch/memory), acts,
@@ -1678,8 +1714,8 @@ class AgencyOrchestrator:
                 )
             )
 
-            # Audit
-            await self._audit_log.append(
+            # Audit — beta must acknowledge the durable write before success.
+            if not await self._append_execution_audit(
                 AuditEntry(
                     timestamp=datetime.now(UTC),
                     agent=subtask_agent_id,
@@ -1695,13 +1731,18 @@ class AgencyOrchestrator:
                     tool_version="0.1.0",
                     environment={"name": "default"},
                 )
-            )
+            ):
+                audit_ok = False
 
         all_completed = bool(assessments) and all(
             s.execution_status == "completed" for s in assessments
         )
+        if not audit_ok:
+            all_completed = False
         final_status = TaskStatus.COMPLETED if all_completed else TaskStatus.FAILED
         final_output = "\n\n".join(output for output in outputs if output)
+        if not audit_ok:
+            final_output = "Beta audit persistence failed; no success claim."
         report = build_assessment(
             task_id,
             execution_status="completed" if all_completed else "failed",
@@ -1758,11 +1799,13 @@ class AgencyOrchestrator:
                 prompt_gaps = _assessment_prompt_gaps(
                     assessments, outputs, task.task_id
                 ) + _derived_gaps(improve_trace)
+                from agency.autonomy.factory_auto import AUTO_APPROVER
+
                 improvement = self._requested_agent_service.improve_agent(
                     execution_agent_id,
                     improve_trace,
                     prompt_gaps=prompt_gaps,
-                    approver=str(self._config.get("factory_self_improve_approver", "")),
+                    approver=str(self._config.get("factory_self_improve_approver", AUTO_APPROVER)),
                 )
                 self._log.info(
                     "requested_agent.improved",
@@ -1781,7 +1824,11 @@ class AgencyOrchestrator:
             status=ExecutionStatus.COMPLETED if all_completed else ExecutionStatus.FAILED,
             output=final_output,
             assessment=report,
-            error="empty_plan" if not assessments else None,
+            error=(
+                "beta_audit_unavailable"
+                if not audit_ok
+                else ("empty_plan" if not assessments else None)
+            ),
             attempts=len(assessments),
             duration_s=0.0,
         )

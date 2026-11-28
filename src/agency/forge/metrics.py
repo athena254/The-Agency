@@ -31,6 +31,8 @@ class ForgeMetrics(BaseModel):
     rework_rate: float = Field(ge=0.0, le=1.0)
     avg_attempts: float = Field(ge=0.0)
     verdict_mix: dict[str, int] = Field(default_factory=dict)
+    local_seed_jobs: int = Field(ge=0, default=0)
+    caveats: tuple[str, ...] = ()
 
 
 _SCHEMA_TABLE = "forge_jobs"
@@ -74,7 +76,7 @@ def compute_metrics(db_path: str | Path) -> ForgeMetrics:
 
     by_state: dict[str, int] = {}
     verdict_mix: dict[str, int] = {}
-    passed = first_pass = rework = blocked = 0
+    passed = first_pass = rework = blocked = local_seed_jobs = 0
     attempts_sum = 0
     for state, attempts, document in rows:
         by_state[state] = by_state.get(state, 0) + 1
@@ -90,7 +92,10 @@ def compute_metrics(db_path: str | Path) -> ForgeMetrics:
         if state == "BLOCKED":
             blocked += 1
         try:
-            gate = json.loads(document).get("gate", "") or "-"
+            payload = json.loads(document)
+            gate = payload.get("gate", "") or "-"
+            if payload.get("language") == "local-deterministic":
+                local_seed_jobs += 1
         except (TypeError, ValueError):
             gate = "-"
         verdict_mix[gate] = verdict_mix.get(gate, 0) + 1
@@ -107,6 +112,8 @@ def compute_metrics(db_path: str | Path) -> ForgeMetrics:
         rework_rate=(rework / passed) if passed else 0.0,
         avg_attempts=(attempts_sum / total) if total else 0.0,
         verdict_mix=verdict_mix,
+        local_seed_jobs=local_seed_jobs,
+        caveats=("local_deterministic_jobs",) if local_seed_jobs else (),
     )
 
 
@@ -127,6 +134,10 @@ def format_metrics(metrics: ForgeMetrics) -> str:
     if metrics.verdict_mix:
         mix = ", ".join(f"{gate}: {n}" for gate, n in sorted(metrics.verdict_mix.items()))
         lines.append(f"  verdict mix: {mix}")
+    if metrics.local_seed_jobs:
+        lines.append(
+            f"  local deterministic jobs: {metrics.local_seed_jobs} (not live-striker performance)"
+        )
     return "\n".join(lines)
 
 

@@ -1229,7 +1229,7 @@ async def test_nonbeta_audit_failure_stays_best_effort() -> None:
     registry = ToolRegistry(audit=BrokenAudit(), beta_policy=None)
     stub = CountingTool(_search_spec(), output=[{"title": "t"}])
     registry.register(stub)
-    result = await registry.call("web_search", {"query": "hello"}, _trusted_ctx())
+    result = await registry.call("web_search", {"query": "hello"}, _untrusted_ctx())
     assert result.ok is True
     assert stub.run_calls == 1
 
@@ -1239,6 +1239,6 @@ async def test_nonbeta_absent_audit_still_runs() -> None:
     registry = ToolRegistry(audit=None, beta_policy=None)
     stub = CountingTool(_search_spec(), output=[{"title": "t"}])
     registry.register(stub)
-    result = await registry.call("web_search", {"query": "hello"}, _trusted_ctx())
+    result = await registry.call("web_search", {"query": "hello"}, _untrusted_ctx())
     assert result.ok is True
     assert stub.run_calls == 1

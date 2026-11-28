@@ -56,6 +56,8 @@ def main() -> None:
         "tool",
         "ship",
         "status",
+        "self-improve",
+        "seed-metrics",
         "metrics",
         "calibrate-export",
         "calibrate-score",

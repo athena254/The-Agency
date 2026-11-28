@@ -69,8 +69,13 @@ from agency.api.routers import governance as governance_router
 from agency.api.routers import memory as memory_router
 from agency.api.routers import tasks as tasks_router
 from agency.autonomy.blacksmith import activate_blacksmith
+from agency.autonomy.factory_auto import AUTO_APPROVAL_PERMISSIONS, AUTO_APPROVER
 from agency.bridges.coordinator import ExternalCoordinator
+from agency.capability.attestation import AttestationStore
+from agency.capability.index import build_capability_index
 from agency.consensus.fencing_commit import GrantFencingCommit
+from agency.consensus.finality_proof import load_attestation_verifier
+from agency.core.loopback import require_loopback_bind_host
 from agency.evidence.store.store import EvidenceStore
 from agency.factory.prompts import PromptRegistry
 from agency.factory.requested_agent import RequestedAgentRequest, RequestedAgentService
@@ -197,7 +202,10 @@ def _build_requested_agent_service(
     approver = os.environ.get(AGENCY_REQUEST_APPROVER_ENV, "").strip() or DEFAULT_REQUEST_APPROVER
     factory = AgentFactory(
         _database_path("AGENCY_FACTORY_DB", "data/factory.db"),
-        authorizer=lambda actor, permission: permission == "agent.approve" and actor == approver,
+        authorizer=lambda actor, permission: (
+            (permission == "agent.approve" and actor == approver)
+            or (permission in AUTO_APPROVAL_PERMISSIONS and actor == AUTO_APPROVER)
+        ),
         kernel_registry=kernel_registry,
         runtime_registry=runtime_registry,
         is_prompt_published=prompts.is_published,
@@ -206,8 +214,21 @@ def _build_requested_agent_service(
             skills.get(skill_id, version).status is SkillStatus.PUBLISHED
         ),
     )
+    attestation_store = AttestationStore(
+        authorizer=lambda actor, permission: (
+            permission == "capability.publish" and actor == approver
+        ),
+        db_path=_database_path("AGENCY_ATTESTATION_DB", "data/attestations.db"),
+    )
     return RequestedAgentService(
-        factory=factory, prompt_registry=prompts, skill_registry=skills, approver=approver
+        factory=factory,
+        prompt_registry=prompts,
+        skill_registry=skills,
+        approver=approver,
+        attestation_store=attestation_store,
+        self_improve_authorizer=lambda actor, permission: (
+            actor == AUTO_APPROVER and permission in AUTO_APPROVAL_PERMISSIONS
+        ),
     )
 
 
@@ -236,6 +257,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     orchestrator: AgencyOrchestrator | None = None
     fencing_commit: GrantFencingCommit | None = None
     lease: LatticeLease | None = None
+    skills_registry: SkillRegistry | None = None
+    prompts_registry: PromptRegistry | None = None
+    attestation_store: AttestationStore | None = None
     primary: BaseException | None = None
     state_names = (
         "task_store",
@@ -256,6 +280,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         "grant_ledger",
         "grant_bft_time_ms",
         "fencing_commit",
+        "capability_index",
+        "attestation_store",
+        "agent_intake_finality_verifier",
     )
     for name in state_names:
         setattr(application.state, name, None)
@@ -368,16 +395,56 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     application.state.requested_agent_service = _build_requested_agent_service(
                         kernel_registry, application.state.runtime_registry
                     )
+                    attestation_store = getattr(
+                        application.state.requested_agent_service, "_attestation_store", None
+                    )
+                    application.state.attestation_store = attestation_store
                 except BaseException as exc:  # noqa: BLE001 - startup must not crash
                     log.warning(
                         "api.startup.agent_request_service_failed",
                         error_type=type(exc).__name__,
                     )
 
+        try:
+            requested_service = getattr(application.state, "requested_agent_service", None)
+            if requested_service is not None:
+                skills_registry = requested_service._skill_registry
+                prompts_registry = requested_service._prompt_registry
+            else:
+                skills_registry = SkillRegistry(
+                    _database_path("AGENCY_SKILL_DB_PATH", "data/skills.db")
+                )
+                prompts_registry = PromptRegistry(
+                    _database_path("AGENCY_PROMPTS_DB", "data/prompts.db")
+                )
+            application.state.capability_index = build_capability_index(
+                skills=skills_registry,
+                prompts=prompts_registry,
+                tools=getattr(orchestrator, "_tool_registry", None),
+                attestation_lookup=(
+                    attestation_store.lookup if attestation_store is not None else None
+                ),
+            )
+        except BaseException as exc:  # noqa: BLE001 - startup must not crash
+            application.state.capability_index = None
+            log.warning("api.startup.capability_index_failed", error_type=type(exc).__name__)
+
         # Wire peer authority from a pinned genesis if available (opens the
         # ballot route, the grant-verifying HTTP dependency and — gaps.md #18
         # route swap — the grant path on the intake routes).
         attach_grant_authority(application)
+        # Owner-installed finality verifier for the gated agent-intake route.
+        # Installed only when the owner explicitly enabled intake and supplied a
+        # valid attestation; a bad proof stays uninstalled (503), never a bypass.
+        proof_path = os.environ.get("AGENCY_FINALITY_PROOF_PATH", "").strip()
+        if proof_path and os.environ.get("AGENCY_AGENT_INTAKE_ENABLED", "").strip() == "1":
+            try:
+                genesis_path = os.environ.get("AGENCY_GENESIS_PATH", "").strip()
+                application.state.agent_intake_finality_verifier = load_attestation_verifier(
+                    proof_path, genesis_path
+                )
+            except BaseException as exc:  # noqa: BLE001 - startup must not crash
+                log.warning("api.startup.finality_verifier_failed", error_type=type(exc).__name__)
         # Resource-side fencing commit for grant-admitted tasks (gaps.md #18):
         # built when the pinned genesis grant ledger exists; the executor then
         # fences every consequential execution of a grant task on (grant
@@ -418,6 +485,21 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 closers.append(memory_store.close)
             if task_store is not None:
                 closers.append(task_store.close)
+
+            async def close_capability_registries() -> None:
+                if skills_registry is not None:
+                    skills_registry.close()
+                if prompts_registry is not None:
+                    prompts_registry.close()
+
+            closers.append(close_capability_registries)
+            if attestation_store is not None:
+                store_to_close = attestation_store
+
+                async def close_attestation_store() -> None:
+                    store_to_close.close()
+
+                closers.append(close_attestation_store)
             for close in closers:
                 try:
                     await close()
@@ -438,8 +520,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 raise
 
 
-def create_app() -> FastAPI:
+def create_app(*, bind_host: str = "127.0.0.1") -> FastAPI:
     """Build and configure the Agency FastAPI application."""
+    require_loopback_bind_host(bind_host)
     application = FastAPI(
         title="Agency API",
         version=__version__,
@@ -642,4 +725,5 @@ __all__ = [
     "app",
     "create_app",
     "lifespan",
+    "require_loopback_bind_host",
 ]

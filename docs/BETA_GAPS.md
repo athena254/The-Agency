@@ -40,3 +40,66 @@ The pushed `a997abc` checkpoint includes the disk-backed budget foundation throu
 - **B-17:** `34309e0` specifies independently running known peers, per-peer stores, affected-consumer input and no global orchestrator authority. **Peer execution is not implemented.** Fault class/quorum, membership and human-attestation proof remain undecided; consequential actions remain disabled. `d375102` maps the HTTP bypasses. `b10036d` and `af7b7f4` now deny all Agency/legacy Butler HTTP requests except GET health, including independently mounted Agency routers; reviewed for this narrow local cutover and tested on isolated branches. This is a temporary closed gate, **not** an implemented peer grant verifier, Telegram protection or proof that downstream actuators require a grant. An isolated, independently reviewed cryptographic envelope primitive was integrated as `b72923c` and `d3d6ef5` (the corrected branch suite reported **952 passed**); it signs/verifies bounded canonical peer messages but has **no authenticated transport, pinned membership, durable replay, quorum, grant or actuator connection**. It is not a decentralized runtime.
 - **Extra tools:** `cd2afd4` specified opt-in nonbeta calculator and UTC-time tools; `fc15891` and `7d95c42` add them as dormant, explicit opt-ins without adding them to the legacy-open `register_all`. Independent review passed this limited merge after the beta helper was changed to construct a fresh strict search-only registry. **Production beta does not call that helper or bind a trusted principal; the new tools are not enabled in beta.**
 - **B-11 / B-09:** source consolidation and nonbeta restart did not overwrite `data/lattice.db` or its SQLite sidecars. A SQLite backup was taken before the restart. The canonical working tree still shows runtime database changes and an untracked probe file; preserve them. A successful standalone long-poll probe and Bot API menu check do **not** establish an owner-side reply or beta readiness.
+
+## Beta-readiness slice â€” 2026-11-27 (branch `beta/agency-forge-ready`)
+
+This section records the current branch only. It does **not** promote any `Open`/`Blocked` row above to complete; those still require owner-side probes.
+
+- **Forge**: `forge mcp` delegates to the real MCP app; pipeline/review/external-agent reports persist and are listable; MCP pipeline calls accept an explicit `db` and bounded `timeout_s` (honest `pipeline_timeout` verdict); default striker protection covers nested secrets/CI/spec surfaces via `is_protected`; autonomous forge tasks receive factory/ops/tool specs and dispatch the exact submitted job.
+- **Capability layer**: registered tools project to `TOOL_ADAPTER` contracts and are accepted by the resolver, with digest verification intact.
+- **Factory / promotion**: autonomy installs a bounded non-self authorizer (`autonomy-policy`, only `agent.approve`/`agent.self_improve`) instead of writing factory state directly; an existing human authorizer is never replaced. Requested-agent self-improvement uses that identity online, remains L0-only, audited and reversible.
+- **Peer delegation**: ACP server/runtime and strict A2A canonical envelopes merged from `agency-loop`; `delegate_over_a2a` carries a validated delegation over the existing local task lifecycle and fails closed for unknown remote agents. This is **not** peer authority.
+- **Tools**: opt-in local/external registration is explicit via config flags; nothing is advertised implicitly.
+
+Second slice â€” beta blockers addressed in code (still requiring live owner probes):
+- **B-04/B-14**: a `BetaPrincipal` on a legacy-open registry is limited to an explicit safe-tool allowlist (`calculator`, `utc_time`); self-declared `READ_ONLY` is not authorization; unknown factory kwargs are rejected.
+- **B-13**: a shared `BetaAuditLog.append_verified` acknowledgement gate now covers classic and Forge execution; an unacknowledged append forces FAILED with scrubbed output and no success memory.
+- **B-18**: one shared loopback validator is enforced in `create_app`, the pilot launcher and `agency start --host`; `localhost` resolves to `127.0.0.1` at validation time. Caller authentication is still open.
+- **B-12**: beta webhook startup stays refused even with a Butler wired; polling-only beta remains the safe path.
+- **ADR-001**: owner-accepted revisions (4 validators, `>2/3` weighted quorum, f=1 Byzantine with crash-only beta evidence, digest-pinned CometBFT 0.38.26, native Ed25519/STS P2P with mTLS deferred).
+
+Still open: B-01/02/03/05/06/09/15/16 live owner probes; B-08 hostile-code isolation; B-17 real peer authority (keys/genesis, digest-pinned binary, multi-host evidence); B-18 caller authentication. `POST /v1/agents` remains 503.
+
+Third slice — remaining code blockers addressed (owner probes still required):
+- **B-06/B-07**: `reserve_model_call` now runs on the real model dispatch path; exact binding/store types and exact `True` acknowledgement are required; Butler raw model seams refuse unmetered dispatch when a principal is present.
+- **B-17 (partial)**: a strict owner-pinned genesis loader validates exactly 4 distinct Ed25519 validators with equal power, chain ID and matching digest; absent/invalid genesis leaves grant authority detached (503). This is configuration validation, not consensus or finality. Real keys/genesis, digest-pinned CometBFT and multi-host evidence remain owner work.
+- **Forge self-improve**: `agency forge self-improve` wired to the guarded loop; dry-run is side-effect free, publication requires an operator-provisioned approver (`AGENCY_FORGE_ISSUE_APPROVER`), allow-listed repo and explicit `--execute`, report detail is redacted, the issue URL is validated, and jobs are queued but never dispatched.
+- **Capability projection**: `CapabilityIndex` is built at API startup from shared skill/prompt/tool registries (including `TOOL_ADAPTER`) and stored on app state, fail-closed on error; no authorization change.
+
+Still open: B-01/02/03/05/09/15/16 live owner probes, B-08 hostile-code isolation, B-17 real peer authority (owner keys/genesis, digest-pinned binary, multi-host evidence), B-18 caller authentication, and live forge first-pass metrics. `POST /v1/agents` remains 503.
+
+Fourth slice — beta MVP hardening:
+- **B-18**: `/api/session` remains the data-free loopback CSRF bootstrap (returns only `csrf_token`); every operational `/api/*` except the pilot bootstrap set requires the injected `OwnerAuthenticator` bearer. Browser flow stays working; tests pin 401 on missing/wrong bearer for pilot APIs.
+- **Forge metrics**: a deterministic local runner applies a real patch in an isolated worktree; existing gates compute genuine verdicts. Seeded jobs are marked `language="local-deterministic"` and `forge metrics` reports `local_deterministic_jobs` with caveat `local_deterministic_jobs` — never live-striker performance.
+- **Attestation**: `AttestationStore` is SQLite-backed with `synchronous=FULL`; prompt publication now shares one attestation-gated helper with skills; production API wires a durable store and an attestation lookup into the capability index. Unattested published prompts project as `PUBLISHED_UNATTESTED`.
+- **ADRs**: ADR-002 accepts B-08 as no-L2/no-hostile-code for beta; ADR-003 accepts B-17 as genesis-validation-only.
+
+Still open (owner/infra, not code): B-01/02/03/05/09/15/16 live probes, B-08 real isolation, B-17 real peer authority, and `POST /v1/agents` (503).
+
+Fifth slice — Lattice governance and governed memory (ADR-005):
+- Relationship graph + immutable versioned affected-set snapshots with one reason per member; silent voter substitution rejected.
+- Governance decision rules implemented: general decisions require majority AND approve threshold 0.66, deny is recorded evidence; memory-access decisions add owner/consumer deny veto; missing input blocks until deadline then fails closed; ballots are version-bound with sequence and idempotency keys.
+- Governed memory: per-field policy none/metadata/read/write over content/title/tags/tier/created_at, time-limited decision-bound scopes with SQL binding, no unscoped fallback, and grant issuance bound to a passed decision id.
+- Still open: durable/replicated peer runtimes, real signed ballots from independent processes, actuator fencing wiring, product/UI wiring, and the four-process CometBFT staging. No host-independent claim.
+
+Sixth slice — remaining lattice work (single-host staging only):
+- Durable SQLite replication: signed decision/ballot history replayed into >=3 peer stores; all derive the same outcome; replay, conflict, forged signature and split-brain fail closed.
+- Real Ed25519 ballot verification with proposal-version, sequence and idempotency checks; integration with GovernanceEngine's verifier seam.
+- Actuator bridge: passed decision -> task-scoped grant -> fencing token -> durable receipt; crash-to-receipt reconciles as UNCERTAIN without re-execution.
+- Read-only decision API: affected set, ballots/evidence, missing inputs and honest status; no route casts a ballot or mutates policy.
+- Four-process CometBFT staging preparation: config generation, digest-pinned binary gate, loopback ABCI hosts, honest caveats; no real binary was run and no host-independent claim.
+
+Seventh slice — activation work (Hermes CLI workers, skill brief applied):
+- REAL CometBFT v0.38.26 binary built with Go and pinned by SHA-256. Four local validator processes + four Agency ABCI hosts were started on loopback; independent re-run reached committed height 3 with a real app_hash and confirmed cleanup. Evidence: docs/COMETBFT_LOCAL_STAGING.md and D:\agency-staging\verify-run-2\report.json. This is SINGLE-HOST STAGING only.
+- Portable multi-host contract validates peer ids, addresses, separate key/store paths, transport authentication and clock-skew; it emits commands but never executes them. No independent hosts were deployed.
+- Live probe harness checks credentials/config, runs bounded read-only probes, records digests and refuses to send without --execute. No real credentials exist here; operator must run it with them.
+- POST /v1/agents verifier-swap path implemented but NOT enabled: default 503; requires explicit owner flag, pinned genesis and an owner-installed finality verifier. See docs/AGENT_INTAKE_ENABLEMENT.md.
+
+Still open: independent hosts (no machines), real credentials for live probes, owner decision to enable agent intake, and host-independent/quorum/finality claims.
+
+Eighth slice — owner decision and activation preparation:
+- Owner approved agent intake enablement with gates intact (recorded in ADR-001 and docs/AGENT_INTAKE_ENABLEMENT.md). NOT activated: flag, genesis and proof still operator-supplied.
+- Added a real 3-of-4 Ed25519 quorum attestation verifier over chain_id/policy_version/height/app_hash, installed at startup only with explicit flag + pinned genesis + valid proof; bad proof stays uninstalled (503).
+- Added scripts/make_finality_proof.py so an owner can sign a proof from private-key PEM paths; private keys never appear in the proof.
+- This is application-level single-host staging evidence, not CometBFT light-client finality or host-independent authority.
+- Live probe prerequisites: none of TELEGRAM_BOT_TOKEN / AGENCY_API_TOKENS / AGENCY_AGENT_REQUEST_APPROVER / AGENCY_GENESIS_PATH are set here; the operator will set them and run scripts/live_probe_runbook.py.

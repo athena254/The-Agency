@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agency.forge.ci_feedback import is_valid_approver
 from agency.forge.correlation import make_key
+from agency.forge.external_agent import _redact_secrets
 from agency.forge.orchestration import BlacksmithOps, ForgeJob
 
 MAX_DETAIL_CHARS = 1000
@@ -78,7 +79,9 @@ def detect_problems(reports: list[dict[str, Any]]) -> tuple[ProblemCandidate, ..
         task_id = str(report.get("task_id") or "").strip()
         source = str(report.get("source") or report.get("kind") or "forge_report").strip()
         title = f"Forge gate {gate}: {task_id or source}"[:200]
-        detail = str(report.get("note") or report.get("failure_detail") or "")[:MAX_DETAIL_CHARS]
+        detail = _redact_secrets(
+            str(report.get("note") or report.get("failure_detail") or "")[:MAX_DETAIL_CHARS]
+        )
         key = make_key(task_id or source, f"issue:{gate}:{detail[:80]}")
         if key in seen:
             continue

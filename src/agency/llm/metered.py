@@ -70,6 +70,41 @@ class MeteredBinding:
         )
 
 
+async def reserve_model_call(metered: MeteredModel) -> None:
+    """Reserve one model call on the existing durable primitive.
+
+    A dispatch is authorized only by an exact boolean acknowledgement from the
+    matching store. No principal is created here; no storage exception text is
+    exposed to callers.
+    """
+    from agency.admission.budget import OwnerBudgetAdapter
+
+    binding, store = metered._binding, metered._store
+    owner = type(binding) is OwnerMeteredBinding
+    try:
+        if owner and type(binding) is OwnerMeteredBinding and type(store) is OwnerBudgetAdapter:
+            reserved = await store.reserve_model_call(
+                binding.grant.lease, limit=binding.grant.max_model_calls
+            )
+        elif type(binding) is MeteredBinding and type(store) is BetaBudgetStore:
+            reserved = await store.reserve_model_call(
+                binding.bot_id,
+                binding.update_id,
+                binding.user_id,
+                capability=binding.capability,
+            )
+        else:
+            raise MeteredDenied("metered: invalid binding")
+    except asyncio.CancelledError:
+        if not owner:
+            raise
+        raise MeteredDenied("metered: budget unavailable") from None
+    except Exception:  # noqa: BLE001 -- fail closed at storage boundary
+        raise MeteredDenied("metered: budget unavailable") from None
+    if reserved is not True:
+        raise MeteredDenied("metered: quota denied")
+
+
 class MeteredModel:
     """Concrete metered wrapper over a concrete ``LLMAdapter``."""
 
@@ -197,30 +232,7 @@ class MeteredModel:
             await self._check_owner(context)
         else:
             self._validate_beta(binding, context)
-        try:
-            if isinstance(binding, OwnerMeteredBinding) and isinstance(
-                self._store, OwnerBudgetAdapter
-            ):
-                reserved = await self._store.reserve_model_call(
-                    binding.grant.lease, limit=binding.grant.max_model_calls
-                )
-            elif isinstance(binding, MeteredBinding) and isinstance(self._store, BetaBudgetStore):
-                reserved = await self._store.reserve_model_call(
-                    binding.bot_id,
-                    binding.update_id,
-                    binding.user_id,
-                    capability=binding.capability,
-                )
-            else:
-                raise MeteredDenied("metered: invalid binding")
-        except asyncio.CancelledError:
-            if self._owner_grant is None:
-                raise
-            raise MeteredDenied("metered: budget unavailable") from None
-        except Exception as exc:
-            raise MeteredDenied("metered: budget unavailable") from exc
-        if reserved is not True if self._owner_grant is not None else not reserved:
-            raise MeteredDenied("metered: quota denied")
+        await reserve_model_call(self)
         await self._check_owner(context)
         call_id = uuid4().hex
         if self._spending is not None:
@@ -470,4 +482,10 @@ class MeteredModel:
             raise MeteredError("metered: audit unavailable")
 
 
-__all__ = ["MeteredBinding", "MeteredDenied", "MeteredError", "MeteredModel"]
+__all__ = [
+    "MeteredBinding",
+    "MeteredDenied",
+    "MeteredError",
+    "MeteredModel",
+    "reserve_model_call",
+]

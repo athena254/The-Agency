@@ -13,7 +13,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from agency.capability.adapters import CapabilityAdapter
+from agency.capability.adapters import (
+    CapabilityAdapter,
+    PromptCapabilityAdapter,
+    SkillCapabilityAdapter,
+    ToolCapabilityAdapter,
+)
 from agency.capability.contract import (
     CapabilityContract,
     CapabilityRef,
@@ -153,9 +158,37 @@ class CapabilityIndex:
         return len(self._index)
 
 
+def build_capability_index(
+    *, skills: Any, prompts: Any, tools: Any, attestation_lookup: Any = None
+) -> CapabilityIndex:
+    """Project the native skills, prompts and tools registries into one index."""
+
+    def skill_ids() -> list[str]:
+        rows = skills._conn.execute("SELECT DISTINCT skill_id FROM skills").fetchall()
+        return [row[0] for row in rows]
+
+    def prompt_ids() -> list[str]:
+        return [spec.prompt_id for spec in prompts.list_specs()]
+
+    index = CapabilityIndex(
+        [
+            SkillCapabilityAdapter(
+                skills, attestation_lookup=attestation_lookup, list_ids=skill_ids
+            ),
+            PromptCapabilityAdapter(
+                prompts, attestation_lookup=attestation_lookup, list_ids=prompt_ids
+            ),
+            ToolCapabilityAdapter(tools),
+        ]
+    )
+    index.rebuild()
+    return index
+
+
 __all__ = [
     "CapabilityIndex",
     "CapabilityQuery",
     "CapabilitySearchResult",
     "IndexBuildReport",
+    "build_capability_index",
 ]

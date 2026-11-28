@@ -10,7 +10,12 @@ import structlog
 from pydantic import BaseModel, Field
 
 from agency.kernel.audit import BetaAuditLog
-from agency.llm.metered import MeteredBinding, MeteredDenied, MeteredError, MeteredModel
+from agency.llm.metered import (
+    MeteredBinding,
+    MeteredDenied,
+    MeteredError,
+    MeteredModel,
+)
 from agency.tools.base import BetaPrincipal, ToolContext
 
 logger = structlog.get_logger(__name__)
@@ -240,6 +245,19 @@ class ToolDriver:
             raise PilotError("forbidden")
 
     async def _generate(self, prompt: str, context: dict[str, Any]) -> Any:
+        from agency.admission.models import OwnerMeteredBinding
+
+        if (
+            type(self._llm) is MeteredModel
+            and (
+                isinstance(context.get("beta_principal"), BetaPrincipal)
+                or context.get("owner_grant") is not None
+            )
+            and not isinstance(self._llm.binding, (MeteredBinding, OwnerMeteredBinding))
+        ):
+            # A metered request must keep its real principal and exact concrete
+            # model; never fabricate an identity or degrade to a duck-typed LLM.
+            raise MeteredDenied("metered: budget unavailable")
         try:
             return await self._llm.generate(prompt, context)
         except (MeteredDenied, MeteredError):

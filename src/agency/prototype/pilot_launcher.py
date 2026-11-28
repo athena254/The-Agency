@@ -25,12 +25,21 @@ from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
 
 from agency.admission.models import OwnerPrincipal, PilotError
 from agency.admission.spending import SpendingConfig, SpendingLedger
+from agency.core.loopback import require_loopback_bind_host
 from agency.llm.adapter import LLMDispatchSnapshot
 from agency.llm.config import LLMConfig, ProviderKind
 
 
 class LauncherError(Exception):
     """Fixed public failure code; never carries configuration/exception text."""
+
+
+def _loopback_bind_host(host: str | None) -> str:
+    """Return a loopback bind host or raise the fixed public refusal code."""
+    try:
+        return require_loopback_bind_host(host)
+    except ValueError:
+        raise LauncherError("loopback_bind_required") from None
 
 
 class _CodingConfig(BaseModel):
@@ -84,6 +93,7 @@ class Settings:
     config: _Config
     provider_config: LLMConfig
     port: int
+    host: str = "127.0.0.1"
     tls_certfile: Path | None = None
     tls_keyfile: Path | None = None
 
@@ -451,10 +461,12 @@ def validate(
     *,
     port: int = 8766,
     check: bool = False,
+    host: str = "127.0.0.1",
     tls_certfile: Path | None = None,
     tls_keyfile: Path | None = None,
 ) -> Settings:
     """Validate explicit inputs without provisioning or opening any store."""
+    bind_host = _loopback_bind_host(host)
     if not config_path.is_absolute() or not data_dir.is_absolute() or not 1 <= port <= 65535:
         raise LauncherError("invalid_paths_or_port")
     if (tls_certfile is None) != (tls_keyfile is None):
@@ -504,6 +516,7 @@ def validate(
         config,
         provider,
         port,
+        host=bind_host,
         tls_certfile=tls_certfile,
         tls_keyfile=tls_keyfile,
     )
@@ -589,7 +602,7 @@ def build_server_config(app: Any, settings: Settings) -> Any:
         raise LauncherError("tls_cert_and_key_required")
     return uvicorn.Config(
         app,
-        host="127.0.0.1",
+        host=_loopback_bind_host(settings.host),
         port=settings.port,
         workers=1,
         reload=False,
@@ -623,6 +636,7 @@ async def serve(settings: Settings) -> None:
         settings.config_path,
         settings.data_dir,
         port=settings.port,
+        host=settings.host,
         tls_certfile=settings.tls_certfile,
         tls_keyfile=settings.tls_keyfile,
     )
@@ -767,6 +781,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--host", type=str, default="127.0.0.1")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--tls-certfile", type=Path, default=None)
     parser.add_argument("--tls-keyfile", type=Path, default=None)
@@ -777,6 +792,7 @@ def main(argv: list[str] | None = None) -> int:
             args.data_dir,
             port=args.port,
             check=args.check,
+            host=args.host,
             tls_certfile=args.tls_certfile,
             tls_keyfile=args.tls_keyfile,
         )

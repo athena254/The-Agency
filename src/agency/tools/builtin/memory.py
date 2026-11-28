@@ -4,8 +4,8 @@ Two modes are supported:
 
 * ``scoped=True`` (owner pilot, R-04): the tool uses the principal-bound
   :class:`~agency.memory.sms.scope.PrincipalMemoryScope` carried on the tool
-  context. Caller-supplied ``agent_id`` is rejected and every read/write is
-  SQL-bound to the authenticated principal.
+  context, or a decision-bound governed scope. Caller-supplied ``agent_id`` is
+  rejected and every read/write is bound to the authenticated principal.
 * ``scoped=False`` (legacy single-user runtime): the existing
   ``ctx.memory_store`` path is retained unchanged for backward compatibility.
   That path is not tenant-safe and must not be exposed to multiple users.
@@ -18,10 +18,11 @@ fallback; ``agent_id``-only lookups use ``list_by_agent``.
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, cast
 
 import structlog
 
+from agency.memory.governed import DecisionBoundMemoryScope, GovernedMemoryDenied
 from agency.memory.sms.models import MemoryItem, MemoryTier
 from agency.memory.sms.scope import PrincipalMemoryScope
 from agency.tools.base import ToolContext, ToolResult, ToolRisk, ToolSpec
@@ -146,6 +147,9 @@ class MemoryQueryTool:
         self, args: dict[str, Any], ctx: ToolContext, limit: int, start: float
     ) -> ToolResult:
         scope = ctx.memory_scope
+        governed = cast("DecisionBoundMemoryScope | None", scope)
+        if governed is not None and type(governed) is DecisionBoundMemoryScope:
+            return await self._run_governed_query(governed, args, limit, start)
         if type(scope) is not PrincipalMemoryScope:
             return ToolResult(
                 tool="memory_query",
@@ -188,6 +192,58 @@ class MemoryQueryTool:
             output=output,
             duration_ms=int((time.perf_counter() - start) * 1000),
             evidence={"result_count": len(output), "scoped": True},
+        )
+
+    async def _run_governed_query(
+        self,
+        scope: DecisionBoundMemoryScope,
+        args: dict[str, Any],
+        limit: int,
+        start: float,
+    ) -> ToolResult:
+        if "agent_id" in args:
+            return ToolResult(
+                tool="memory_query",
+                ok=False,
+                error="agent_id is not permitted; memory scope is decision-bound",
+                duration_ms=int((time.perf_counter() - start) * 1000),
+            )
+        query = args.get("query")
+        if query is not None and (type(query) is not str or len(query) > _MAX_QUERY_CHARS):
+            return ToolResult(
+                tool="memory_query",
+                ok=False,
+                error="'query' must be a bounded string",
+                duration_ms=int((time.perf_counter() - start) * 1000),
+            )
+        try:
+            if type(query) is str and query.strip():
+                items = await scope.query(query.strip(), limit=limit)
+            else:
+                items = await scope.list_memories(limit=limit)
+            evidence = scope.audit_record()
+        except GovernedMemoryDenied:
+            return ToolResult(
+                tool="memory_query",
+                ok=False,
+                error="governed memory access denied",
+                duration_ms=int((time.perf_counter() - start) * 1000),
+            )
+        except Exception:  # noqa: BLE001 — store failure is a redacted tool error
+            return ToolResult(
+                tool="memory_query",
+                ok=False,
+                error="memory query failed",
+                duration_ms=int((time.perf_counter() - start) * 1000),
+            )
+        evidence.update({"result_count": len(items), "scoped": True, "governed": True})
+        logger.info("tool.memory_query", result_count=len(items), scoped=True, governed=True)
+        return ToolResult(
+            tool="memory_query",
+            ok=True,
+            output=items,
+            duration_ms=int((time.perf_counter() - start) * 1000),
+            evidence=evidence,
         )
 
 
@@ -270,6 +326,9 @@ class MemoryWriteTool:
         self, ctx: ToolContext, content: str, title: object, start: float
     ) -> ToolResult:
         scope = ctx.memory_scope
+        governed = cast("DecisionBoundMemoryScope | None", scope)
+        if governed is not None and type(governed) is DecisionBoundMemoryScope:
+            return await self._run_governed_write(governed, content, title, start)
         if type(scope) is not PrincipalMemoryScope:
             return ToolResult(
                 tool="memory_write",
@@ -293,4 +352,38 @@ class MemoryWriteTool:
             output={"id": item.id},
             duration_ms=int((time.perf_counter() - start) * 1000),
             evidence={"memory_id": item.id, "scoped": True},
+        )
+
+    async def _run_governed_write(
+        self,
+        scope: DecisionBoundMemoryScope,
+        content: str,
+        title: object,
+        start: float,
+    ) -> ToolResult:
+        try:
+            item = await scope.write(content, title=title if isinstance(title, str) else None)
+            evidence = scope.audit_record()
+        except GovernedMemoryDenied:
+            return ToolResult(
+                tool="memory_write",
+                ok=False,
+                error="governed memory write denied",
+                duration_ms=int((time.perf_counter() - start) * 1000),
+            )
+        except Exception:  # noqa: BLE001 — store failure is a redacted tool error
+            return ToolResult(
+                tool="memory_write",
+                ok=False,
+                error="memory write failed",
+                duration_ms=int((time.perf_counter() - start) * 1000),
+            )
+        evidence.update({"memory_id": item.id, "scoped": True, "governed": True})
+        logger.info("tool.memory_write", memory_id=item.id, scoped=True, governed=True)
+        return ToolResult(
+            tool="memory_write",
+            ok=True,
+            output={"id": item.id},
+            duration_ms=int((time.perf_counter() - start) * 1000),
+            evidence=evidence,
         )

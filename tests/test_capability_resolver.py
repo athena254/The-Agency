@@ -190,11 +190,11 @@ def test_conflict_pair() -> None:
 
 
 def test_unsupported_type() -> None:
-    tool_ref = _ref("t", capability_type=CapabilityType.TOOL_ADAPTER)
-    store = {("t", "1.0.0"): _contract("t", capability_type=CapabilityType.TOOL_ADAPTER)}
-    resolver = CapabilityResolver([FakeAdapter(CapabilityType.TOOL_ADAPTER, store)])
+    team_ref = _ref("t", capability_type=CapabilityType.AGENT_TEAM)
+    store = {("t", "1.0.0"): _contract("t", capability_type=CapabilityType.AGENT_TEAM)}
+    resolver = CapabilityResolver([FakeAdapter(CapabilityType.AGENT_TEAM, store)])
     with pytest.raises(UnsupportedCapabilityTypeError):
-        resolver.resolve(tool_ref)
+        resolver.resolve(team_ref)
 
 
 def test_max_depth_bound() -> None:
