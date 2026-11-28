@@ -7,6 +7,7 @@ Never edits the target repository; it only reads spec and holdout paths.
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -82,3 +83,28 @@ def check_spec_gate(repo: Path, feature: str, *, spec_root: str = "specs") -> Sp
         complete=complete,
         reasons=reasons,
     )
+
+
+def holdout_scenarios(
+    bundle: SpecBundle,
+    *,
+    repo: Path,
+    interpreter: str = "",
+) -> tuple[dict[str, object], ...]:
+    """Map a bundle's heldout paths to bounded, runnable scenario dicts.
+
+    Pure: no execution and no I/O beyond path arithmetic. Commands are
+    relative to ``repo`` so a holdout runner can execute them inside its
+    isolated copy rather than in the worker's live tree.
+    """
+    root = Path(repo).resolve()
+    exe = interpreter or sys.executable
+    scenarios: list[dict[str, object]] = []
+    for raw in bundle.heldout_paths[:MAX_HELD_OUT]:
+        path = Path(raw)
+        try:
+            relative = str(path.resolve().relative_to(root))
+        except ValueError:
+            continue
+        scenarios.append({"name": path.stem[:64], "command": (exe, relative)})
+    return tuple(scenarios)

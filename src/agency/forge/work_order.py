@@ -57,6 +57,10 @@ class WorkOrder(BaseModel):
     plan_required: bool = False
     plan_path: str = "PLAN.md"
     spec_ref: str = Field(default="", max_length=400)
+    # Authorized acceptance: defaults keep legacy orders and old rows unchanged.
+    scope: str = "docs"
+    acceptance_ids: tuple[str, ...] = ()
+    contract_sha256: str = ""
     # Apprentice-policy inputs; defaults keep existing striker orders unchanged.
     job_class: str = ""
     tool_budget: int = 0
@@ -111,6 +115,14 @@ def render_work_order(order: WorkOrder) -> str:
         lines += ["ACCEPTANCE (each item must hold verbatim):"]
         lines += [f"- {item}" for item in order.acceptance]
         lines.append("")
+    if order.contract_sha256:
+        lines += [
+            "AUTHORIZED ACCEPTANCE (hard):",
+            f"- scope: {order.scope}",
+            f"- contract sha256: {order.contract_sha256}",
+            "- acceptance ids: " + (", ".join(order.acceptance_ids) or "none"),
+            "",
+        ]
     lines += [
         "TESTS:",
         (
