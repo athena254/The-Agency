@@ -63,6 +63,7 @@ DEFAULT_AGENT_PROMPT_IDS = {
     "default-agent-security",
     "default-agent-research",
     "default-agent-general",
+    "default-agent-coding",
 }
 
 DEFAULT_AGENT_DOMAINS = {
@@ -72,6 +73,7 @@ DEFAULT_AGENT_DOMAINS = {
     "default-agent-security": "security",
     "default-agent-research": "research",
     "default-agent-general": "general",
+    "default-agent-coding": "coding",
 }
 
 ALL_BUILTIN_IDS = REAP_PACK_IDS | SEGMENT_IDS | DEFAULT_AGENT_PROMPT_IDS

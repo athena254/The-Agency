@@ -67,9 +67,9 @@ def _blank_llm_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _configure_provider(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AGENCY_LLM_PROVIDER", "openai")
-    monkeypatch.setenv("AGENCY_LLM_MODEL", "stub-model")
-    monkeypatch.setenv("AGENCY_LLM_API_KEY", "stub-key-not-a-real-credential")
+    monkeypatch.setenv("AGENCY_FORGE_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("AGENCY_FORGE_LLM_MODEL", "stub-model")
+    monkeypatch.setenv("AGENCY_FORGE_LLM_API_KEY", "stub-key-not-a-real-credential")
 
 
 class _StubLLM:

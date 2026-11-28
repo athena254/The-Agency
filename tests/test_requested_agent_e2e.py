@@ -165,7 +165,7 @@ async def test_classic_task_refines_prompt_from_assessment_evidence(tmp_path) ->
                 creator="owner",
                 # Not in TOOL_CAPABLE_DOMAINS: exercises the classic path where
                 # there are no skill steps to derive gaps from.
-                domain="coding",
+                domain="memory",
                 capabilities=("search",),
             )
         )
@@ -214,7 +214,7 @@ async def test_classic_task_without_self_improve_approval_still_completes(tmp_pa
                 name="Scout",
                 purpose="Search documents by keyword.",
                 creator="owner",
-                domain="coding",
+                domain="memory",
                 capabilities=("search",),
             )
         )
