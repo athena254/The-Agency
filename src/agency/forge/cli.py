@@ -31,6 +31,7 @@ def main() -> None:
         "plan",
         "spec",
         "adopt",
+        "maintenance",
         "deploy",
         "submit",
         "dispatch",

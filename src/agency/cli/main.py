@@ -1416,18 +1416,31 @@ def forge_learn(
     seen_keys: str = typer.Option(
         "", "--seen-keys", help="Comma-separated idempotency keys from a prior run."
     ),
+    store_path: str = typer.Option(
+        "", "--store", help="JSONL key store; makes replay dedupe across processes."
+    ),
+    issue_repo: str = typer.Option(
+        "", "--issue-repo", help="owner/name used for dry-run issue drafts."
+    ),
 ) -> None:
     """Capture CI failures as deduped candidate jobs; never dispatch or merge."""
     from pathlib import Path
 
     from agency.forge.ci_feedback import ingest_ci_failures
+    from agency.forge.correlation import CorrelationStore
     from agency.forge.improvement_bridge import bridge_failures
 
+    store = CorrelationStore(store_path) if store_path else None
+    prior_keys = (
+        store.seen_keys()
+        if store is not None
+        else tuple(k.strip() for k in seen_keys.split(",") if k.strip())
+    )
     payload = Path(input_path).read_text(encoding="utf-8", errors="replace")
     report = ingest_ci_failures(
         payload,
         role=role,
-        seen_keys=tuple(k.strip() for k in seen_keys.split(",") if k.strip()),
+        seen_keys=prior_keys,
     )
     console.print(
         f"CI feedback: received={report.received} failures={report.failures} "
@@ -1436,7 +1449,7 @@ def forge_learn(
     bridge = bridge_failures(
         report.candidates,
         approved_by=approver,
-        seen_keys=tuple(k.strip() for k in seen_keys.split(",") if k.strip()),
+        seen_keys=prior_keys,
     )
     console.print(
         f"bridge: {bridge.gate} approved={bridge.approved} "
@@ -1448,7 +1461,56 @@ def forge_learn(
         )
     for candidate in report.candidates[:5]:
         console.print(f"CANDIDATE {candidate.key} {candidate.title} (capture only)")
+    if store is not None and issue_repo and approver:
+        from agency.forge.maintenance_bridge import adapt_proposals
+
+        try:
+            drafts = adapt_proposals(bridge, report.candidates, repo=issue_repo, approver=approver)
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(code=1) from exc
+        for draft in drafts:
+            console.print(f"ISSUE_DRAFT {draft.key} {draft.title} (dry-run)")
+            store.remember(draft.key)
+            store.append(
+                task_id=draft.key,
+                transition="issue_draft",
+                source_sha=draft.key,
+                payload={"title": draft.title},
+            )
     console.print("keys: " + ",".join(bridge.keys))
+
+
+@forge_app.command("maintenance")
+def forge_maintenance(
+    kind: str = typer.Option(..., "--kind", help="Maintenance candidate kind."),
+    signals: str = typer.Option("", "--signals", help="JSON file of observed signals."),
+    repo: str = typer.Option(".", "--repo", help="Repository root to inspect."),
+    dry_run: bool = typer.Option(True, "--dry-run/--execute", help="Dry-run by default."),
+    approver: str = typer.Option("", "--approver", help="Named human approver."),
+) -> None:
+    """Produce maintenance candidates only; never queue, edit or dispatch."""
+    from agency.forge.maintenance import plan_maintenance
+
+    observed = json.loads(Path(signals).read_text(encoding="utf-8")) if signals else {}
+    try:
+        report = plan_maintenance(
+            Path(repo).resolve(),
+            kind,
+            dry_run=dry_run,
+            approver=approver,
+            signals=observed,
+        )
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    for candidate in report.candidates:
+        console.print(f"CANDIDATE {candidate.key} {candidate.kind} {candidate.title}")
+    for caveat in report.caveats:
+        console.print(f"caveat: {caveat}")
+    console.print(
+        f"maintenance: {report.kind} candidates={len(report.candidates)} dry_run={report.dry_run}"
+    )
 
 
 @forge_app.command("critic")

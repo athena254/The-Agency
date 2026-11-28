@@ -68,6 +68,23 @@ class CorrelationStore:
                 except (ValueError, KeyError):
                     continue
 
+    def remember(self, key: str) -> None:
+        """Record an externally derived key so replay dedupes against it."""
+        cleaned = str(key).strip()[:128]
+        if not cleaned:
+            raise ValueError("key must be non-empty")
+        with self._lock:
+            if cleaned in self._keys:
+                return
+            with self.path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"key": cleaned, "transition": "remembered"}) + "\n")
+            self._keys.add(cleaned)
+
+    def seen_keys(self) -> tuple[str, ...]:
+        """Return keys already recorded, for read-then-dedupe callers."""
+        with self._lock:
+            return tuple(sorted(self._keys))
+
     def append(
         self,
         *,
