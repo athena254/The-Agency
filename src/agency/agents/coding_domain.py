@@ -10,10 +10,11 @@ apprentices. A PASS report is evidence, never merge or release authority.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from agency.agents.skill_bundle import dynamic_skill_prompt
 from agency.forge.agent_skills import skill_for
 from agency.forge.coding_router import AUTO, CodingRouter, CodingTask
 
@@ -37,16 +38,40 @@ class CodingAgent:
         self,
         workspace: Path | str | None = None,
         router: CodingRouter | None = None,
+        skill_refs: Sequence[tuple[str, str]] = (),
+        skill_registry: object | None = None,
     ) -> None:
         self.domain = "coding"
         self.capabilities = {"code", "coding", "edit", "test", "forge"}
         self.name = "Coding Agent"
         self.workspace = Path(workspace) if workspace is not None else DEFAULT_WORKSPACE
         self.router = router if router is not None else CodingRouter()
+        self.skill_refs = tuple(skill_refs)
+        self.skill_registry = skill_registry
+
+    @classmethod
+    def from_blueprint(
+        cls,
+        blueprint: Any,
+        *,
+        workspace: Path | str | None = None,
+        router: CodingRouter | None = None,
+        skill_registry: object | None = None,
+    ) -> CodingAgent:
+        """Build a coding agent with the blueprint's published skill refs."""
+        refs = tuple((str(pair[0]), str(pair[1])) for pair in getattr(blueprint, "skill_refs", ()))
+        return cls(
+            workspace=workspace,
+            router=router,
+            skill_refs=refs,
+            skill_registry=skill_registry,
+        )
 
     def system_prompt(self) -> str:
-        """Base rules plus the bounded coding-domain skill bundle."""
-        return CODING_SYSTEM_PROMPT + "\n\n" + skill_for("coding")
+        """Base rules, static coding skill, and published capability skills."""
+        prompt = CODING_SYSTEM_PROMPT + "\n\n" + skill_for("coding")
+        dynamic = dynamic_skill_prompt(self.skill_refs, registry=self.skill_registry)
+        return prompt + "\n\n" + dynamic if dynamic else prompt
 
     async def handle(self, message: str, context: dict[str, Any] | None = None) -> str:
         """Chat-facing surface: the prompt plus the request, like other domains."""

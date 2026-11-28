@@ -154,6 +154,85 @@ def test_coding_domain_is_reachable_from_chat_routing() -> None:
     assert "coding" in TOOL_CAPABLE_DOMAINS
 
 
+def test_dynamic_skills_load_only_published_metadata(tmp_path) -> None:
+    from agency.agents.skill_bundle import dynamic_skill_prompt, render_dynamic_skills
+    from agency.skills.registry import SkillSpec, SkillStatus
+
+    class FakeRegistry:
+        def __init__(self) -> None:
+            self.data = {
+                ("skill.a", "1.0.0"): SkillSpec(
+                    skill_id="skill.a",
+                    version="1.0.0",
+                    name="A skill",
+                    description="Do the safe thing",
+                    implementation="documentation-only",
+                    status=SkillStatus.PUBLISHED,
+                ),
+                ("skill.b", "1.0.0"): SkillSpec(
+                    skill_id="skill.b",
+                    version="1.0.0",
+                    name="Draft skill",
+                    description="Not ready",
+                    status=SkillStatus.DRAFT,
+                ),
+            }
+
+        def get(self, skill_id: str, version: str) -> SkillSpec:
+            return self.data[(skill_id, version)]
+
+    registry = FakeRegistry()
+    text = dynamic_skill_prompt(
+        [("skill.a", "1.0.0"), ("skill.b", "1.0.0"), ("missing", "1.0.0")],
+        registry=registry,
+    )
+    assert "skill.a@1.0.0" in text
+    assert "skill.b" not in text
+    assert "missing" not in text
+    assert "metadata only" in text
+    assert render_dynamic_skills(()) == ""
+
+
+def test_coding_agent_appends_dynamic_skills_when_given_refs() -> None:
+    from agency.skills.registry import SkillSpec, SkillStatus
+
+    class OneSkill:
+        def get(self, skill_id: str, version: str) -> SkillSpec:
+            return SkillSpec(
+                skill_id=skill_id,
+                version=version,
+                name="Review skill",
+                description="Review before merge",
+                status=SkillStatus.PUBLISHED,
+            )
+
+    agent = CodingAgent(skill_refs=(("review.skill", "1.0.0"),), skill_registry=OneSkill())
+    prompt = agent.system_prompt()
+    assert "SKILL: coding" in prompt
+    assert "review.skill@1.0.0" in prompt
+
+
+def test_coding_agent_reads_skill_refs_from_a_blueprint() -> None:
+    class Blueprint:
+        skill_refs = (("review.skill", "1.0.0"),)
+
+    class Registry:
+        def get(self, skill_id: str, version: str):
+            from agency.skills.registry import SkillSpec, SkillStatus
+
+            return SkillSpec(
+                skill_id=skill_id,
+                version=version,
+                name="Blueprint skill",
+                description="Attached by the blueprint",
+                status=SkillStatus.PUBLISHED,
+            )
+
+    agent = CodingAgent.from_blueprint(Blueprint(), skill_registry=Registry())
+    assert agent.skill_refs == (("review.skill", "1.0.0"),)
+    assert "Blueprint skill" in agent.system_prompt()
+
+
 def test_work_order_renderer_includes_the_coding_skill() -> None:
     from agency.forge.work_order import WorkOrder, render_work_order
 
