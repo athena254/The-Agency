@@ -23,6 +23,19 @@ MAX_FILE_BYTES = 200_000
 MAX_NAME_CHARS = 200
 MAX_DESCRIPTION_CHARS = 1000
 DEFAULT_VERSION = "1.0.0"
+PAK_CATALOG_ENV = "AGENCY_PAK_CATALOG"
+
+
+def configured_catalog_root() -> Path | None:
+    """Return the optional owner-supplied catalog path, or None if unset.
+
+    Agency starts normally with no PAK catalog: this is a bring-your-own
+    capability, never a startup requirement.
+    """
+    import os
+
+    raw = os.environ.get(PAK_CATALOG_ENV, "").strip()
+    return Path(raw).expanduser() if raw else None
 
 
 @dataclass(frozen=True)
@@ -117,7 +130,9 @@ def build_pak_sync_plan(root: str | Path) -> PAKSyncInstallPlan:
 
 __all__ = [
     "MAX_AGENTS",
+    "PAK_CATALOG_ENV",
     "CatalogReport",
     "build_pak_sync_plan",
+    "configured_catalog_root",
     "load_pak_catalog",
 ]

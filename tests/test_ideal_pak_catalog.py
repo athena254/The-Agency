@@ -9,7 +9,12 @@ from typer.testing import CliRunner
 
 from agency.agents.install import check
 from agency.cli.main import app
-from agency.factory.pak_catalog import build_pak_sync_plan, load_pak_catalog
+from agency.factory.pak_catalog import (
+    PAK_CATALOG_ENV,
+    build_pak_sync_plan,
+    configured_catalog_root,
+    load_pak_catalog,
+)
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -63,6 +68,21 @@ def test_sync_plan_reuses_existing_install_model(tmp_path: Path) -> None:
     assert plan.install_from_main is False
     assert check(plan.get()) == ["researcher", "auditor"]
     assert plan.invert().installs == ()
+
+
+def test_catalog_is_bring_your_own_and_off_by_default(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.delenv(PAK_CATALOG_ENV, raising=False)
+    assert configured_catalog_root() is None
+    result = CliRunner().invoke(app, ["forge", "pak-sync"])
+    assert result.exit_code == 0, result.output
+    assert "not configured" in result.output
+
+    root = _repo(tmp_path)
+    monkeypatch.setenv(PAK_CATALOG_ENV, str(root))
+    assert configured_catalog_root() == root
+    configured = CliRunner().invoke(app, ["forge", "pak-sync"])
+    assert configured.exit_code == 0, configured.output
+    assert "agents: 2" in configured.output
 
 
 def test_cli_preview_is_dry_run(tmp_path: Path) -> None:

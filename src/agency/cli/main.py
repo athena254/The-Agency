@@ -1820,13 +1820,21 @@ def forge_audit_replay(
 
 @forge_app.command("pak-sync")
 def forge_pak_sync(
-    repo: str = typer.Option(..., "--repo", help="Absolute path to a PAK catalog repository."),
+    repo: str = typer.Option(
+        "", "--repo", help="Optional catalog path; defaults to AGENCY_PAK_CATALOG."
+    ),
 ) -> None:
-    """Preview the install plan from a PAK catalog. Never installs anything."""
-    from agency.factory.pak_catalog import load_pak_catalog
+    """Preview a bring-your-own PAK catalog. Never installs anything."""
+    from agency.factory.pak_catalog import configured_catalog_root, load_pak_catalog
 
+    root = repo.strip() or configured_catalog_root()
+    if root is None:
+        console.print(
+            "PAK catalog is not configured; nothing to do (set AGENCY_PAK_CATALOG or pass --repo)."
+        )
+        return
     try:
-        report = load_pak_catalog(repo)
+        report = load_pak_catalog(root)
     except (ValueError, OSError) as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc

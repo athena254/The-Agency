@@ -200,6 +200,9 @@ PAK repository and verify the sync flow against its manifest format when one exi
 onto the existing `InstalledAgent` / `PAKSyncInstallPlan` model; unknown divisions,
 missing frontmatter and oversized files are skipped. `forge pak-sync --repo PATH` is a
 dry-run preview that installs nothing and requires a named human decision to apply.
+It is optional and bring-your-own: no catalog is loaded at startup, and with neither
+`--repo` nor `AGENCY_PAK_CATALOG` set the command is a clean no-op. See
+`docs/PAK_CATALOG.md`.
 Live probe: 268 agents parsed, 11 non-agent documents skipped. Tests: 4 passed;
 ruff/format/mypy green. No startup requirement was added — Agency starts normally
 without a PAK repository.
