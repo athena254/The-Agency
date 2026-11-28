@@ -46,6 +46,7 @@ DEFAULT_AGENT_DOMAINS: tuple[str, ...] = (
     "security",
     "research",
     "general",
+    "coding",
 )
 DEFAULT_AGENT_PROMPT_VERSION = "1.0.0"
 DEFAULT_AGENT_BLUEPRINT_VERSION = "1.0.0"
