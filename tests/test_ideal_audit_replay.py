@@ -137,6 +137,80 @@ def test_models_are_bounded_and_frozen() -> None:
         result.gate = "FAIL"  # type: ignore[misc]
 
 
+def test_runner_exception_fails_closed() -> None:
+    def boom(_task_id: str) -> str:
+        raise RuntimeError("runner crashed")
+
+    report = run_audit_replay(_gold_set(), owner=OWNER, runner=boom, now=FIXED_NOW)
+
+    assert report.gate == "FAIL"
+    assert all(task.gate == "FAIL" for task in report.tasks)
+    assert all(task.evidence_ref == "runner_error" for task in report.tasks)
+    assert all(task.observed == "" for task in report.tasks)
+    assert report.drift == ("t1", "t2")
+
+
+def test_non_string_runner_output_fails_closed() -> None:
+    report = run_audit_replay(
+        _gold_set(), owner=OWNER, runner=lambda _: None, now=FIXED_NOW  # type: ignore[return-value]
+    )
+
+    assert report.gate == "FAIL"
+    assert all(task.evidence_ref == "runner_error" for task in report.tasks)
+    assert all(task.observed == "" for task in report.tasks)
+
+
+def test_whitespace_difference_matches_base_grading() -> None:
+    report = run_audit_replay(
+        _gold_set(),
+        owner=OWNER,
+        runner=lambda task_id: " e1 " if task_id == "t1" else " e2 ",
+        now=FIXED_NOW,
+    )
+
+    assert report.gate == "PASS"
+    assert all(task.gate == "PASS" for task in report.tasks)
+
+
+def test_audit_caveats_record_task_id_keyed_replay() -> None:
+    report = run_audit_replay(_gold_set(), owner=OWNER, runner=lambda _: "", now=FIXED_NOW)
+
+    assert "task_id_keyed_replay" in report.caveats
+
+
+def test_oversized_gold_set_rejected() -> None:
+    tasks = tuple(
+        GoldTask(task_id=f"t{i}", prompt=f"p{i}", expected="e") for i in range(51)
+    )
+    gold = GoldSet(set_id="big", owner=OWNER, tasks=tasks)
+
+    with pytest.raises(ValueError, match="bound"):
+        run_audit_replay(gold, owner=OWNER, runner=lambda _: "e", now=FIXED_NOW)
+
+
+def test_oversized_task_id_rejected() -> None:
+    gold = GoldSet(
+        set_id="long-id",
+        owner=OWNER,
+        tasks=(GoldTask(task_id="x" * 201, prompt="p", expected="e"),),
+    )
+
+    with pytest.raises(ValueError, match="task_id"):
+        run_audit_replay(gold, owner=OWNER, runner=lambda _: "e", now=FIXED_NOW)
+
+
+def test_report_id_is_stable_for_identical_inputs() -> None:
+    args = {"owner": OWNER, "runner": lambda _: "", "now": FIXED_NOW}
+    first = run_audit_replay(_gold_set(), **args)
+    second = run_audit_replay(_gold_set(), **args)
+    later = run_audit_replay(
+        _gold_set(), owner=OWNER, runner=lambda _: "", now=FIXED_NOW.replace(year=2027)
+    )
+
+    assert first.report_id == second.report_id
+    assert later.report_id != first.report_id
+
+
 def test_audit_replay_source_has_no_process_execution() -> None:
     source = (Path(__file__).parents[1] / "src/agency/forge/audit_replay.py").read_text(
         encoding="utf-8"

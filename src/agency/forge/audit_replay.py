@@ -1,21 +1,29 @@
-"""Phase 6 quarterly audit replay: read-only replay of human-owned gold tasks.
+"""Phase 6 quarterly audit replay adapter over the Forge gold-set seam.
 
-Replays a frozen :class:`GoldSet` against an injected runner and reports drift.
-No subprocess, dynamic execution, dynamic import, network or filesystem write.
-Nothing here edits the gold set, publishes an artifact or authorizes a release;
-the caveat on every report records that this is not a human quarterly review.
+The base :func:`agency.forge.gold_set.evaluate_gold_set` grades a frozen
+gold set by passing each task's *prompt* to an injected adapter. Quarterly
+audit replay instead needs replay keyed by task id (so one task can be
+traced across reviews), an explicit named-owner attestation, and a drift
+list with audit caveats. This module is a thin adapter that adds only those
+audit-report concerns; redaction, bounded output, whitespace-insensitive
+comparison and the PASS/FAIL gate semantics are reused from ``gold_set``
+rather than reimplemented.
+
+No external process, dynamic execution/import, network or filesystem write.
+Nothing here edits the gold set, publishes an artifact or authorizes a
+release; every report records that this is not a human quarterly review.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from agency.forge.correlation import make_key
 from agency.forge.ci_feedback import is_valid_approver
+from agency.forge.correlation import make_key
 from agency.forge.gold_set import Gate, GoldSet, redact_secrets
 
 MAX_TASKS = 50
@@ -34,7 +42,9 @@ BoundedReportId = Annotated[str, StringConstraints(min_length=1, max_length=MAX_
 
 CAVEAT_NOT_HUMAN_REVIEW = "not_a_human_quarterly_review"
 CAVEAT_NOT_REPLAYED = "not_replayed"
+CAVEAT_TASK_ID_KEYED = "task_id_keyed_replay"
 EVIDENCE_RUNNER_UNAVAILABLE = "runner_unavailable"
+EVIDENCE_RUNNER_ERROR = "runner_error"
 
 
 class ReplayTaskResult(BaseModel):
@@ -72,6 +82,10 @@ def run_audit_replay(
     owner = owner.strip()
     if owner != str(gold_set.owner).strip():
         raise ValueError("owner does not match the gold set owner")
+    if len(gold_set.tasks) > MAX_TASKS:
+        raise ValueError(f"gold set exceeds the replay bound of {MAX_TASKS} tasks")
+    if any(len(task.task_id) > MAX_REF_CHARS for task in gold_set.tasks):
+        raise ValueError("gold set task_id exceeds the replay bound")
     timestamp = now if now is not None else datetime.now(UTC)
     results: list[ReplayTaskResult] = []
     drift: list[str] = []
@@ -81,9 +95,22 @@ def run_audit_replay(
             verdict: Gate = "FAIL"
             evidence_ref = EVIDENCE_RUNNER_UNAVAILABLE
         else:
-            observed = redact_secrets(runner(task.task_id))[:MAX_OUTPUT_CHARS]
-            verdict = "PASS" if observed == task.expected else "FAIL"
-            evidence_ref = f"replay:{task.task_id}" if verdict == "PASS" else f"drift:{task.task_id}"
+            try:
+                raw = runner(task.task_id)
+            except Exception:  # noqa: BLE001 - replay failure is drift, not a crash
+                raw = ""
+                failed_call = True
+            else:
+                failed_call = False
+            if failed_call or not isinstance(raw, str):
+                observed = ""
+                verdict = "FAIL"
+                evidence_ref = EVIDENCE_RUNNER_ERROR
+            else:
+                observed = redact_secrets(raw)[:MAX_OUTPUT_CHARS]
+                verdict = "PASS" if observed.strip() == task.expected.strip() else "FAIL"
+                prefix = "replay:" if verdict == "PASS" else "drift:"
+                evidence_ref = f"{prefix}{task.task_id}"[:MAX_REF_CHARS]
         results.append(
             ReplayTaskResult(
                 task_id=task.task_id,
@@ -96,7 +123,7 @@ def run_audit_replay(
         if verdict == "FAIL":
             drift.append(task.task_id)
     gate: Gate = "PASS" if all(item.gate == "PASS" for item in results) and not drift else "FAIL"
-    caveats = [CAVEAT_NOT_HUMAN_REVIEW]
+    caveats = [CAVEAT_NOT_HUMAN_REVIEW, CAVEAT_TASK_ID_KEYED]
     if runner is None:
         caveats.append(CAVEAT_NOT_REPLAYED)
     return AuditReplayReport(
@@ -112,6 +139,10 @@ def run_audit_replay(
 
 __all__ = [
     "CAVEAT_NOT_HUMAN_REVIEW",
+    "CAVEAT_NOT_REPLAYED",
+    "CAVEAT_TASK_ID_KEYED",
+    "EVIDENCE_RUNNER_ERROR",
+    "EVIDENCE_RUNNER_UNAVAILABLE",
     "MAX_TASKS",
     "AuditReplayReport",
     "ReplayTaskResult",
