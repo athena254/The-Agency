@@ -42,6 +42,25 @@ _ROUTES = {
 
 _RISKY = ("security", "auth", "payment", "permission", "migration", "deploy", "secret")
 _TRIVIAL = ("docs", "typo", "readme", "rename", "comment", "formatting")
+# A public API / code-symbol change is never trivial, even when the prose says
+# "rename". Docs-only changes stay trivial.
+_PUBLIC_API_HINTS = ("api", "public", "interface", "export", "symbol", "contract")
+_CODE_SUFFIXES = (
+    ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".kt", ".cs",
+    ".rb", ".php", ".c", ".h", ".cpp", ".swift",
+)
+_DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
+_DOC_PARTS = ("docs", "doc", "readme")
+
+
+def _is_doc_path(path: str) -> bool:
+    parts = path.split("/")
+    return path.endswith(_DOC_SUFFIXES) or any(p in _DOC_PARTS for p in parts)
+
+
+def _is_code_path(path: str) -> bool:
+    return path.endswith(_CODE_SUFFIXES)
+
 
 # Worker CLIs whose flag for pinned models is known. A route's model is pinned
 # automatically ONLY for these command shapes; every other command must opt in
@@ -53,25 +72,52 @@ _MODEL_FLAG_COMMANDS: tuple[tuple[tuple[str, ...], str], ...] = (
 )
 
 
-def route_job(title: str, task: str = "", risk_hint: str = "") -> JobRoute:
-    """Classify a job deterministically from words in its title and task."""
+def route_job(
+    title: str,
+    task: str = "",
+    risk_hint: str = "",
+    changed_paths: tuple[str, ...] | list[str] = (),
+) -> JobRoute:
+    """Classify a job deterministically from its prose and changed paths.
+
+    Protected paths escalate to ``risky``; docs-only changes stay ``trivial``;
+    public-API/code-symbol changes are at least ``standard``. Named classes
+    supplied through :func:`resolve_route` remain authoritative.
+    """
     text = f"{title} {task} {risk_hint}".lower()
-    if any(word in text for word in _RISKY):
+    paths = tuple(str(p).replace("\\", "/").lower() for p in changed_paths)
+    if any(word in text for word in _RISKY) or any(
+        word in p for p in paths for word in _RISKY
+    ):
         return _ROUTES["risky"]
+    docs_only = bool(paths) and all(_is_doc_path(p) for p in paths)
+    api_or_code = (
+        any(hint in text for hint in _PUBLIC_API_HINTS)
+        or any(_is_code_path(p) for p in paths)
+        or any(hint in p for p in paths for hint in _PUBLIC_API_HINTS if not _is_doc_path(p))
+    )
+    if docs_only and not api_or_code:
+        return _ROUTES["trivial"]
+    if api_or_code:
+        return _ROUTES["standard"]
     if any(word in text for word in _TRIVIAL):
         return _ROUTES["trivial"]
     return _ROUTES["standard"]
 
 
-def resolve_route(route: str, task: str = "") -> JobRoute:
+def resolve_route(
+    route: str,
+    task: str = "",
+    changed_paths: tuple[str, ...] | list[str] = (),
+) -> JobRoute:
     """Resolve the effective route from an explicit name, then fall back to text.
 
     An explicit, known route name (``trivial``/``standard``/``risky``) is
-    authoritative; anything else is classified from the task text so callers
-    that only supply prose still get a sensible route.
+    authoritative and ignores prose/paths; anything else is classified from
+    the task text and changed paths for callers that only supply prose.
     """
     key = str(route or "").strip().lower()
-    return _ROUTES[key] if key in _ROUTES else route_job("", task)
+    return _ROUTES[key] if key in _ROUTES else route_job("", task, changed_paths=changed_paths)
 
 
 def apply_route_model(command: list[str], model: str) -> tuple[list[str], str]:

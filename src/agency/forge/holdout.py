@@ -27,6 +27,7 @@ from agency.core.sqlite_store import open_store
 from agency.forge.inspection import (
     _resolve_root,
 )
+from agency.forge.test_runner import overlay_fixtures
 
 logger = structlog.get_logger(__name__)
 
@@ -175,7 +176,13 @@ def _normalize_scenario(item: Any) -> tuple[str, list[str]]:
     raise ValueError(f"unsupported scenario: {item!r}")
 
 
-def _run_one(root: Path, name: str, cmd: list[str], timeout_s: int) -> HoldoutScenarioResult:
+def _run_one(
+    root: Path,
+    name: str,
+    cmd: list[str],
+    timeout_s: int,
+    overlay_root: str | Path | None = None,
+) -> HoldoutScenarioResult:
     if _dir_size(root) > MAX_REPO_BYTES:
         return HoldoutScenarioResult(
             name=name, command=tuple(cmd), gate="ERROR", stderr="repository exceeds size cap"
@@ -193,6 +200,12 @@ def _run_one(root: Path, name: str, cmd: list[str], timeout_s: int) -> HoldoutSc
         shutil.rmtree(tmpdir, ignore_errors=True)
         return HoldoutScenarioResult(
             name=name, command=tuple(cmd), gate="ERROR", stderr=f"copy failed: {type(exc).__name__}"
+        )
+    overlay_error = overlay_fixtures(overlay_root, workdir)
+    if overlay_error is not None:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        return HoldoutScenarioResult(
+            name=name, command=tuple(cmd), gate="ERROR", stderr=overlay_error
         )
 
     stdout = ""
@@ -259,6 +272,7 @@ def run_holdout(
     scenarios: Any,
     *,
     timeout_s: int = 120,
+    overlay_root: str | Path | None = None,
 ) -> HoldoutReport:
     real_root = _resolve_root(root)
     if not isinstance(scenarios, (list, tuple)):
@@ -273,7 +287,7 @@ def run_holdout(
     results: list[HoldoutScenarioResult] = []
     for item in scenarios:
         name, cmd = _normalize_scenario(item)
-        results.append(_run_one(real_root, name, cmd, timeout_s))
+        results.append(_run_one(real_root, name, cmd, timeout_s, overlay_root))
 
     overall: HoldoutGate = "PASS" if all(r.gate == "PASS" for r in results) else "FAIL"
     # empty scenarios? overall PASS? Usually no scenarios -> PASS? Keep PASS.
