@@ -1481,6 +1481,69 @@ def forge_learn(
     console.print("keys: " + ",".join(bridge.keys))
 
 
+@forge_app.command("slo")
+def forge_slo(
+    metrics: Annotated[Path, typer.Option("--metrics", help="JSON metrics file.")],
+    cost_cap: Annotated[
+        float | None, typer.Option("--cost-cap", help="USD cap; unmetered fails closed.")
+    ] = None,
+    max_regressions: Annotated[int, typer.Option("--max-regressions", min=0)] = 2,
+    max_blocked: Annotated[int, typer.Option("--max-blocked", min=0)] = 3,
+) -> None:
+    """Evaluate SLO halt rules from a metrics file. Never stops a worker itself."""
+    from agency.forge.slo_halts import SLOPolicy, evaluate_slo_halts
+
+    try:
+        observed = json.loads(metrics.read_text(encoding="utf-8"))
+        policy = SLOPolicy(
+            max_first_pass_regressions=max_regressions,
+            max_unresolved_blocked=max_blocked,
+            cost_cap_usd=cost_cap,
+        )
+        decision = evaluate_slo_halts(observed, policy=policy)
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print(
+        f"slo: halt={decision.halt} reasons={','.join(decision.reasons) or 'none'} "
+        f"cost_reported={decision.cost_reported}"
+    )
+    for caveat in decision.caveats:
+        console.print(f"caveat: {caveat}")
+
+
+@forge_app.command("trigger")
+def forge_trigger(
+    bundle: Annotated[Path, typer.Option("--bundle", help="Generated schedule bundle file.")],
+    owner: Annotated[str, typer.Option("--owner", help="Named human owner.")],
+    kill_switch: Annotated[
+        str, typer.Option("--kill-switch", help="Path whose presence blocks all dispatch.")
+    ] = "",
+    active_jobs: Annotated[int, typer.Option("--active-jobs", help="Currently active jobs.")] = 0,
+    max_concurrency: Annotated[int, typer.Option("--max-concurrency", help="Concurrency cap.")] = 4,
+) -> None:
+    """Evaluate one schedule occurrence. Never installs a scheduler or dispatches."""
+    from agency.forge.trigger_runner import evaluate_trigger
+
+    try:
+        text = Path(bundle).read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    decision = evaluate_trigger(
+        text,
+        owner=owner,
+        kill_switch=Path(kill_switch) if kill_switch else None,
+        active_jobs=active_jobs,
+        max_concurrency=max_concurrency,
+    )
+    console.print(
+        f"trigger: {decision.action} | {decision.reason} | "
+        f"key={decision.key} | owner={decision.owner}"
+    )
+    console.print("decision-only: no scheduler installed, no job dispatched")
+
+
 @forge_app.command("maintenance")
 def forge_maintenance(
     kind: str = typer.Option(..., "--kind", help="Maintenance candidate kind."),

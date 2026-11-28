@@ -159,6 +159,7 @@ from agency.forge.security_scan import (
     scan_changes,
 )
 from agency.forge.ship import ShipReport, ship_branch
+from agency.forge.slo_halts import HaltDecision, SLOPolicy, evaluate_slo_halts
 from agency.forge.smoke import SmokeReport, smoke_app
 from agency.forge.spec_gate import SpecBundle, check_spec_gate
 from agency.forge.spec_plan import PlanBundle, TaskWave, read_task_waves
@@ -173,6 +174,7 @@ from agency.forge.tool_catalog import (
     list_tools,
     missing_tools,
 )
+from agency.forge.trigger_runner import TriggerDecision, evaluate_trigger
 from agency.forge.worktree import WorktreeError, WorktreeInfo, create_worktree, remove_worktree
 
 __all__ = [
@@ -216,6 +218,7 @@ __all__ = [
     "ForgePipelineReport",
     "ForgePipelineStore",
     "GenerateReport",
+    "HaltDecision",
     "HoldoutReport",
     "HoldoutScenario",
     "HoldoutScenarioResult",
@@ -236,6 +239,7 @@ __all__ = [
     "ReviewReport",
     "ReviewStore",
     "RollbackPlan",
+    "SLOPolicy",
     "SchedulerConfig",
     "SchedulerReport",
     "SchedulerStore",
@@ -248,6 +252,7 @@ __all__ = [
     "TaskWave",
     "TestReport",
     "ToolSpec",
+    "TriggerDecision",
     "WorktreeError",
     "WorktreeInfo",
     "available_tools",
@@ -265,6 +270,8 @@ __all__ = [
     "detect_language",
     "detect_revival_mode",
     "evaluate_merge",
+    "evaluate_slo_halts",
+    "evaluate_trigger",
     "execute_deployment_step",
     "forge_tool_params",
     "format_metrics",

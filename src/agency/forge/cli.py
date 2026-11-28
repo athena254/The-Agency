@@ -32,6 +32,8 @@ def main() -> None:
         "spec",
         "adopt",
         "maintenance",
+        "trigger",
+        "slo",
         "deploy",
         "submit",
         "dispatch",
