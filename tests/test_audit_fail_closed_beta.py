@@ -95,7 +95,7 @@ async def test_forge_task_also_fails_closed_on_beta_audit_failure(
         def submit(self, *_args: object, **_kwargs: object) -> SimpleNamespace:
             return SimpleNamespace(job_id="job-1")
 
-        def dispatch_job(self, _job_id: str) -> SimpleNamespace:
+        def dispatch_next(self) -> SimpleNamespace:
             return SimpleNamespace(
                 job_id="job-1",
                 state=JobState.PASSED,
