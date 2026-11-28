@@ -147,6 +147,11 @@ CREATE TABLE IF NOT EXISTS forge_job_events (
     at         TEXT NOT NULL,
     detail     TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS forge_request_keys (
+    request_key TEXT PRIMARY KEY,
+    job_id      TEXT NOT NULL,
+    fingerprint TEXT NOT NULL
+);
 """
 
 
@@ -218,13 +223,21 @@ class _LeaseHeartbeat:
     """Bounded background refresher for one dispatched job's lease."""
 
     def __init__(
-        self, ops: Any, job_id: str, interval_s: float, owner: str, lease_gen: int
+        self,
+        ops: Any,
+        job_id: str,
+        interval_s: float,
+        owner: str,
+        lease_gen: int | None = None,
+        *,
+        attempt: int | None = None,
     ) -> None:
         self._ops = ops
         self._job_id = job_id
         self._interval = interval_s
         self._owner = owner
         self._lease_gen = lease_gen
+        self._attempt = attempt
         self._stop: threading.Event | None = None
         self._thread: threading.Thread | None = None
 
@@ -245,7 +258,10 @@ class _LeaseHeartbeat:
         while not self._stop.wait(self._interval):
             try:
                 self._ops.heartbeat(
-                    self._job_id, owner=self._owner, lease_gen=self._lease_gen
+                    self._job_id,
+                    owner=self._owner,
+                    lease_gen=self._lease_gen,
+                    attempt=self._attempt,
                 )
             except Exception as exc:  # noqa: BLE001 - a missed beat must not kill the worker
                 logger.debug(
@@ -379,15 +395,20 @@ class BlacksmithOps:
             )
 
     def heartbeat(
-        self, job_id: str, *, owner: str = "", lease_gen: int | None = None
+        self,
+        job_id: str,
+        *,
+        owner: str = "",
+        lease_gen: int | None = None,
+        attempt: int | None = None,
     ) -> ForgeJob | None:
         """Refresh one DISPATCHED job's lease; a bounded, in-place update.
 
         Validates the id, truncates the owner label, touches one row, and
-        emits no events. Non-dispatched or unknown jobs are a no-op. When
-        ``lease_gen`` is supplied (as the dispatcher's refresher does), a
-        beat from a superseded generation/owner is fenced and writes nothing;
-        legacy callers that omit it keep the historical behaviour.
+        emits no events. Non-dispatched or unknown jobs are a no-op. A beat
+        carrying a stale generation, attempt, or owner is fenced and writes
+        nothing; legacy callers that omit all three keep the historical
+        behaviour.
         """
         if not isinstance(job_id, str) or not job_id.strip():
             raise ValueError("job_id must be a nonblank string.")
@@ -403,18 +424,20 @@ class BlacksmithOps:
             job = ForgeJob.model_validate_json(row[0])
             if job.state is not JobState.DISPATCHED:
                 return None
-            if lease_gen is not None:
-                if job.lease_gen != lease_gen:
-                    fenced = (job, f"heartbeat generation {lease_gen} != {job.lease_gen}")
-                elif owner and job.lease_owner != owner_text:
-                    fenced = (job, f"heartbeat owner {owner_text!r} != {job.lease_owner!r}")
+            if lease_gen is not None and job.lease_gen != lease_gen:
+                fenced = (job, f"heartbeat generation {lease_gen} != {job.lease_gen}")
+            elif attempt is not None and job.attempts != attempt:
+                fenced = (job, f"heartbeat attempt {attempt} != {job.attempts}")
+            elif owner and job.lease_owner and job.lease_owner != owner_text:
+                fenced = (job, f"heartbeat owner {owner_text!r} != {job.lease_owner!r}")
             if fenced is None:
                 candidate = job.model_copy(
                     update={"heartbeat_at": _now(), "lease_owner": owner_text}
                 )
                 written = conn.execute(
-                    "UPDATE forge_jobs SET document = ? WHERE job_id = ? AND lease_gen = ?",
-                    (candidate.model_dump_json(), job_id, job.lease_gen),
+                    "UPDATE forge_jobs SET document = ? WHERE job_id = ?"
+                    " AND lease_gen = ? AND attempts = ?",
+                    (candidate.model_dump_json(), job_id, job.lease_gen, job.attempts),
                 )
                 if written.rowcount == 1:
                     updated = candidate
@@ -506,6 +529,79 @@ class BlacksmithOps:
         logger.info("blacksmith.job_submitted", job_id=job.job_id, title=job.title)
         return job
 
+    def submit_once(
+        self,
+        *,
+        request_key: str,
+        fingerprint: str,
+        title: str,
+        task: str,
+        repo: str,
+        acceptance: tuple[str, ...] | list[str] = (),
+        test_paths: tuple[str, ...] | list[str] = (),
+        language: str = "",
+    ) -> tuple[ForgeJob, bool]:
+        """Insert a job and its request key in one transaction.
+
+        An interruption between job insertion and receipt insertion used to
+        leave a job a retry could not find by request ID. Both rows now live
+        in the same SQLite transaction; a repeated key replays the same job,
+        and a changed fingerprint is a conflict rather than a second job.
+        """
+        allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-")
+        if (
+            not isinstance(request_key, str)
+            or not 1 <= len(request_key) <= 128
+            or not set(request_key) <= allowed
+            or not isinstance(fingerprint, str)
+            or not 1 <= len(fingerprint) <= 128
+            or not set(fingerprint) <= allowed
+        ):
+            raise ValueError("invalid request key or fingerprint")
+        with self._conn:
+            row = self._conn.execute(
+                "SELECT job_id, fingerprint FROM forge_request_keys WHERE request_key = ?",
+                (request_key,),
+            ).fetchone()
+            if row is not None:
+                if row[1] != fingerprint:
+                    raise ValueError("request key fingerprint conflict")
+                return self.get(row[0]), True
+            if not isinstance(repo, str) or not Path(repo).is_absolute():
+                raise ValueError(f"repo must be an absolute path, got {repo!r}.")
+            if not isinstance(title, str) or not title.strip():
+                raise ValueError("title must be a nonblank string.")
+            if not isinstance(task, str) or not task.strip():
+                raise ValueError("task must be a nonblank string.")
+            now = _now()
+            job = ForgeJob(
+                job_id=str(uuid4()),
+                title=title.strip()[:MAX_TITLE_CHARS],
+                task=task.strip()[:MAX_TASK_CHARS],
+                repo=repo,
+                acceptance=tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE],
+                test_paths=tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS],
+                language=str(language or "").strip()[:32],
+                state=JobState.QUEUED,
+                created_at=now,
+                updated_at=now,
+            )
+            self._conn.execute(
+                "INSERT INTO forge_jobs (job_id, state, attempts, document, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (job.job_id, job.state.value, job.attempts, job.model_dump_json(),
+                 job.created_at, job.updated_at),
+            )
+            self._conn.execute(
+                "INSERT INTO forge_request_keys (request_key, job_id, fingerprint)"
+                " VALUES (?, ?, ?)",
+                (request_key, job.job_id, fingerprint),
+            )
+        self._event(job, "job_submitted", "", JobState.QUEUED.value, "")
+        self._notify(job, "job_submitted", "", JobState.QUEUED.value, "")
+        logger.info("blacksmith.job_submitted", job_id=job.job_id, title=job.title)
+        return job, False
+
     def ingest_backlog(
         self,
         prd_text: str,
@@ -559,7 +655,7 @@ class BlacksmithOps:
         ).fetchone()
         return ForgeJob.model_validate_json(row[0]) if row is not None else None
 
-    def _claim_next(self, candidate: ForgeJob) -> ForgeJob | None:
+    def _claim_job(self, candidate: ForgeJob) -> ForgeJob | None:
         """Atomically claim ``candidate`` under a short BEGIN IMMEDIATE.
 
         The compare-and-set on state + attempts + lease_gen is the authority:
@@ -567,6 +663,11 @@ class BlacksmithOps:
         The transaction holds only this UPDATE and its event row — never the
         worker. Returns None when another controller won the race.
         """
+        claimable = candidate.state is JobState.QUEUED or (
+            candidate.state is JobState.FAILED and candidate.attempts < self._max_attempts
+        )
+        if not claimable:
+            return None
         now = _now()
         claimed = candidate.model_copy(
             update={
@@ -664,7 +765,7 @@ class BlacksmithOps:
                     "spec_holdout_blocked",
                     detail,
                 )
-        claimed = self._claim_next(job)
+        claimed = self._claim_job(job)
         if claimed is None:
             return None
         job = claimed
@@ -723,7 +824,12 @@ class BlacksmithOps:
             # forge run workers refresh the lease while the runner is alive;
             # the refresher stops before any verdict/cost write on this conn.
             with _LeaseHeartbeat(
-                self, job.job_id, self._heartbeat_interval_s, self._worker_id, job.lease_gen
+                self,
+                job.job_id,
+                self._heartbeat_interval_s,
+                self._worker_id,
+                job.lease_gen,
+                attempt=job.attempts,
             ):
                 report = self._runner(
                     job.repo,
@@ -757,7 +863,8 @@ class BlacksmithOps:
             model=runner_label[:128],
         )
         return self.record_verdict(
-            job.job_id, report, lease_gen=job.lease_gen, owner=job.lease_owner
+            job.job_id, report, lease_gen=job.lease_gen, attempt=job.attempts,
+            owner=job.lease_owner
         )
 
     def record_verdict(
@@ -766,26 +873,32 @@ class BlacksmithOps:
         report: ExternalAgentReport,
         *,
         lease_gen: int | None = None,
+        attempt: int | None = None,
         owner: str | None = None,
     ) -> ForgeJob | None:
         """Record a worker verdict, refusing results from a superseded lease.
 
-        ``lease_gen``/``owner`` are the generation and owner the worker was
-        granted at claim. When supplied, a late result from an expired and
-        re-dispatched lease cannot overwrite the newer attempt. Legacy
-        single-process callers that omit them keep the historical behaviour.
+        ``lease_gen``/``attempt``/``owner`` are the tokens the worker held at
+        claim. When supplied, a late result from an expired and re-dispatched
+        lease cannot overwrite the newer attempt. Legacy single-process callers
+        that omit them keep the historical behaviour.
         """
         job = self.get(job_id)
-        if lease_gen is not None and (
-            job.lease_gen != lease_gen
-            or (owner is not None and job.lease_owner != owner)
-            or job.state is not JobState.DISPATCHED
-        ):
+        fenced = False
+        if lease_gen is not None and job.lease_gen != lease_gen:
+            fenced = True
+        if attempt is not None and job.attempts != attempt:
+            fenced = True
+        if owner and job.lease_owner != owner:
+            fenced = True
+        if (lease_gen is not None or attempt is not None) and job.state is not JobState.DISPATCHED:
+            fenced = True
+        if fenced:
             self._fenced(
                 job,
                 "result_fenced",
-                f"result generation {lease_gen}/{owner} vs"
-                f" {job.lease_gen}/{job.lease_owner} state={job.state.value}",
+                f"result generation {lease_gen}/{attempt}/{owner} vs"
+                f" {job.lease_gen}/{job.attempts}/{job.lease_owner} state={job.state.value}",
             )
             return None
         # Bind the result to the accepted contract, not just to the report.

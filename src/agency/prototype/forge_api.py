@@ -40,13 +40,6 @@ _SAFE_ERROR_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
 _SENSITIVE_FIELDS = frozenset({"repo", "failure_detail", "changed_paths"})
 _RequestId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", max_length=128)]
 _BoundedText = Annotated[str, Field(max_length=1000)]
-_RECEIPTS_SCHEMA = """
-CREATE TABLE IF NOT EXISTS forge_request_receipts (
-    request_id  TEXT PRIMARY KEY,
-    job_id      TEXT NOT NULL,
-    fingerprint TEXT NOT NULL
-);
-"""
 _T = TypeVar("_T")
 
 
@@ -95,9 +88,6 @@ class ForgeGateway:
         self._repo = str(repo)
         self._closed = False
         self._ops = BlacksmithOps(str(db))
-        self._receipts = sqlite3.connect(str(db), check_same_thread=False)
-        with self._receipts:
-            self._receipts.executescript(_RECEIPTS_SCHEMA)
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -116,32 +106,20 @@ class ForgeGateway:
         self, *, request_id: str, fingerprint: str, payload: ForgeJobRequest
     ) -> tuple[dict[str, Any], bool]:
         with self._lock:
-            row = self._receipts.execute(
-                "SELECT job_id, fingerprint FROM forge_request_receipts WHERE request_id = ?",
-                (request_id,),
-            ).fetchone()
-            if row is not None:
-                if row[1] != fingerprint:
-                    raise PilotError("conflict")
-                try:
-                    return _safe_job(self._ops.get(row[0])), True
-                except KeyError:
-                    raise PilotError("conflict") from None
-            job = self._ops.submit(
-                payload.title,
-                payload.task,
-                self._repo,
-                acceptance=payload.acceptance,
-                test_paths=payload.test_paths,
-                language=payload.language,
-            )
-            with self._receipts:
-                self._receipts.execute(
-                    "INSERT INTO forge_request_receipts (request_id, job_id, fingerprint)"
-                    " VALUES (?, ?, ?)",
-                    (request_id, job.job_id, fingerprint),
+            try:
+                job, replayed = self._ops.submit_once(
+                    request_key=request_id,
+                    fingerprint=fingerprint,
+                    title=payload.title,
+                    task=payload.task,
+                    repo=self._repo,
+                    acceptance=payload.acceptance,
+                    test_paths=payload.test_paths,
+                    language=payload.language,
                 )
-            return _safe_job(job), False
+            except ValueError:
+                raise PilotError("conflict") from None
+            return _safe_job(job), replayed
 
     def dispatch(self) -> None:
         with self._dispatch_lock:
@@ -182,18 +160,30 @@ class ForgeGateway:
         runner.start()
         if not done.wait(_DISPATCH_TIMEOUT_S):
             outcome["error"] = "DispatchTimeout"
+            outcome["state"] = "uncertain"
+            with self._dispatch_lock:
+                self._last = outcome
+            reaper = threading.Thread(target=self._reap_dispatch, args=(runner,), daemon=True)
+            self._reaper_thread = reaper
+            reaper.start()
+            return
+        error = box.get("error")
+        if error is not None:
+            outcome["error"] = error
         else:
-            error = box.get("error")
-            if error is not None:
-                outcome["error"] = error
-            else:
-                job = box.get("job")
-                outcome["ok"] = True
-                if isinstance(job, ForgeJob):
-                    outcome["job_id"] = job.job_id
-                    outcome["state"] = job.state.value
+            job = box.get("job")
+            outcome["ok"] = True
+            if isinstance(job, ForgeJob):
+                outcome["job_id"] = job.job_id
+                outcome["state"] = job.state.value
         with self._dispatch_lock:
             self._last = outcome
+            self._dispatch_running = False
+
+    def _reap_dispatch(self, worker: threading.Thread) -> None:
+        """Keep the attempt active until the inner worker really ends."""
+        worker.join()
+        with self._dispatch_lock:
             self._dispatch_running = False
 
     def close(self) -> None:
@@ -201,16 +191,16 @@ class ForgeGateway:
             if self._closed:
                 return
             self._closed = True
-            try:
-                self._ops.close()
-            finally:
-                self._receipts.close()
+            self._ops.close()
 
     def shutdown(self) -> None:
         with self._dispatch_lock:
             thread = self._dispatch_thread
+            reaper = getattr(self, "_reaper_thread", None)
         if thread is not None and thread.is_alive():
             thread.join(timeout=_SHUTDOWN_JOIN_S)
+        if reaper is not None and reaper.is_alive():
+            reaper.join(timeout=_SHUTDOWN_JOIN_S)
         self.close()
 
 

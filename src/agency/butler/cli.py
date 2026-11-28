@@ -60,6 +60,19 @@ PID_FILE = Path(os.environ.get("BUTLER_PID_FILE", str(Path.home() / ".theagency"
 # --------------------------------------------------------------------------- #
 
 
+def tls_kwargs(certfile: Path | None, keyfile: Path | None) -> dict[str, Any]:
+    """Fail-closed TLS termination: a cert and key must be supplied together.
+
+    Mirrors ``prototype.pilot_launcher.validate``; no half-configured listener
+    is ever started, and plaintext remains the default for loopback use.
+    """
+    if (certfile is None) != (keyfile is None):
+        raise ValueError("tls_cert_and_key_required")
+    if certfile is None or keyfile is None:
+        return {}
+    return {"ssl_certfile": str(certfile), "ssl_keyfile": str(keyfile)}
+
+
 def _server_url(value: str | None = None) -> str:
     """Resolve the server base URL."""
     return (value or os.environ.get("BUTLER_SERVER_URL", DEFAULT_SERVER_URL)).rstrip("/")
@@ -109,8 +122,11 @@ def start(
     daemon: bool = typer.Option(False, "--daemon/--foreground", help="Run detached in background."),
     log_level: str = typer.Option("info", "--log-level", help="Uvicorn log level."),
     workers: int = typer.Option(1, "--workers", min=1, help="Worker processes."),
+    tls_certfile: Path | None = typer.Option(None, "--tls-certfile", help="TLS certificate chain."),  # noqa: B008
+    tls_keyfile: Path | None = typer.Option(None, "--tls-keyfile", help="TLS private key."),  # noqa: B008
 ) -> None:
     """Launch the Butler server."""
+    tls = tls_kwargs(tls_certfile, tls_keyfile)  # fail closed before any spawn
     if daemon:
         PID_FILE.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
@@ -127,14 +143,20 @@ def start(
         ]
         if reload:
             cmd.append("--reload")
-        log.info("butler.start.daemon", host=host, port=port)
+        for flag in ("--tls-certfile", "--tls-keyfile"):
+            value = tls.get(flag.replace("--tls-", "ssl_"))
+            if value is not None:
+                cmd.extend([flag, value])
+        scheme = "https" if tls else "http"
+        log.info("butler.start.daemon", host=host, port=port, tls=bool(tls))
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         PID_FILE.write_text(str(proc.pid), encoding="utf-8")
-        console.print(f"[green]Butler starting[/green] (pid {proc.pid}) on http://{host}:{port}")
+        console.print(f"[green]Butler starting[/green] (pid {proc.pid}) on {scheme}://{host}:{port}")
         return
 
-    console.print(f"[green]Starting Butler[/green] on http://{host}:{port} (Ctrl+C to stop)")
-    log.info("butler.start.foreground", host=host, port=port, reload=reload)
+    scheme = "https" if tls else "http"
+    console.print(f"[green]Starting Butler[/green] on {scheme}://{host}:{port} (Ctrl+C to stop)")
+    log.info("butler.start.foreground", host=host, port=port, reload=reload, tls=bool(tls))
     try:
         import uvicorn
 
@@ -145,6 +167,7 @@ def start(
             reload=reload,
             log_level=log_level,
             workers=workers,
+            **tls,
         )
     except ImportError:
         _fail("uvicorn is not installed. Install it with: pip install 'uvicorn[standard]'")
