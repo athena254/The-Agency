@@ -1,0 +1,299 @@
+"""Hermetic tests for Forge lease fencing and authorized acceptance (gaps 396/397)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import threading
+from pathlib import Path
+
+from agency.forge.evidence import EvidenceStore
+from agency.forge.merge_queue import MergeQueueStore
+from agency.forge.orchestration import BlacksmithOps, JobState
+from tests._fake_paths import FAKE_REPO
+from tests.test_forge_orchestration import _report
+
+CONTRACT = "c" * 64
+
+
+def _ops(tmp_path: Path, runner, **over) -> BlacksmithOps:
+    return BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=runner,
+        evidence=EvidenceStore(str(tmp_path / "evidence.db")),
+        merge_queue=MergeQueueStore(str(tmp_path / "mq.db")),
+        **over,
+    )
+
+
+def _write_spec(repo: Path, feature: str, holdout_body: str) -> None:
+    spec = repo / "specs" / feature
+    spec.mkdir(parents=True, exist_ok=True)
+    for name in ("PRD.md", "challenge.md", "coverage.md", "architecture.md", "tasks.md"):
+        (spec / name).write_text(f"# {name}\n", encoding="utf-8")
+    holdout = repo / ".factory" / "holdout"
+    holdout.mkdir(parents=True, exist_ok=True)
+    (holdout / f"test_{feature}_hidden.py").write_text(holdout_body, encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- #
+# gap 396: atomic claim + generation fencing
+# --------------------------------------------------------------------------- #
+def test_two_ops_contend_exactly_one_claim(tmp_path: Path) -> None:
+    started = threading.Event()
+    release = threading.Event()
+    calls: list[int] = []
+
+    def runner(*_a, **_k):
+        calls.append(1)
+        started.set()
+        assert release.wait(10), "worker was never released"
+        return _report()
+
+    ops_instances = [_ops(tmp_path, runner) for _ in range(4)]
+    try:
+        job = ops_instances[0].submit("t", "task", FAKE_REPO)
+        results: list[object] = []
+        gate = threading.Barrier(len(ops_instances))
+
+        def work(ops: BlacksmithOps) -> None:
+            gate.wait(timeout=10)
+            results.append(ops.dispatch_next())
+
+        threads = [threading.Thread(target=work, args=(o,)) for o in ops_instances]
+        for thread in threads:
+            thread.start()
+        assert started.wait(10)
+        release.set()
+        for thread in threads:
+            thread.join(timeout=10)
+            assert not thread.is_alive()
+        assert len([r for r in results if r is not None]) == 1
+        assert len(calls) == 1
+        stored = ops_instances[0].get(job.job_id)
+        assert stored.attempts == 1
+        assert stored.lease_gen == 1
+        assert stored.state is JobState.AWAITING_HUMAN
+        count = ops_instances[0]._conn.execute(
+            "SELECT COUNT(*) FROM forge_job_events WHERE job_id = ? AND event = ?",
+            (job.job_id, "job_dispatched"),
+        ).fetchone()[0]
+        assert count == 1
+    finally:
+        for ops in ops_instances:
+            ops.close()
+
+
+def test_stale_verdict_after_expired_lease_redispatch_is_fenced(tmp_path: Path) -> None:
+    reports = [_report(), _report()]
+
+    def runner(*_a, **_k):
+        return reports.pop(0)
+
+    ops_events: list[tuple[str, dict]] = []
+    ops = BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=runner,
+        evidence=EvidenceStore(str(tmp_path / "e.db")),
+        merge_queue=MergeQueueStore(str(tmp_path / "m.db")),
+        audit_sink=lambda event, payload: ops_events.append((event, payload)),
+    )
+    try:
+        job = ops.submit("t", "task", FAKE_REPO)
+        first = ops.dispatch_next()
+        assert first is not None and first.state is JobState.AWAITING_HUMAN
+        requeued = first.model_copy(update={"state": JobState.QUEUED, "heartbeat_at": ""})
+        ops._conn.execute(
+            "UPDATE forge_jobs SET state = ?, document = ? WHERE job_id = ?",
+            (JobState.QUEUED.value, requeued.model_dump_json(), job.job_id),
+        )
+        ops._conn.commit()
+        second = ops.dispatch_next()
+        assert second is not None and second.lease_gen == first.lease_gen + 1
+        before = ops.get(job.job_id)
+        fenced = ops.record_verdict(job.job_id, _report(), lease_gen=first.lease_gen)
+        assert fenced is None
+        after = ops.get(job.job_id)
+        assert after.report_id == before.report_id
+        assert after.state == before.state
+        assert any(e == "result_fenced" for e, _ in ops_events)
+    finally:
+        ops.close()
+
+
+def test_wrong_generation_heartbeat_is_noop(tmp_path: Path) -> None:
+    events: list[tuple[str, dict]] = []
+    ops = BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=lambda *_a, **_k: _report(),
+        audit_sink=lambda event, payload: events.append((event, payload)),
+    )
+    try:
+        ops.submit("t", "task", FAKE_REPO)
+        done = ops.dispatch_next()
+        assert done is not None
+        stored = ops.get(done.job_id)
+        bumped = stored.model_copy(
+            update={"state": JobState.DISPATCHED, "lease_gen": stored.lease_gen + 1}
+        )
+        ops._conn.execute(
+            "UPDATE forge_jobs SET state = ?, lease_gen = ?, document = ? WHERE job_id = ?",
+            (
+                JobState.DISPATCHED.value,
+                bumped.lease_gen,
+                bumped.model_dump_json(),
+                done.job_id,
+            ),
+        )
+        ops._conn.commit()
+        before = ops.get(done.job_id).heartbeat_at
+        noop = ops.heartbeat(done.job_id, owner=ops._worker_id, lease_gen=done.lease_gen)
+        assert noop is None
+        assert ops.get(done.job_id).heartbeat_at == before
+        assert any(e == "heartbeat_fenced" for e, _ in events)
+    finally:
+        ops.close()
+
+
+def test_legacy_db_lease_gen_migrates(tmp_path: Path) -> None:
+    db = tmp_path / "jobs.db"
+    conn = sqlite3.connect(str(db))
+    conn.executescript(
+        """
+        CREATE TABLE forge_jobs (
+            job_id TEXT PRIMARY KEY, state TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0, document TEXT NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE forge_job_events (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL,
+            event TEXT NOT NULL, from_state TEXT NOT NULL, to_state TEXT NOT NULL,
+            at TEXT NOT NULL, detail TEXT NOT NULL DEFAULT ''
+        );
+        """
+    )
+    old = {
+        "job_id": "legacy-1",
+        "title": "legacy",
+        "task": "task",
+        "repo": str(tmp_path),
+        "state": "QUEUED",
+        "attempts": 0,
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "updated_at": "2026-01-01T00:00:00+00:00",
+    }
+    conn.execute(
+        "INSERT INTO forge_jobs (job_id, state, attempts, document, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        ("legacy-1", "QUEUED", 0, json.dumps(old), old["created_at"], old["updated_at"]),
+    )
+    conn.commit()
+    conn.close()
+
+    ops = BlacksmithOps(str(db), runner=lambda *_a, **_k: _report())
+    try:
+        cols = {row[1] for row in ops._conn.execute("PRAGMA table_info(forge_jobs)")}
+        assert "lease_gen" in cols
+        job = ops.get("legacy-1")
+        assert job.lease_gen == 0
+        assert job.scope == "docs"
+        assert job.contract_sha256 == ""
+        done = ops.dispatch_next()
+        assert done is not None and done.lease_gen == 1
+        assert done.state is JobState.AWAITING_HUMAN
+        column = ops._conn.execute(
+            "SELECT lease_gen FROM forge_jobs WHERE job_id = ?", ("legacy-1",)
+        ).fetchone()[0]
+        assert column == 1
+    finally:
+        ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# gap 397: authorized acceptance + executed spec holdout
+# --------------------------------------------------------------------------- #
+def test_code_job_without_contract_blocks_at_dispatch(tmp_path: Path) -> None:
+    calls: list[int] = []
+    events: list[tuple[str, dict]] = []
+    ops = BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=lambda *_a, **_k: calls.append(1) or _report(),
+        audit_sink=lambda event, payload: events.append((event, payload)),
+    )
+    try:
+        job = ops.submit("t", "task", FAKE_REPO, scope="code")
+        assert job.scope == "code"
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.BLOCKED
+        assert "contract" in done.failure_detail
+        assert calls == []
+        assert any(e == "contract_gate_blocked" for e, _ in events)
+    finally:
+        ops.close()
+
+
+def test_docs_job_and_backlog_docs_dispatch(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        ops.submit("t", "task", FAKE_REPO, scope="docs")
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.AWAITING_HUMAN
+        items = ops.ingest_backlog("## Note A\ndocs body\n", FAKE_REPO, scope="docs")
+        assert len(items) == 1 and items[0].scope == "docs"
+        ingested = ops.dispatch_next()
+        assert ingested is not None and ingested.state is JobState.AWAITING_HUMAN
+    finally:
+        ops.close()
+
+
+def test_spec_gate_holdout_actually_runs_at_dispatch(tmp_path: Path) -> None:
+    _write_spec(tmp_path, "feat", "raise SystemExit(7)\n")
+    events: list[tuple[str, dict]] = []
+    calls: list[int] = []
+    ops = BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=lambda *_a, **_k: calls.append(1) or _report(),
+        audit_sink=lambda event, payload: events.append((event, payload)),
+    )
+    try:
+        ops.submit("t", "task", str(tmp_path), feature="feat")
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.BLOCKED
+        assert "holdout" in done.failure_detail
+        assert calls == []
+        assert any(e == "spec_holdout" for e, _ in events)
+        assert any(e == "spec_holdout_blocked" for e, _ in events)
+    finally:
+        ops.close()
+
+
+def test_contract_digest_is_bound_to_work_order_and_evidence(tmp_path: Path) -> None:
+    orders: list[str] = []
+    report = _report()
+
+    def runner(*_a, **_k):
+        orders.append(_a[2])
+        return report
+
+    ops = _ops(tmp_path, runner)
+    try:
+        ops.submit(
+            "t",
+            "task",
+            FAKE_REPO,
+            scope="code",
+            contract_sha256=CONTRACT,
+            acceptance_ids=("ACC-1",),
+        )
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.AWAITING_HUMAN
+        assert CONTRACT in orders[0]
+        assert "ACC-1" in orders[0]
+        plain = hashlib.sha256(report.model_dump_json().encode("utf-8")).hexdigest()
+        assert done.artifact_sha256 != plain
+        evidence = ops.evidence.load(done.report_id)
+        assert evidence is not None
+        assert evidence.contract_sha256 == CONTRACT
+    finally:
+        ops.close()

@@ -71,6 +71,8 @@ class EvidenceReport(BaseModel):
     stderr: str = ""
     workdir: str = ""
     gate: EvidenceGate = "PASS"
+    # The approved contract this capture was produced against; "" for legacy rows.
+    contract_sha256: str = Field(default="", max_length=128)
     caveats: tuple[str, ...] = CAVEATS
     note: str = (
         "Bounded evidence capture; not a security review; does not authorize merge or deploy."
