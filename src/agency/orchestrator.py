@@ -1404,7 +1404,18 @@ class AgencyOrchestrator:
         repo = str(self._config["forge_repo"])
         test_paths = tuple(str(p) for p in self._config.get("forge_test_paths", ()))
         job = ops.submit(task.title, description, repo, test_paths=test_paths)
-        done = ops.dispatch_job(job.job_id)
+        done = ops.dispatch_next()
+        if done is None:
+            reason = "forge job was not dispatched; claim fenced or queue empty"
+            await self._task_manager.update_status(task_id, TaskStatus.FAILED)
+            return ExecutionResult(
+                task_id=task_id,
+                status=ExecutionStatus.FAILED,
+                output=reason,
+                error="forge_not_dispatched",
+                attempts=0,
+                duration_s=0.0,
+            )
         passed = done.state in (JobState.PASSED, JobState.AWAITING_HUMAN)
         output = (
             f"forge job {done.job_id}: {done.state.value}; gate={done.gate or 'n/a'}; "

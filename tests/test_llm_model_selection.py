@@ -59,6 +59,7 @@ def test_build_review_llm_echo_returns_none() -> None:
 
 
 def test_build_review_llm_google_uses_serious_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENCY_FORGE_REVIEW_PROVIDER", "auto")
     monkeypatch.setenv("AGENCY_LLM_PROVIDER", "google")
     monkeypatch.setenv("GOOGLE_API_KEY", "test-google-key")
     monkeypatch.delenv(SERIOUS_MODEL_ENV, raising=False)

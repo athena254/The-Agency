@@ -97,6 +97,7 @@ def test_build_review_llm_prefers_google_serious_model(monkeypatch):
     import agency.llm.config as llm_config
     from agency.forge.reviewer import build_review_llm
 
+    monkeypatch.setenv("AGENCY_FORGE_REVIEW_PROVIDER", "auto")
     monkeypatch.setattr(
         llm_config,
         "load_named_provider",
