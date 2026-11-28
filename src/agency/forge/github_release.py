@@ -6,8 +6,11 @@ repository is explicitly allow-listed, and the worktree is clean. Dry-run is
 the default and never mutates anything: it returns the exact commands that
 would be run as strings.
 
-Execution uses argument lists only (never a shell), never force-pushes,
-never deletes tags, and never adds ``--draft`` implicitly.
+Optional ``expected_sha`` and ``expected_destination`` bind the approval to the
+current HEAD and the allow-listed owner/repo. Both are checked before any tag
+or release and re-checked inside the execute path; a mismatch blocks with an
+honest audit reason. Execution uses argument lists only (never a shell), never
+force-pushes, never deletes tags, and never adds ``--draft`` implicitly.
 """
 
 from __future__ import annotations
@@ -51,6 +54,8 @@ class GithubReleaseReport(BaseModel):
     repo: str = ""
     remote: str = "origin"
     source_sha: str = ""
+    expected_sha: str = ""
+    expected_destination: str = ""
     gate: GithubReleaseGate = "BLOCKED"
     created: bool = False
     dry_run: bool = True
@@ -157,6 +162,8 @@ def plan_github_release(
     title: str = "",
     notes: str = "",
     proof_log: str | Path | None = None,
+    expected_sha: str = "",
+    expected_destination: str = "",
 ) -> GithubReleaseReport:
     """Plan (and optionally execute) an owner-authorized GitHub release."""
     root_path = Path(root)
@@ -166,6 +173,8 @@ def plan_github_release(
     approved_by = str(approved_by).strip()
     dry_run = bool(dry_run)
     requested_sha = str(sha).strip()
+    expected_sha = str(expected_sha).strip().lower()
+    expected_destination = str(expected_destination).strip()
 
     blocked: list[str] = []
     head_sha = ""
@@ -180,6 +189,8 @@ def plan_github_release(
         blocked.append("repo_missing")
     elif not any(_normalize_repo(entry) == normalized_repo for entry in allowed):
         blocked.append("repo_not_allowlisted")
+    if expected_destination and _normalize_repo(expected_destination) != normalized_repo:
+        blocked.append("expected_destination_mismatch")
     if not approved_by:
         blocked.append("approval_missing")
     elif approved_by.lower() in _NON_HUMAN_APPROVERS:
@@ -200,6 +211,8 @@ def plan_github_release(
                 blocked.append("head_unknown")
             elif requested_sha and requested_sha != head_sha:
                 blocked.append("sha_mismatch")
+            elif expected_sha and expected_sha != head_sha.lower():
+                blocked.append("expected_sha_mismatch")
 
         status = _git(root_path, ["status", "--porcelain"])
         if status.returncode != 0:
@@ -250,50 +263,63 @@ def plan_github_release(
         gate = "PASS"
         commands = planned_commands
     else:
-        # gh availability is checked only when executing; dry-run stays offline.
-        if shutil.which("gh") is None:
-            blocked.append("gh_cli_unavailable")
-        else:
-            auth = subprocess.run(
-                ["gh", "auth", "status"], capture_output=True, text=True, check=False
-            )
-            if auth.returncode != 0:
-                blocked.append("gh_auth_status_failed")
+        # Re-read the binding immediately before any tag/push/release effect.
+        head_now = _git(root_path, ["rev-parse", "HEAD"])
+        current_sha = head_now.stdout.strip().lower() if head_now.returncode == 0 else ""
+        if head_now.returncode != 0 or (expected_sha and current_sha != expected_sha):
+            blocked.append("expected_sha_mismatch_on_execute")
+        if expected_destination and (
+            _normalize_repo(expected_destination) != normalized_repo
+            or not any(_normalize_repo(entry) == normalized_repo for entry in allowed)
+        ):
+            blocked.append("expected_destination_mismatch_on_execute")
         if blocked:
             gate = "BLOCKED"
         else:
-            executed: list[str] = []
-            for spec in command_specs:
-                proc = subprocess.run(spec, capture_output=True, text=True, check=False)
-                executed.append(" ".join(spec))
-                if proc.returncode != 0:
-                    blocked.append(f"command_failed:{spec[0]}")
-                    break
-            commands = tuple(executed)
-            if blocked:
-                gate = "FAIL"
+            # gh availability is checked only when executing; dry-run stays offline.
+            if shutil.which("gh") is None:
+                blocked.append("gh_cli_unavailable")
             else:
-                created = True
-                gate = "PASS"
-                proof_path = (
-                    Path(proof_log) if proof_log else (root_path / ".forge-release-proof.jsonl")
+                auth = subprocess.run(
+                    ["gh", "auth", "status"], capture_output=True, text=True, check=False
                 )
-                try:
-                    _append_proof(
-                        proof_path,
-                        {
-                            "event": "github_release",
-                            "report_id": report_id,
-                            "tag": tag,
-                            "sha": head_sha,
-                            "repo": repo,
-                            "approver": approved_by,
-                            "gate": gate,
-                        },
-                    )
-                except OSError:
-                    blocked.append("proof_append_failed")
+                if auth.returncode != 0:
+                    blocked.append("gh_auth_status_failed")
+            if blocked:
+                gate = "BLOCKED"
+            else:
+                executed: list[str] = []
+                for spec in command_specs:
+                    proc = subprocess.run(spec, capture_output=True, text=True, check=False)
+                    executed.append(" ".join(spec))
+                    if proc.returncode != 0:
+                        blocked.append(f"command_failed:{spec[0]}")
+                        break
+                commands = tuple(executed)
+                if blocked:
                     gate = "FAIL"
+                else:
+                    created = True
+                    gate = "PASS"
+                    proof_path = (
+                        Path(proof_log) if proof_log else (root_path / ".forge-release-proof.jsonl")
+                    )
+                    try:
+                        _append_proof(
+                            proof_path,
+                            {
+                                "event": "github_release",
+                                "report_id": report_id,
+                                "tag": tag,
+                                "sha": head_sha,
+                                "repo": repo,
+                                "approver": approved_by,
+                                "gate": gate,
+                            },
+                        )
+                    except OSError:
+                        blocked.append("proof_append_failed")
+                        gate = "FAIL"
 
     authorized = bool(approved_by and approved_by.lower() not in _NON_HUMAN_APPROVERS and allowed)
     report = GithubReleaseReport(
@@ -304,6 +330,8 @@ def plan_github_release(
         repo=repo,
         remote=remote,
         source_sha=head_sha,
+        expected_sha=expected_sha,
+        expected_destination=expected_destination,
         gate=gate,
         created=created,
         dry_run=dry_run,

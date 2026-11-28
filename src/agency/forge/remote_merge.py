@@ -8,8 +8,12 @@ Owner-scoped and fail-closed. Nothing is written to a remote unless:
 * the working tree is clean, and
 * ``execute=True`` is passed on top of the default dry-run.
 
-No force push, no deletion, no tag or release side effects. Every report
-repeats its caveats so a PASS can never be mistaken for a release approval.
+Optional ``expected_sha`` and ``expected_destination`` bind the approval to the
+current HEAD and the intended remote. They are checked before any push and
+re-checked inside the execute path; a mismatch blocks with an honest audit
+reason. No force push, no deletion, no tag or release side effects. Every
+report repeats its caveats so a PASS can never be mistaken for a release
+approval.
 """
 
 from __future__ import annotations
@@ -78,6 +82,19 @@ def _allow_list(explicit: list[str] | tuple[str, ...] | None) -> tuple[str, ...]
     )
 
 
+def _normalize_destination(value: str) -> str:
+    """Reduce a remote name or owner/repo URL to a comparable destination."""
+    name = str(value).strip().lower()
+    if "://" in name:
+        name = name.split("://", 1)[1]
+    if name.startswith("git@"):
+        name = name.split(":", 1)[1]
+    if "@" in name and "/" in name:
+        name = name.split("@", 1)[1]
+    name = name.removeprefix("github.com/").removesuffix(".git")
+    return name.strip("/")
+
+
 class RemoteMergeReport(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -89,6 +106,8 @@ class RemoteMergeReport(BaseModel):
     target_branch: str = ""
     source_sha: str = ""
     target_sha: str = ""
+    expected_sha: str = ""
+    expected_destination: str = ""
     gate: str
     pushed: bool = False
     dry_run: bool = True
@@ -122,6 +141,8 @@ def plan_remote_merge(
     source_branch: str = "",
     proof_log: str | Path | None = None,
     changed_paths: list[str] | None = None,
+    expected_sha: str = "",
+    expected_destination: str = "",
 ) -> RemoteMergeReport:
     """Plan — and optionally execute — a gated fast-forward remote push.
 
@@ -141,6 +162,8 @@ def plan_remote_merge(
     }
     approval = str(approved_by or "").strip()
     allowed = _allow_list(allow_remotes)
+    expected_sha = str(expected_sha).strip().lower()
+    expected_destination = str(expected_destination).strip()
     doing_write = bool(execute and not dry_run)
     blocked: list[str] = []
     stdout_parts: list[str] = []
@@ -163,6 +186,11 @@ def plan_remote_merge(
         blocked.append("human_approval_required")
     if remote not in allowed:
         blocked.append("remote_not_allow_listed")
+    if (
+        expected_destination
+        and _normalize_destination(expected_destination) != _normalize_destination(remote)
+    ):
+        blocked.append("expected_destination_mismatch")
     if "@" in remote or "://" in remote and not remote.startswith(("http://", "https://")):
         blocked.append("remote_credential_or_scheme_invalid")
     if not remote or not target_branch:
@@ -183,6 +211,8 @@ def plan_remote_merge(
             blocked.append("head_unresolved")
         else:
             source_sha = head.stdout.strip()
+            if expected_sha and expected_sha != source_sha.lower():
+                blocked.append("expected_sha_mismatch")
         if not source_branch:
             branch = _git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])
             source_branch = branch.stdout.strip() if branch.returncode == 0 else ""
@@ -212,6 +242,20 @@ def plan_remote_merge(
                     )
                     if unreviewed:
                         blocked.append("unreviewed_paths_in_merge")
+
+    if doing_write and not blocked:
+        # Re-read the binding immediately before the only mutating call.
+        head_now = _git(repo, ["rev-parse", "HEAD"])
+        current_sha = head_now.stdout.strip().lower() if head_now.returncode == 0 else ""
+        if head_now.returncode != 0 or (expected_sha and current_sha != expected_sha):
+            blocked.append("expected_sha_mismatch_on_execute")
+        if (
+            expected_destination
+            and _normalize_destination(expected_destination) != _normalize_destination(remote)
+        ):
+            blocked.append("expected_destination_mismatch_on_execute")
+        if remote not in allowed:
+            blocked.append("remote_not_allow_listed_on_execute")
 
     if doing_write and not blocked:
         push = _git(repo, ["push", remote, f"HEAD:refs/heads/{target_branch}"])
@@ -262,6 +306,8 @@ def plan_remote_merge(
         target_branch=target_branch,
         source_sha=source_sha,
         target_sha=target_sha,
+        expected_sha=expected_sha,
+        expected_destination=expected_destination,
         gate=gate,
         pushed=pushed,
         dry_run=not doing_write,
