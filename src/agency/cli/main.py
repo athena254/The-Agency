@@ -1196,11 +1196,14 @@ def forge_submit(
 ) -> None:
     """Submit one bounded job to the Blacksmith queue (QUEUED, not dispatched)."""
     from agency.forge.orchestration import BlacksmithOps
-    from agency.forge.routing import route_job
+    from agency.forge.routing import resolve_route, route_job
 
-    chosen = route_job(title, task) if job_class == "auto" else route_job(job_class)
-    if job_class != "auto" and job_class not in ("trivial", "standard", "risky"):
+    # Validate before routing: the old code fed "trivial"/"risky" through the
+    # free-text classifier, which collapsed both to "standard".
+    key = str(job_class or "").strip().lower()
+    if key not in ("auto", "trivial", "standard", "risky"):
         raise typer.BadParameter("--class must be auto, trivial, standard or risky")
+    chosen = route_job(title, task) if key == "auto" else resolve_route(key, task)
     effective_role = role or chosen.role
     ops = BlacksmithOps(db)
     try:

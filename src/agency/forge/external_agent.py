@@ -121,6 +121,7 @@ class ExternalAgentReport(BaseModel):
     created_at: datetime
     worktree_path: str = Field(min_length=1)
     branch: str = Field(min_length=1)
+    base_commit: str = ""
     command: tuple[str, ...] = ()
     task: str = ""
     exit_code: int | None = None
@@ -1011,6 +1012,7 @@ def run_external_agent(
             created_at=created_at,
             worktree_path=str(worktree_path),
             branch=str(info.branch),
+            base_commit=base_commit,
             command=tuple(cmd_list),
             task=task,
             exit_code=exit_code,

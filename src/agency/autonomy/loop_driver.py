@@ -17,6 +17,7 @@ This module never authorizes release. A PASS gate is evidence only.
 
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import time
 from datetime import UTC, datetime
@@ -66,6 +67,47 @@ class WorkerResult(BaseModel):
     duration_s: float = 0.0
 
 
+class CriterionResult(BaseModel):
+    """One verifier criterion's bounded outcome. Never authorizes release."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1)
+    gate: GateGate
+    detail: str = ""
+
+
+MAX_HASH_BYTES_PER_FILE = 4 * 1024 * 1024
+
+
+def candidate_sha256(root: Path, changed_paths: list[str] | tuple[str, ...]) -> str:
+    """Hash only bounded changed files, keyed by their worktree-relative path.
+
+    Paths that are absolute, traverse upward, are missing, or are symlinks are
+    skipped rather than followed: the digest must describe the candidate the
+    harness gated, never an arbitrary file outside the worktree.
+    """
+    digest = hashlib.sha256()
+    for raw in sorted({str(p).replace("\\", "/") for p in changed_paths}):
+        relative = Path(raw)
+        if relative.is_absolute() or ".." in relative.parts:
+            continue
+        target = Path(root) / relative
+        try:
+            if target.is_symlink() or not target.is_file():
+                continue
+            with target.open("rb") as handle:
+                data = handle.read(MAX_HASH_BYTES_PER_FILE)
+        except OSError:
+            continue
+        digest.update(relative.as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(str(target.stat().st_size).encode("ascii"))
+        digest.update(b"\0")
+        digest.update(hashlib.sha256(data).digest())
+    return digest.hexdigest()
+
+
 class GateResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -75,6 +117,9 @@ class GateResult(BaseModel):
     error_signature: str = ""
     detail: str = ""
     cost_usd: float = 0.0
+    verifier_id: str = ""
+    candidate_sha256: str = ""
+    criterion_results: tuple[CriterionResult, ...] = ()
 
 
 class WorkerAdapter(Protocol):
@@ -448,6 +493,36 @@ class LoopDriver:
                 },
             )
 
+            # The verdict binds to the bytes the gate actually saw. Recompute
+            # before committing so a candidate changed after verification
+            # cannot reuse a stale PASS (e.g. from a prior attempt or worker).
+            if (
+                not self.config.dry_run
+                and worker_result.gate == "PASS"
+                and gate_result.gate == "PASS"
+                and gate_result.candidate_sha256
+                and candidate_sha256(self.workspace.path, worker_result.changed_paths)
+                != gate_result.candidate_sha256
+            ):
+                self._proof.append(
+                    "loop",
+                    "candidate_sha_mismatch",
+                    {
+                        "item_id": item.id,
+                        "expected": gate_result.candidate_sha256[:16],
+                        "gate": gate_result.gate,
+                    },
+                )
+                self._emit("candidate_sha_mismatch", item_id=item.id)
+                gate_result = gate_result.model_copy(
+                    update={
+                        "gate": "FAIL",
+                        "feedback": "candidate changed after verification",
+                        "detail": "candidate_sha_mismatch",
+                        "error_signature": "candidate_sha_mismatch",
+                    }
+                )
+
             if worker_result.gate == "PASS" and gate_result.gate == "PASS":
                 if self.config.dry_run:
                     sha = "dry-run"
@@ -547,8 +622,10 @@ class LoopDriver:
 
 __all__ = [
     "MAX_ATTEMPTS_PER_ITEM",
+    "MAX_HASH_BYTES_PER_FILE",
     "NO_PROGRESS_LIMIT",
     "SAME_ERROR_LIMIT",
+    "CriterionResult",
     "GateGate",
     "GateResult",
     "GateRunner",
@@ -559,4 +636,5 @@ __all__ = [
     "WorkerAdapter",
     "WorkerGate",
     "WorkerResult",
+    "candidate_sha256",
 ]

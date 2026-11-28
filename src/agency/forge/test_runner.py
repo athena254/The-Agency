@@ -193,6 +193,40 @@ def _copy_git_source(root: Path, workdir: Path, cap: int) -> tuple[int, int] | s
     return copied, total
 
 
+def overlay_fixtures(
+    source: str | Path | None, target: Path, *, cap: int = MAX_REPO_BYTES
+) -> str | None:
+    """Copy fixture files onto an isolated workdir; fixtures win over repo copies.
+
+    The source must be outside the repo being tested — it is the harness's
+    (human-owned) gold data, never worker-editable content. Returns an error
+    note instead of partially applying an oversized or unreadable tree.
+    """
+    if source is None:
+        return None
+    base = Path(source).resolve()
+    if not base.is_dir():
+        return f"fixture_root not a directory: {base}"
+    total = 0
+    for path in sorted(base.rglob("*")):
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            relative = path.relative_to(base)
+            if any(part in _IGNORED_NAMES for part in relative.parts):
+                continue
+            size = path.stat().st_size
+            if total + size > cap:
+                return f"fixture tree exceeds size cap {cap} bytes"
+            destination = target.joinpath(*relative.parts)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, destination)
+            total += size
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 def _prepare_workdir(root: Path) -> tuple[Path, Path, str | None]:
     """Build the isolated test workdir; return (tmpdir, workdir, error_note)."""
     tmpdir = Path(tempfile.mkdtemp(prefix="forge-test-"))
@@ -223,6 +257,7 @@ def run_tests(
     *,
     timeout_s: int = 120,
     extra_args: list[str] | None = None,
+    overlay_root: str | Path | None = None,
 ) -> TestReport:
     real_root = _resolve_root(root)
     if not isinstance(test_paths, list) or any(not isinstance(p, str) for p in test_paths):
@@ -250,6 +285,8 @@ def run_tests(
     command = built
 
     tmpdir, workdir, copy_error = _prepare_workdir(real_root)
+    if copy_error is None:
+        copy_error = overlay_fixtures(overlay_root, workdir)
     if copy_error is None:
         adapter_note = prepare_dependencies(real_root, workdir, language)
         if adapter_note.startswith("node_modules junction failed"):

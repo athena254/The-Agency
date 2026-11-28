@@ -68,7 +68,9 @@ def test_acceptance_verifier_fail_on_failing_test(tmp_path):
 def test_forge_gate_runner_pass(tmp_path):
     repo = _git_repo(tmp_path)
     item = _item(acceptance=("test_ok.py",))
-    runner = ForgeGateRunner(run_tests=True, run_review=False, verifier=NoopVerifier())
+    runner = ForgeGateRunner(
+        run_tests=True, run_review=False, verifier=NoopVerifier(), allow_noop_verifier=True
+    )
     captured = {}
     real_pipeline = loop_gates.run_pipeline
 
@@ -89,7 +91,9 @@ def test_forge_gate_runner_pass(tmp_path):
 def test_forge_gate_runner_fail_on_failing_acceptance(tmp_path):
     repo = _git_repo(tmp_path)
     item = _item(acceptance=("test_fail.py",))
-    runner = ForgeGateRunner(run_tests=True, run_review=False, verifier=NoopVerifier())
+    runner = ForgeGateRunner(
+        run_tests=True, run_review=False, verifier=NoopVerifier(), allow_noop_verifier=True
+    )
 
     first = runner.run(repo, item, ["seed.py", "test_fail.py"])
     second = runner.run(repo, item, ["seed.py", "test_fail.py"])
@@ -115,7 +119,9 @@ def test_forge_gate_runner_holdout_failure(tmp_path):
     repo = _git_repo(tmp_path)
     command = f'{shlex.quote(sys.executable)} -c "import sys; sys.exit(1)"'
     item = _item(description=f"holdout: smoke :: {command}")
-    runner = ForgeGateRunner(run_tests=False, run_review=False, verifier=NoopVerifier())
+    runner = ForgeGateRunner(
+        run_tests=False, run_review=False, verifier=NoopVerifier(), allow_noop_verifier=True
+    )
 
     captured = {}
     real_pipeline = loop_gates.run_pipeline
