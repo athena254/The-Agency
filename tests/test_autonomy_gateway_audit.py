@@ -163,7 +163,7 @@ async def test_blocking_errors_never_fall_back_or_become_a_reply(
     if path == "routing":
         monkeypatch.setattr(service, "_llm", failing)
     elif path == "execution":
-        monkeypatch.setattr(service, "execute", failing)
+        monkeypatch.setattr(service, "_execute_result", failing)
     else:
         monkeypatch.setattr(service.orchestrator, "converse_isolated", failing)
     with pytest.raises(type(error)) as caught:
