@@ -17,6 +17,15 @@ from agency.kernel.identity import Agent
 log = structlog.get_logger(__name__)
 
 DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "coding": (
+        "coding",
+        "write code",
+        "implement",
+        "refactor",
+        "fix the bug",
+        "fix bug",
+        "coding task",
+    ),
     "security": (
         "security",
         "vulnerability",

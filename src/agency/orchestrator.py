@@ -84,11 +84,11 @@ from agency.tools.registry import ToolRegistry
 logger = structlog.get_logger(__name__)
 
 TOOL_CAPABLE_DOMAINS = frozenset(
-    {"research", "general", "personal", "work", "business", "security"}
+    {"research", "general", "personal", "work", "business", "security", "coding"}
 )
 
 # Per-domain tool-loop budgets (general is lighter: mostly chat).
-_TOOL_ITERATIONS: dict[str, int] = {"research": 6, "general": 4}
+_TOOL_ITERATIONS: dict[str, int] = {"research": 6, "general": 4, "coding": 4}
 
 # Builtin tools every allowlisted agent keeps, on top of its declared needs
 # (PLAN_TOOL_PROVISIONING §3.5; owner decision §8.3 fixes the default

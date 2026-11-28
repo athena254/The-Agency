@@ -140,6 +140,15 @@ def test_coding_domain_is_registered_with_its_prompt() -> None:
     assert "Coding Agent" in prompt.read_text(encoding="utf-8")
 
 
+def test_coding_domain_is_reachable_from_chat_routing() -> None:
+    from agency.butler.router import DOMAIN_KEYWORDS
+    from agency.orchestrator import TOOL_CAPABLE_DOMAINS
+
+    assert "coding" in DOMAIN_KEYWORDS
+    assert "refactor" in DOMAIN_KEYWORDS["coding"]
+    assert "coding" in TOOL_CAPABLE_DOMAINS
+
+
 def test_router_source_has_no_process_execution() -> None:
     source = (Path(router_mod.__file__)).read_text(encoding="utf-8")
     for forbidden in ("subprocess", "os.system", "eval(", "exec(", "importlib"):
