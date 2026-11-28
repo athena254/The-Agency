@@ -31,10 +31,10 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Verified trees at 59e9bc9: 1297 Python tests, 14 UI tests, Ruff and mypy.
+# Verified trees at d1a6f9e: 6177 Python tests passed, 102 skipped, Ruff and mypy clean.
 # See docs/research-evidence/late-review-verification.json for scope/warnings.
-VERIFIED_SRC_TREE = "6a87df6a15a876e5b2443fd3b1eda6d975e5c5b3"
-VERIFIED_TESTS_TREE = "3342f6e32fa7372dcacc7c8b7a473b0551f529bc"
+VERIFIED_SRC_TREE = "3b29b459aadaaa7b9f882d6662f825134365edd3"
+VERIFIED_TESTS_TREE = "5b3b69d165590e77e3e46df1a49a8694064f8ff5"
 
 
 def git(*args: str) -> str:
