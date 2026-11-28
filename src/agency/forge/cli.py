@@ -35,6 +35,8 @@ def main() -> None:
         "trigger",
         "slo",
         "deploy",
+        "decision-id",
+        "audit-replay",
         "submit",
         "dispatch",
         "run",
