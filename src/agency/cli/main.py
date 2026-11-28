@@ -49,6 +49,7 @@ from agency.autonomy.loop_workers import (
     CodexWorker,
     CursorWorker,
     ExternalWorker,
+    HermesWorker,
     OpencodeWorker,
     PiWorker,
     striker_label,
@@ -1261,6 +1262,8 @@ def _make_worker(name: str, model: str | None, timeout_s: int) -> ExternalWorker
     key = name.lower()
     if key == "opencode":
         return OpencodeWorker(model=model, timeout_s=timeout_s)
+    if key == "hermes":
+        return HermesWorker(model=model, timeout_s=timeout_s)
     if key in {"claude", "claudecode", "claude-code"}:
         return ClaudeCodeWorker(timeout_s=timeout_s)
     if key == "codex":
@@ -1269,7 +1272,9 @@ def _make_worker(name: str, model: str | None, timeout_s: int) -> ExternalWorker
         return PiWorker(timeout_s=timeout_s)
     if key == "cursor":
         return CursorWorker(timeout_s=timeout_s)
-    raise typer.BadParameter(f"unsupported worker: {name} (opencode|claudecode|codex|pi|cursor)")
+    raise typer.BadParameter(
+        f"unsupported worker: {name} (opencode|hermes|claudecode|codex|pi|cursor)"
+    )
 
 
 @forge_app.command("ship")
@@ -1341,7 +1346,7 @@ def loop_run(
     ),
     repo: str = typer.Option("", "--repo", "-r", help="Git repo root (default: cwd)."),
     worker: str = typer.Option(
-        "opencode", "--worker", "-w", help="opencode|claudecode|codex|pi|cursor."
+        "opencode", "--worker", "-w", help="opencode|hermes|claudecode|codex|pi|cursor."
     ),
     model: str | None = typer.Option(
         "opencode/beam-free", "--model", "-m", help="Model for the worker."
@@ -1421,7 +1426,7 @@ def loop_resume(
     session_id: str = typer.Option("agency-loop", "--session-id", help="Loop session id."),
     repo: str = typer.Option("", "--repo", "-r", help="Git repo root (default: cwd)."),
     worker: str = typer.Option(
-        "opencode", "--worker", "-w", help="opencode|claudecode|codex|pi|cursor."
+        "opencode", "--worker", "-w", help="opencode|hermes|claudecode|codex|pi|cursor."
     ),
     model: str | None = typer.Option(
         "opencode/beam-free", "--model", "-m", help="Model for the worker."

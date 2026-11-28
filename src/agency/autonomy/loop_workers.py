@@ -12,7 +12,8 @@ report the paths they changed:
 * :class:`EditingWorker` applies a deterministic list of file edits supplied
   by a provider callable (no subprocess).
 * Preset factories (:func:`OpencodeWorker`, :func:`ClaudeCodeWorker`,
-  :func:`CodexWorker`, :func:`PiWorker`, :func:`CursorWorker`) return
+  :class:`CodexWorker`, :func:`PiWorker`, :func:`CursorWorker`,
+  :func:`HermesWorker`) return
   :class:`ExternalWorker` instances with sensible default commands; the
   binaries must still be on ``PATH``.
 
@@ -276,6 +277,35 @@ def OpencodeWorker(model: str | None = None, **kw: Any) -> ExternalWorker:
     return ExternalWorker(command, **kw)
 
 
+def HermesWorker(model: str | None = None, **kw: Any) -> ExternalWorker:
+    """Hermes Agent preset: bounded one-shot run inside the isolated worktree.
+
+    The CLI uses its own configured provider and model (no profile override);
+    pass ``model`` only to force a specific one. ``--query-file -`` reads the
+    task prompt verbatim from stdin, ``--in`` confines the run to the worktree,
+    and ``--oneshot`` makes it exit.
+    """
+
+    command = [
+        "hermes",
+        "chat",
+        "--query-file",
+        "-",
+        "--oneshot",
+        "-Q",
+        "--yolo",
+        "-t",
+        "terminal,file",
+        "--max-turns",
+        "20",
+        "--in",
+        "{workdir}",
+    ]
+    if model is not None:
+        command += ["-m", model]
+    return ExternalWorker(command, **kw)
+
+
 def ClaudeCodeWorker(**kw: Any) -> ExternalWorker:
     """Claude Code preset: ``claude -p --output-format text``.
 
@@ -410,6 +440,7 @@ __all__ = [
     "EditProvider",
     "EditingWorker",
     "ExternalWorker",
+    "HermesWorker",
     "NoopWorker",
     "OpencodeWorker",
     "PiWorker",

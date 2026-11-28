@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from agency.forge import ReviewStore, run_review
@@ -199,3 +200,71 @@ def test_unknown_review_provider_mode_warns_and_falls_back_to_auto(monkeypatch):
     adapter = reviewer_mod.build_review_llm()
     assert adapter is not None
     assert adapter.provider == "google"
+
+
+def test_review_key_ring_rotates_across_keys(monkeypatch):
+    """``AGENCY_FORGE_REVIEW_API_KEYS`` fans judge calls over every listed key.
+
+    Free tiers meter per key, so a ring of two keys doubles the review gate's
+    per-minute ceiling and moves a retry onto the other key.
+    """
+    import agency.llm.adapter as llm_adapter
+    import agency.llm.config as llm_config
+    from agency.forge import reviewer as reviewer_mod
+
+    seen: list[str] = []
+
+    class _FakeAdapter:
+        def __init__(self, config):
+            self._key = config.api_key.get_secret_value() if config.api_key else ""
+            self.model = config.model
+            self.provider = getattr(config.provider, "value", str(config.provider))
+
+        async def generate(self, prompt, context=None):
+            seen.append(self._key)
+            return "ok"
+
+    monkeypatch.setenv(reviewer_mod.REVIEW_KEYS_ENV, "k-one,k-two")
+    monkeypatch.setattr(llm_adapter, "LLMAdapter", _FakeAdapter)
+    monkeypatch.setattr(
+        llm_config,
+        "load_named_provider",
+        lambda name, **kw: _fake_config("google", "gemini-3.5-flash-lite"),
+    )
+    monkeypatch.setattr(
+        llm_config,
+        "load_config",
+        lambda **kw: _fake_config("openai", "hy4-flash:free", api_key="k-zero"),
+    )
+
+    adapter = reviewer_mod.build_review_llm()
+    assert adapter is not None
+    assert adapter.provider == "openai"
+    assert adapter.model == "hy4-flash:free"
+    asyncio.run(adapter.generate("a"))
+    asyncio.run(adapter.generate("b"))
+    assert seen == ["k-one", "k-two"]
+
+
+def test_no_key_ring_uses_the_configured_key(monkeypatch):
+    """Without the env var the configured Agency LLM adapter is used alone."""
+
+    import agency.llm.adapter as llm_adapter
+    import agency.llm.config as llm_config
+    from agency.forge import reviewer as reviewer_mod
+
+    monkeypatch.delenv(reviewer_mod.REVIEW_KEYS_ENV, raising=False)
+    monkeypatch.setattr(
+        llm_config,
+        "load_named_provider",
+        lambda name, **kw: _fake_config("google", "gemini-3.5-flash-lite"),
+    )
+    monkeypatch.setattr(
+        llm_config,
+        "load_config",
+        lambda **kw: _fake_config("openai", "hy4-flash:free", api_key="k-zero"),
+    )
+
+    adapter = reviewer_mod.build_review_llm()
+    assert adapter is not None
+    assert isinstance(adapter, llm_adapter.LLMAdapter)
