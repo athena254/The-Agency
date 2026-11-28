@@ -3,13 +3,20 @@
 A deployment plan is a claim about ordered steps, never a release authorization.
 This module runs no processes, executes no dynamic code, imports no ship module
 and has no external effect unless a caller injects a ``runner``.
+
+The plan carries an ``artifact_sha`` bound to a supplied verification/pipeline
+digest when available. ``run_staged_dry_run`` observes each planned step with
+one injected runner and promotes only on observed results with proof refs;
+caller-supplied status strings are not evidence. Real production rollout and
+rollback execution are deliberately out of scope — this records observation
+only, never a live deployment.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
@@ -17,6 +24,11 @@ BoundedStr = Annotated[str, StringConstraints(max_length=200)]
 
 CANONICAL_STEPS: tuple[str, ...] = ("staging", "smoke", "canary", "prod")
 _NON_HUMAN_APPROVERS = frozenset({"", "human", "owner", "admin", "auto", "system"})
+_DIGEST_KEYS = ("digest", "report_digest", "artifact_sha", "artifact_sha256", "source_sha", "sha256")
+_STAGED_NOTE = (
+    "Observation only; no production rollout or rollback executed. "
+    "Real rollout, observation windows and rollback remain out of scope."
+)
 
 
 class DeploymentStepResult(BaseModel):
@@ -26,6 +38,7 @@ class DeploymentStepResult(BaseModel):
     status: BoundedStr
     evidence_ref: BoundedStr
     detail: BoundedStr
+    artifact_sha: BoundedStr = ""
     at: datetime
 
 
@@ -37,8 +50,22 @@ class DeploymentPlan(BaseModel):
     steps: tuple[str, ...] = CANONICAL_STEPS
     approver: BoundedStr = ""
     rollback_ref: BoundedStr = ""
+    artifact_sha: BoundedStr = ""
     dry_run: bool = True
     created_at: datetime
+
+
+class StagedDryRunProof(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    release_id: BoundedStr
+    target: BoundedStr
+    artifact_sha: BoundedStr
+    steps: tuple[DeploymentStepResult, ...] = ()
+    decisions: tuple[str, ...] = ()
+    gate: BoundedStr
+    dry_run: bool = True
+    note: str = _STAGED_NOTE
 
 
 def _validate_steps(steps: tuple[str, ...], target: str) -> tuple[str, ...]:
@@ -56,6 +83,26 @@ def _validate_steps(steps: tuple[str, ...], target: str) -> tuple[str, ...]:
     return steps
 
 
+def _verification_digest(report: Any) -> str:
+    """Read a digest from a verification/pipeline report when one is present."""
+    if report is None:
+        return ""
+    sources: list[Any] = [report]
+    if isinstance(report, Mapping):
+        for key in ("pipeline", "verification", "report"):
+            nested = report.get(key)
+            if nested is not None:
+                sources.append(nested)
+    for source in sources:
+        for key in _DIGEST_KEYS:
+            value = (
+                source.get(key, "") if isinstance(source, Mapping) else getattr(source, key, "")
+            )
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return ""
+
+
 def plan_deployment(
     release_id: str,
     target: str,
@@ -64,6 +111,8 @@ def plan_deployment(
     approver: str = "",
     rollback_ref: str = "",
     dry_run: bool = True,
+    artifact_sha: str = "",
+    verification: Any = None,
 ) -> DeploymentPlan:
     """Build a bounded deployment plan. Never a release authorization."""
     release_id = str(release_id).strip()
@@ -73,12 +122,17 @@ def plan_deployment(
     if not target:
         raise ValueError("target must be non-empty")
     steps = _validate_steps(steps, target)
+    requested_sha = str(artifact_sha).strip()
+    report_digest = _verification_digest(verification)
+    if requested_sha and report_digest and requested_sha != report_digest:
+        raise ValueError("artifact_sha does not match verification digest")
     return DeploymentPlan(
         release_id=release_id,
         target=target,
         steps=steps,
         approver=approver,
         rollback_ref=rollback_ref,
+        artifact_sha=requested_sha or report_digest,
         dry_run=dry_run,
         created_at=datetime.now(UTC),
     )
@@ -100,11 +154,14 @@ def execute_deployment_step(
             status=status,
             evidence_ref=ref[:200],
             detail=detail[:200],
+            artifact_sha=plan.artifact_sha,
             at=at,
         )
 
     if step not in plan.steps:
         return make("FAIL", "", "step_not_in_plan")
+    if evidence.get("artifact_sha", "") and evidence["artifact_sha"] != plan.artifact_sha:
+        return make("FAIL", "", "artifact_sha_mismatch")
     position = plan.steps.index(step)
     for earlier in plan.steps[:position]:
         if evidence.get(earlier, "") != "PASS":
@@ -126,10 +183,79 @@ def execute_deployment_step(
     return make("PASS", evidence_ref, "step_executed")
 
 
+def _observation(value: Any) -> tuple[str, str, str]:
+    """Accept only a structured observation with a proof ref, never a bare 'PASS'."""
+    if not isinstance(value, Mapping):
+        return ("FAIL", "", "observation_not_mapping")
+    status = str(value.get("status", "")).strip().upper()
+    ref = str(value.get("evidence_ref", "")).strip()
+    if status not in ("PASS", "FAIL"):
+        return ("FAIL", "", "observation_status_invalid")
+    if not ref:
+        return ("FAIL", "", "observation_ref_missing")
+    return (status, ref, "observed")
+
+
+def run_staged_dry_run(
+    plan: DeploymentPlan,
+    runner: Callable[[str, str], Mapping[str, str]] | None,
+) -> StagedDryRunProof:
+    """Observe one target's planned steps in order using one injected runner.
+
+    Each decision comes from the runner's observation (status plus proof ref),
+    never from a caller-supplied status string. Live production rollout and
+    rollback are out of scope; a non-dry-run plan is blocked without calls.
+    """
+    at = datetime.now(UTC)
+
+    def result(step: str, status: str, ref: str, detail: str) -> DeploymentStepResult:
+        return DeploymentStepResult(
+            step=step,
+            status=status,
+            evidence_ref=ref[:200],
+            detail=detail[:200],
+            artifact_sha=plan.artifact_sha,
+            at=at,
+        )
+
+    base = {
+        "release_id": plan.release_id,
+        "target": plan.target,
+        "artifact_sha": plan.artifact_sha,
+    }
+    if not plan.dry_run:
+        return StagedDryRunProof(**base, steps=(), decisions=(), gate="BLOCKED")
+
+    results: list[DeploymentStepResult] = []
+    decisions: list[str] = []
+    for step in plan.steps:
+        if runner is None:
+            observed = ("FAIL", "", "runner_unavailable")
+        else:
+            try:
+                observed = _observation(runner(step, plan.target))
+            except Exception as exc:  # noqa: BLE001 - a runner failure is never a PASS
+                observed = ("FAIL", "", f"runner_error:{type(exc).__name__}: {exc}")
+        current = result(step, *observed)
+        results.append(current)
+        decisions.append(f"{step}:{current.status}")
+        if current.status != "PASS":
+            break
+    gate = "PASS" if results and all(item.status == "PASS" for item in results) else "FAIL"
+    return StagedDryRunProof(
+        **base,
+        steps=tuple(results),
+        decisions=tuple(decisions),
+        gate=gate,
+    )
+
+
 __all__ = [
     "CANONICAL_STEPS",
     "DeploymentPlan",
     "DeploymentStepResult",
+    "StagedDryRunProof",
     "execute_deployment_step",
     "plan_deployment",
+    "run_staged_dry_run",
 ]
