@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from agency.forge.agent_skills import skill_for
 from agency.forge.coding_router import AUTO, CodingRouter, CodingTask
 
 DEFAULT_WORKSPACE = Path(__file__).resolve().parents[3]
@@ -44,7 +45,8 @@ class CodingAgent:
         self.router = router if router is not None else CodingRouter()
 
     def system_prompt(self) -> str:
-        return CODING_SYSTEM_PROMPT
+        """Base rules plus the bounded coding-domain skill bundle."""
+        return CODING_SYSTEM_PROMPT + "\n\n" + skill_for("coding")
 
     async def handle(self, message: str, context: dict[str, Any] | None = None) -> str:
         """Chat-facing surface: the prompt plus the request, like other domains."""

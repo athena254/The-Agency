@@ -124,10 +124,15 @@ def test_coding_agent_is_a_domain_agent_and_delegates_once(tmp_path) -> None:
     assert backend.calls[0].repo == tmp_path
 
 
-def test_chat_surface_uses_the_coding_prompt() -> None:
+def test_chat_surface_uses_the_coding_prompt_and_skill_bundle() -> None:
+    from agency.forge.agent_skills import MAX_SKILL_CHARS, skill_for
+
     agent = CodingAgent()
-    assert agent.system_prompt() == CODING_SYSTEM_PROMPT
-    assert "never merge" in agent.system_prompt().lower()
+    prompt = agent.system_prompt()
+    assert CODING_SYSTEM_PROMPT in prompt
+    assert "never merge" in prompt.lower()
+    assert "SKILL: coding" in prompt
+    assert 0 < len(skill_for("coding")) <= MAX_SKILL_CHARS
 
 
 def test_coding_domain_is_registered_with_its_prompt() -> None:
@@ -147,6 +152,13 @@ def test_coding_domain_is_reachable_from_chat_routing() -> None:
     assert "coding" in DOMAIN_KEYWORDS
     assert "refactor" in DOMAIN_KEYWORDS["coding"]
     assert "coding" in TOOL_CAPABLE_DOMAINS
+
+
+def test_work_order_renderer_includes_the_coding_skill() -> None:
+    from agency.forge.work_order import WorkOrder, render_work_order
+
+    order = WorkOrder(title="Fix bug", task="fix it", repo=str(Path.cwd()), role="coding")
+    assert "SKILL: coding" in render_work_order(order)
 
 
 def test_router_source_has_no_process_execution() -> None:
