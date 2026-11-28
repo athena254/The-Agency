@@ -26,6 +26,7 @@ __all__ = [
     "PrincipalBinding",
     "ProgressEvent",
     "RequestRecord",
+    "TurnMetrics",
     "render_events",
     "status_link",
 ]
@@ -37,6 +38,8 @@ _REQUEST_STATES = frozenset(
 )
 _MAX_EVENT_TEXT = 2000
 _MAX_EVIDENCE_IDS = 8
+_MAX_STATUS_EVIDENCE_IDS = 32
+_MAX_STATUS_FAILURES = 8
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS gateway_bindings (
@@ -76,6 +79,7 @@ CREATE TABLE IF NOT EXISTS gateway_requests (
     destination     TEXT NOT NULL,
     state           TEXT NOT NULL,
     task_id         TEXT,
+    project_id      TEXT NOT NULL DEFAULT '',
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL
 );
@@ -100,6 +104,13 @@ CREATE TABLE IF NOT EXISTS gateway_delivery_acks (
     sequence      INTEGER NOT NULL,
     at            TEXT NOT NULL,
     PRIMARY KEY (request_id, destination)
+);
+CREATE TABLE IF NOT EXISTS gateway_turn_metrics (
+    request_id          TEXT PRIMARY KEY,
+    latency_s           REAL,
+    route_agreement     INTEGER,
+    repeated_submissions INTEGER NOT NULL DEFAULT 0,
+    updated_at          TEXT NOT NULL
 );
 """
 
@@ -156,6 +167,7 @@ class EventKind(str, Enum):
     RESULT = "result"
     BLOCKED = "blocked"
     UNCERTAIN = "uncertain"
+    RELEASE_RECEIPT = "release_receipt"
 
 
 @dataclass(frozen=True)
@@ -185,8 +197,18 @@ class RequestRecord:
     destination: str
     state: str
     task_id: str | None
+    project_id: str
     created_at: str
     updated_at: str
+
+
+@dataclass(frozen=True)
+class TurnMetrics:
+    """Three cheap counters that tell us where a better router would help."""
+
+    one_turn_latency_s: float | None
+    route_agreement: bool | None
+    repeated_submissions: int
 
 
 @dataclass(frozen=True)
@@ -232,6 +254,16 @@ class GatewayStore:
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA busy_timeout = 5000")
         self._conn.executescript(_SCHEMA)
+        # Forward-only migration: a store created before project_id existed
+        # stays readable instead of failing on SELECT *.
+        columns = {
+            row["name"] for row in self._conn.execute("PRAGMA table_info(gateway_requests)")
+        }
+        if "project_id" not in columns:
+            self._conn.execute(
+                "ALTER TABLE gateway_requests"
+                " ADD COLUMN project_id TEXT NOT NULL DEFAULT ''"
+            )
         self._conn.commit()
 
     @property
@@ -419,6 +451,7 @@ class GatewayStore:
         conversation_id: str,
         thread_id: str,
         destination_id: str,
+        project_id: str = "",
     ) -> tuple[RequestRecord, bool]:
         """Insert one request or return the existing one (replay-safe).
 
@@ -433,6 +466,7 @@ class GatewayStore:
         conversation = _require_id(conversation_id, "conversation_id")
         thread = _require_id(thread_id, "thread_id")
         destination = _require_id(destination_id, "destination_id")
+        project = "" if project_id == "" else _require_id(project_id, "project_id")
         now = _now()
         conn = self._connection()
         with conn:
@@ -447,14 +481,14 @@ class GatewayStore:
             conn.execute(
                 "INSERT INTO gateway_requests"
                 " (request_id, fingerprint, owner_id, platform, sender_id, conversation_id,"
-                "  thread_id, destination, state, task_id, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'admitted', NULL, ?, ?)",
+                "  thread_id, destination, state, task_id, project_id, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'admitted', NULL, ?, ?, ?)",
                 (request, digest, owner, platform, sender, conversation, thread,
-                 destination, now, now),
+                 destination, project, now, now),
             )
-        record = self.get_request(request)
-        assert record is not None
-        return record, False
+        fresh = self.get_request(request)
+        assert fresh is not None
+        return fresh, False
 
     @staticmethod
     def _record(row: sqlite3.Row) -> RequestRecord:
@@ -614,18 +648,122 @@ class GatewayStore:
         ).fetchone()
         return int(row[0]) if row is not None else 0
 
+    def record_turn_metrics(
+        self,
+        request_id: str,
+        *,
+        latency_s: float | None = None,
+        route_agreement: bool | None = None,
+        repeated_submission: bool = False,
+    ) -> TurnMetrics:
+        """Upsert bounded turn counters; omitted values keep the prior reading."""
+        request = _require_id(request_id, "request_id")
+        if latency_s is not None and (type(latency_s) not in (int, float) or not 0 <= latency_s <= 3600):
+            raise ValueError("latency_s out of range")
+        if route_agreement is not None and type(route_agreement) is not bool:
+            raise ValueError("route_agreement must be a bool")
+        if type(repeated_submission) is not bool:
+            raise ValueError("repeated_submission must be a bool")
+        conn = self._connection()
+        with conn:
+            conn.execute(
+                "INSERT INTO gateway_turn_metrics"
+                " (request_id, latency_s, route_agreement, repeated_submissions, updated_at)"
+                " VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(request_id) DO UPDATE SET"
+                " latency_s = COALESCE(excluded.latency_s, gateway_turn_metrics.latency_s),"
+                " route_agreement = COALESCE(excluded.route_agreement,"
+                " gateway_turn_metrics.route_agreement),"
+                " repeated_submissions = gateway_turn_metrics.repeated_submissions"
+                " + excluded.repeated_submissions,"
+                " updated_at = excluded.updated_at",
+                (
+                    request,
+                    latency_s,
+                    None if route_agreement is None else int(route_agreement),
+                    int(repeated_submission),
+                    _now(),
+                ),
+            )
+        row = conn.execute(
+            "SELECT latency_s, route_agreement, repeated_submissions"
+            " FROM gateway_turn_metrics WHERE request_id = ?",
+            (request,),
+        ).fetchone()
+        assert row is not None
+        return TurnMetrics(
+            one_turn_latency_s=row["latency_s"],
+            route_agreement=None if row["route_agreement"] is None else bool(row["route_agreement"]),
+            repeated_submissions=int(row["repeated_submissions"]),
+        )
+
     def status(self, request_id: str) -> dict[str, Any]:
-        """Factual status: state, stable link and the last durable sequence."""
+        """Factual status: state, stable link, verified facts and audit counters."""
         record = self.get_request(request_id)
         if record is None:
             raise AuthorizationError("not_found")
         events = self.events_since(record.request_id)
+        evidence: list[str] = []
+        for event in events:
+            for value in event.evidence_ids:
+                if value not in evidence and len(evidence) < _MAX_STATUS_EVIDENCE_IDS:
+                    evidence.append(value)
+        verified = next(
+            (
+                event.text
+                for event in reversed(events)
+                if event.kind in (EventKind.RESULT, EventKind.PARTIAL) and event.published
+            ),
+            None,
+        )
+        decision = next(
+            (event.text for event in reversed(events) if event.kind is EventKind.DECISION_NEEDED),
+            None,
+        )
+        failures = [
+            event.text[:200]
+            for event in reversed(events)
+            if event.kind in (EventKind.BLOCKED, EventKind.UNCERTAIN)
+        ][:_MAX_STATUS_FAILURES]
+        releases = [
+            {
+                "sequence": event.sequence,
+                "text": event.text[:200],
+                "evidence_ids": list(event.evidence_ids),
+            }
+            for event in events
+            if event.kind is EventKind.RELEASE_RECEIPT
+        ][:_MAX_STATUS_FAILURES]
+        metric_row = self._connection().execute(
+            "SELECT latency_s, route_agreement, repeated_submissions"
+            " FROM gateway_turn_metrics WHERE request_id = ?",
+            (record.request_id,),
+        ).fetchone()
+        metrics = (
+            {
+                "one_turn_latency_s": metric_row["latency_s"],
+                "route_agreement": (
+                    None if metric_row["route_agreement"] is None
+                    else bool(metric_row["route_agreement"])
+                ),
+                "repeated_submissions": int(metric_row["repeated_submissions"]),
+            }
+            if metric_row is not None
+            else None
+        )
         return {
             "request_id": record.request_id,
             "status_link": status_link(record.request_id),
             "state": record.state,
             "task_id": record.task_id,
+            "project_id": record.project_id,
             "thread_id": record.thread_id,
             "destination": record.destination,
             "last_sequence": events[-1].sequence if events else 0,
+            "last_verified_step": verified,
+            "decision_needed": decision,
+            "evidence_ids": evidence,
+            "failures": failures,
+            "release_receipts": releases,
+            "metrics": metrics,
         }

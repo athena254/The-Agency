@@ -209,11 +209,14 @@ def trace_from_report(report: Any, *, job_id: str) -> JobTrace:
 class _LeaseHeartbeat:
     """Bounded background refresher for one dispatched job's lease."""
 
-    def __init__(self, ops: Any, job_id: str, interval_s: float, owner: str) -> None:
+    def __init__(
+        self, ops: Any, job_id: str, interval_s: float, owner: str, *, attempt: int | None = None
+    ) -> None:
         self._ops = ops
         self._job_id = job_id
         self._interval = interval_s
         self._owner = owner
+        self._attempt = attempt
         self._stop: threading.Event | None = None
         self._thread: threading.Thread | None = None
 
@@ -233,7 +236,7 @@ class _LeaseHeartbeat:
         assert self._stop is not None
         while not self._stop.wait(self._interval):
             try:
-                self._ops.heartbeat(self._job_id, owner=self._owner)
+                self._ops.heartbeat(self._job_id, owner=self._owner, attempt=self._attempt)
             except Exception as exc:  # noqa: BLE001 - a missed beat must not kill the worker
                 logger.debug(
                     "blacksmith.heartbeat_failed", job_id=self._job_id, error=str(exc)[:200]
@@ -325,11 +328,14 @@ class BlacksmithOps:
                 "stale or missing lease; not resumed",
             )
 
-    def heartbeat(self, job_id: str, *, owner: str = "") -> ForgeJob | None:
+    def heartbeat(
+        self, job_id: str, *, owner: str = "", attempt: int | None = None
+    ) -> ForgeJob | None:
         """Refresh one DISPATCHED job's lease; a bounded, in-place update.
 
         Validates the id, truncates the owner label, touches one row, and
-        emits no events. Non-dispatched or unknown jobs are a no-op.
+        emits no events. Non-dispatched or unknown jobs are a no-op. A beat
+        from a different owner or a superseded attempt is fenced out.
         """
         if not isinstance(job_id, str) or not job_id.strip():
             raise ValueError("job_id must be a nonblank string.")
@@ -342,6 +348,10 @@ class BlacksmithOps:
         if job.state is not JobState.DISPATCHED:
             return None
         owner_text = str(owner or self._worker_id).strip()[:MAX_LEASE_OWNER_CHARS]
+        if attempt is not None and job.attempts != attempt:
+            return None
+        if job.lease_owner and job.lease_owner != owner_text:
+            return None
         updated = job.model_copy(update={"heartbeat_at": _now(), "lease_owner": owner_text})
         with self._conn:
             self._conn.execute(
@@ -515,16 +525,57 @@ class BlacksmithOps:
             raise KeyError(f"unknown job {job_id!r}.")
         return ForgeJob.model_validate_json(row[0])
 
+    def _claim_job(self, job: ForgeJob) -> ForgeJob | None:
+        """Claim one queued/retryable job for this worker in one CAS write.
+
+        The state+attempt predicate is the fence: a second worker holding a
+        stale snapshot cannot claim the same attempt across processes.
+        """
+        claimable = job.state is JobState.QUEUED or (
+            job.state is JobState.FAILED and job.attempts < self._max_attempts
+        )
+        if not claimable:
+            return None
+        now = _now()
+        claimed = job.model_copy(
+            update={
+                "state": JobState.DISPATCHED,
+                "attempts": job.attempts + 1,
+                "lease_owner": self._worker_id,
+                "heartbeat_at": now,
+                "updated_at": now,
+            }
+        )
+        with self._conn:
+            cursor = self._conn.execute(
+                "UPDATE forge_jobs SET state = ?, attempts = ?, document = ?, updated_at = ?"
+                " WHERE job_id = ? AND state = ? AND attempts = ?",
+                (
+                    claimed.state.value, claimed.attempts, claimed.model_dump_json(),
+                    claimed.updated_at, job.job_id, job.state.value, job.attempts,
+                ),
+            )
+        if cursor.rowcount != 1:
+            return None
+        detail = f"attempt {claimed.attempts}"
+        self._event(claimed, "job_dispatched", job.state.value, claimed.state.value, detail)
+        self._notify(claimed, "job_dispatched", job.state.value, claimed.state.value, detail)
+        return claimed
+
     def dispatch_next(self) -> ForgeJob | None:
-        row = self._conn.execute(
+        rows = self._conn.execute(
             "SELECT document FROM forge_jobs WHERE state = ?"
             " OR (state = ? AND attempts < ?)"
-            " ORDER BY created_at, rowid LIMIT 1",
-            (JobState.QUEUED.value, JobState.FAILED.value, self._max_attempts),
-        ).fetchone()
-        if row is None:
+            " ORDER BY created_at, rowid LIMIT ?",
+            (JobState.QUEUED.value, JobState.FAILED.value, self._max_attempts, 16),
+        ).fetchall()
+        job: ForgeJob | None = None
+        for (document,) in rows:
+            job = self._claim_job(ForgeJob.model_validate_json(document))
+            if job is not None:
+                break
+        if job is None:
             return None
-        job = ForgeJob.model_validate_json(row[0])
         if job.spec_required:
             try:
                 from agency.forge.spec_gate import check_spec_gate
@@ -539,14 +590,9 @@ class BlacksmithOps:
                 detail = f"spec gate failed: {', '.join(bundle.reasons)}"[:MAX_DETAIL_CHARS]
                 job = self._transition(job, JobState.BLOCKED, "spec_gate_blocked", detail)
                 return job
-        job = self._transition(
-            job.model_copy(update={"attempts": job.attempts + 1}),
-            JobState.DISPATCHED,
-            "job_dispatched",
-            f"attempt {job.attempts + 1}",
-        )
+        # The CAS claim above already set DISPATCHED and the next attempt.
         # Take the lease immediately: watchers see LIVE, not UNCERTAIN.
-        initial = self.heartbeat(job.job_id, owner=self._worker_id)
+        initial = self.heartbeat(job.job_id, owner=self._worker_id, attempt=job.attempts)
         if initial is not None:
             job = initial
         # The striker receives a rendered work order, not a bare task string:
@@ -600,7 +646,10 @@ class BlacksmithOps:
         try:
             # forge run workers refresh the lease while the runner is alive;
             # the refresher stops before any verdict/cost write on this conn.
-            with _LeaseHeartbeat(self, job.job_id, self._heartbeat_interval_s, self._worker_id):
+            with _LeaseHeartbeat(
+                self, job.job_id, self._heartbeat_interval_s, self._worker_id,
+                attempt=job.attempts,
+            ):
                 report = self._runner(
                     job.repo,
                     list(self._command),
@@ -630,10 +679,64 @@ class BlacksmithOps:
             run_id=f"{job.job_id[:40]}#a{job.attempts}"[:128],
             model=runner_label[:128],
         )
-        return self.record_verdict(job.job_id, report)
+        return self.record_verdict(
+            job.job_id, report, attempt=job.attempts, owner=self._worker_id
+        )
 
-    def record_verdict(self, job_id: str, report: ExternalAgentReport) -> ForgeJob:
+    def _transition_fenced(
+        self,
+        job: ForgeJob,
+        to_state: JobState,
+        event: str,
+        detail: str,
+        *,
+        attempt: int,
+        owner: str,
+    ) -> ForgeJob | None:
+        """Write a verdict only while this worker still owns this attempt."""
+        if job.attempts != attempt or (owner and job.lease_owner != owner):
+            return None
+        updated = job.model_copy(update={"state": to_state, "updated_at": _now()})
+        with self._conn:
+            cursor = self._conn.execute(
+                "UPDATE forge_jobs SET state = ?, attempts = ?, document = ?, updated_at = ?"
+                " WHERE job_id = ? AND state = ? AND attempts = ?",
+                (
+                    to_state.value, updated.attempts, updated.model_dump_json(),
+                    updated.updated_at, updated.job_id, job.state.value, attempt,
+                ),
+            )
+        if cursor.rowcount != 1:
+            return None
+        self._event(updated, event, job.state.value, to_state.value, detail)
+        self._notify(updated, event, job.state.value, to_state.value, detail)
+        return updated
+
+    def record_verdict(
+        self,
+        job_id: str,
+        report: ExternalAgentReport,
+        *,
+        attempt: int | None = None,
+        owner: str = "",
+    ) -> ForgeJob:
         job = self.get(job_id)
+        if attempt is not None and (
+            job.state is not JobState.DISPATCHED
+            or job.attempts != attempt
+            or (owner and job.lease_owner != owner)
+        ):
+            # A settled or superseded attempt never gets a verdict write.
+            logger.warning("blacksmith.verdict_fenced", job_id=job_id, attempt=attempt)
+            return job
+
+        def move(current: ForgeJob, state: JobState, event: str, detail: str) -> ForgeJob | None:
+            if attempt is None:
+                return self._transition(current, state, event, detail)
+            return self._transition_fenced(
+                current, state, event, detail, attempt=attempt, owner=owner
+            )
+
         digest = hashlib.sha256(report.model_dump_json().encode("utf-8")).hexdigest()
         base = {
             "report_id": report.report_id,
@@ -644,32 +747,34 @@ class BlacksmithOps:
         }
         if report.isolation_violations:
             detail = "isolation violations: " + ", ".join(report.isolation_violations)
-            job = self._transition(
+            failed = move(
                 job.model_copy(update={**base, "failure_detail": detail[:MAX_DETAIL_CHARS]}),
                 JobState.FAILED,
                 "job_failed",
                 detail[:MAX_DETAIL_CHARS],
             )
-            return self._maybe_block(job)
+            return job if failed is None else self._maybe_block(failed)
         if str(report.gate) != "PASS":
             detail = (report.failure_detail or f"gate {report.gate}")[:MAX_DETAIL_CHARS]
             citations = _review_citations(report.review)
             if citations:
                 detail = f"{detail} | review findings: {citations}"
             detail = detail[:MAX_DETAIL_CHARS]
-            job = self._transition(
+            failed = move(
                 job.model_copy(update={**base, "failure_detail": detail}),
                 JobState.FAILED,
                 "job_failed",
                 detail,
             )
-            return self._maybe_block(job)
-        job = self._transition(
+            return job if failed is None else self._maybe_block(failed)
+        passed = move(
             job.model_copy(update={**base, "failure_detail": ""}),
             JobState.PASSED,
             "job_passed",
             f"report {report.report_id}",
         )
+        if passed is None:
+            return job
         self.evidence.save(
             EvidenceReport(
                 report_id=report.report_id,
@@ -693,12 +798,13 @@ class BlacksmithOps:
             root=report.worktree_path,
         )
         mq_id = self.merge_queue.save(mq_report)
-        return self._transition(
-            job.model_copy(update={"merge_report_id": mq_id}),
+        awaiting = move(
+            passed.model_copy(update={"merge_report_id": mq_id}),
             JobState.AWAITING_HUMAN,
             "job_awaiting_human",
             f"merge queue {mq_id}; human approval required",
         )
+        return passed if awaiting is None else awaiting
 
     def _maybe_block(self, job: ForgeJob) -> ForgeJob:
         if job.state is JobState.FAILED and job.attempts >= self._max_attempts:

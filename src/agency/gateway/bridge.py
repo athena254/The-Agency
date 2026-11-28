@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -187,6 +188,10 @@ class ButlerGateway:
         self.authorize_thread(
             binding, thread_id=thread_id, destination_id=destination_id, write=True
         )
+        # ThreadStore lookups are owner-scoped: the project label comes from
+        # the stored thread, never from message text or model output.
+        project_id = getattr(self._threads.get_thread(binding.owner_id, thread_id), "workspace_id", "")
+        started = time.monotonic()
         record, replayed = self._store.admit_request(
             request_id=request_id,
             fingerprint=fingerprint,
@@ -196,8 +201,10 @@ class ButlerGateway:
             conversation_id=conversation_id,
             thread_id=thread_id,
             destination_id=destination_id,
+            project_id=project_id,
         )
         if replayed:
+            self._store.record_turn_metrics(request_id, repeated_submission=True)
             events = self._store.events_since(request_id, shared=audience == "shared")
             return TurnReceipt(
                 request_id=request_id,
@@ -251,6 +258,13 @@ class ButlerGateway:
         record = self._store.update_request(
             request_id, state=state, task_id=turn.task_id
         )
+        # One route produced this turn, so a present agent is the executor the
+        # response names. Kept as a cheap counter, never as a permission grant.
+        self._store.record_turn_metrics(
+            request_id,
+            latency_s=max(0.0, time.monotonic() - started),
+            route_agreement=turn.agent is not None,
+        )
         return TurnReceipt(
             request_id=request_id,
             status_link=status_link(request_id),
@@ -270,7 +284,16 @@ class ButlerGateway:
         record = self._store.get_request(request_id)
         if record is None or record.owner_id != binding.owner_id:
             raise AuthorizationError("not_found")
-        return self._store.status(request_id)
+        status = self._store.status(request_id)
+        if not status["project_id"]:
+            # Older requests predate the project column: resolve the stored
+            # thread (owner-scoped) rather than trusting any caller input.
+            try:
+                thread = self._threads.get_thread(binding.owner_id, record.thread_id)
+                status["project_id"] = getattr(thread, "workspace_id", "")
+            except KeyError:
+                pass
+        return status
 
     def pending_events(
         self, binding: PrincipalBinding, request_id: str, destination_id: str

@@ -105,6 +105,15 @@ class MessageResponse(BaseModel):
     agent_name: str
     domain: str
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    # Structured turn receipt, preserved verbatim by channel adapters. This
+    # route has no gateway admission, so request/project fields stay unset.
+    state: str | None = None
+    receipt_state: str | None = None
+    task_id: str | None = None
+    thread_id: str | None = None
+    project_id: str | None = None
+    request_id: str | None = None
+    status_link: str | None = None
 
 
 class AgentResponse(BaseModel):
@@ -298,6 +307,10 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             agent_id=turn.agent.id,
             agent_name=turn.agent.name,
             domain=turn.agent.domain,
+            state=turn.receipt_state or turn.status,
+            receipt_state=turn.receipt_state or None,
+            task_id=turn.task_id,
+            thread_id=turn.thread_id,
         )
 
     @application.get(

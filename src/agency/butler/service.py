@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -96,6 +97,9 @@ class ButlerTurn:
     agent: Agent | None = None
     task_id: str | None = None
     thread_id: str | None = None
+    # Stable state a transport can render/reconnect on: completed, running,
+    # uncertain, failed. Set even when the reply deadline expires first.
+    receipt_state: str = ""
 
 
 class ButlerExecutionError(RuntimeError):
@@ -125,6 +129,7 @@ class ButlerService:
         prompt_registry: PromptRegistry | None = None,
         seed_authorizer: Callable[[str, str], bool] | None = None,
         seed_approver: str = "",
+        task_cancel_authorizer: Callable[[str, str], bool] | None = None,
     ) -> None:
         self._config = config or ButlerConfig()
         self._orchestrator = orchestrator or AgencyOrchestrator()
@@ -154,6 +159,7 @@ class ButlerService:
         self._prompt_registry = prompt_registry
         self._seed_authorizer = seed_authorizer
         self._seed_approver = seed_approver
+        self._task_cancel_authorizer = task_cancel_authorizer
         self._log = structlog.get_logger(__name__)
         self._started = False
         self._seeded = False
@@ -441,7 +447,9 @@ class ButlerService:
         if parsed is not None:
             command, args = parsed
             reply = await self._run_command(sender, command, args, started)
-            return ButlerTurn(text=reply, status="command", thread_id=thread_id)
+            return ButlerTurn(
+                text=reply, status="command", thread_id=thread_id, receipt_state="completed"
+            )
 
         # Effective thread: an explicit authorized thread_id wins; otherwise a
         # persisted active thread applies only when the caller opted into
@@ -480,17 +488,37 @@ class ButlerService:
             evidence={"message_length": len(text)},
         )
 
+        # The reply deadline governs waiting only. The durable task keeps
+        # running after a timeout, so the receipt below can name its ID.
+        task_holder: dict[str, str] = {}
         task_id: str | None = None
+        receipt_state = "failed"
+        execution = asyncio.create_task(
+            self._execute_result(agent, text, merged, task_holder=task_holder)
+        )
+        execution.add_done_callback(
+            lambda task: task.exception() if not task.cancelled() else None
+        )
         try:
-            execution = self._execute_result(agent, text, merged)
-            response, task_id = await asyncio.wait_for(execution, timeout=self._config.timeout)
+            response, task_id = await asyncio.wait_for(
+                asyncio.shield(execution), timeout=self._config.timeout
+            )
             result = "completed"
+            receipt_state = "completed"
         except (ButlerAuditError, MeteredDenied, MeteredError):
             raise
         except TimeoutError as exc:
-            response = f"Request timed out after {self._config.timeout:g}s. Please try again."
+            task_id = task_holder.get("task_id") or None
+            receipt_state = "running" if task_id else "uncertain"
+            reference = f" (task {task_id}, still running)" if task_id else ""
+            response = (
+                f"Still working; the {self._config.timeout:g}s reply deadline was reached"
+                f"{reference}. Check by task ID; do not resend."
+            )
             result = "timeout"
-            self._log.warning("butler.execute_timeout", error_type=type(exc).__name__)
+            self._log.warning(
+                "butler.execute_timeout", error_type=type(exc).__name__, task_id=task_id
+            )
         except Exception as exc:  # noqa: BLE001 — execution errors become a failed turn.
             response = "Sorry, I could not process that request."
             result = "failed"
@@ -543,7 +571,27 @@ class ButlerService:
             agent=agent,
             task_id=task_id,
             thread_id=thread_id,
+            receipt_state=receipt_state,
         )
+
+    async def cancel_task(self, task_id: str, *, principal: str) -> bool:
+        """Cancel durable work only with an explicit authorizer.
+
+        This is deliberately separate from the reply deadline: a timeout
+        detaches the waiter and never calls this method. Without a configured
+        authorizer (or an orchestrator that exposes cancel) the answer is no.
+        """
+        if not task_id.strip() or not principal.strip() or self._task_cancel_authorizer is None:
+            return False
+        if self._task_cancel_authorizer(principal, task_id) is not True:
+            return False
+        cancel = getattr(self._orchestrator, "cancel_task", None)
+        if not callable(cancel):
+            return False
+        result = cancel(task_id)
+        if inspect.isawaitable(result):
+            result = await result
+        return bool(result)
 
     async def handle_owner_coding(
         self,
@@ -929,6 +977,8 @@ class ButlerService:
         message: str,
         context: dict[str, Any],
         beta_principal: BetaPrincipal | None = None,
+        *,
+        task_holder: dict[str, str] | None = None,
     ) -> tuple[str, str | None]:
         """Run a turn and return its output with the real durable task ID.
 
@@ -957,6 +1007,10 @@ class ButlerService:
             agent_id=agent.id,
             context=context,
         )
+        if task_holder is not None:
+            # Publish the link before waiting so a reply-deadline timeout can
+            # still return a stable receipt.
+            task_holder["task_id"] = task.task_id
         # ``has_dispatcher`` is looked up defensively: test double orchestrators
         # (and older embedders) predate the queue consumer.
         if getattr(self._orchestrator, "has_dispatcher", False):

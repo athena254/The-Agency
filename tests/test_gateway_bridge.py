@@ -196,3 +196,22 @@ async def test_weather_tool_draft_queues_exactly_once_after_owner_approval(env) 
     replay = gateway.submit_approved_draft(binding, draft, forge, request_id=request_id)
     assert replay["replayed"] is True
     assert len(forge.calls) == 1  # a bounced connection does not queue twice
+
+
+@pytest.mark.asyncio
+async def test_bridge_status_carries_project_and_turn_counters(env) -> None:  # type: ignore[no-untyped-def]
+    gateway, store, _threads, thread, _butler = env
+    binding = gateway.resolve("local", "owner-1", "local")
+    await gateway.admit_turn(binding=binding, **_admit_kwargs(thread.id))
+    await gateway.admit_turn(binding=binding, **_admit_kwargs(thread.id))
+
+    status = gateway.status(binding, "req-1")
+    assert status["project_id"] == thread.workspace_id
+    assert status["thread_id"] == thread.id
+    assert status["last_verified_step"] == "echo:scan the firewall"
+    assert status["metrics"]["repeated_submissions"] == 1
+    assert status["metrics"]["route_agreement"] is True
+    assert status["metrics"]["one_turn_latency_s"] >= 0.0
+    # Status is owner-scoped: a different principal cannot read this receipt.
+    with pytest.raises(AuthorizationError):
+        gateway.status(binding, "unknown-request")

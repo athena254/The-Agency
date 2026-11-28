@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import sqlite3
+import threading
+import time
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from agency.admission.models import PilotError
+from agency.forge.external_agent import ExternalAgentReport
+from agency.forge.inspection import InspectionReport
 from agency.forge.orchestration import BlacksmithOps, JobState
+from agency.forge.security_scan import SecurityReport
+from agency.prototype import forge_api as forge_api_module
 from agency.prototype.forge_api import ForgeGateway, ForgeJobRequest
 
 
@@ -61,3 +70,182 @@ def test_forge_gateway_replays_without_second_job(tmp_path: Path) -> None:
         assert conflict.value.code == "conflict"
     finally:
         gateway.close()
+
+
+def _pass_report() -> ExternalAgentReport:
+    now = datetime.now(UTC)
+    return ExternalAgentReport(
+        report_id="synthetic-pass",
+        created_at=now,
+        worktree_path="synthetic-worktree",
+        branch="synthetic-branch",
+        command=("opencode", "run"),
+        task="synthetic task",
+        exit_code=0,
+        gate="PASS",
+        inspection=InspectionReport(
+            report_id="synthetic-inspection", created_at=now, root="synthetic-worktree", gate="PASS"
+        ),
+        security=SecurityReport(
+            report_id="synthetic-security",
+            created_at=now,
+            root="synthetic-worktree",
+            gate="PASS",
+            scanned_files=0,
+            skipped_files=0,
+        ),
+    )
+
+
+def test_second_insert_interruption_leaves_no_orphan_and_replay_is_exact(
+    tmp_path: Path,
+) -> None:
+    """A torn insert must not leave a job the retry cannot find by request ID."""
+    db = tmp_path / "torn.db"
+    ops = BlacksmithOps(str(db))
+    observer = sqlite3.connect(str(db))
+    try:
+        # Fail only the receipt INSERT, after the job INSERT has run in the
+        # same transaction. Abort rolls both back: no orphan can survive.
+        observer.execute(
+            "CREATE TRIGGER fail_receipt BEFORE INSERT ON forge_request_keys"
+            " BEGIN SELECT RAISE(ABORT, 'simulated interruption'); END"
+        )
+        observer.commit()
+        with pytest.raises(sqlite3.IntegrityError):
+            ops.submit_once(
+                request_key="weather-torn", fingerprint="fp-1", title="Weather tool",
+                task="build a weather tool", repo=str(tmp_path),
+            )
+        assert observer.execute("SELECT COUNT(*) FROM forge_jobs").fetchone()[0] == 0
+        assert observer.execute("SELECT COUNT(*) FROM forge_request_keys").fetchone()[0] == 0
+        observer.execute("DROP TRIGGER fail_receipt")
+        observer.commit()
+    finally:
+        observer.close()
+        ops.close()
+
+    reopened = BlacksmithOps(str(db))
+    observer = sqlite3.connect(str(db))
+    try:
+        job, replayed = reopened.submit_once(
+            request_key="weather-torn", fingerprint="fp-1", title="Weather tool",
+            task="build a weather tool", repo=str(tmp_path),
+        )
+        assert replayed is False
+        assert observer.execute("SELECT COUNT(*) FROM forge_jobs").fetchone()[0] == 1
+        assert observer.execute("SELECT COUNT(*) FROM forge_request_keys").fetchone()[0] == 1
+        again, replayed_again = reopened.submit_once(
+            request_key="weather-torn", fingerprint="fp-1", title="Weather tool",
+            task="build a weather tool", repo=str(tmp_path),
+        )
+        assert replayed_again is True and again.job_id == job.job_id
+        assert observer.execute("SELECT COUNT(*) FROM forge_jobs").fetchone()[0] == 1
+        assert observer.execute("SELECT COUNT(*) FROM forge_request_keys").fetchone()[0] == 1
+    finally:
+        observer.close()
+        reopened.close()
+
+
+def test_dispatch_timeout_keeps_running_flag_until_inner_worker_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reply/submit timeout must not clear the active-attempt flag early."""
+    from agency.forge import orchestration
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocking_runner(*_args: Any, **_kwargs: Any) -> ExternalAgentReport:
+        entered.set()
+        assert release.wait(timeout=10), "inner worker was never released"
+        raise RuntimeError("released after the timeout window")
+
+    monkeypatch.setattr(orchestration, "run_external_agent", blocking_runner)
+    monkeypatch.setattr(forge_api_module, "_DISPATCH_TIMEOUT_S", 0.05)
+    gateway = ForgeGateway(tmp_path / "reaper.db", tmp_path)
+    try:
+        gateway.submit(
+            request_id="reaper-1", fingerprint="fp-1",
+            payload=ForgeJobRequest(request_id="reaper-1", title="Reaper", task="blocked work"),
+        )
+        gateway.dispatch()
+        assert entered.wait(timeout=5), "inner worker never entered"
+        last: dict[str, Any] = {}
+        running = False
+        for _ in range(300):
+            status = gateway.dispatch_status()
+            if status["last"] is not None and status["last"].get("error") == "DispatchTimeout":
+                last = status["last"]
+                running = status["running"]
+                break
+            time.sleep(0.01)
+        assert last, "dispatch timeout outcome was never recorded"
+        assert last["state"] == "uncertain"
+        assert running is True, "running flag cleared while inner worker is active"
+        release.set()
+        for _ in range(300):
+            if not gateway.dispatch_status()["running"]:
+                break
+            time.sleep(0.01)
+        assert gateway.dispatch_status()["running"] is False
+    finally:
+        release.set()
+        gateway.shutdown()
+
+
+def test_claim_is_compare_and_swapped_and_verdict_is_attempt_fenced(
+    tmp_path: Path,
+) -> None:
+    """A stale snapshot cannot claim, beat, or verdict a newer attempt."""
+    db = tmp_path / "fence.db"
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocking_runner(*_args: Any, **_kwargs: Any) -> ExternalAgentReport:
+        entered.set()
+        assert release.wait(timeout=10), "runner was never released"
+        return _pass_report()
+
+    ops = BlacksmithOps(str(db), runner=blocking_runner)
+    other = BlacksmithOps(str(db), runner=blocking_runner)
+    worker: threading.Thread | None = None
+    try:
+        job = ops.submit("Weather tool", "build a weather tool", str(tmp_path))
+        stale = other.get(job.job_id)  # snapshot taken before the claim
+        done: dict[str, Any] = {}
+
+        def dispatch() -> None:
+            done["job"] = ops.dispatch_next()
+
+        worker = threading.Thread(target=dispatch, daemon=True)
+        worker.start()
+        assert entered.wait(timeout=5), "claiming worker never entered"
+        claimed = other.get(job.job_id)
+        assert claimed.state is JobState.DISPATCHED and claimed.attempts == 1
+        assert claimed.lease_owner == ops._worker_id
+        assert ops._claim_job(stale) is None, "stale snapshot re-claimed a live attempt"
+        assert other.dispatch_next() is None, "a second worker selected a claimed job"
+        assert (
+            other.heartbeat(job.job_id, owner="someone-else", attempt=1) is None
+        ), "a foreign owner refreshed the lease"
+        assert (
+            other.heartbeat(job.job_id, owner=ops._worker_id, attempt=2) is None
+        ), "a stale attempt refreshed the lease"
+        fenced = other.record_verdict(
+            job.job_id, _pass_report(), attempt=2, owner=ops._worker_id
+        )
+        assert fenced.state is JobState.DISPATCHED and fenced.attempts == 1
+
+        release.set()
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+        final = other.get(job.job_id)
+        assert final.state is JobState.AWAITING_HUMAN
+        assert final.merge_report_id
+    finally:
+        release.set()
+        if worker is not None:
+            worker.join(timeout=5)
+        other.close()
+        ops.close()

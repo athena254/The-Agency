@@ -153,3 +153,50 @@ def test_render_events_is_bounded_and_has_no_hidden_trace(store: GatewayStore) -
     assert len(render_events(events, limit=5, max_chars=200)) <= 200
     with pytest.raises(ValueError):
         render_events(events, limit=100)
+
+
+def test_status_is_factual_and_keeps_structured_evidence(store: GatewayStore) -> None:
+    store.admit_request(
+        request_id="req-1", fingerprint="fp", owner_id="owner-1", platform="local",
+        sender_id="owner-1", conversation_id="local", thread_id="thread-1",
+        destination_id="local", project_id="project-1",
+    )
+    store.append_event("req-1", kind=EventKind.ACKNOWLEDGED, text="accepted", published=True)
+    store.append_event(
+        "req-1", kind=EventKind.DECISION_NEEDED, text="approve scope", evidence_ids=("ev-1",)
+    )
+    store.append_event(
+        "req-1", kind=EventKind.BLOCKED, text="tests failed", evidence_ids=("ev-2",)
+    )
+    store.append_event(
+        "req-1", kind=EventKind.RELEASE_RECEIPT, text="release r1",
+        evidence_ids=("ev-3",), published=True,
+    )
+    store.append_event(
+        "req-1", kind=EventKind.RESULT, text="done", published=True,
+        evidence_ids=("ev-1", "ev-4"),
+    )
+    store.record_turn_metrics(
+        "req-1", latency_s=1.25, route_agreement=True, repeated_submission=False
+    )
+
+    status = store.status("req-1")
+    assert status["project_id"] == "project-1"
+    assert status["thread_id"] == "thread-1"
+    assert status["state"] == "admitted"
+    assert status["last_verified_step"] == "done"
+    assert status["decision_needed"] == "approve scope"
+    assert status["evidence_ids"] == ["ev-1", "ev-2", "ev-3", "ev-4"]
+    assert status["failures"] == ["tests failed"]
+    assert status["release_receipts"] == [
+        {"sequence": 4, "text": "release r1", "evidence_ids": ["ev-3"]}
+    ]
+    assert status["metrics"] == {
+        "one_turn_latency_s": 1.25,
+        "route_agreement": True,
+        "repeated_submissions": 0,
+    }
+    store.record_turn_metrics("req-1", repeated_submission=True)
+    metrics = store.status("req-1")["metrics"]
+    assert metrics["repeated_submissions"] == 1
+    assert metrics["one_turn_latency_s"] == 1.25

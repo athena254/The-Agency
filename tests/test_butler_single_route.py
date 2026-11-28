@@ -68,6 +68,12 @@ async def test_http_message_routes_once_and_reports_the_executed_agent(
         assert body["agent_id"] == expected.id
         assert body["agent_name"] == expected.name
         assert body["domain"] == expected.domain
+        # Structured receipt fields survive the HTTP adapter unchanged.
+        assert body["state"] == "completed"
+        assert body["receipt_state"] == "completed"
+        assert body["task_id"] is not None
+        assert body["thread_id"] is None
+        assert body["request_id"] is None  # no gateway admission on this route
         tasks = await orchestrator.list_tasks()
         assert tasks and getattr(tasks[-1], "created_by", None) == expected.id
     finally:
