@@ -9,6 +9,7 @@ from collections.abc import Callable
 import pytest
 
 from agency.agents.business.agent import BUSINESS_SYSTEM_PROMPT
+from agency.agents.coding_domain import CODING_SYSTEM_PROMPT
 from agency.agents.general.agent import GENERAL_SYSTEM_PROMPT
 from agency.agents.personal.agent import PERSONAL_SYSTEM_PROMPT
 from agency.agents.prompts import issued_system_prompt
@@ -39,6 +40,7 @@ DEFAULT_DOMAIN_PROMPTS: dict[str, str] = {
     "security": SECURITY_SYSTEM_PROMPT,
     "research": RESEARCH_SYSTEM_PROMPT,
     "general": GENERAL_SYSTEM_PROMPT,
+    "coding": CODING_SYSTEM_PROMPT,
 }
 
 DEFAULT_DOMAINS: tuple[str, ...] = tuple(DEFAULT_DOMAIN_PROMPTS)

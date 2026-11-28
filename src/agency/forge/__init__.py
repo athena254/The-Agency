@@ -42,6 +42,15 @@ from agency.forge.coding_agent import (
     CodingAgentStore,
     run_coding_agent,
 )
+from agency.forge.coding_router import (
+    APPRENTICE,
+    AUTO,
+    BOUNDED,
+    STRIKER,
+    CodingRouter,
+    CodingTask,
+    default_backends,
+)
 from agency.forge.cost import (
     CostEntry,
     CostReport,
@@ -184,7 +193,10 @@ from agency.forge.trigger_runner import TriggerDecision, evaluate_trigger
 from agency.forge.worktree import WorktreeError, WorktreeInfo, create_worktree, remove_worktree
 
 __all__ = [
+    "APPRENTICE",
+    "AUTO",
     "AVAILABILITY_PROMPT_ID",
+    "BOUNDED",
     "CANONICAL_STEPS",
     "CATALOG",
     "CAVEATS",
@@ -200,6 +212,7 @@ __all__ = [
     "REA_TOOL_PARAM_NAMES",
     "REVIEW_LOOP_CAVEATS",
     "SECOND_CRITIC_UNAVAILABLE",
+    "STRIKER",
     "AdapterDraft",
     "AdapterManifest",
     "AuditPhaseResult",
@@ -209,6 +222,8 @@ __all__ = [
     "BacklogStore",
     "CodingAgentReport",
     "CodingAgentStore",
+    "CodingRouter",
+    "CodingTask",
     "CostEntry",
     "CostReport",
     "CostStore",
@@ -274,6 +289,7 @@ __all__ = [
     "compute_metrics",
     "configured_critic_families",
     "create_worktree",
+    "default_backends",
     "delta_paths",
     "detect_apprentice_language",
     "detect_language",
