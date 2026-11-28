@@ -56,6 +56,7 @@ _NON_HUMAN_APPROVERS = frozenset(
         "n/a",
         "na",
         "none",
+        "owner",
         "reviewer",
         "root",
         "someone",

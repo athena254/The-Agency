@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from agency.cli.main import app
-from agency.forge.ci_feedback import ingest_ci_failures
+from agency.forge.ci_feedback import ingest_ci_failures, is_valid_approver
 from agency.forge.improvement_bridge import bridge_failures
+from agency.forge.maintenance import plan_maintenance
 from agency.forge.maintenance_bridge import adapt_proposals
 
 RUNNER = CliRunner()
@@ -49,6 +51,19 @@ def test_learn_replay_with_store_produces_one_draft(tmp_path) -> None:
     second = RUNNER.invoke(app, args)
     assert second.exit_code == 0, second.output
     assert "proposals=0" in second.output
+
+
+@pytest.mark.parametrize(
+    "name", ["Alice Smith", "owner", "agent", "forge", "bot", "none", "cli", "A", "auto", ""]
+)
+def test_approver_verdict_matches_ci_feedback(name: str) -> None:
+    report = plan_maintenance(
+        Path.cwd(),
+        "doc_updater",
+        approver=name,
+        signals={"missing_readme_sections": ["Usage"]},
+    )
+    assert ("non_named_approver" in report.caveats) is (not is_valid_approver(name))
 
 
 def test_maintenance_cli_reports_drift_without_editing(tmp_path) -> None:

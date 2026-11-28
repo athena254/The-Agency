@@ -17,12 +17,12 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agency.forge.ci_feedback import is_valid_approver
 from agency.forge.correlation import make_key
 from agency.forge.orchestration import BlacksmithOps, ForgeJob
 
 MAX_DETAIL_CHARS = 1000
 ALLOW_REPOS_ENV = "AGENCY_FORGE_ALLOWED_ISSUE_REPOS"
-_NON_HUMAN = frozenset({"agent", "forge", "auto", "system", "cli", "bot", "none"})
 
 
 class ProblemCandidate(BaseModel):
@@ -129,7 +129,7 @@ def publish_issue(
     """Publish only with named human approval, allow-listed repo and execute=true."""
     blocked: list[str] = []
     approver = str(approved_by).strip()
-    if not approver or approver.lower() in _NON_HUMAN:
+    if not is_valid_approver(str(approver or "")):
         blocked.append("human_approval_required")
     if draft.repo.lower() not in _allowed_repos():
         blocked.append("repo_not_allowlisted")

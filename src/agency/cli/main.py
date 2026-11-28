@@ -1505,7 +1505,10 @@ def forge_maintenance(
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
     for candidate in report.candidates:
-        console.print(f"CANDIDATE {candidate.key} {candidate.kind} {candidate.title}")
+        console.print(
+            f"CANDIDATE {candidate.key} {candidate.kind} {candidate.title} "
+            f"| evidence: {candidate.evidence_ref}"
+        )
     for caveat in report.caveats:
         console.print(f"caveat: {caveat}")
     console.print(

@@ -14,12 +14,13 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from agency.forge.ci_feedback import is_valid_approver
+
 BoundedStr = Annotated[str, StringConstraints(max_length=200)]
 
 MAX_CANDIDATES = 20
 _CAVEAT_DRY_RUN = "dry_run_no_effect"
 _CAVEAT_APPROVER = "non_named_approver"
-_GENERIC_APPROVERS = frozenset({"", "human", "owner", "admin", "auto", "system"})
 
 _KIND_SIGNAL_KEYS: dict[str, str] = {
     "dependency_scan": "ci_failure",
@@ -101,7 +102,7 @@ def plan_maintenance(
     if dry_run:
         caveats.append(_CAVEAT_DRY_RUN)
     named = str(approver).strip()[:200]
-    if named.casefold() in _GENERIC_APPROVERS:
+    if not is_valid_approver(named):
         caveats.append(_CAVEAT_APPROVER)
         named = ""
     source = _KIND_SIGNAL_KEYS.get(kind, "")
