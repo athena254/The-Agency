@@ -39,7 +39,9 @@ def test_auto_mode_routes_by_available_inputs(tmp_path) -> None:
         router.resolve(_task(tmp_path, edits=({"path": "a", "old": "x", "new": "y"},))) == BOUNDED
     )
     assert router.resolve(_task(tmp_path, command=("fake-agent",))) == STRIKER
-    assert router.resolve(_task(tmp_path)) == APPRENTICE
+    with pytest.raises(ValueError, match="explicit apprentice scaffolding"):
+        router.resolve(_task(tmp_path))
+    assert router.resolve(_task(tmp_path, mode=APPRENTICE)) == APPRENTICE
 
 
 def test_explicit_mode_is_honoured_and_unknown_mode_rejected(tmp_path) -> None:
@@ -101,7 +103,7 @@ def test_apprentice_backend_calls_apprentice(tmp_path, monkeypatch) -> None:
         return "PASS"
 
     monkeypatch.setattr(ap, "run_apprentice", fake)
-    result = CodingRouter().run(_task(tmp_path))
+    result = CodingRouter().run(_task(tmp_path, mode=APPRENTICE))
     assert result == "PASS"
     assert seen["task"] == "do the work"
 

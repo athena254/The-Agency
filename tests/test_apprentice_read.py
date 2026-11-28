@@ -108,6 +108,27 @@ def test_promotion_without_prompt_resolver_fails_closed(tmp_path: Path) -> None:
         factory.close()
 
 
+def test_promotion_can_resume_after_denied_approval(tmp_path: Path) -> None:
+    prompts = PromptRegistry(str(tmp_path / "prompts.db"))
+    ensure_builtin_prompts(prompts)
+    factory, _, _ = _factory(tmp_path, prompts=prompts)
+    try:
+        _base_blueprint(factory)
+        with pytest.raises(PermissionError):
+            promote_apprentice_a1(factory, "apprentice", approver="viewer", evidence="denied")
+        assert factory.get("apprentice", "1.0.0").status is BlueprintStatus.ACTIVE
+        promoted = promote_apprentice_a1(
+            factory, "apprentice", approver="lead", evidence="approved"
+        )
+        versions = factory.list_versions("apprentice")
+        assert len(versions) == 2
+        assert versions[0].status is BlueprintStatus.REVOKED
+        assert versions[1].runtime_agent_id == promoted
+    finally:
+        factory.close()
+        prompts.close()
+
+
 def test_default_blueprint_activates_l0_only(tmp_path: Path) -> None:
     factory, _, _ = _factory(tmp_path)
     try:

@@ -46,7 +46,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency.core.sqlite_store import open_store
-from agency.forge.apprentice_policy import enforce_apprentice_policy
+from agency.forge.apprentice_policy import APPRENTICE_ROLE, enforce_apprentice_policy
 from agency.forge.critic_providers import CriticUnavailableError, build_live_critics
 from agency.forge.diff_budget import DiffBudgetReport, FileChange, check_diff_budget
 from agency.forge.env_config import discover_env_file, load_env_file
@@ -67,7 +67,7 @@ from agency.forge.reviewer import (
     run_review,
 )
 from agency.forge.risky_review import RiskyReviewReport, apply_risky_review
-from agency.forge.routing import apply_route_model, resolve_route
+from agency.forge.routing import apply_route_model, pinned_model, resolve_route
 from agency.forge.runtime_specs import spec_for
 from agency.forge.runtime_verify import RuntimeReport, verify_runtime
 from agency.forge.security_scan import SecurityReport, scan_changes
@@ -146,6 +146,7 @@ class ExternalAgentReport(BaseModel):
     model: str = ""
     model_applied: str = ""
     model_mechanism: str = ""
+    worker_provider: str = ""
     review_config_source: str = ""
     review_provider_mode: str = ""
     review_provider: str = ""
@@ -609,6 +610,29 @@ def run_external_agent(
     if not base_cmd:
         raise ValueError("command must not be empty")
 
+    effective_route = resolve_route(route, task)
+    policy = enforce_apprentice_policy(
+        role, effective_route.job_class, tool_budget or effective_route.tool_budget
+    )
+    if not policy.allowed or role.strip().casefold() == APPRENTICE_ROLE:
+        reasons = policy.reasons or ("external_worker_cannot_enforce_apprentice_tool_budget",)
+        return ExternalAgentReport(
+            report_id=str(uuid4()),
+            created_at=datetime.now(UTC),
+            worktree_path=str(real_repo),
+            branch=str(branch),
+            task=task,
+            inspection=inspect_changes(real_repo, []),
+            security=scan_changes(real_repo, []),
+            route=effective_route.job_class,
+            role=role,
+            policy_allowed=False,
+            effective_tool_budget=policy.effective_tool_budget,
+            policy_reasons=reasons,
+            failure_detail="; ".join(reasons),
+            gate="FAIL",
+        )
+
     # Discover review configuration at worker start: only the repo-local .env
     # is read, and explicit environment variables win (overwrite=False). Keys
     # are used for their side effect only — neither keys nor values are logged
@@ -624,10 +648,11 @@ def run_external_agent(
     base_cmd[0] = _resolve_executable(base_cmd[0])
     has_task_placeholder = any("{task}" in str(x) for x in base_cmd)
     cmd_list = [str(x).replace("{task}", task) for x in base_cmd]
-    effective_route = resolve_route(route, task)
     effective_model = model or effective_route.model
     cmd_list, model_mechanism = apply_route_model(cmd_list, effective_model)
     model_applied = effective_model if model_mechanism in ("placeholder", "flag") else ""
+    if model_mechanism == "already-set":
+        model_applied = pinned_model(base_cmd)
     if not has_task_placeholder:
         cmd_list = cmd_list + [task]
 
@@ -676,9 +701,6 @@ def run_external_agent(
             check_plan(worktree_path, plan_path, job_class=effective_route.job_class)
             if plan_required
             else None
-        )
-        policy = enforce_apprentice_policy(
-            role, effective_route.job_class, tool_budget or effective_route.tool_budget
         )
         diff_report = (
             check_diff_budget(_numstat_changes(worktree_path, base_commit))
