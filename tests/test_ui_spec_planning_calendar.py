@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 import pytest
 from httpx import ASGITransport
 from pydantic import SecretStr
@@ -545,3 +547,121 @@ async def test_calendar_write_guard_semantics(ui_api):
     assert (
         await client.request("DELETE", "/api/pilot/calendar/events/missing", json={"version": 1})
     ).status_code == 404
+
+
+@asynccontextmanager
+async def durable_ui_api(concrete, db_path, service, *, token=OWNER_TOKEN, owner_id="owner"):
+    """Boot a fresh app bound to one durable planning/calendar database."""
+    auth = OwnerAuthenticator(
+        owner_id=owner_id,
+        subject_id=f"subject-{owner_id}",
+        bearer_secret=SecretStr(token),
+    )
+    app = create_app(concrete["butler"], pilot=service, authenticator=auth)
+    app.state.planning_calendar_db = db_path
+    async with concrete["client"](
+        transport=ASGITransport(app=app), base_url="http://127.0.0.1"
+    ) as client:
+        client.headers.update(
+            {
+                "Authorization": f"Bearer {token}",
+                "X-Prototype-CSRF": app.state.csrf_token,
+                "Origin": "http://127.0.0.1",
+            }
+        )
+        yield client, concrete, app
+
+
+async def test_planning_and_calendar_records_survive_restart(concrete, tmp_path):
+    db_path = tmp_path / "planning_calendar.sqlite3"
+    service = make_service(concrete)
+    await service.start()
+    try:
+        async with durable_ui_api(concrete, db_path, service) as (client, _c, _app):
+            thread = await client.post(
+                "/api/pilot/threads", json={"request_id": "thread-restart", "title": "Linked"}
+            )
+            assert thread.status_code == 201, thread.text
+            thread_id = thread.json()["thread"]["id"]
+            item_body = {
+                "request_id": "plan-restart",
+                "title": "Draft release notes",
+                "priority": "high",
+                "due_date": "2026-12-02",
+                "related_resource": {"kind": "thread", "id": thread_id},
+            }
+            created_item = await client.post("/api/pilot/planning-items", json=item_body)
+            assert created_item.status_code == 202, created_item.text
+            item_id = created_item.json()["item"]["id"]
+            patched_item = await client.patch(
+                f"/api/pilot/planning-items/{item_id}", json={"version": 1, "status": "done"}
+            )
+            assert patched_item.status_code == 200, patched_item.text
+            event_body = {
+                "request_id": "event-restart",
+                "title": "Review window",
+                "all_day": True,
+                "date": "2026-12-02",
+            }
+            created_event = await client.post("/api/pilot/calendar/events", json=event_body)
+            assert created_event.status_code == 202, created_event.text
+            event_id = created_event.json()["event"]["id"]
+            patched_event = await client.patch(
+                f"/api/pilot/calendar/events/{event_id}",
+                json={"version": 1, "title": "Final review"},
+            )
+            assert patched_event.status_code == 200, patched_event.text
+            assert db_path.exists()
+
+        async with durable_ui_api(concrete, db_path, service) as (client, c, _app):
+            restored = await client.get(f"/api/pilot/planning-items/{item_id}")
+            assert restored.status_code == 200, restored.text
+            assert restored.json()["status"] == "done"
+            assert restored.json()["version"] == 2
+            assert restored.json()["due_date"] == "2026-12-02"
+            assert restored.json()["related_resource"] == {"kind": "thread", "id": thread_id}
+            replay_item = await client.post("/api/pilot/planning-items", json=item_body)
+            assert replay_item.status_code == 200 and replay_item.json()["replayed"] is True
+            assert replay_item.json()["item"]["id"] == item_id
+
+            calendar = await client.get("/api/pilot/calendar?start=2026-12-01&end=2026-12-03")
+            assert calendar.status_code == 200, calendar.text
+            events = [row for row in calendar.json()["entries"] if row["id"] == event_id]
+            assert len(events) == 1
+            assert events[0]["title"] == "Final review" and events[0]["version"] == 2
+            replay_event = await client.post("/api/pilot/calendar/events", json=event_body)
+            assert replay_event.status_code == 200 and replay_event.json()["replayed"] is True
+            assert replay_event.json()["event"]["id"] == event_id
+            assert c["requests"] == []
+    finally:
+        await service.stop()
+
+
+async def test_restart_preserves_owner_scope_isolation(concrete, tmp_path):
+    db_path = tmp_path / "planning_calendar.sqlite3"
+    service = make_service(concrete)
+    await service.start()
+    try:
+        async with durable_ui_api(concrete, db_path, service) as (client, _c, _app):
+            item_id = (await new_item(client)).json()["item"]["id"]
+            event_id = (await new_event(client)).json()["event"]["id"]
+
+        async with durable_ui_api(
+            concrete, db_path, service, token=OTHER_TOKEN, owner_id="other"
+        ) as (client, _c, _app):
+            assert (await client.get("/api/pilot/planning-items")).json() == {
+                "items": [],
+                "next_cursor": None,
+            }
+            assert (await client.get(f"/api/pilot/planning-items/{item_id}")).status_code == 404
+            window = await client.get("/api/pilot/calendar?start=2026-12-01&end=2026-12-03")
+            assert window.status_code == 200 and window.json()["entries"] == []
+            other_id = (await new_item(client, "plan-other")).json()["item"]["id"]
+
+        async with durable_ui_api(concrete, db_path, service) as (client, _c, _app):
+            assert (await client.get(f"/api/pilot/planning-items/{item_id}")).status_code == 200
+            assert (await client.get(f"/api/pilot/planning-items/{other_id}")).status_code == 404
+            window = await client.get("/api/pilot/calendar?start=2026-12-01&end=2026-12-03")
+            assert [row["id"] for row in window.json()["entries"]] == [event_id]
+    finally:
+        await service.stop()
