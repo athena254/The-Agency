@@ -1,12 +1,12 @@
-"""Tests for the Sovereign Mind System: tiers, aging, FTS search, secrets."""
+"""Tests for the Agency Memory Service: tiers, aging, FTS search, secrets."""
 
 import asyncio
 from datetime import timedelta
 
-from agency.memory.sms.lifecycle import TieredMemoryEngine, tier_for_age
-from agency.memory.sms.models import TIER_ORDER, MemoryItem, MemoryQuery, MemoryTier
-from agency.memory.sms.retrieval import RetrievalEngine, build_fts_match
-from agency.memory.sms.store import SCHEMA_VERSION, MemoryStore
+from agency.memory.service.lifecycle import TieredMemoryEngine, tier_for_age
+from agency.memory.service.types import TIER_ORDER, MemoryItem, MemoryQuery, MemoryTier
+from agency.memory.service.retrieval import RetrievalEngine, build_fts_match
+from agency.memory.service.item_store import SCHEMA_VERSION, MemoryStore
 
 
 def test_tier_order_and_navigation():

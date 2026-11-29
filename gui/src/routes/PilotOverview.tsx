@@ -2,13 +2,15 @@ import { useQuery } from '@tanstack/react-query'
 import { Gauge, Wallet, Wrench } from 'lucide-react'
 import { fetchCapabilities, fetchSpending, fetchToolStatus, useCsrf } from '../api/pilot'
 import { useAuth } from '../stores/auth'
+import { scopeKey, useScope } from '../components/Butler/queries'
 import { Chip, LoadingBlock, PanelRow, PilotErrorNote } from './PilotShared'
 
 export function CapabilitiesPanel() {
+  const scope = useScope()
   const token = useAuth((s) => s.ownerToken)
   const csrf = useCsrf()
   const caps = useQuery({
-    queryKey: ['pilot-capabilities', token],
+    queryKey: scopeKey(scope, 'pilot-capabilities'),
     queryFn: () => fetchCapabilities(csrf),
     enabled: Boolean(token),
     refetchInterval: 30_000,
@@ -92,10 +94,11 @@ export function CapabilitiesPanel() {
 }
 
 export function ToolStatusPanel() {
+  const scope = useScope()
   const token = useAuth((s) => s.ownerToken)
   const csrf = useCsrf()
   const status = useQuery({
-    queryKey: ['pilot-tool-status', token],
+    queryKey: scopeKey(scope, 'pilot-tool-status'),
     queryFn: () => fetchToolStatus(csrf),
     enabled: Boolean(token),
     refetchInterval: 30_000,
@@ -145,10 +148,11 @@ export function ToolStatusPanel() {
 }
 
 export function SpendingPanel() {
+  const scope = useScope()
   const token = useAuth((s) => s.ownerToken)
   const csrf = useCsrf()
   const spending = useQuery({
-    queryKey: ['pilot-spending', token],
+    queryKey: scopeKey(scope, 'pilot-spending'),
     queryFn: () => fetchSpending(csrf),
     enabled: Boolean(token),
     refetchInterval: 30_000,

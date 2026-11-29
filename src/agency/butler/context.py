@@ -28,9 +28,9 @@ from dataclasses import dataclass
 import structlog
 
 from agency.butler.threads import ThreadMessage, ThreadStore, ThreadSummary
-from agency.memory.sms.models import MemoryItem, MemoryTier
-from agency.memory.sms.retrieval import RetrievalEngine
-from agency.memory.sms.store import MemoryStore
+from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.retrieval import RetrievalEngine
+from agency.memory.service.types import MemoryItem, MemoryTier
 
 log = structlog.get_logger(__name__)
 

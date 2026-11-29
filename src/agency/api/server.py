@@ -23,7 +23,7 @@ handler so routers stay stateless and unit-testable without a database:
 * ``agent_registry`` — :class:`agency.kernel.registry.AgentRegistry`
 * ``evidence_store`` — :class:`agency.evidence.store.store.EvidenceStore`
 * ``risk_engine`` — :class:`agency.risk.engine.engine.RiskEngine`
-* ``memory_store`` / ``memory_retrieval`` — SMS persistence + search
+* ``memory_store`` / ``memory_retrieval`` — Agency Memory Service persistence + search
 * ``bridge_coordinator`` — :class:`agency.bridges.coordinator.ExternalCoordinator`
 
 Run with::
@@ -85,9 +85,9 @@ from agency.kernel.task_store import TaskStore
 from agency.kernel.tasks import TaskManager
 from agency.lattice import LatticeLease, acquire_lattice
 from agency.memory.factory import build_memory_backend
-from agency.memory.sms.lifecycle import TieredMemoryEngine
-from agency.memory.sms.retrieval import RetrievalEngine
-from agency.memory.sms.store import MemoryStore
+from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.lifecycle import TieredMemoryEngine
+from agency.memory.service.retrieval import RetrievalEngine
 from agency.orchestrator import AgencyOrchestrator
 from agency.risk.engine.engine import RiskEngine
 from agency.risk.engine.models import RiskCategory, RiskModel

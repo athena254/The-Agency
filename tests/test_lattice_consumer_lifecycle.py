@@ -523,31 +523,51 @@ async def test_api_failure_rolls_back_and_preserves_primary(
         return lease
 
     monkeypatch.setattr(server, "acquire_lattice", tracked_acquire)
-    for name, kind in [("evidence", server.EvidenceStore), ("memory", server.MemoryStore)]:
+    original_evidence = server.EvidenceStore
 
-        def make(*args, _name=name, _kind=kind):
-            if boundary == _name + "_construct":
+    def make_evidence(*args, **kwargs):
+        if boundary == "evidence_construct":
+            raise primary
+        store = original_evidence(*args, **kwargs)
+        stores.append(store)
+        originals.append(store.close)
+        initialize, close = store.initialize, store.close
+
+        async def initialize_or_fail():
+            await initialize()
+            if boundary == "evidence":
                 raise primary
-            store = _kind(*args)
-            stores.append(store)
-            originals.append(store.close)
-            initialize, close = store.initialize, store.close
 
-            async def initialize_or_fail():
-                await initialize()
-                if boundary == _name:
-                    raise primary
+        async def close_and_fail():
+            await close()
+            raise ValueError("cleanup")
 
-            async def close_and_fail():
-                await close()
-                raise ValueError("cleanup")
+        monkeypatch.setattr(store, "initialize", initialize_or_fail)
+        monkeypatch.setattr(store, "close", close_and_fail)
+        return store
 
-            monkeypatch.setattr(store, "initialize", initialize_or_fail)
-            if _name == "evidence":
-                monkeypatch.setattr(store, "close", close_and_fail)
-            return store
+    monkeypatch.setattr(server, "EvidenceStore", make_evidence)
 
-        monkeypatch.setattr(server, "EvidenceStore" if name == "evidence" else "MemoryStore", make)
+    original_build_memory = server.build_memory_backend
+
+    def make_memory(*args, **kwargs):
+        if boundary == "memory_construct":
+            raise primary
+        store = original_build_memory(*args, **kwargs)
+        stores.append(store)
+        originals.append(store.close)
+        initialize = store.initialize
+
+        async def initialize_or_fail():
+            await initialize()
+            if boundary == "memory":
+                raise primary
+
+        monkeypatch.setattr(store, "initialize", initialize_or_fail)
+        return store
+
+    monkeypatch.setattr(server, "build_memory_backend", make_memory)
+    monkeypatch.setattr(server, "build_capability_index", lambda **kwargs: None)
     diagnostic = BrokenDiagnostics()
     if boundary == "post_acquire":
 

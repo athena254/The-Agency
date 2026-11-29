@@ -1,11 +1,11 @@
-"""Tests for SMS memory embeddings (Lattice free embedding model, KISS path)."""
+"""Tests for Agency Memory Service memory embeddings (Lattice free embedding model, KISS path)."""
 
 from __future__ import annotations
 
-from agency.memory.sms.embedder import SentenceTransformerEmbedder, default_embedder
-from agency.memory.sms.models import MemoryItem
-from agency.memory.sms.retrieval import RetrievalEngine
-from agency.memory.sms.store import MemoryStore
+from agency.memory.service.embedder import SentenceTransformerEmbedder, default_embedder
+from agency.memory.service.types import MemoryItem
+from agency.memory.service.retrieval import RetrievalEngine
+from agency.memory.service.item_store import MemoryStore
 
 _VECTORS: dict[str, list[float]] = {
     "alpha": [1.0, 0.0],

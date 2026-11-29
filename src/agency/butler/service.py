@@ -45,9 +45,9 @@ from agency.kernel.audit import AuditEntry, AuditLog
 from agency.kernel.identity import Agent, IdentitySource, Role
 from agency.kernel.tasks import TaskStatus
 from agency.llm.metered import MeteredDenied, MeteredError
-from agency.memory.sms.models import MemoryItem, MemoryTier
-from agency.memory.sms.retrieval import RetrievalEngine
-from agency.memory.sms.store import MemoryStore
+from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.retrieval import RetrievalEngine
+from agency.memory.service.types import MemoryItem, MemoryTier
 from agency.orchestrator import AgencyOrchestrator
 from agency.tools.base import BetaPrincipal
 

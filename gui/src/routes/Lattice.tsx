@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   FileSignature,
   KeyRound,
@@ -17,6 +17,7 @@ import {
   type GovernanceVote,
 } from '../api/governance'
 import { useAuth } from '../stores/auth'
+import { scopeKey, useScope } from '../components/Butler/queries'
 import { PageHeader as Header } from '../components/ui'
 import { Chip, LoadingBlock, PanelRow, StateChip } from './PilotShared'
 
@@ -366,9 +367,30 @@ function ProposalCard({ proposal }: { proposal: GovernanceProposal }) {
 }
 
 function ProposalsPanel({ grant }: { grant: string }) {
+  const scope = useScope()
+  const queryClient = useQueryClient()
+  const key = useMemo(() => scopeKey(scope, 'gov-proposals'), [scope])
+  const previousGrant = useRef(grant)
+
+  useEffect(() => {
+    if (previousGrant.current !== grant) {
+      previousGrant.current = grant
+      void queryClient.resetQueries({ queryKey: key })
+    }
+  }, [grant, key, queryClient])
+
+  useEffect(
+    () => () => {
+      void queryClient.cancelQueries({ queryKey: key })
+      queryClient.removeQueries({ queryKey: key })
+    },
+    [key, queryClient],
+  )
+
   const proposalsQuery = useQuery({
-    queryKey: ['gov-proposals', grant],
+    queryKey: key,
     queryFn: () => fetchProposals(grant),
+    enabled: Boolean(grant),
     refetchInterval: 15_000,
   })
 

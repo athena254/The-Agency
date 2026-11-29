@@ -43,37 +43,39 @@ test('Lattice shows real ballot governance; Forge is an owner workspace', async 
 
   await gotoForgeWithOwnerToken(page)
   await expect(
-    page.getByText('dispatch runs an external agent; no ship/merge/release from this UI').first(),
+    page.locator('#main-content').getByRole('heading', { name: 'Forge', exact: true }),
   ).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Forge status summary' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Forge metrics' })).toBeVisible()
-  const caveats = page.getByRole('region', { name: 'Caveats' })
-  await expect(caveats).toBeVisible()
-  await expect(caveats.locator('li, p').first()).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Recent Forge jobs' })).toBeVisible()
+  await expect(
+    page.getByText('Forge turns scoped work orders into tested code candidates for review.'),
+  ).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Forge flow' })).toContainText(/Human review/)
+  await expect(page.getByRole('button', { name: 'New work order' })).toBeVisible()
 
-  const dispatch = page.getByRole('region', { name: 'Forge dispatch' })
-  await expect(dispatch).toBeVisible()
-  const dispatchButton = dispatch.getByRole('button', { name: 'Dispatch next queued job' })
+  const jobs = page.getByRole('region', { name: 'Forge jobs' })
+  await expect(jobs).toBeVisible()
+  await expect(jobs.getByRole('tablist', { name: 'Forge job groups' })).toContainText(/Queue/)
+
+  const dispatchButton = page.getByRole('button', { name: 'Dispatch next' })
   await expect(dispatchButton).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Last dispatch' })).toBeVisible()
   if (await dispatchButton.isDisabled()) {
     await expect(
-      dispatch
-        .getByText(/unavailable in this runtime|CSRF session required|already running/i)
-        .first(),
+      page.getByText(/Dispatch: .+unavailable|no eligible queued jobs|already running/i).first(),
     ).toBeVisible()
   }
+  if (await page.getByText('Dispatch receipt').count()) {
+    await expect(page.getByText('Dispatch receipt').first()).toContainText(/Claimed job:/)
+  }
 
-  const submitButton = page.getByRole('button', { name: 'Queue Forge job' })
-  await expect(page.getByRole('region', { name: 'Submit Forge job' })).toBeVisible()
-  await expect(page.getByLabel('Request ID')).toHaveValue(/^[0-9a-f-]{36}$/)
+  const intake = page.getByRole('region', { name: 'New work order' })
+  await expect(intake).toBeVisible()
+  await expect(intake.getByText(/Code-scope jobs require an approved contract reference/)).toBeVisible()
+  await expect(intake.getByLabel('Request ID')).toHaveValue(/^[0-9a-f-]{36}$/)
+  const submitButton = intake.getByRole('button', { name: 'Submit work order' })
   await expect(submitButton).toBeDisabled()
-  await page.getByLabel('Title', { exact: true }).fill('E2E bounded job')
-  await page.getByLabel('Task', { exact: true }).fill('Inspect the bounded fixture.')
+  await intake.getByLabel('Title', { exact: true }).fill('E2E bounded job')
+  await intake.getByLabel('Task', { exact: true }).fill('Inspect the bounded fixture.')
   await expect(submitButton).toBeEnabled()
-  await page.getByLabel(/^Acceptance \(comma-separated/).fill('one, two')
-  await page.getByLabel(/^Test paths \(comma-separated/).fill('tests/test_fixture.py')
+  await intake.getByLabel(/^Acceptance criteria \(one per line\)/).fill('one\ntwo')
   await expect(page.getByText('Native coding actions wait for P2/P3')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /ship|merge|release|cancel/i })).toHaveCount(0)
 })
@@ -86,9 +88,23 @@ test('agents directory renders the roster table', async ({ page }) => {
 
 test('settings shows the runtime section with real health rows', async ({ page }) => {
   await gotoMC(page, '/settings')
-  await expect(page.getByRole('heading', { name: 'Runtime' })).toBeVisible()
-  await expect(page.getByText('Owner pilot bearer', { exact: true })).toBeVisible()
-  // Honest version display: either a real version or 'not reported' — never
-  // a hardcoded fake.
-  await expect(page.getByText(/^(not reported|[0-9]+\.[0-9]+\.[0-9]+.*)$/)).toBeVisible()
+  const runtime = page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'Runtime', exact: true }) })
+  await expect(runtime).toBeVisible()
+  await expect(runtime.locator('dt')).toContainText([
+    'Status',
+    'Version',
+    'Provider ready',
+    'Pilot configured',
+  ])
+  // Every value is either a real server report or an explicit unavailable
+  // marker — never an invented version or a displayed secret.
+  const values = await runtime.locator('dd').allInnerTexts()
+  expect(values).toHaveLength(4)
+  expect(values[0]).toMatch(/^(starting|ok|degraded|unavailable|—)$/)
+  expect(values[1]).toMatch(/^(not reported|[0-9]+\.[0-9]+\.[0-9]+.*)$/)
+  expect(values[2]).toMatch(/^(true|false|—)$/)
+  expect(values[3]).toMatch(/^(true|false|—)$/)
+  await expect(page.getByLabel('Owner pilot bearer token')).toBeVisible()
 })

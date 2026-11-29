@@ -204,7 +204,7 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="mc-confirm-title"
         aria-describedby="mc-confirm-body"
-        className="mc-panel-raised relative z-10 w-full max-w-sm p-5 shadow-[var(--mc-shadow-overlay)]"
+        className="mc-panel-raised relative z-50 w-full max-w-sm p-5 shadow-[var(--mc-shadow-overlay)]"
       >
         <h3 id="mc-confirm-title" className="mc-card-title">
           {title}

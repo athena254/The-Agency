@@ -1,39 +1,397 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Eye, EyeOff } from 'lucide-react'
+import { Copy, Eye, EyeOff, Plus } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, type HealthResponse } from '../api/client'
+import { fetchCapabilities, fetchToolStatus, useCsrf } from '../api/pilot'
+import { fetchObserveRuntime } from '../api/observe'
+import {
+  capabilityState,
+  failureLabel,
+  subsystemState,
+  type CapabilityStatus,
+  type OwnerCapabilities,
+  type SubsystemAvailability,
+} from '../api/planning'
+import {
+  createAgentConnection,
+  fetchAgentConnections,
+  fetchWorkspaceContext,
+  hasConnectionAction,
+  revokeAgentConnection,
+  rotateAgentConnection,
+  updateAgentConnection,
+  type AgentConnection,
+} from '../api/agentConnections'
 import { useAuth } from '../stores/auth'
-import { Row, PageHeader as Header } from '../components/ui'
+import { scopeKey, useScope } from '../components/Butler/queries'
+import { formatDateTime } from '../lib/format'
+import {
+  Badge,
+  ConfirmDialog,
+  EmptyState,
+  ErrorBlock,
+  LoadingBlock,
+  Notice,
+  PageHeader,
+  Row,
+} from '../components/ui'
+
+/*
+  Settings exposes honest capability availability. Missing additive keys stay
+  Unavailable during rollout; read-only observe surfaces are documented, never
+  presented as browser write permission. No secrets are rendered here.
+*/
+
+const REPO_GUIDANCE = 'https://github.com/athena254/The-Agency/blob/main/README.md'
+
+interface SubsystemRow {
+  label: string
+  keys: string[]
+  documented: string
+  href?: string
+  external?: boolean
+}
+
+const SUBSYSTEMS: SubsystemRow[] = [
+  {
+    label: 'Butler and channels',
+    keys: ['butler', 'channels', 'direct_chat', 'group_chat', 'collaboration_runs'],
+    documented: 'Available — Butler reads are reported by the runtime; direct chat, group chat and collaboration runs require additive capability keys that are not reported yet.',
+    href: '/threads',
+  },
+  {
+    label: 'Agents and blueprints',
+    keys: ['agents', 'blueprints'],
+    documented: 'Read only — the owner observe surface exposes registered agents; blueprint inventory has no owner read contract.',
+    href: '/agents',
+  },
+  {
+    label: 'Prompts',
+    keys: ['prompts', 'prompt_library'],
+    documented: 'Unavailable — no owner-scoped prompt inventory read is published.',
+    href: '/skills',
+  },
+  {
+    label: 'Tools and skills',
+    keys: ['tools', 'skills'],
+    documented: 'Read only — tool guards and the skill registry are observable; mutation stays outside the browser.',
+    href: '/skills',
+  },
+  {
+    label: 'Workflows',
+    keys: ['workflows', 'automation'],
+    documented: 'Unavailable — no owner-scoped workflow inventory read is published.',
+    href: '/observability',
+  },
+  {
+    label: 'Tasks and autonomy loop',
+    keys: ['tasks', 'autonomy'],
+    documented: 'Read only for execution; planning writes are owner-scoped and do not start execution.',
+    href: '/tasks',
+  },
+  {
+    label: 'Memory',
+    keys: ['memory'],
+    documented: 'Read only — the owner observe surface exposes loaded memories; writes require peer authority.',
+    href: '/memories',
+  },
+  {
+    label: 'Evidence and audit',
+    keys: ['evidence', 'audit'],
+    documented: 'Read only — findings and the immutable audit log are observer surfaces.',
+    href: '/evidence',
+  },
+  {
+    label: 'Forge and approvals',
+    keys: ['forge', 'approvals'],
+    documented: 'Forge intake and job reads are owner-scoped; approval and ship require a sanctioned authority service that is not connected.',
+    href: '/forge',
+  },
+  {
+    label: 'Forge scheduler (CLI)',
+    keys: ['forge_scheduler'],
+    documented: 'CLI only — durable schedule occurrences come from the repository scheduler; no browser write path exists.',
+    external: true,
+  },
+  {
+    label: 'Lattice and peers',
+    keys: ['lattice', 'peers'],
+    documented: 'Requires authority — proposals are readable with a signed grant; signed ballot submission stays a separate flow.',
+    href: '/lattice',
+  },
+  {
+    label: 'Bridges',
+    keys: ['bridges'],
+    documented: 'Unavailable — no owner-scoped bridge health or write contract is published.',
+    href: '/observability',
+  },
+  {
+    label: 'Provider and usage',
+    keys: ['provider', 'usage'],
+    documented: 'Read only — provider readiness and metered usage are reported; no secret values are displayed.',
+    href: '/observability',
+  },
+]
+
+function documentedStatus(row: SubsystemRow): CapabilityStatus {
+  if (row.documented.startsWith('Available')) return 'Available'
+  if (row.documented.startsWith('Read only')) return 'Read only'
+  if (row.documented.startsWith('Requires authority')) return 'Requires authority'
+  if (row.documented.startsWith('CLI only')) return 'CLI only'
+  return 'Unavailable'
+}
 
 export function SettingsPage() {
-  const { ownerToken, setOwnerToken, setAuthNotice } = useAuth()
+  const scope = useScope()
+  const { ownerToken, setOwnerToken, setAuthNotice, workspaceId, setWorkspaceId } = useAuth()
   const [draft, setDraft] = useState(ownerToken ?? '')
   const [visible, setVisible] = useState(false)
+  const csrf = useCsrf()
+  const [params, setParams] = useSearchParams()
+  const workspace = workspaceId ?? params.get('workspace') ?? ''
+  const [workspaceDraft, setWorkspaceDraft] = useState<string | null>(null)
+  const [connectionsOpen, setConnectionsOpen] = useState(false)
+  const [instanceName, setInstanceName] = useState('')
+  const [connectorType, setConnectorType] = useState('')
+  const [connectionWorkspaceDraft, setConnectionWorkspaceDraft] = useState<string | null>(null)
+  const [taskClasses, setTaskClasses] = useState('')
+  const [minted, setMinted] = useState<{ secret: string; label: string } | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [revokeTarget, setRevokeTarget] = useState<AgentConnection | null>(null)
+  const dismissRef = useRef<HTMLButtonElement>(null)
+
+  const workspaceInput = workspaceDraft ?? workspace
+  const connectionWorkspace = connectionWorkspaceDraft ?? workspace
+
+  useEffect(() => {
+    if (!minted) return
+    dismissRef.current?.focus()
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMinted(null)
+        setCopied(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [minted])
+
+  const context = useQuery({
+    queryKey: [...scopeKey(scope, 'workspace-context'), workspace],
+    queryFn: () => fetchWorkspaceContext(csrf, workspace),
+    enabled: Boolean(ownerToken && csrf && workspace),
+  })
+  const connections = useQuery({
+    queryKey: [...scopeKey(scope, 'agent-connections'), workspace],
+    queryFn: () => fetchAgentConnections(csrf),
+    enabled: Boolean(ownerToken && csrf),
+  })
 
   const health = useQuery({
-    queryKey: ['health'],
+    queryKey: scopeKey(scope, 'health'),
     queryFn: () => api.get<HealthResponse>('/api/health'),
     refetchInterval: 10_000,
   })
+  const capabilities = useQuery({
+    queryKey: scopeKey(scope, 'pilot-capabilities'),
+    queryFn: () => fetchCapabilities(csrf) as Promise<OwnerCapabilities>,
+    enabled: Boolean(ownerToken && csrf),
+    staleTime: 60_000,
+  })
+  const toolStatus = useQuery({
+    queryKey: scopeKey(scope, 'pilot-tool-status'),
+    queryFn: () => fetchToolStatus(csrf),
+    enabled: Boolean(ownerToken && csrf),
+    staleTime: 60_000,
+  })
+  const runtime = useQuery({
+    queryKey: scopeKey(scope, 'observe-runtime'),
+    queryFn: () => fetchObserveRuntime(csrf),
+    enabled: Boolean(ownerToken && csrf),
+  })
+
+  const statusFor = (row: SubsystemRow) => {
+    const server = subsystemState(capabilities.data, row.keys, row.documented)
+    if (server.status === 'Unavailable' && server.reason === row.documented) {
+      return { status: documentedStatus(row), reason: row.documented }
+    }
+    return server
+  }
+
+  const chatKeys = ['direct_chat', 'group_chat', 'collaboration_runs'] as const
+  const chatStates = chatKeys.map((key) => ({
+    key,
+    state: capabilityState(
+      capabilities.data?.[key] as boolean | SubsystemAvailability | undefined,
+      'Additive key not reported; default unavailable during rollout.',
+    ),
+  }))
+
+  const can = (action: string) => {
+    if (!ownerToken) return false
+    if (!workspace) return true
+    if (context.isPending || context.error || !context.data) return false
+    return hasConnectionAction(context.data, action)
+  }
+  const rowCan = (row: AgentConnection, action: string) =>
+    can(action) &&
+    (row.available_actions.length === 0 ||
+      row.available_actions.some(
+        (value) => value === action || value === 'manage_agent_connections',
+      ))
+
+  const workspaceStatus: { status: CapabilityStatus; reason: string } = !workspace
+    ? capabilityState(undefined, 'No workspace selected. Enter a workspace ID to read membership and role.')
+    : context.isPending
+      ? { status: 'Unavailable', reason: 'Loading workspace context…' }
+      : context.error
+        ? capabilityState(false, failureLabel(context.error))
+        : can('manage_agent_connections')
+          ? { status: 'Available', reason: 'The server reports workspace management actions.' }
+          : context.data?.role?.toLowerCase() === 'viewer'
+            ? capabilityState(
+                { read_only: true },
+                'Viewer role — inspection only; management requires administrator authority.',
+              )
+            : {
+                status: 'Requires authority',
+                reason: 'The server did not report connection management actions for this workspace.',
+              }
+
+  const setWorkspace = (event: FormEvent) => {
+    event.preventDefault()
+    const value = workspaceInput.trim()
+    setWorkspaceId(value || null)
+    setWorkspaceDraft(null)
+    setConnectionWorkspaceDraft(null)
+    setParams((previous) => {
+      const next = new URLSearchParams(previous)
+      if (value) next.set('workspace', value)
+      else next.delete('workspace')
+      return next
+    })
+  }
+
+  const showSecret = (secret: string | null, label: string) => {
+    if (!secret) throw new Error('The server did not return a credential. Nothing was displayed or stored.')
+    setMinted({ secret, label })
+    setCopied(false)
+  }
+
+  const createConnection = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy || !instanceName.trim() || !connectorType.trim()) return
+    setBusy(true)
+    setFormError(null)
+    setActionError(null)
+    try {
+      if (!connectionWorkspace.trim()) {
+        setFormError('An allowed workspace is required to provision a connection.')
+        return
+      }
+      const allowed = taskClasses.split(',').map((entry) => entry.trim()).filter(Boolean)
+      const known = ['research', 'marketing', 'coding', 'software_build']
+      if (!allowed.length || allowed.some((value) => !known.includes(value))) {
+        setFormError('Enter allowed task classes from: research, marketing, coding, software_build.')
+        return
+      }
+      const result = await createAgentConnection(csrf, {
+        display_name: instanceName.trim(),
+        connector_type: connectorType.trim(),
+        workspace_id: connectionWorkspace.trim(),
+        allowed_work_types: allowed,
+      })
+      showSecret(result.secret, `${result.connection?.instance_name ?? instanceName.trim()} — credential`)
+      setInstanceName('')
+      setConnectorType('')
+      setTaskClasses('')
+      setConnectionWorkspaceDraft(null)
+      setConnectionsOpen(false)
+      void connections.refetch()
+    } catch (error) {
+      setFormError(failureLabel(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const rotateConnection = async (row: AgentConnection) => {
+    if (busy) return
+    setBusy(true)
+    setActionError(null)
+    try {
+      const result = await rotateAgentConnection(csrf, { id: row.id, version: row.version })
+      showSecret(result.secret, `${row.instance_name} — rotated credential`)
+      void connections.refetch()
+    } catch (error) {
+      setActionError(failureLabel(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const togglePause = async (row: AgentConnection) => {
+    if (busy) return
+    setBusy(true)
+    setActionError(null)
+    try {
+      await updateAgentConnection(csrf, row.id, {
+        version: row.version,
+        status: row.credential_status.toLowerCase() === 'paused' ? 'active' : 'paused',
+      })
+      void connections.refetch()
+    } catch (error) {
+      setActionError(failureLabel(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const confirmRevoke = async () => {
+    if (!revokeTarget || busy) return
+    setBusy(true)
+    setActionError(null)
+    try {
+      await revokeAgentConnection(csrf, revokeTarget.id)
+      setRevokeTarget(null)
+      void connections.refetch()
+    } catch (error) {
+      setActionError(failureLabel(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const copySecret = async () => {
+    if (!minted) return
+    try {
+      await navigator.clipboard.writeText(minted.secret)
+      setCopied(true)
+    } catch {
+      setActionError('Clipboard unavailable. Select the secret and copy it manually before dismissing.')
+    }
+  }
 
   return (
     <div className="space-y-4">
-      <Header title="Runtime" detail="Configuration and connection state." />
+      <PageHeader title="Settings" detail="Owner connection, authorized integration health and capability availability." />
 
       <section className="mc-panel px-5 py-4">
-        <div className="mc-label mb-3">Owner pilot bearer</div>
+        <div className="mc-label mb-3">Owner connection</div>
         <p className="mb-3 text-xs leading-relaxed text-text-3">
-          The bearer authorizes the owner-pilot surface. It is held in memory for this session
-          only — never written to disk, logs, or the repository.
+          The bearer authorizes the owner-pilot surface. It is held in memory for this session only —
+          never written to disk, logs or the repository.
         </p>
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
-            <label htmlFor="mc-owner-token" className="sr-only">
-              Owner pilot bearer token
-            </label>
+            <label htmlFor="mc-owner-token" className="sr-only">Owner pilot bearer token</label>
             <input
               id="mc-owner-token"
-              className="mc-input pr-10"
+              className="mc-input min-h-11 pr-14"
               type={visible ? 'text' : 'password'}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -43,33 +401,25 @@ export function SettingsPage() {
             />
             <button
               type="button"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-text-3 hover:text-text-1"
-              onClick={() => setVisible((v) => !v)}
+              className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-control text-text-3 hover:text-text-1"
+              onClick={() => setVisible((value) => !value)}
               aria-label={visible ? 'Hide token' : 'Show token'}
             >
               {visible ? <EyeOff size={14} /> : <Eye size={14} />}
             </button>
           </div>
-          <button
-            type="button"
-            className="mc-btn mc-btn-primary flex-none"
-            onClick={() => {
-              setOwnerToken(draft.trim() || null)
-              setAuthNotice(null)
-            }}
-          >
+          <button type="button" className="mc-btn mc-btn-primary flex-none" onClick={() => {
+            setOwnerToken(draft.trim() || null)
+            setAuthNotice(null)
+          }}>
             Save
           </button>
           {ownerToken ? (
-            <button
-              type="button"
-              className="mc-btn mc-btn-danger flex-none"
-              onClick={() => {
-                setOwnerToken(null)
-                setDraft('')
-                setAuthNotice(null)
-              }}
-            >
+            <button type="button" className="mc-btn mc-btn-danger flex-none" onClick={() => {
+              setOwnerToken(null)
+              setDraft('')
+              setAuthNotice(null)
+            }}>
               Clear
             </button>
           ) : null}
@@ -79,36 +429,412 @@ export function SettingsPage() {
           <span className="text-text-3">
             {ownerToken ? 'Token set for this session' : 'No token set'}
           </span>
+          <span className="mc-caption">Mode: {capabilities.data?.mode ?? 'not reported'}</span>
         </div>
       </section>
 
+      <section className="mc-panel px-5 py-4" aria-label="Workspace membership and role">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="mc-section-title">Workspace</h3>
+          <Badge tone={workspaceStatus.status === 'Available' ? 'green' : workspaceStatus.status === 'Read only' ? 'signal' : workspaceStatus.status === 'Requires authority' ? 'amber' : 'muted'}>
+            {workspaceStatus.status}: {workspaceStatus.reason}
+          </Badge>
+        </div>
+        <form className="mb-2 flex flex-wrap items-end gap-2" onSubmit={setWorkspace}>
+          <div className="min-w-[12rem] flex-1">
+            <label htmlFor="settings-workspace" className="mc-label mb-1 block">Workspace ID</label>
+            <input
+              id="settings-workspace"
+              className="mc-input min-h-11"
+              placeholder="workspace id"
+              value={workspaceInput}
+              onChange={(event) => setWorkspaceDraft(event.target.value)}
+              autoComplete="off"
+            />
+          </div>
+          <button type="submit" className="mc-btn min-h-11">Use workspace</button>
+        </form>
+        <p className="mc-caption">The selected workspace is kept in the URL and used by Tasks → Incoming and agent connections.</p>
+        {!ownerToken ? (
+          <div className="mt-3"><Notice tone="info">Sign in to read workspace membership and role.</Notice></div>
+        ) : !workspace ? (
+          <div className="mt-3"><Notice tone="info">No workspace selected. Enter a workspace ID to read its context.</Notice></div>
+        ) : context.isPending ? (
+          <LoadingBlock label="Loading workspace context…" />
+        ) : context.error ? (
+          <div className="mt-3"><ErrorBlock detail={failureLabel(context.error)} onRetry={() => void context.refetch()} /></div>
+        ) : (
+          <div className="mt-3 space-y-3">
+            <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-3">
+              <Row label="Workspace" value={context.data?.workspace_id ?? workspace} />
+              <Row label="Role" value={context.data?.role ?? 'Not reported'} />
+              <Row
+                label="Available actions"
+                value={context.data?.available_actions.length ? context.data.available_actions.join(', ') : 'None reported'}
+              />
+            </dl>
+            {context.data?.member_summary ? (
+              <p className="mc-caption">Membership: {context.data.member_summary}</p>
+            ) : null}
+            <div className="mc-table-wrap">
+              <table className="w-full text-left">
+                <caption className="sr-only">Workspace members</caption>
+                <thead>
+                  <tr className="border-b border-line">
+                    <th scope="col" className="mc-label px-2 py-2 font-normal">Member</th>
+                    <th scope="col" className="mc-label px-2 py-2 font-normal">Role</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {context.data?.members.length ? (
+                    context.data.members.map((member) => (
+                      <tr key={`${member.name}-${member.role}`}>
+                        <td className="px-2 py-1.5 text-xs text-text-1">{member.name}</td>
+                        <td className="px-2 py-1.5 text-xs text-text-2">{member.role}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr><td colSpan={2} className="px-2 py-2 mc-caption">Individual members are not reported; the server exposes a role summary instead.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="mc-table-wrap">
+              <table className="w-full text-left">
+                <caption className="sr-only">Workspace connector summary</caption>
+                <thead>
+                  <tr className="border-b border-line">
+                    <th scope="col" className="mc-label px-2 py-2 font-normal">Connector</th>
+                    <th scope="col" className="mc-label px-2 py-2 font-normal">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {context.data?.connectors.length ? (
+                    context.data.connectors.map((connector) => (
+                      <tr key={`${connector.name}-${connector.status}`}>
+                        <td className="px-2 py-1.5 text-xs text-text-1">{connector.name}</td>
+                        <td className="px-2 py-1.5 text-xs text-text-2">{connector.status}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr><td colSpan={2} className="px-2 py-2 mc-caption">No connectors reported by the server.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="mc-panel px-5 py-4" aria-label="Agent connections">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="mc-section-title">Agent connections</h3>
+            <p className="mc-caption mt-1">Revocable machine identities for external agent instances. Secrets are never shown here.</p>
+          </div>
+          {can('create_agent_connection') && !connectionsOpen ? (
+            <button
+              type="button"
+              className="mc-btn mc-btn-primary min-h-11"
+              aria-expanded={connectionsOpen}
+              onClick={() => { setConnectionsOpen((open) => !open); setFormError(null) }}
+            >
+              <Plus size={13} /> New connection
+            </button>
+          ) : (
+            <Badge tone="amber">Requires authority — management actions not granted</Badge>
+          )}
+        </div>
+
+        {connectionsOpen && can('create_agent_connection') ? (
+          <form className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={(event) => void createConnection(event)}>
+            <div>
+              <label htmlFor="connection-name" className="mc-label mb-1 block">Instance name</label>
+              <input id="connection-name" className="mc-input min-h-11" value={instanceName} onChange={(event) => setInstanceName(event.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="connection-type" className="mc-label mb-1 block">Connector type</label>
+              <input id="connection-type" className="mc-input min-h-11" value={connectorType} onChange={(event) => setConnectorType(event.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="connection-workspace" className="mc-label mb-1 block">Allowed workspace</label>
+              <input id="connection-workspace" className="mc-input min-h-11" value={connectionWorkspace} onChange={(event) => setConnectionWorkspaceDraft(event.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="connection-classes" className="mc-label mb-1 block">Allowed task classes (comma separated)</label>
+              <input id="connection-classes" className="mc-input min-h-11" value={taskClasses} onChange={(event) => setTaskClasses(event.target.value)} />
+            </div>
+            <div className="flex flex-wrap gap-2 sm:col-span-2">
+              <button type="submit" className="mc-btn mc-btn-primary min-h-11" disabled={busy || !instanceName.trim() || !connectorType.trim()}>
+                {busy ? 'Creating…' : 'Create connection'}
+              </button>
+              <button type="button" className="mc-btn min-h-11" onClick={() => setConnectionsOpen(false)}>Cancel</button>
+            </div>
+            {formError ? <div className="sm:col-span-2"><ErrorBlock detail={formError} onRetry={() => setFormError(null)} /></div> : null}
+          </form>
+        ) : null}
+
+        {actionError && !minted ? (
+          <div className="mb-3"><ErrorBlock detail={actionError} onRetry={() => setActionError(null)} /></div>
+        ) : null}
+
+        {!ownerToken ? (
+          <Notice tone="info">Sign in to read agent connections.</Notice>
+        ) : connections.isPending ? (
+          <LoadingBlock label="Loading agent connections…" />
+        ) : connections.error ? (
+          <ErrorBlock detail={failureLabel(connections.error)} onRetry={() => void connections.refetch()} />
+        ) : !connections.data?.length ? (
+          <EmptyState
+            title="No agent connections"
+            detail="An authorized administrator can provision a connection. No sample credentials are shown."
+          />
+        ) : (
+          <div className="mc-table-wrap">
+            <table data-testid="agent-connections-table" className="w-full text-left">
+              <caption className="sr-only">Provisioned external agent connections</caption>
+              <thead>
+                <tr className="border-b border-line">
+                  <th scope="col" className="mc-label px-2 py-2 font-normal">Instance name</th>
+                  <th scope="col" className="mc-label px-2 py-2 font-normal">Connector type</th>
+                  <th scope="col" className="mc-label px-2 py-2 font-normal">Allowed workspace</th>
+                  <th scope="col" className="mc-label px-2 py-2 font-normal">Allowed task classes</th>
+                  <th scope="col" className="mc-label px-2 py-2 font-normal">Usage limits</th>
+                  <th scope="col" className="mc-label px-2 py-2 font-normal">Last accepted activity</th>
+                  <th scope="col" className="mc-label px-2 py-2 font-normal">Credential status</th>
+                  <th scope="col" className="mc-label px-2 py-2 font-normal">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {connections.data.map((row) => (
+                  <tr key={row.id}>
+                    <td className="px-2 py-2 text-xs text-text-1">{row.instance_name}</td>
+                    <td className="px-2 py-2 text-xs text-text-2">{row.connector_type}</td>
+                    <td className="px-2 py-2 text-xs text-text-2">{row.allowed_workspace}</td>
+                    <td className="px-2 py-2 text-xs text-text-2">
+                      {row.allowed_task_classes.length ? row.allowed_task_classes.join(', ') : 'Not reported'}
+                    </td>
+                    <td className="px-2 py-2 text-xs text-text-2">{row.usage_limits}</td>
+                    <td className="whitespace-nowrap px-2 py-2 mc-value text-xs text-text-2">
+                      {row.last_accepted_activity ? formatDateTime(row.last_accepted_activity, true) : 'No accepted activity reported'}
+                    </td>
+                    <td className="px-2 py-2">
+                      <Badge tone={row.credential_status.toLowerCase() === 'paused' ? 'amber' : row.credential_status.toLowerCase() === 'revoked' ? 'muted' : 'green'}>
+                        {row.credential_status}
+                      </Badge>
+                    </td>
+                    <td className="px-2 py-2">
+                      <div className="flex flex-wrap gap-1">
+                        {rowCan(row, 'rotate_agent_connection') ? (
+                          <button type="button" className="mc-btn min-h-11" disabled={busy} onClick={() => void rotateConnection(row)}>Rotate</button>
+                        ) : null}
+                        {rowCan(row, 'pause_agent_connection') ? (
+                          <button type="button" className="mc-btn min-h-11" disabled={busy} onClick={() => void togglePause(row)}>
+                            {row.credential_status.toLowerCase() === 'paused' ? 'Resume' : 'Pause'}
+                          </button>
+                        ) : null}
+                        {rowCan(row, 'revoke_agent_connection') ? (
+                          <button type="button" className="mc-btn mc-btn-danger min-h-11" disabled={busy} onClick={() => setRevokeTarget(row)}>Revoke</button>
+                        ) : null}
+                        {!rowCan(row, 'rotate_agent_connection') && !rowCan(row, 'pause_agent_connection') && !rowCan(row, 'revoke_agent_connection') ? (
+                          <span className="mc-caption">Requires authority</span>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       <section className="mc-panel px-5 py-4">
-        <div className="mc-label mb-3">Runtime</div>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h3 className="mc-section-title">Runtime</h3>
+          <span className="mc-caption">
+            {runtime.data
+              ? `butler ${runtime.data.butler_started ? 'started' : 'not started'} · pilot ${runtime.data.pilot_started ? 'started' : 'not started'}`
+              : runtime.error
+                ? failureLabel(runtime.error)
+                : 'not loaded'}
+          </span>
+        </div>
         <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
           <Row label="Status" value={health.isPending ? '—' : (health.data?.status ?? 'unavailable')} />
           <Row label="Version" value={health.data?.version ?? 'not reported'} />
-          <Row label="Butler" value={health.data?.butler ?? '—'} />
-          <Row label="Agents reported" value={String(health.data?.agents ?? 0)} />
+          <Row label="Provider ready" value={capabilities.data ? String(capabilities.data.provider_ready) : '—'} />
+          <Row label="Pilot configured" value={runtime.data ? String(runtime.data.pilot_configured) : '—'} />
         </dl>
+        {capabilities.error ? (
+          <div className="mt-3"><ErrorBlock detail={failureLabel(capabilities.error)} onRetry={() => void capabilities.refetch()} /></div>
+        ) : null}
+      </section>
+
+      <section className="mc-panel px-5 py-4" aria-label="Authorized integration health">
+        <div className="mc-label mb-3">Authorized tool guards</div>
+        {!ownerToken ? (
+          <p className="mc-caption">Owner token required to read integration health.</p>
+        ) : toolStatus.isPending ? (
+          <LoadingBlock label="Loading tool guards…" />
+        ) : toolStatus.error ? (
+          <ErrorBlock detail={failureLabel(toolStatus.error)} onRetry={() => void toolStatus.refetch()} />
+        ) : Object.keys(toolStatus.data ?? {}).length === 0 ? (
+          <p className="mc-caption">No tool guards are reported by the server.</p>
+        ) : (
+          <div className="mc-table-wrap">
+            <table className="w-full text-left">
+              <caption className="sr-only">Integration guard health</caption>
+              <thead>
+                <tr className="border-b border-line">
+                  <th scope="col" className="mc-label px-2 py-2 font-normal">Integration</th>
+                  <th scope="col" className="mc-label px-2 py-2 font-normal">Status</th>
+                  <th scope="col" className="mc-label px-2 py-2 font-normal">Reason / guard</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {Object.entries(toolStatus.data ?? {}).map(([name, entry]) => {
+                  const guarded = Boolean(entry.guard) && /author|permission|grant/i.test(entry.guard)
+                  return (
+                    <tr key={name}>
+                      <td className="px-2 py-2 text-xs text-text-1">{name}</td>
+                      <td className="px-2 py-2">
+                        <Badge tone={guarded ? 'amber' : entry.enabled ? 'green' : 'muted'}>
+                          {guarded ? 'Requires authority' : entry.enabled ? 'Available' : 'Unavailable'}
+                        </Badge>
+                      </td>
+                      <td className="px-2 py-2 text-xs text-text-2">{entry.reason || entry.guard || '—'}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="mc-panel px-5 py-4" aria-label="Capability availability">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="mc-label">Capabilities</div>
+          <p className="mc-caption">Browser visibility never implies browser write permission.</p>
+        </div>
+        <div className="mc-table-wrap">
+          <table className="w-full text-left">
+            <caption className="sr-only">Subsystem capability availability with reasons</caption>
+            <thead>
+              <tr className="border-b border-line">
+                <th scope="col" className="mc-label px-2 py-2 font-normal">Subsystem</th>
+                <th scope="col" className="mc-label px-2 py-2 font-normal">Status</th>
+                <th scope="col" className="mc-label px-2 py-2 font-normal">Reason</th>
+                <th scope="col" className="mc-label px-2 py-2 font-normal">Detail</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line" data-testid="capabilities-table">
+              {SUBSYSTEMS.map((row) => {
+                const result = statusFor(row)
+                return (
+                  <tr key={row.label}>
+                    <td className="px-2 py-2 text-xs text-text-1">{row.label}</td>
+                    <td className="px-2 py-2">
+                      <Badge tone={
+                        result.status === 'Available' ? 'green'
+                          : result.status === 'Read only' ? 'signal'
+                            : result.status === 'Requires authority' || result.status === 'CLI only' ? 'amber'
+                              : 'muted'
+                      }>
+                        {result.status}
+                      </Badge>
+                    </td>
+                    <td className="px-2 py-2 text-xs text-text-2">{result.reason}</td>
+                    <td className="px-2 py-2 text-xs">
+                      {row.external ? (
+                        <a className="mc-link" href={REPO_GUIDANCE}>Repository guidance</a>
+                      ) : row.href ? (
+                        <Link className="mc-link" to={row.href}>Open</Link>
+                      ) : (
+                        <span className="mc-caption">Explanation in reason</span>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+        {ownerToken ? (
+          <div className="mt-3 border-t border-line pt-3">
+            <div className="mc-label mb-2">Conversation capability keys</div>
+            <ul className="flex flex-wrap gap-3">
+              {chatStates.map((item) => (
+                <li key={item.key} className="text-xs text-text-2">
+                  {item.key}: <Badge tone={item.state.status === 'Available' ? 'green' : 'muted'}>{item.state.status}</Badge>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <div className="mt-3"><Notice tone="info">Sign in to read server-backed capability keys.</Notice></div>
+        )}
       </section>
 
       <section className="mc-panel px-5 py-4">
         <div className="mc-label mb-3">Authority model</div>
         <ul className="space-y-2 text-xs text-text-2">
-          <li className="flex gap-2">
-            <span className="mc-status-dot mt-1.5 bg-amber" />
-            Business API routes are closed until peer authority is available.
-          </li>
-          <li className="flex gap-2">
-            <span className="mc-status-dot mt-1.5 bg-green" />
-            The prototype surface is loopback-only and model-isolated.
-          </li>
-          <li className="flex gap-2">
-            <span className="mc-status-dot mt-1.5 bg-green" />
-            Owner decisions D-01–D-05 are approved and recorded.
-          </li>
+          <li className="flex gap-2"><span className="mc-status-dot mt-1.5 bg-amber" />Business API routes are closed until peer authority is available.</li>
+          <li className="flex gap-2"><span className="mc-status-dot mt-1.5 bg-green" />The prototype surface is loopback-only and model-isolated.</li>
+          <li className="flex gap-2"><span className="mc-status-dot mt-1.5 bg-green" />Owner decisions D-01–D-05 are approved and recorded.</li>
         </ul>
       </section>
+
+      {minted ? (
+        <div className="fixed inset-0 z-[var(--mc-z-overlay)] flex items-center justify-center p-4">
+          <div className="mc-overlay" aria-hidden="true" />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mc-secret-title"
+            aria-describedby="mc-secret-body"
+            className="mc-panel-raised relative z-50 w-full max-w-md p-5"
+          >
+            <h3 id="mc-secret-title" className="mc-card-title">Save the minted credential</h3>
+            <p id="mc-secret-body" className="mc-body mt-2">
+              Shown once for {minted.label}. Copy it now — it will not be shown again.
+            </p>
+            <div className="mt-3 rounded-control border border-line bg-ink-0 p-2">
+              <code className="mc-value break-all text-xs text-text-1">{minted.secret}</code>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" className="mc-btn mc-btn-primary min-h-11" onClick={() => void copySecret()}>
+                <Copy size={13} /> {copied ? 'Copied' : 'Copy secret'}
+              </button>
+              <button
+                ref={dismissRef}
+                type="button"
+                className="mc-btn min-h-11"
+                onClick={() => { setMinted(null); setCopied(false) }}
+              >
+                Done — I saved it
+              </button>
+            </div>
+            <p className="mc-caption mt-2" role="status">
+              {copied
+                ? 'Copied to clipboard. Dismiss to clear it from this page.'
+                : 'Never placed in a URL, log or query state.'}
+            </p>
+            {actionError ? <div className="mt-2"><ErrorBlock detail={actionError} onRetry={() => setActionError(null)} /></div> : null}
+          </div>
+        </div>
+      ) : null}
+
+      <ConfirmDialog
+        open={revokeTarget !== null}
+        title="Revoke this connection?"
+        body={`Revoke ${revokeTarget?.instance_name ?? ''}. Existing requests and records stay visible to authorized humans; new requests stop.`}
+        confirmLabel="Revoke connection"
+        busy={busy}
+        onConfirm={() => void confirmRevoke()}
+        onCancel={() => setRevokeTarget(null)}
+      />
     </div>
   )
 }

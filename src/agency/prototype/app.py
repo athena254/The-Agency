@@ -56,12 +56,21 @@ from agency.admission.service import OwnerPilotService
 from agency.agents.assessment import ExecutionAssessment, bound_assessment
 from agency.butler.service import ButlerAuditError, ButlerService
 from agency.orchestrator import AgencyOrchestrator
+from agency.prototype.agent_capabilities_api import router as agent_capabilities_router
+from agency.prototype.agent_intake_api import machine_router, review_router
+from agency.prototype.calendar_api import router as calendar_router
+from agency.prototype.channels_api import router as channels_router
 from agency.prototype.forge_api import close_forge
 from agency.prototype.forge_api import router as forge_router
+from agency.prototype.forge_records_api import router as forge_records_router
+from agency.prototype.inventories_api import router as inventories_router
+from agency.prototype.memory_api import router as memory_router
 from agency.prototype.observe import router as observe_router
 from agency.prototype.owner_guard import guard_owner_bootstrap, guard_owner_request
 from agency.prototype.pilot import pilot_error_response
 from agency.prototype.pilot import router as pilot_router
+from agency.prototype.planning_api import router as planning_router
+from agency.prototype.workspaces_api import router as workspaces_router
 
 log = structlog.get_logger(__name__)
 
@@ -396,8 +405,18 @@ def create_app(
     )
     application.state.forge_gateway = None
     application.include_router(pilot_router)
+    application.include_router(agent_capabilities_router)
+    application.include_router(machine_router)
+    application.include_router(review_router)
+    application.include_router(workspaces_router)
+    application.include_router(planning_router)
+    application.include_router(calendar_router)
+    application.include_router(inventories_router)
+    application.include_router(memory_router)
     application.include_router(observe_router)
     application.include_router(forge_router)
+    application.include_router(forge_records_router)
+    application.include_router(channels_router)
 
     @application.exception_handler(PilotError)
     async def _pilot_error_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -434,7 +453,10 @@ def create_app(
                 if (
                     path.startswith("/api/")
                     and not path.startswith("/api/pilot/")
+                    and path != "/api/workspaces"
+                    and not path.startswith("/api/workspaces/")
                     and path != "/api/session"
+                    and not (path == "/api/agents" and request.method == "GET")
                 ):
                     await guard_owner_request(
                         request, request.app.state.owner_authenticator, csrf_token=None
@@ -456,7 +478,7 @@ def create_app(
                     "Cache-Control": "no-store",
                     "X-Content-Type-Options": "nosniff",
                     "Referrer-Policy": "no-referrer",
-                    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+                    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
                 }
             )
         return response

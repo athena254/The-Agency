@@ -155,11 +155,97 @@ async def test_forge_routes_are_minimal():
         ("/api/pilot/forge/metrics", ("GET",)),
         ("/api/pilot/forge/dispatch", ("GET",)),
         ("/api/pilot/forge/dispatch", ("POST",)),
+        ("/api/pilot/forge/jobs", ("GET",)),
         ("/api/pilot/forge/jobs", ("POST",)),
         ("/api/pilot/forge/jobs/{job_id}", ("GET",)),
+        ("/api/pilot/forge/jobs/{job_id}/attempts/{attempt}", ("GET",)),
+        ("/api/pilot/forge/jobs/{job_id}/approval", ("GET",)),
+        ("/api/pilot/forge/jobs/{job_id}/delivery", ("GET",)),
+        ("/api/pilot/forge/evidence/{evidence_id}", ("GET",)),
     }
     for forbidden in ("ship", "merge", "release", "cancel", "resurrect", "ingest", "build_tool"):
         assert all(forbidden not in path for path, _methods in routes)
+
+
+def _mounted_paths() -> set[str]:
+    paths: set[str] = set()
+    for included in create_app().routes:
+        owner = getattr(included, "original_router", included)
+        for route in getattr(owner, "routes", []):
+            paths.add(str(getattr(route, "path", "")))
+    return paths
+
+
+async def test_new_ui_spec_routers_are_mounted() -> None:
+    paths = _mounted_paths()
+    assert {
+        "/api/pilot/channels/threads",
+        "/api/pilot/channels/threads/{shared_thread_id}/messages",
+        "/api/pilot/channels/threads/{shared_thread_id}/relay",
+        "/api/pilot/forge/jobs",
+        "/api/pilot/forge/jobs/{job_id}/attempts/{attempt}",
+        "/api/pilot/forge/jobs/{job_id}/approval",
+        "/api/pilot/forge/jobs/{job_id}/delivery",
+        "/api/pilot/forge/evidence/{evidence_id}",
+    } <= paths
+
+
+async def test_capabilities_channel_subsystem_follows_verified_bindings(forge_api: Any) -> None:
+    client, _c, app, _tmp_path = forge_api
+    before = await client.get("/api/pilot/capabilities")
+    assert before.status_code == 200, before.text
+    assert before.json()["subsystems"]["channels"] == {
+        "available": False,
+        "reason": "no_verified_channel_owner_mapping",
+    }
+    store = getattr(app.state, "channel_bindings_store", None)
+    assert store is not None
+    identity = store.register_channel(
+        "browser", "verified-account-ref", owner_id="owner", workspace_id="workspace"
+    )
+    store.bind_thread(
+        identity.channel_id,
+        shared_thread_id="shared-thread",
+        thread_id="pilot-thread",
+        visibility="private",
+    )
+    response = await client.get("/api/pilot/capabilities")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["subsystems"]["channels"] == {
+        "available": True,
+        "reason": "verified_channel_owner_mapping",
+    }
+    assert body["channels"]["browser"]["available"] is True
+    assert body["channels"]["telegram"]["available"] is False
+
+
+async def test_owner_surface_csp_allows_self_hosted_favicon(forge_api: Any) -> None:
+    client, _c, _app, _tmp_path = forge_api
+    response = await client.get("/api/pilot/forge/status")
+    assert response.status_code == 200, response.text
+    assert response.headers["content-security-policy"] == (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;"
+        " font-src 'self' data:; connect-src 'self'; base-uri 'none';"
+        " frame-ancestors 'none'; form-action 'self'"
+    )
+
+
+async def test_public_agent_roster_is_read_only(forge_api: Any) -> None:
+    client, c, _app, _tmp_path = forge_api
+    client.headers.pop("Authorization")
+    roster = await client.get("/api/agents")
+    assert roster.status_code == 200, roster.text
+    assert set(roster.json()) == {"agents"}
+    for method, path in (
+        ("POST", "/api/agents"),
+        ("GET", "/api/health"),
+        ("GET", "/api/pilot/capabilities"),
+    ):
+        response = await client.request(method, path, json={} if method == "POST" else None)
+        assert response.status_code == 401, (method, path, response.text)
+        assert response.json()["code"] == "unauthorized"
+    assert c["requests"] == []
 
 
 async def test_unconfigured_forge_is_disabled_503():
@@ -411,6 +497,41 @@ async def test_dispatch_start_and_status(forge_api, fake_external_agent):
     assert c["requests"] == []
 
 
+async def test_dispatch_receipt_names_claimed_job_before_worker_settles(
+    forge_api: Any, fake_external_agent: Any
+) -> None:
+    client, c, _app, _tmp_path = forge_api
+    created = await client.post("/api/pilot/forge/jobs", json=_PAYLOAD)
+    assert created.status_code == 202, created.text
+    job_id = created.json()["job"]["job_id"]
+
+    fake_external_agent.release.clear()
+    try:
+        started = await client.post("/api/pilot/forge/dispatch", json={})
+        assert started.status_code == 202, started.text
+        assert fake_external_agent.entered.wait(timeout=5)
+        claimed = None
+        for _ in range(250):
+            body = (await client.get("/api/pilot/forge/dispatch")).json()
+            if body["last"] is not None:
+                claimed = body
+                break
+            await asyncio.sleep(0.02)
+        assert claimed is not None, "claim was never published to the dispatch receipt"
+        assert claimed == {
+            "running": True,
+            "last": {"ok": True, "job_id": job_id, "state": "DISPATCHED", "error": None},
+        }
+    finally:
+        fake_external_agent.release.set()
+
+    settled = await _wait_dispatch(client)
+    assert settled["last"]["job_id"] == job_id
+    assert settled["last"]["state"] == "AWAITING_HUMAN"
+    assert settled["last"]["ok"] is True
+    assert c["requests"] == []
+
+
 async def test_dispatch_conflict_and_concurrent_reads(forge_api, fake_external_agent):
     client, c, _app, _tmp_path = forge_api
     created = await client.post("/api/pilot/forge/jobs", json=_PAYLOAD)
@@ -423,7 +544,10 @@ async def test_dispatch_conflict_and_concurrent_reads(forge_api, fake_external_a
         assert started.status_code == 202, started.text
         assert fake_external_agent.entered.wait(timeout=5)
         running = await client.get("/api/pilot/forge/dispatch")
-        assert running.json() == {"running": True, "last": None}
+        assert running.json() == {
+            "running": True,
+            "last": {"ok": True, "job_id": job_id, "state": "DISPATCHED", "error": None},
+        }
         conflict = await client.post("/api/pilot/forge/dispatch", json={})
         assert conflict.status_code == 409, conflict.text
         assert set(conflict.json()) == _ERROR_KEYS

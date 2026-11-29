@@ -1,9 +1,9 @@
-"""Memory tools: query and write against the SMS MemoryStore.
+"""Memory tools: query and write against the Agency Memory Service MemoryStore.
 
 Two modes are supported:
 
 * ``scoped=True`` (owner pilot, R-04): the tool uses the principal-bound
-  :class:`~agency.memory.sms.scope.PrincipalMemoryScope` carried on the tool
+  :class:`~agency.memory.service.scope.PrincipalMemoryScope` carried on the tool
   context, or a decision-bound governed scope. Caller-supplied ``agent_id`` is
   rejected and every read/write is bound to the authenticated principal.
 * ``scoped=False`` (legacy single-user runtime): the existing
@@ -23,8 +23,8 @@ from typing import Any, cast
 import structlog
 
 from agency.memory.governed import DecisionBoundMemoryScope, GovernedMemoryDenied
-from agency.memory.sms.models import MemoryItem, MemoryTier
-from agency.memory.sms.scope import PrincipalMemoryScope
+from agency.memory.service.scope import PrincipalMemoryScope
+from agency.memory.service.types import MemoryItem, MemoryTier
 from agency.tools.base import ToolContext, ToolResult, ToolRisk, ToolSpec
 
 logger = structlog.get_logger(__name__)

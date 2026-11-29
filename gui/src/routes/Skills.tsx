@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { RefreshCw, Sparkles } from 'lucide-react'
 import { pilotErrorMessage, useCsrf } from '../api/pilot'
 import { fetchObserveSkills, type SkillsView } from '../api/observe'
+import { scopeKey, useScope } from '../components/Butler/queries'
 import {
   EmptyState,
   Notice,
@@ -18,10 +19,11 @@ import { PilotGate } from './PilotShared'
 */
 
 export function SkillsPage() {
+  const scope = useScope()
   const token = useAuth((state) => state.ownerToken)
   const csrf = useCsrf()
   const skills = useQuery({
-    queryKey: ['observe-skills', token],
+    queryKey: scopeKey(scope, 'observe-skills'),
     queryFn: () => fetchObserveSkills(csrf),
     enabled: Boolean(token && csrf),
     refetchInterval: 30_000,

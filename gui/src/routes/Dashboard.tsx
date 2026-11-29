@@ -1,427 +1,352 @@
+import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import {
-  Activity,
-  ArrowUpRight,
-  Bot,
-  Boxes,
-  Database,
-  RefreshCw,
-  ShieldCheck,
-  type LucideIcon,
-} from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { api, type AgentDescriptor, type HealthResponse } from '../api/client'
-import { fetchTasks, pilotErrorMessage, useCsrf } from '../api/pilot'
-import { fetchObserveOverview, type AuditEntryView } from '../api/observe'
-import { EmptyState, StateBadge, StatusDot } from '../components/ui'
-import { formatAge, formatDateTime } from '../lib/format'
+import { RefreshCw } from 'lucide-react'
+import { api, type HealthResponse } from '../api/client'
+import { fetchCapabilities, fetchForgeStatus, fetchTasks, useCsrf } from '../api/pilot'
+import { fetchObserveOverview as fetchOverview } from '../api/observe'
+import { fetchPlanningItems, failureLabel, type OwnerCapabilities } from '../api/planning'
+import { scopeKey, useScope } from '../components/Butler/queries'
 import { useAuth } from '../stores/auth'
+import { Badge, EmptyState, ErrorBlock, LoadingBlock, Notice, PageHeader } from '../components/ui'
+import { formatAge, formatDateTime } from '../lib/format'
 import { CapabilitiesPanel, SpendingPanel } from './PilotOverview'
-import { PilotGate } from './PilotShared'
+
+/*
+  Dashboard reads several independent sources. An unavailable source hides only
+  its own section and removes the authoritative-count guarantee for attention.
+*/
+
+interface AttentionItem {
+  key: string
+  kind: 'task' | 'forge' | string
+  title: string
+  reason: string
+  at: string | null
+  href: string
+}
 
 export function DashboardPage() {
-  const token = useAuth((state) => state.ownerToken)
+  const scope = useScope()
+  const token = useAuth((s) => s.ownerToken)
   const csrf = useCsrf()
   const health = useQuery({
-    queryKey: ['health'],
+    queryKey: scopeKey(scope, 'health'),
     queryFn: () => api.get<HealthResponse>('/api/health'),
     refetchInterval: 10_000,
   })
-  const agents = useQuery({
-    queryKey: ['agents'],
-    queryFn: () => api.get<{ agents: AgentDescriptor[] }>('/api/agents'),
+  const overview = useQuery({
+    queryKey: scopeKey(scope, 'observe-overview'),
+    queryFn: () => fetchOverview(csrf, 50),
+    enabled: Boolean(token && csrf),
     refetchInterval: 15_000,
   })
   const tasks = useQuery({
-    queryKey: ['dashboard-task-count', token],
+    queryKey: scopeKey(scope, 'pilot-tasks'),
     queryFn: () => fetchTasks(csrf, 50),
     enabled: Boolean(token),
     refetchInterval: 15_000,
   })
-  const observe = useQuery({
-    queryKey: ['observe-overview', token],
-    queryFn: () => fetchObserveOverview(csrf, 8),
+  const planning = useQuery({
+    queryKey: scopeKey(scope, 'planning-items'),
+    queryFn: () => fetchPlanningItems(csrf, { limit: 50 }),
+    enabled: Boolean(token && csrf),
+  })
+  const forge = useQuery({
+    queryKey: scopeKey(scope, 'pilot-forge-status'),
+    queryFn: () => fetchForgeStatus(csrf),
     enabled: Boolean(token && csrf),
     refetchInterval: 15_000,
   })
+  const capabilities = useQuery({
+    queryKey: scopeKey(scope, 'pilot-capabilities'),
+    queryFn: () => fetchCapabilities(csrf) as Promise<OwnerCapabilities>,
+    enabled: Boolean(token && csrf),
+    staleTime: 60_000,
+  })
 
-  const agentList = agents.data?.agents ?? []
-  const components = health.data?.components
-  const hasComponents = Boolean(components && Object.keys(components).length > 0)
-  const overview = observe.data
+  const attention = useMemo<AttentionItem[]>(() => {
+    const items: AttentionItem[] = []
+    const snapshot = overview.data
+    const ownerTasks = snapshot?.owner.available ? snapshot.owner.tasks : []
+    for (const task of ownerTasks) {
+      if (task.uncertain || task.error_code || ['UNCERTAIN', 'DENIED', 'FAILED'].includes(task.state)) {
+        items.push({
+          key: `task:${task.task_id}`,
+          kind: 'task',
+          title: task.task_id,
+          reason: task.error_code ?? `Reported state ${task.state} with uncertainty ${String(task.uncertain)}.`,
+          at: task.updated_at ?? task.created_at,
+          href: `/tasks?task=${encodeURIComponent(task.task_id)}`,
+        })
+      }
+    }
+    const observedTasks = snapshot?.tasks.available ? snapshot.tasks.tasks : []
+    for (const task of observedTasks) {
+      if (['blocked', 'uncertain', 'failed', 'denied'].includes(task.status.toLowerCase())) {
+        items.push({
+          key: `task:${task.task_id}`,
+          kind: 'task',
+          title: task.title || task.task_id,
+          reason: task.error ?? `Reported status ${task.status}.`,
+          at: task.updated_at ?? task.created_at,
+          href: `/tasks?task=${encodeURIComponent(task.task_id)}`,
+        })
+      }
+    }
+    for (const job of forge.data?.status.recent ?? []) {
+      const state = String(job.state).toUpperCase()
+      if (['BLOCKED', 'UNCERTAIN', 'AWAITING_HUMAN'].includes(state)) {
+        items.push({
+          key: `forge:${job.job_id}`,
+          kind: 'forge',
+          title: job.title || job.job_id,
+          reason:
+            state === 'AWAITING_HUMAN'
+              ? 'Pending human decision'
+              : state === 'BLOCKED'
+                ? 'Blocked work'
+                : 'Uncertain outcome',
+          at: job.updated_at,
+          href: `/forge?job=${encodeURIComponent(job.job_id)}`,
+        })
+      }
+    }
+    const unique = new Map(items.map((item) => [item.key, item]))
+    return [...unique.values()].sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))
+  }, [forge.data, overview.data])
 
-  const status = health.isPending
-    ? 'checking'
-    : health.isError
-      ? 'unreachable'
-      : health.data?.status === 'ok'
-        ? 'ok'
-        : 'degraded'
-  const statusLabel = {
-    checking: 'Checking runtime',
-    unreachable: 'Runtime unreachable',
-    ok: 'Runtime healthy',
-    degraded: 'Runtime degraded',
-  }[status]
-
-  const agentValue = agents.isPending || agents.isError ? '—' : String(agentList.length)
-  const taskValue =
-    !token || tasks.isPending || tasks.isError
-      ? '—'
-      : String(tasks.data?.tasks.length ?? 0)
-
-  /** Real count from the observe surface, or an honest fallback. */
-  const observeCount = (
-    section: { total: number; available: boolean } | undefined,
-  ): { value: string; note?: string } => {
-    if (!token) return { value: '—', note: 'Owner token required' }
-    if (observe.isPending) return { value: '…' }
-    if (observe.isError || !section) return { value: '—', note: 'Pilot surface unavailable' }
-    return section.available
-      ? { value: String(section.total) }
-      : { value: '—', note: 'Section unavailable' }
-  }
-
-  const memory = observeCount(overview?.memories)
-  const evidence = observeCount(overview?.evidence)
-
-  const auditEntries = overview?.audit.available ? (overview.audit.entries ?? []) : []
+  // A count is authoritative only when every contributing source succeeded.
+  const ownerComplete = Boolean(overview.data?.owner.available && overview.data?.tasks.available)
+  const attentionComplete = Boolean(token && !overview.error && !forge.error && ownerComplete)
+  const attentionLimited = Boolean(token && !attentionComplete)
+  const activeTasks = (tasks.data?.tasks ?? []).filter((task) =>
+    ['RUNNING', 'ADMITTED'].includes(String(task.state).toUpperCase()),
+  )
+  const activePlanning = (planning.data?.items ?? []).filter((item) => item.status === 'in_progress')
+  const recentJobs = forge.data?.status.recent ?? []
+  const threads = overview.data?.owner.available ? overview.data.owner.threads.slice(0, 5) : []
+  const findings = overview.data?.evidence.available ? overview.data.evidence.findings.slice(0, 3) : []
   const refresh = () => {
     void health.refetch()
-    void agents.refetch()
     if (token) {
+      void overview.refetch()
       void tasks.refetch()
-      void observe.refetch()
+      void planning.refetch()
+      void forge.refetch()
     }
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      <PageHeader title="Mission control" detail="Owner workspace: connection, work needing a decision, and links into each surface." />
+
       <section
         className="mc-panel flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-4"
         aria-label="Runtime status"
       >
-        <div className="flex items-center gap-3">
-          <span
-            className={`mc-status-dot ${status === 'ok' ? 'bg-green' : status === 'checking' ? 'animate-pulse bg-text-3' : 'bg-amber'}`}
-            aria-hidden="true"
-          />
-          <div>
-            <div className="text-sm font-medium text-text-1" aria-live="polite">
-              {statusLabel}
-            </div>
-            <div className="mc-label">
-              {health.data?.butler ? `Butler ${health.data.butler}` : 'prototype surface'}
-            </div>
+        <div>
+          <div className="mc-label">Connection</div>
+          <div className="text-sm text-text-1" aria-live="polite">
+            {health.isPending
+              ? 'Checking runtime'
+              : health.isError
+                ? 'Runtime unreachable'
+                : health.data?.status === 'ok'
+                  ? 'Runtime healthy'
+                  : 'Runtime degraded'}
           </div>
         </div>
-        <Divider />
-        <Metric
-          label="Agents reported"
-          value={health.isPending ? '—' : String(health.data?.agents ?? '—')}
-        />
-        <Divider />
-        <Metric label="Owner pilot" value={token ? 'Connected' : 'Not connected'} />
-        <Divider />
-        <Metric label="Version" value={health.data?.version ?? 'not reported'} />
+        <div>
+          <div className="mc-label">Owner mode</div>
+          <div className="text-sm text-text-1">
+            {token ? `Connected · ${capabilities.data?.mode ?? 'mode not reported'}` : 'Not connected'}
+          </div>
+        </div>
+        <div>
+          <div className="mc-label">Butler</div>
+          <div className="text-sm text-text-1">{health.data?.butler ?? 'not reported'}</div>
+        </div>
         <div className="ml-auto flex items-center gap-2">
-          <button
-            type="button"
-            className="mc-icon-btn"
-            onClick={refresh}
-            aria-label="Refresh system status"
-            title="Refresh system status"
-          >
-            <RefreshCw
-              size={14}
-              className={health.isFetching || agents.isFetching ? 'animate-spin' : ''}
-              aria-hidden="true"
-            />
+          <button type="button" className="mc-icon-btn" onClick={refresh} aria-label="Refresh dashboard">
+            <RefreshCw size={14} className={health.isFetching ? 'animate-spin' : ''} />
           </button>
-          <Link to="/ide" className="mc-btn mc-btn-primary">
-            Open IDE <ArrowUpRight size={13} aria-hidden="true" />
-          </Link>
+          {!token ? <Link className="mc-btn mc-btn-primary" to="/settings">Add owner token</Link> : null}
         </div>
       </section>
 
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="mc-panel p-5 lg:col-span-2">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h2 className="mc-section-title">System overview</h2>
-            <span className="mc-label">live snapshot</span>
-          </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <StatCard icon={Bot} label="Agents" value={agentValue} tone="signal" />
-            <StatCard
-              icon={Boxes}
-              label="Tasks"
-              value={taskValue}
-              tone="purple"
-              note={!token ? 'Owner token required' : undefined}
-            />
-            <StatCard
-              icon={Database}
-              label="Memories"
-              value={memory.value}
-              tone="amber"
-              note={memory.note}
-            />
-            <StatCard
-              icon={ShieldCheck}
-              label="Evidence"
-              value={evidence.value}
-              tone="green"
-              note={evidence.note}
-            />
-          </div>
-
-          <div className="mt-5 border-t border-line pt-4">
-            <div className="mc-label mb-3">Component readiness</div>
-            {hasComponents ? (
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {Object.entries(components ?? {}).map(([name, ok]) => (
-                  <div
-                    key={name}
-                    className="flex items-center justify-between rounded-control border border-line bg-ink-1 px-3 py-2"
-                  >
-                    <span className="text-xs text-text-2">{name.replace(/_/g, ' ')}</span>
-                    <span className={`mc-value text-[11px] ${ok ? 'text-green' : 'text-red'}`}>
-                      {ok ? 'up' : 'down'}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="mc-caption max-w-2xl">
-                The runtime does not publish component-level readiness. Use the status above
-                and the Observability page for the local snapshot.
-              </p>
-            )}
-          </div>
+      <section className="mc-panel" data-testid="needs-attention" aria-label="Needs attention">
+        <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+          <h2 className="mc-section-title mr-auto">Needs attention</h2>
+          {attentionComplete ? (
+            <Badge tone={attention.length ? 'amber' : 'green'}>{attention.length} authoritative</Badge>
+          ) : (
+            <Badge tone="muted">Recent items</Badge>
+          )}
         </div>
-
-        <div className="mc-panel p-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h2 className="mc-section-title">Status snapshot</h2>
-            <Activity size={14} className="text-text-3" aria-hidden="true" />
+        {attentionLimited ? (
+          <div className="border-b border-line px-5 py-3">
+            <Notice tone="warning">
+              A contributing source is unavailable or limited, so no complete attention count is shown.{' '}
+              <Link className="mc-link" to="/tasks">Tasks</Link> · <Link className="mc-link" to="/forge">Forge</Link> ·{' '}
+              <Link className="mc-link" to="/observability">Observability</Link>
+            </Notice>
           </div>
-          <ul className="space-y-3">
-            <SnapshotRow label="Runtime" value={statusLabel} tone={status === 'ok' ? 'green' : 'amber'} />
-            <SnapshotRow
-              label="Agent roster"
-              value={
-                agents.isPending
-                  ? 'Checking'
-                  : agents.isError
-                    ? 'Unavailable'
-                    : `${agentList.length} registered`
-              }
-              tone={agents.isError ? 'amber' : 'signal'}
-            />
-            <SnapshotRow
-              label="Owner pilot"
-              value={token ? 'Session token set' : 'Not connected'}
-              tone={token ? 'green' : 'amber'}
-            />
-            <SnapshotRow
-              label="Business routes"
-              value="Closed · peer authority pending (P2)"
-              tone="amber"
-            />
-          </ul>
-          {!token ? (
-            <p className="mc-caption mt-4">
-              <Link to="/settings" className="mc-link">
-                Add an owner token
-              </Link>{' '}
-              to see task counts and pilot panels.
-            </p>
-          ) : null}
-        </div>
-      </section>
-
-      <section className="mc-panel">
-        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
-          <h2 className="mc-section-title">Recent audit events</h2>
-          <span className="mc-label">immutable audit log · read-only</span>
-        </div>
-        {!token ? (
+        ) : null}
+        {overview.error ? (
+          <div className="p-4">
+            <ErrorBlock title="Owner snapshot unavailable" detail={failureLabel(overview.error)} onRetry={() => void overview.refetch()} />
+          </div>
+        ) : forge.error ? (
+          <div className="p-4">
+            <ErrorBlock title="Forge source unavailable" detail={failureLabel(forge.error)} onRetry={() => void forge.refetch()} />
+          </div>
+        ) : !token ? (
           <div className="px-5 py-4">
-            <p className="mc-caption">
-              The audit log is owner-scoped.{' '}
-              <Link to="/settings" className="mc-link">
-                Add an owner token
-              </Link>{' '}
-              to view recent events.
-            </p>
+            <p className="mc-caption">Sign in with an owner token to read uncertainty, blocked work and pending decisions.</p>
           </div>
-        ) : observe.isPending ? (
-          <div className="px-5 py-6 text-center text-sm text-text-3" role="status">
-            Loading audit events…
-          </div>
-        ) : observe.isError ? (
-          <div className="px-5 py-4">
-            <p className="mc-caption">Audit feed unavailable: {pilotErrorMessage(observe.error)}</p>
-          </div>
-        ) : !overview?.audit.available ? (
-          <div className="px-5 py-4">
-            <p className="mc-caption">Audit log unavailable: {overview?.audit.reason ?? 'not collected'}</p>
-          </div>
-        ) : auditEntries.length === 0 ? (
-          <EmptyState
-            title="No audit entries yet"
-            detail="Recorded authorization decisions and execution events will appear here."
-          />
+        ) : overview.isPending ? (
+          <LoadingBlock label="Loading attention items…" />
+        ) : attention.length === 0 ? (
+          <EmptyState title="No attention items reported" detail="Uncertainty, blocked work, pending decisions and failures appear here when a source reports them." />
         ) : (
           <ul className="divide-y divide-line">
-            {auditEntries.map((entry) => (
-              <AuditRow key={entry.entry_id} entry={entry} />
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="mc-section-title">Owner pilot</h2>
-          <span className="mc-label">owner-scoped · in-memory session token</span>
-        </div>
-        <PilotGate>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <CapabilitiesPanel />
-            <SpendingPanel />
-          </div>
-        </PilotGate>
-      </section>
-
-      <section className="mc-panel">
-        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
-          <h2 className="mc-section-title">Agents</h2>
-          <Link to="/agents" className="mc-label flex items-center gap-1 hover:text-signal">
-            view all <ArrowUpRight size={11} aria-hidden="true" />
-          </Link>
-        </div>
-        {agents.isPending ? (
-          <div className="px-5 py-10 text-center text-sm text-text-3">Loading agents…</div>
-        ) : agents.isError ? (
-          <div className="mc-notice mc-notice-warning m-5" role="status">
-            Agent roster unavailable: {pilotErrorMessage(agents.error)}
-          </div>
-        ) : agentList.length === 0 ? (
-          <EmptyState
-            title="No agents listed"
-            detail="The prototype surface reports no registered agents yet."
-          />
-        ) : (
-          <ul className="divide-y divide-line">
-            {agentList.map((agent) => (
-              <li key={agent.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
-                <span
-                  className={`mc-status-dot ${agentTone(agent.status)}`}
-                  aria-hidden="true"
-                />
-                <span className="text-sm text-text-1">{agent.name}</span>
-                <span className="mc-value text-[11px] text-text-3">{agent.domain}</span>
-                <span className="mc-value ml-auto text-[11px] text-text-3">{agent.id}</span>
+            {attention.map((item) => (
+              <li key={item.key} className="flex flex-wrap items-start gap-x-3 gap-y-1 px-5 py-3">
+                <Badge tone={item.kind === 'forge' ? 'purple' : 'amber'}>{item.kind}</Badge>
+                <div className="min-w-0 flex-1">
+                  <Link className="mc-link text-xs" to={item.href}>{item.title}</Link>
+                  <p className="mt-0.5 text-xs text-text-2">{item.reason}</p>
+                </div>
+                <time className="mc-value text-[11px] text-text-3" dateTime={item.at ?? undefined} title={item.at ? formatDateTime(item.at, true) : undefined}>
+                  {formatAge(item.at)}
+                </time>
               </li>
             ))}
           </ul>
         )}
+        <p className="border-t border-line px-5 py-2 mc-caption">
+          Attention is kept separate from unseen message counts. Links use stable server IDs.
+          {overview.dataUpdatedAt
+            ? ` Updated ${formatDateTime(new Date(overview.dataUpdatedAt).toISOString(), true)}.`
+            : ''}
+        </p>
       </section>
+
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="mc-panel overflow-hidden">
+          <div className="flex items-center justify-between border-b border-line px-5 py-3">
+            <h2 className="mc-card-title">Active tasks</h2>
+            <Link className="mc-label hover:text-signal" to="/tasks">view tasks</Link>
+          </div>
+          {tasks.error ? (
+            <div className="p-4"><ErrorBlock detail={failureLabel(tasks.error)} onRetry={() => void tasks.refetch()} /></div>
+          ) : planning.error ? (
+            <div className="p-4"><ErrorBlock title="Planning source unavailable" detail={failureLabel(planning.error)} onRetry={() => void planning.refetch()} /></div>
+          ) : !token ? (
+            <p className="px-5 py-4 text-xs text-text-3">Owner token required.</p>
+          ) : activeTasks.length + activePlanning.length === 0 ? (
+            <EmptyState title="No active work" detail="Running execution and in-progress planning items appear here." />
+          ) : (
+            <ul className="divide-y divide-line">
+              {activeTasks.map((task) => (
+                <li key={task.task_id} className="flex items-center gap-3 px-5 py-2.5">
+                  <Badge tone="signal">{task.state}</Badge>
+                  <Link className="mc-link min-w-0 flex-1 truncate text-xs" to={`/tasks?task=${encodeURIComponent(task.task_id)}`}>{task.request_id}</Link>
+                  <span className="mc-value text-[11px] text-text-3">{formatAge(task.updated_at)}</span>
+                </li>
+              ))}
+              {activePlanning.map((item) => (
+                <li key={item.id} className="flex items-center gap-3 px-5 py-2.5">
+                  <Badge tone="muted">planning</Badge>
+                  <Link className="mc-link min-w-0 flex-1 truncate text-xs" to={`/tasks?scope=planning&task=${encodeURIComponent(item.id)}`}>{item.title}</Link>
+                  <span className="mc-value text-[11px] text-text-3">{formatAge(item.updated_at)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="mc-panel overflow-hidden">
+          <div className="flex items-center justify-between border-b border-line px-5 py-3">
+            <h2 className="mc-card-title">Forge jobs</h2>
+            <Link className="mc-label hover:text-signal" to="/forge">view forge</Link>
+          </div>
+          {forge.error ? (
+            <div className="p-4"><ErrorBlock detail={failureLabel(forge.error)} onRetry={() => void forge.refetch()} /></div>
+          ) : recentJobs.length === 0 ? (
+            <EmptyState title="No recent jobs" detail="Only server-reported recent jobs are shown; no sample data is generated." />
+          ) : (
+            <ul className="divide-y divide-line">
+              {recentJobs.slice(0, 5).map((job) => (
+                <li key={job.job_id} className="flex items-center gap-3 px-5 py-2.5">
+                  <Badge tone="muted">{job.state}</Badge>
+                  <Link className="mc-link min-w-0 flex-1 truncate text-xs" to={`/forge?job=${encodeURIComponent(job.job_id)}`}>{job.title}</Link>
+                  <span className="mc-value text-[11px] text-text-3">{formatAge(job.updated_at)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="mc-panel overflow-hidden">
+          <div className="flex items-center justify-between border-b border-line px-5 py-3">
+            <h2 className="mc-card-title">Recent threads</h2>
+            <Link className="mc-label hover:text-signal" to="/threads">view threads</Link>
+          </div>
+          {!token ? (
+            <p className="px-5 py-4 text-xs text-text-3">Sign in to open your threads.</p>
+          ) : overview.error ? (
+            <div className="p-4"><ErrorBlock detail={failureLabel(overview.error)} onRetry={() => void overview.refetch()} /></div>
+          ) : !overview.data?.owner.available ? (
+            <p className="px-5 py-4 text-xs text-amber">Thread inventory unavailable: {overview.data?.owner.reason ?? 'not collected'}</p>
+          ) : threads.length === 0 ? (
+            <EmptyState title="No recent threads" detail="Owner threads will appear here when the server reports them." />
+          ) : (
+            <ul className="divide-y divide-line">
+              {threads.map((thread) => (
+                <li key={thread.id} className="flex items-center gap-3 px-5 py-2.5">
+                  <span className="min-w-0 flex-1 truncate text-xs text-text-1">{thread.title}</span>
+                  <Link className="mc-link text-xs" to={`/threads?thread=${encodeURIComponent(thread.id)}`}>Open</Link>
+                  <span className="mc-value text-[11px] text-text-3">{formatAge(thread.updated_at)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="mc-panel overflow-hidden">
+          <div className="flex items-center justify-between border-b border-line px-5 py-3">
+            <h2 className="mc-card-title">Evidence</h2>
+            <Link className="mc-label hover:text-signal" to="/evidence">view evidence</Link>
+          </div>
+          {!overview.data?.evidence.available ? (
+            <p className="px-5 py-4 text-xs text-amber">Evidence unavailable: {overview.data?.evidence.reason ?? 'not collected'}</p>
+          ) : findings.length === 0 ? (
+            <EmptyState title="No findings reported" detail="Findings and verification receipts appear in Evidence." />
+          ) : (
+            <ul className="divide-y divide-line">
+              {findings.map((finding) => (
+                <li key={finding.id} className="flex items-center gap-3 px-5 py-2.5">
+                  <span className="min-w-0 flex-1 truncate text-xs text-text-1">{finding.target}</span>
+                  <Link className="mc-link text-xs" to="/evidence">Finding</Link>
+                  <span className="mc-value text-[11px] text-text-3">{formatAge(finding.timestamp)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+
+      <details className="mc-panel p-5">
+        <summary className="mc-label cursor-pointer">Owner pilot diagnostics</summary>
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <CapabilitiesPanel />
+          <SpendingPanel />
+        </div>
+      </details>
     </div>
-  )
-}
-
-function agentTone(status: string | undefined): string {
-  if (!status) return 'bg-green'
-  const value = status.toLowerCase()
-  if (value.includes('error') || value.includes('fail') || value.includes('down')) return 'bg-red'
-  if (value.includes('idle') || value.includes('offline')) return 'bg-text-3'
-  return 'bg-green'
-}
-
-function AuditRow({ entry }: { entry: AuditEntryView }) {
-  const title = entry.action ?? entry.authorization ?? 'event'
-  const subject = entry.target ?? entry.agent ?? entry.task ?? ''
-  return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5">
-      <span
-        className="mc-value flex-none text-[11px] text-text-3"
-        title={entry.timestamp ? formatDateTime(entry.timestamp, true) : undefined}
-      >
-        {formatAge(entry.timestamp)}
-      </span>
-      <span className="mc-value min-w-0 flex-1 truncate text-[11.5px] text-text-1">{title}</span>
-      {subject ? (
-        <span className="mc-value hidden min-w-0 max-w-40 truncate text-[11px] text-text-3 sm:inline">
-          {subject}
-        </span>
-      ) : null}
-      <StateBadge state={entry.result} />
-    </li>
-  )
-}
-
-function Divider() {
-  return <div className="hidden h-8 w-px bg-line sm:block" />
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div className="mc-value text-base text-text-1">{value}</div>
-      <div className="mc-label">{label}</div>
-    </div>
-  )
-}
-
-function StatCard({
-  icon: Icon,
-  label,
-  value,
-  tone,
-  note,
-}: {
-  icon: LucideIcon
-  label: string
-  value: string
-  tone: 'signal' | 'purple' | 'amber' | 'green'
-  note?: string
-}) {
-  const tones: Record<string, string> = {
-    signal: 'text-signal-strong bg-signal-dim border-signal/30',
-    purple: 'text-purple bg-purple/10 border-purple/30',
-    amber: 'text-amber bg-amber/10 border-amber/30',
-    green: 'text-green bg-green/10 border-green/30',
-  }
-  return (
-    <div className="rounded-panel border border-line bg-ink-1 p-4">
-      <div className={`mb-3 inline-flex rounded-control border p-2 ${tones[tone]}`}>
-        <Icon size={15} aria-hidden="true" />
-      </div>
-      <div className="mc-value text-2xl text-text-1">{value}</div>
-      <div className="mc-label mt-1">{label}</div>
-      {note ? <div className="mc-caption mt-1.5 text-[10.5px]">{note}</div> : null}
-    </div>
-  )
-}
-
-function SnapshotRow({
-  label,
-  value,
-  tone,
-}: {
-  label: string
-  value: string
-  tone: 'green' | 'amber' | 'signal'
-}) {
-  return (
-    <li className="flex items-start gap-2.5">
-      <StatusDot tone={tone} label={`${label}: ${value}`} />
-      <div className="min-w-0 flex-1">
-        <div className="mc-label">{label}</div>
-        <div className="text-[13px] text-text-1">{value}</div>
-      </div>
-    </li>
   )
 }

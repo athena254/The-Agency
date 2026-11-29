@@ -15,7 +15,7 @@ import agency.orchestrator as orchestrator_module
 from agency.butler.config import ButlerConfig
 from agency.butler.service import ButlerExecutionError, ButlerService
 from agency.butler.threads import ThreadStore
-from agency.memory.sms.models import MemoryItem
+from agency.memory.service.types import MemoryItem
 from agency.orchestrator import AgencyOrchestrator, _compose_subtask_task_text
 from agency.tools.base import BetaPrincipal
 

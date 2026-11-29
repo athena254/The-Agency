@@ -5,24 +5,50 @@
   provider) so journeys exercise actual endpoints and honesty states —
   never mocks. The backend command mirrors the documented run recipe:
 
-    PYTHONPATH=src <venv-python> -m uvicorn agency.prototype.app:create_app \
-      --factory --port 8001
+    PYTHONPATH=src <venv-python> -m uvicorn agency.prototype.e2e_app:create_e2e_app \
+      --factory --host 127.0.0.1 --port 8211
 
   AGENCY_PYTHON overrides the interpreter (worktrees reuse the main
   checkout's .venv, where the relative default does not exist). The static
   bundle is committed, so the tests can also run against `vite dev`; here we
   serve the FastAPI app directly at /mission-control like production does.
+
+  Each browser project gets its own port and its own AGENCY_E2E_DATA_DIR so
+  durable records and the owner's five-requests-per-hour quota are isolated
+  between desktop and mobile, and each fresh server starts with a clean
+  fixture instead of reusing stale records from a previous run.
 */
 
 import { defineConfig, devices } from '@playwright/test'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = path.resolve(HERE, '..')
 const PYTHON =
   process.env.AGENCY_PYTHON ?? path.resolve(HERE, '..', '.venv', 'Scripts', 'python.exe')
-const PORT = Number(process.env.AGENCY_E2E_PORT ?? 8211)
-const BASE = `http://127.0.0.1:${PORT}`
+const DESKTOP_PORT = Number(process.env.AGENCY_E2E_PORT ?? 8211)
+const MOBILE_PORT = Number(process.env.AGENCY_E2E_MOBILE_PORT ?? DESKTOP_PORT + 1)
+const RUN_ID = `${process.pid}-${Date.now()}`
+const baseURL = (port: number) => `http://127.0.0.1:${port}`
+
+function webServer(port: number, project: string) {
+  return {
+    command: `"${PYTHON}" -m uvicorn agency.prototype.e2e_app:create_e2e_app --factory --host 127.0.0.1 --port ${port}`,
+    url: `${baseURL(port)}/api/health`,
+    reuseExistingServer: true,
+    timeout: 60_000,
+    cwd: ROOT,
+    env: {
+      PYTHONPATH: 'src',
+      AGENCY_LLM_PROVIDER: 'echo',
+      AGENCY_LLM_MODEL: 'echo',
+      PYTHONIOENCODING: 'utf-8',
+      AGENCY_E2E_DATA_DIR: path.join(os.tmpdir(), `agency-e2e-${project}-${RUN_ID}`),
+    },
+  }
+}
 
 export default defineConfig({
   testDir: './e2e',
@@ -31,24 +57,11 @@ export default defineConfig({
   retries: 0,
   reporter: [['list']],
   use: {
-    baseURL: BASE,
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile', use: { ...devices['Pixel 7'] } },
+    { name: 'desktop', use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
+    { name: 'mobile', use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
   ],
-  webServer: {
-    command: `"${PYTHON}" -m uvicorn agency.prototype.app:create_app --factory --port ${PORT}`,
-    url: `${BASE}/api/health`,
-    reuseExistingServer: true,
-    timeout: 60_000,
-    cwd: path.resolve(HERE, '..'),
-    env: {
-      PYTHONPATH: 'src',
-      AGENCY_LLM_PROVIDER: 'echo',
-      AGENCY_LLM_MODEL: 'echo',
-      PYTHONIOENCODING: 'utf-8',
-    },
-  },
+  webServer: [webServer(DESKTOP_PORT, 'desktop'), webServer(MOBILE_PORT, 'mobile')],
 })

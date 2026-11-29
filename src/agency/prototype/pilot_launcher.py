@@ -98,9 +98,9 @@ class Settings:
     tls_keyfile: Path | None = None
 
 
-_RUNTIME_NAMES = frozenset({"owner.token", "pilot.db.recover.lock"}) | frozenset(
+_RUNTIME_NAMES = frozenset({"owner.token", "pilot.db.recover.lock", "memory"}) | frozenset(
     name + suffix
-    for name in ("pilot.db", "quota.db", "audit.db", "spend.db", "memory.db")
+    for name in ("pilot.db", "quota.db", "audit.db", "spend.db", "memory.db", "forge_jobs.db")
     for suffix in ("", "-wal", "-shm", "-journal")
 )
 _ACL_READ = r"""
@@ -220,7 +220,7 @@ def _paths(config_path: Path, data_dir: Path, *, check: bool) -> None:
         for child in data_dir.iterdir():
             if child.name not in _RUNTIME_NAMES | {config_path.name}:
                 raise LauncherError("unexpected_data_file")
-            _plain(child)
+            _plain(child, directory=child.is_dir())
             paths.append(child)
         _plain(config_path)
         _private(paths)
@@ -749,12 +749,14 @@ async def serve(settings: Settings) -> None:
             bearer_secret=token,
         )
         app = create_app(
-            butler=butler,
+            butler,
             pilot=pilot,
             authenticator=authenticator,
             forge_db=settings.data_dir / "forge_jobs.db",
             forge_repo=Path(__file__).resolve().parents[2],
         )
+        app.state.memory_db_path = str(settings.data_dir / "memory.db")
+        app.state.memory_markdown_root = str(settings.data_dir.parent / "memory" / "markdown")
         server = uvicorn.Server(build_server_config(app, settings))
         print(f"Owner token file: {settings.data_dir / 'owner.token'}")
         scheme = "https" if settings.tls_certfile is not None else "http"

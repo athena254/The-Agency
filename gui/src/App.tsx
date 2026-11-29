@@ -3,7 +3,10 @@ import { BrowserRouter, Link, Route, Routes } from 'react-router-dom'
 import { RouteErrorBoundary } from './components/ErrorBoundary'
 import { ToastRegion } from './components/ui'
 import { Sidebar, Topbar } from './components/Sidebar'
+import { ButlerHost } from './components/Butler/ButlerHost'
+import { useScopeGuard } from './components/Butler/queries'
 import { DashboardPage } from './routes/Dashboard'
+import { CalendarPage } from './routes/Calendar'
 import { IdePage } from './routes/Ide'
 import { AgentsPage } from './routes/Agents'
 import { TasksPage } from './routes/Tasks'
@@ -33,6 +36,12 @@ const PAGES: { path: string; title: string; subtitle: string; element: ReactNode
   { path: '/ide', title: 'IDE', subtitle: 'Chat and execution', element: <IdePage /> },
   { path: '/agents', title: 'Agents', subtitle: 'Identities and status', element: <AgentsPage /> },
   { path: '/tasks', title: 'Tasks', subtitle: 'Owner pilot tasks', element: <TasksPage /> },
+  {
+    path: '/calendar',
+    title: 'Calendar',
+    subtitle: 'Deadlines and planned work',
+    element: <CalendarPage />,
+  },
   {
     path: '/coding',
     title: 'Coding',
@@ -90,6 +99,7 @@ function AppShell() {
   const [navOpen, setNavOpen] = useState(false)
   const openNav = () => setNavOpen(true)
   const closeNav = () => setNavOpen(false)
+  useScopeGuard()
 
   return (
     <div className="mc-app flex h-dvh overflow-hidden">
@@ -98,6 +108,8 @@ function AppShell() {
       </a>
       <Sidebar open={navOpen} onClose={closeNav} />
       <ToastRegion />
+      {/* One controlled shell, above routes and outside route error boundaries. */}
+      <ButlerHost />
       <div className="flex min-w-0 flex-1 flex-col">
         <Routes>
           {PAGES.map((page) => (

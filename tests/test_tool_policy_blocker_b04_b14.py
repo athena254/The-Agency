@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
-from agency.memory.sms.models import MemoryItem
-from agency.memory.sms.store import MemoryStore
+from agency.memory.service.types import MemoryItem
+from agency.memory.service.item_store import MemoryStore
 from agency.tools.base import (
     BetaPrincipal,
     BetaToolPolicy,

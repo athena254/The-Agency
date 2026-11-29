@@ -24,18 +24,54 @@ interface AuthState {
   govGrant: string | null
   /** Last owner-auth failure notice. Never contains the token itself. */
   authNotice: string | null
+  /** Non-secret session identifier used to scope caches and drafts. */
+  sessionId: string
+  /** Non-secret server principal identifier for "Mine" classification. */
+  principalId: string | null
+  /** Non-secret authenticated human ID when a workspace session reports one. */
+  humanId: string | null
+  /** Currently selected workspace; null is the local single-owner scope. */
+  workspaceId: string | null
   setOwnerToken: (token: string | null) => void
   setGovGrant: (grant: string | null) => void
   setAuthNotice: (notice: string | null) => void
+  setPrincipalId: (id: string | null) => void
+  setHumanId: (id: string | null) => void
+  setWorkspaceId: (id: string | null) => void
+}
+
+function newSessionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `session-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 export const useAuth = create<AuthState>((set) => ({
   ownerToken: null,
   govGrant: null,
   authNotice: null,
-  setOwnerToken: (token) => set({ ownerToken: token }),
+  sessionId: newSessionId(),
+  principalId: null,
+  humanId: null,
+  workspaceId: null,
+  setOwnerToken: (token) =>
+    set((state) =>
+      token === state.ownerToken
+        ? state
+        : {
+            ownerToken: token,
+            sessionId: newSessionId(),
+            principalId: null,
+            humanId: null,
+            workspaceId: null,
+          },
+    ),
   setGovGrant: (grant) => set({ govGrant: grant }),
   setAuthNotice: (notice) => set({ authNotice: notice }),
+  setPrincipalId: (principalId) => set({ principalId }),
+  setHumanId: (humanId) => set({ humanId }),
+  setWorkspaceId: (workspaceId) => set({ workspaceId }),
 }))
 
 /**
@@ -44,7 +80,7 @@ export const useAuth = create<AuthState>((set) => ({
 */
 export async function pilotRequest<T>(
   path: string,
-  options: { method?: string; body?: unknown; csrf?: string | null } = {},
+  options: { method?: string; body?: unknown; csrf?: string | null; signal?: AbortSignal } = {},
 ): Promise<T> {
   const { ownerToken } = useAuth.getState()
   if (!ownerToken) throw new Error('No owner token configured. Add it in Settings.')
@@ -61,6 +97,7 @@ export async function pilotRequest<T>(
     method: options.method ?? 'GET',
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    signal: options.signal,
   })
   const text = await res.text()
   if (!res.ok) throw new PilotError(res.status, text)

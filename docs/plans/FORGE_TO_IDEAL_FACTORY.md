@@ -29,6 +29,8 @@
 3. Add CLI `forge adopt --repo <path> --write` that prints the draft and writes only after an explicit flag. Never overwrite an existing adapter.
 4. Acceptance: run against a stale fixture repo with no CI; detect revival mode, emit a valid adapter, and `ruff`/`mypy`/a focused pytest file all pass. A second run refuses to overwrite.
 
+The [Forge Repository Map plan](2026-11-29-forge-repository-map.md) adds optional source-linked context during work-order planning and attempt review, with a native Mission Control panel.
+
 ## Phase 1 — Specs before code
 
 1. Create `src/agency/forge/spec_gate.py` with `SpecBundle`, `check_spec_gate`. Require in `specs/<feature>/`: `PRD.md`, `challenge.md`, `coverage.md`, `architecture.md`, `tasks.md`, and at least one held-out test path under `.factory/holdout/`.

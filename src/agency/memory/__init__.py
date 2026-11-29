@@ -1,10 +1,10 @@
 """Memory subsystem for The Agency.
 
-The base layer is always plain markdown on disk. SMS (Sovereign Mind System)
+The base layer is always plain markdown on disk. Agency Memory Service (Agency Memory Service)
 is the local, always-available structured memory core layered on top of it.
 """
 
-from agency.memory.sms import (
+from agency.memory.service import (
     ContextCompressor,
     MemoryItem,
     MemoryQuery,

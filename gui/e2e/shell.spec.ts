@@ -4,15 +4,10 @@
 */
 
 import { expect, test } from '@playwright/test'
-import { gotoMC } from './helpers.js'
+import { gotoMC, watchConsole } from './helpers.js'
 
-test('console stays clean on load and navigation', async ({ page }) => {
-  const consoleErrors: string[] = []
-  const pageErrors: string[] = []
-  page.on('console', (message) => {
-    if (message.type() === 'error') consoleErrors.push(message.text())
-  })
-  page.on('pageerror', (error) => pageErrors.push(error.message))
+test('console stays clean apart from intentional workspace sign-in probes', async ({ page }) => {
+  const console = watchConsole(page)
 
   await gotoMC(page)
   // Walk a representative subset of routes.
@@ -20,8 +15,7 @@ test('console stays clean on load and navigation', async ({ page }) => {
     await gotoMC(page, path)
   }
 
-  expect(pageErrors, 'no uncaught page errors').toEqual([])
-  expect(consoleErrors, 'no console errors').toEqual([])
+  console.assertClean()
 })
 
 test('skip link is the first tab stop', async ({ page }) => {
@@ -40,10 +34,7 @@ test('unknown routes render the real 404 page', async ({ page }) => {
 })
 
 test('dashboard shows honest live data, never fabricated activity', async ({ page }) => {
-  const consoleErrors: string[] = []
-  page.on('console', (message) => {
-    if (message.type() === 'error') consoleErrors.push(message.text())
-  })
+  const console = watchConsole(page)
   await gotoMC(page)
   await expect(page.getByRole('region', { name: 'Runtime status' })).toBeVisible()
 
@@ -51,11 +42,16 @@ test('dashboard shows honest live data, never fabricated activity', async ({ pag
   await expect(page.getByText('Inception mercury-3')).toHaveCount(0)
   await expect(page.getByText('static placeholder')).toHaveCount(0)
 
-  // Audit events panel exists with an honest empty/unavailable/loading state.
-  await expect(page.getByRole('heading', { name: 'Recent audit events' })).toBeVisible()
+  // The redesigned dashboard keeps the audit/evidence surface honest: the
+  // Evidence panel exists with a real empty, unavailable, or loaded state and
+  // links to the full evidence inventory.
+  const evidence = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Evidence', exact: true }) })
+  await expect(evidence).toBeVisible()
+  await expect(evidence).toContainText(/no findings reported|evidence unavailable|Finding/i)
+  await expect(evidence.getByRole('link', { name: 'view evidence' })).toBeVisible()
 
-  // Sidebar runtime footer reports real shapes (checking… / unreachable /
+  // Sidebar runtime footer reports real shapes (starting / unreachable /
   // healthy), never the old hardcoded version string.
   await expect(page.locator('aside').first()).toContainText('Local prototype')
-  expect(consoleErrors).toEqual([])
+  console.assertClean()
 })

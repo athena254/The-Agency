@@ -17,6 +17,15 @@ import {
 
 const TERMINAL = new Set(['COMPLETED', 'FAILED', 'DENIED', 'CANCELLED', 'UNCERTAIN'])
 
+interface SettleState<T> {
+  taskId: string | null
+  view: OwnerTaskView | null
+  settled: T | null
+  error: string | null
+}
+
+const EMPTY_STATE: SettleState<never> = { taskId: null, view: null, settled: null, error: null }
+
 export function useTaskSettle<T>(opts: {
   csrf: string | null
   taskId: string | null
@@ -30,17 +39,11 @@ export function useTaskSettle<T>(opts: {
   onAuthFailure?: (message: string) => void
 }) {
   const { csrf, taskId, intervalMs = 2000, maxAttempts = 30, settle, onAuthFailure } = opts
-  const [view, setView] = useState<OwnerTaskView | null>(null)
-  const [settled, setSettled] = useState<T | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [state, setState] = useState<SettleState<T>>(() => ({ ...EMPTY_STATE }))
+  const current = state.taskId === taskId ? state : EMPTY_STATE
 
   useEffect(() => {
-    setSettled(null)
-    setError(null)
-    if (!taskId) {
-      setView(null)
-      return
-    }
+    if (!taskId) return
     let cancelled = false
     let timer: number | undefined
     let attempts = 0
@@ -50,22 +53,41 @@ export function useTaskSettle<T>(opts: {
       try {
         const next = await fetchTask(csrf, taskId)
         if (cancelled) return
-        setView(next)
+        setState((prev) => ({
+          taskId,
+          view: next,
+          settled: prev.taskId === taskId ? prev.settled : null,
+          error: null,
+        }))
         if (TERMINAL.has(next.state)) {
           if (settle) {
             const result = await settle(next.task_id)
-            if (!cancelled) setSettled(result)
+            if (!cancelled) {
+              setState((prev) => (prev.taskId === taskId ? { ...prev, settled: result } : prev))
+            }
           }
           return
         }
       } catch (err) {
         if (cancelled) return
         if (isPilotAuthFailure(err)) onAuthFailure?.(pilotErrorMessage(err))
-        setError(pilotErrorMessage(err))
+        setState((prev) => ({
+          taskId,
+          view: prev.taskId === taskId ? prev.view : null,
+          settled: null,
+          error: pilotErrorMessage(err),
+        }))
         return
       }
       if (attempts >= maxAttempts) {
-        if (!cancelled) setError('Timed out waiting for the task to settle.')
+        if (!cancelled) {
+          setState((prev) => ({
+            taskId,
+            view: prev.taskId === taskId ? prev.view : null,
+            settled: prev.taskId === taskId ? prev.settled : null,
+            error: 'Timed out waiting for the task to settle.',
+          }))
+        }
         return
       }
       timer = window.setTimeout(tick, intervalMs)
@@ -78,5 +100,5 @@ export function useTaskSettle<T>(opts: {
     }
   }, [csrf, taskId, intervalMs, maxAttempts, settle, onAuthFailure])
 
-  return { view, settled, error }
+  return { view: current.view, settled: current.settled, error: current.error }
 }

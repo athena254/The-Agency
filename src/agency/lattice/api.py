@@ -39,7 +39,7 @@ from agency.lattice.models import (
     Vote,
     utc_now,
 )
-from agency.memory.sms.scope import PrincipalScope
+from agency.memory.service.scope import PrincipalScope
 from agency.peers.canonical import SchemaError, digest_json, validate_string
 
 log = structlog.get_logger(__name__)

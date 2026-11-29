@@ -14,7 +14,8 @@ Honesty contract: the payload always carries ``mode: "read_only"``,
 ``peer_authority: "unavailable"`` and ``write_controls: false``. Nothing here
 is presented as verified, authorized, or independently attested — the risk
 numbers are the local legacy heuristic's estimate over local findings, and the
-memory content is the local store's own text.
+memory rows are scoped projections from the Agency Memory Service, never a raw
+local store listing.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency.admission.models import OwnerPrincipal, PilotError
+from agency.memory.service import MemoryPrincipal
+from agency.prototype.memory_api import service_from_state
 from agency.prototype.owner_guard import guard_owner_request
 
 log = structlog.get_logger(__name__)
@@ -158,23 +161,26 @@ class TasksView(ObserveMode):
 
 
 class MemoryItemView(_Wire):
-    id: str
-    agent_id: str
-    tier: str
-    importance: float
-    tags: list[str]
-    content: str
-    created_at: str | None
-    accessed_at: str | None
+    """A scoped AMS projection; no raw store item, tier or importance is exposed."""
+
+    record_id: str
+    revision: int
+    kind: str
+    title: str
+    snippet: str
+    source_refs: list[dict[str, str]]
+    scope_label: str
+    markdown_status: str
+    freshness: str
+    available_actions: list[str]
+    source: Literal["agency_memory_service"] = "agency_memory_service"
 
 
 class MemoryView(ObserveMode):
     items: list[MemoryItemView]
     total: int
     limit: int
-    by_tier: dict[str, int]
-    by_agent: dict[str, int]
-    db_path: str | None
+    source: Literal["agency_memory_service"] = "agency_memory_service"
     available: bool
     reason: str | None = None
 
@@ -432,41 +438,75 @@ async def _tasks_section(service: Any) -> dict[str, Any]:
     }
 
 
-async def _memories_section(service: Any, limit: int) -> dict[str, Any]:
-    orchestrator = _orchestrator(service)
-    store = getattr(orchestrator, "_memory_store", None) if orchestrator else None
-    if store is None:
-        return {
-            "available": False,
-            "reason": "unavailable",
-            "items": [],
-            "total": 0,
-            "limit": limit,
-        }
-    items = await store.list_all(limit=limit)
-    total = await store.count()
-    rows = [
-        MemoryItemView(
-            id=str(item.id),
-            agent_id=str(item.agent_id),
-            tier=str(item.tier.value),
-            importance=float(item.importance),
-            tags=[str(tag) for tag in item.tags],
-            content=str(item.content),
-            created_at=_iso(item.created_at),
-            accessed_at=_iso(item.accessed_at),
-        )
-        for item in items
-    ]
+def _memory_principal(principal: OwnerPrincipal) -> MemoryPrincipal:
+    """Server-owned identity for a verified owner: one private legacy workspace."""
+
+    return MemoryPrincipal(
+        principal_id=principal.owner_id,
+        principal_kind="owner",
+        workspace_id=f"legacy-{principal.owner_id}-{principal.transport}",
+        roles=frozenset({"owner"}),
+    )
+
+
+def _memory_item(row: dict[str, Any]) -> dict[str, Any]:
+    """Shape one AMS view into the closed observability contract."""
+
+    return {
+        "record_id": str(row["record_id"]),
+        "revision": int(row["revision"]),
+        "kind": str(row["kind"]),
+        "title": str(row["title"]),
+        "snippet": str(row["snippet"]),
+        "source_refs": list(row.get("source_refs") or []),
+        "scope_label": str(row["scope_label"]),
+        "markdown_status": str(row["markdown_status"]),
+        "freshness": str(row["freshness"]),
+        "available_actions": [str(action) for action in row.get("available_actions") or []],
+        "source": "agency_memory_service",
+    }
+
+
+async def _memories_section(
+    request: Request,
+    principal: OwnerPrincipal,
+    limit: int,
+    query: str | None = None,
+) -> dict[str, Any]:
+    """Read the owner's scoped AMS projection; a degraded read has no guesses."""
+
+    degraded = {
+        "available": False,
+        "reason": "unavailable",
+        "items": [],
+        "total": 0,
+        "limit": limit,
+    }
+    try:
+        service = await service_from_state(request.app.state)
+        memory_principal = _memory_principal(principal)
+        if query is None:
+            listed = await service.list_records(memory_principal, limit=limit)
+            items = [_memory_item(row) for row in listed["items"]]
+            total = int(listed["count"])
+        else:
+            found = await service.search(memory_principal, query, limit=limit)
+            items = [_memory_item(row) for row in found["items"]]
+            total = len(items)
+    except asyncio.CancelledError:
+        raise
+    except PilotError as exc:
+        return {**degraded, "reason": getattr(exc, "code", "unavailable")}
+    except Exception:  # noqa: BLE001 — a degraded component is data, not a 500.
+        log.warning("observe.component_unavailable", component="memories")
+        return degraded
     return {
         "available": True,
         "reason": None,
-        "items": rows,
-        "total": int(total),
+        "items": items,
+        "total": total,
         "limit": limit,
-        "by_tier": _counter([row.tier for row in rows]),
-        "by_agent": _counter([row.agent_id for row in rows]),
-        "db_path": getattr(store, "db_path", None),
+        "source": "agency_memory_service",
     }
 
 
@@ -757,9 +797,13 @@ async def tasks(request: Request) -> TasksView:
 
 
 @router.get("/memories", response_model=MemoryView)
-async def memories(request: Request, limit: _LIMIT = 50) -> MemoryView:
-    butler, _ = await _boundary(request)
-    section = await _try("memories", _memories_section(butler, int(limit)))
+async def memories(
+    request: Request,
+    limit: _LIMIT = 50,
+    query: Annotated[str | None, Field(max_length=2000)] = None,
+) -> MemoryView:
+    _butler, principal = await _boundary(request)
+    section = await _try("memories", _memories_section(request, principal, int(limit), query))
     return _view(MemoryView, section, _EMPTY_MEMORIES)
 
 
@@ -816,7 +860,7 @@ async def overview(request: Request, limit: _LIMIT = 50) -> OverviewView:
     agents = _agents_section(butler)
     tasks, memories, evidence, audit, owner = await asyncio.gather(
         _try("tasks", _tasks_section(butler)),
-        _try("memories", _memories_section(butler, capped)),
+        _try("memories", _memories_section(request, principal, capped)),
         _try("evidence", _evidence_section(butler, capped)),
         _try("audit", _audit_section(butler, capped)),
         _try("owner", _owner_section(pilot, principal)),
@@ -878,14 +922,7 @@ _EMPTY_AGENTS: dict[str, Any] = {
     "revoked": 0,
 }
 _EMPTY_TASKS: dict[str, Any] = {"tasks": [], "total": 0, "by_status": {}}
-_EMPTY_MEMORIES: dict[str, Any] = {
-    "items": [],
-    "total": 0,
-    "limit": 0,
-    "by_tier": {},
-    "by_agent": {},
-    "db_path": None,
-}
+_EMPTY_MEMORIES: dict[str, Any] = {"items": [], "total": 0, "limit": 0}
 _EMPTY_RISK: dict[str, Any] = {
     "findings": [],
     "total": 0,

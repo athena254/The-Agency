@@ -207,7 +207,7 @@ class _StubOrchestrator:
 
 
 def _service_with(stub: _StubOrchestrator, **config_kwargs: Any) -> ButlerService:
-    from agency.memory.sms.store import MemoryStore
+    from agency.memory.service.item_store import MemoryStore
 
     config = ButlerConfig(timeout=5.0, **config_kwargs)
     svc = ButlerService(

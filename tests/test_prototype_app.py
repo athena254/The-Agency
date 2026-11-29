@@ -21,7 +21,7 @@ from agency.butler.config import ButlerConfig
 from agency.butler.service import ButlerReply, ButlerService
 from agency.kernel.identity import Agent
 from agency.llm.adapter import LLMAdapter
-from agency.memory.sms.models import MemoryItem, MemoryTier
+from agency.memory.service.types import MemoryItem, MemoryTier
 from agency.orchestrator import AgencyOrchestrator
 from agency.prototype.app import create_app
 from agency.tools.driver import ToolLoopResult

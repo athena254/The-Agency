@@ -9,8 +9,8 @@ from __future__ import annotations
 import pytest
 
 from agency.butler.service import ButlerService
-from agency.memory.sms.models import MemoryItem
-from agency.memory.sms.store import MemoryStore
+from agency.memory.service.types import MemoryItem
+from agency.memory.service.item_store import MemoryStore
 from agency.orchestrator import AgencyOrchestrator
 
 
@@ -51,7 +51,7 @@ class TestButlerSharesStore:
 class TestConversationRecall:
     @pytest.mark.asyncio
     async def test_recall_returns_earlier_turn(self):
-        from agency.memory.sms.retrieval import RetrievalEngine
+        from agency.memory.service.retrieval import RetrievalEngine
 
         store = MemoryStore(db_path=":memory:")
         await store.initialize()
@@ -77,7 +77,7 @@ class TestConversationRecall:
 
     @pytest.mark.asyncio
     async def test_recall_other_sender_excluded(self):
-        from agency.memory.sms.retrieval import RetrievalEngine
+        from agency.memory.service.retrieval import RetrievalEngine
 
         store = MemoryStore(db_path=":memory:")
         await store.initialize()

@@ -10,7 +10,7 @@ import pytest
 from agency.agents.executor import ExecutionResult, ExecutionStatus
 from agency.butler.service import ButlerService
 from agency.kernel.identity import Agent
-from agency.memory.sms.store import MemoryStore
+from agency.memory.service.item_store import MemoryStore
 from agency.orchestrator import AgencyOrchestrator
 from agency.telegram.config import TelegramConfig
 from agency.telegram.handler import TelegramHandler

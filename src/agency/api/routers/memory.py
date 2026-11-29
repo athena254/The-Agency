@@ -1,4 +1,4 @@
-"""Memory router — full-text search over the Sovereign Mind System.
+"""Memory router — full-text search over the Agency Memory Service.
 
 Mounted by :mod:`agency.api.server` at ``/v1/memory``.
 
@@ -16,8 +16,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency.api.authority import require_peer_authority
-from agency.memory.sms.models import MemoryItem
-from agency.memory.sms.retrieval import RetrievalEngine
+from agency.memory.service.retrieval import RetrievalEngine
+from agency.memory.service.types import MemoryItem
 
 log = structlog.get_logger(__name__)
 
@@ -54,7 +54,7 @@ async def search_memory(
     """Full-text (BM25) search over remembered content.
 
     Uses the FTS-backed semantic path of
-    :class:`agency.memory.sms.retrieval.RetrievalEngine`; graph traversal
+    :class:`agency.memory.service.retrieval.RetrievalEngine`; graph traversal
     results are merged in by the hybrid path when available.
     """
     engine = _retrieval(request)

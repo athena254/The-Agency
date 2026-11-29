@@ -390,7 +390,7 @@ async def test_partial_orchestrator_construction_closes_owned_resources(
     """A sandbox construction failure explicitly drains the initialized registry/stores."""
     from agency.evidence.store.store import EvidenceStore
     from agency.kernel.audit import AuditLog
-    from agency.memory.sms.store import MemoryStore
+    from agency.memory.service.item_store import MemoryStore
     from agency.prototype import pilot_launcher as launcher
     from agency.security.sandbox.manager import SandboxManager
     from agency.skills.registry import SkillRegistry
