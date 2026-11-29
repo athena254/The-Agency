@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.5 — 2026-11-29
+
+Release cut from `release/0.3.5-packaging`.
+
+### Included
+- Per-target single-host artifacts built at the pinned CD revision after the gate set passes: `theagency-0.3.5-linux.tar.gz` and `theagency-0.3.5-windows.zip`. Each bundles the wheel, the packaged Mission Control assets extracted from that wheel, a thin wrapper around the existing owner pilot launcher, operator instructions and `SHA256SUMS`.
+- Hermetic tests for the artifact builder; no new launcher, dependency, publish step or tag.
+
+### Verification
+- Artifact-builder tests (10 passed), Ruff lint/format on the changed Python files and workflow YAML parse pass locally with the installed 3.12 venv. A neighboring launcher/prototype run recorded 82 passed and one pre-existing failure in `test_pilot_launcher.py::test_partial_orchestrator_construction_closes_owned_resources` (missing memory-store close). Strict `mypy src/` still reports 9 pre-existing errors in untouched memory/orchestrator/API/Butler files. No CI run, publish or tag was performed for this entry.
+
 ## 0.3.0 — 2026-11-24
 
 Release cut from `main` at `74c24a5` after the branch/worktree consolidation.

@@ -75,6 +75,22 @@ The gate set is: `ruff check`, `ruff format --check`, strict `mypy src/`, the he
 
 To certify an arbitrary revision, run `CD` via `workflow_dispatch` with the full SHA in the `revision` input. A tag push certifies the tagged commit automatically.
 
+## Single-host release artifacts
+
+After the gate set passes at the pinned revision, `cd.yml` builds one artifact per target OS: `theagency-<version>-linux.tar.gz` and `theagency-<version>-windows.zip`. `scripts/build_release_artifact.py` creates them from the built wheel:
+
+* `dist/theagency-<version>-py3-none-any.whl` — the installable package.
+* `mission-control/` — the packaged console assets extracted from that wheel, proving the artifact ships the built GUI rather than a Node toolchain.
+* `start.sh` / `start.cmd` — a thin wrapper that runs the existing `agency.prototype.pilot_launcher` module with the caller's arguments (same contract as `scripts/start_pilot.sh`).
+* `README.md` — install, private data directory and owner access route.
+* `SHA256SUMS` — covers every other file; the archives are byte-reproducible.
+
+No credentials, runtime databases or provider keys are bundled. These are build artifacts only: `cd.yml` still requires the existing separate release decision before anything is published or tagged. Build one locally from a wheel with:
+
+```bash
+python scripts/build_release_artifact.py --wheel dist/theagency-0.3.5-py3-none-any.whl --target linux --out dist/theagency-0.3.5-linux.tar.gz
+```
+
 ## Forge repository map (ON by default; switch off with `FORGE_REPO_MAP_ENABLED=0`)
 
 An optional, fail-closed repository map can give Blacksmith, workers and reviewers a source-linked view of the Python/TypeScript code around a work order, from a pinned local extractor. It is **ON by default; switch off with `FORGE_REPO_MAP_ENABLED=0`**. An enabled map uses an explicitly supplied absolute extractor, or an absolute `graphify` resolvable on `PATH`; without one, configuration fails closed (no staging, no subprocess and no store access) and Forge runs on its original work orders. The map is advisory: it never changes a gate verdict. Do not treat its output as measured value until the comparative value below has been recorded.
