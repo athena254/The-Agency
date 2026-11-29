@@ -36,6 +36,7 @@ def _service(
     *,
     attestation_store: AttestationStore | None = None,
     self_improve_authorizer: Callable[[str, str], bool] | None = None,
+    authorizer: Callable[[str, str], bool] | None = None,
 ):
     prompts = PromptRegistry(str(tmp_path / "prompts.db"))
     ensure_builtin_prompts(prompts)
@@ -43,7 +44,7 @@ def _service(
     kernels = KernelRegistry()
     factory = AgentFactory(
         str(tmp_path / "factory.db"),
-        authorizer=_allow,
+        authorizer=authorizer or _allow,
         allowed_capabilities=set(APPROVED_DOMAIN_ROSTER)
         | {"respond", "general", "search", "forge"},
         kernel_registry=kernels,
@@ -132,14 +133,16 @@ def test_request_agent_activates_and_pins_purpose_prompt(tmp_path) -> None:
 
 
 def test_request_agent_attaches_only_published_skills(tmp_path) -> None:
+    """Purpose discovery is advisory; only an approved profile may authorize a pin."""
     service, factory, prompts, skills, _ = _service(tmp_path)
     try:
         skills.register(_skill("search-docs"))
         _publish(skills, "search-docs")
-        skills.register(_skill("draft-docs"))  # stays DRAFT: must not attach
+        skills.register(_skill("draft-docs"))  # stays DRAFT: must not be suggested
         result = service.request_agent(_request())
-        assert result.attached_skills == (("search-docs", "1.0.0"),)
-        assert ("draft-docs", "1.0.0") not in result.attached_skills
+        assert result.attached_skills == ()
+        assert result.ignored_suggestions == (("search-docs", "1.0.0"),)
+        assert ("draft-docs", "1.0.0") not in result.ignored_suggestions
         body = prompts.get("purpose-scout", "1.0.0").body
         assert "search-docs v1.0.0" in body
     finally:
@@ -560,6 +563,81 @@ def test_improve_agent_registers_documentation_only_gap_and_distilled_skills(tmp
         assert report.distilled_skills
         for sid, ver in report.new_skills + report.distilled_skills:
             assert skills.get(sid, ver).implementation == DOCUMENTATION_ONLY_IMPLEMENTATION
+    finally:
+        factory.close()
+        prompts.close()
+        skills.close()
+
+
+def test_requested_specialty_binds_current_domain_parent_after_upgrade(tmp_path) -> None:
+    """A mixed-case request resolves the current approved Domain Agent, not v1.0.0."""
+    from agency.factory.default_agents import (
+        DEFAULT_AGENT_CREATOR,
+        DEFAULT_AGENT_OWNER,
+        default_agent_blueprint_id,
+        default_agent_prompt_refs,
+    )
+    from agency.factory.service import AgentFactory
+
+    auth = lambda actor, perm: perm in {"agent.approve", "agent.recover", "agent.self_improve"}
+    service, factory, prompts, skills, _ = _service(tmp_path, authorizer=auth)
+    try:
+        service.request_agent(_request())
+        parent_bid = default_agent_blueprint_id("research")
+        factory.create(
+            parent_bid,
+            "1.0.1",
+            "research Agent",
+            domain="research",
+            capabilities=["research", "respond"],
+            prompt_refs=default_agent_prompt_refs("research"),
+            role=Role.DOMAIN,
+            owner_id=DEFAULT_AGENT_OWNER,
+            identity_source=IdentitySource.FACTORY_BLUEPRINT,
+            creator=DEFAULT_AGENT_CREATOR,
+        )
+        factory.approve(parent_bid, "1.0.1", approver="human-lead", evidence="parent upgrade")
+        factory.reversion(parent_bid, "1.0.1", "1.0.0", evidence="parent upgrade")
+
+        # Restart: same durable factory, empty kernel/runtime registries.
+        kernels = KernelRegistry()
+        restarted_factory = AgentFactory(
+            str(tmp_path / "factory.db"),
+            authorizer=auth,
+            allowed_capabilities=set(APPROVED_DOMAIN_ROSTER) | {"respond", "general", "search", "forge"},
+            kernel_registry=kernels,
+            runtime_registry=RuntimeRegistry(),
+            is_prompt_published=prompts.is_published,
+            prompt_resolver=prompts,
+            is_skill_published=lambda sid, ver: skills.get(sid, ver).status is SkillStatus.PUBLISHED,
+        )
+        restarted = RequestedAgentService(
+            factory=restarted_factory,
+            prompt_registry=prompts,
+            skill_registry=skills,
+            kernel_registry=kernels,
+            approver="human-lead",
+            self_improve_authorizer=auth,
+        )
+        result = restarted.request_agent(
+            _request(domain=" ReSeArCh ", blueprint_id="specialty-v2")
+        )
+        child = kernels.get_required(result.agent_id)
+        assert result.proposal is not None
+        assert result.proposal.parent_id == parent_bid
+        assert result.proposal.domain == "research"
+        assert child.domain == "research"
+        assert child.parent_id == parent_bid
+        assert child.owner_id == DEFAULT_AGENT_OWNER
+        assert restarted_factory.get(parent_bid, "1.0.1").status is BlueprintStatus.ACTIVE
+        parent = next(
+            agent
+            for agent in kernels.list_agents()
+            if agent.metadata.get("blueprint_id") == parent_bid
+        )
+        assert parent.metadata["blueprint_version"] == "1.0.1"
+        assert child.metadata["blueprint_id"] == "specialty-v2"
+        restarted_factory.close()
     finally:
         factory.close()
         prompts.close()

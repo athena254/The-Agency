@@ -25,7 +25,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
@@ -33,7 +33,7 @@ from typing import Any
 
 import structlog
 
-from agency.capability.contract import CapabilityManifest
+from agency.capability.contract import CapabilityManifest, CapabilityType, verify_manifest_digest
 from agency.factory.compose import compose_system_prompt
 from agency.factory.prompts import (
     REAP_SAFETY_PROMPT_ID,
@@ -630,6 +630,72 @@ class AgentFactory:
                 f"{bp.owner_id!r}."
             )
 
+    def allows_capability(self, name: str) -> bool:
+        """Whether a caller may pin ``name`` as an L0 capability."""
+        if not isinstance(name, str):
+            return False
+        return name.strip().lower() in self._allowed
+
+    def _revalidate_manifest(self, bp: Blueprint) -> CapabilityManifest | None:
+        """One fail-closed revalidation path for approval, activation,
+        recovery and rollback (reversion).
+
+        Recomputes the canonical manifest digest, rechecks the requested
+        permissions against the current allowlist, and checks every direct and
+        transitive pin against the live native publication authority. A retired
+        or unverifiable required pin refuses the transition without touching
+        the currently active revision.
+        """
+        if not bp.capability_manifest_json:
+            return None
+        try:
+            manifest = CapabilityManifest.from_dict(json.loads(bp.capability_manifest_json))
+        except (TypeError, ValueError, KeyError) as exc:
+            raise ValueError(f"corrupt capability manifest record: {exc}") from exc
+        verify_manifest_digest(manifest)
+        try:
+            _normalize_caps(list(manifest.requested_permissions), self._allowed)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"manifest permission revalidation failed: {exc}") from exc
+        authorities: dict[CapabilityType, tuple[Any | None, str]] = {
+            CapabilityType.SKILL: (self._is_skill_published, "skill"),
+            CapabilityType.WORKFLOW: (self._is_workflow_published, "workflow"),
+            CapabilityType.PROMPT: (self._is_prompt_published, "prompt"),
+        }
+        for ref in manifest.direct_refs + manifest.resolved_refs:
+            callback, kind = authorities.get(ref.capability_type, (None, ref.capability_type.value))
+            if callback is None:
+                raise ValueError(
+                    f"manifest pin {ref} unverifiable: no {kind} publication callback"
+                )
+            try:
+                eligible = callback(ref.capability_id, ref.version)
+            except Exception as exc:  # noqa: BLE001 - dependency failure fails closed
+                raise ValueError(f"manifest pin {ref} revalidation failed closed: {exc}") from exc
+            if eligible is not True:
+                raise ValueError(
+                    f"manifest pin {ref} is not published (required dependency unavailable)."
+                )
+        return manifest
+
+    def _other_active_versions(self, bp: Blueprint) -> list[str]:
+        """Other ACTIVE revisions of the same logical profile (blueprint id)."""
+        rows = self._conn.execute(
+            "SELECT version FROM blueprints WHERE blueprint_id = ? AND status = ?"
+            " AND version <> ? ORDER BY version",
+            (bp.blueprint_id, BlueprintStatus.ACTIVE.value, bp.version),
+        ).fetchall()
+        return [str(row[0]) for row in rows]
+
+    def _require_single_active_revision(self, bp: Blueprint) -> None:
+        """Race guard: another writer committed an ACTIVE revision meanwhile."""
+        active = self._other_active_versions(bp)
+        if active:
+            raise ValueError(
+                f"another ACTIVE revision exists for {bp.blueprint_id}: {active} "
+                "(use governed reversion)."
+            )
+
     def close(self) -> None:
         """Close the underlying SQLite connection (idempotent)."""
         conn, self._conn = self._conn, None  # type: ignore[assignment]
@@ -887,6 +953,8 @@ class AgentFactory:
         ):
             raise ValueError("capability manifest drift at approval (fail closed).")
         manifest_json = incoming_manifest or bp.capability_manifest_json
+        if manifest_json:
+            self._revalidate_manifest(replace(bp, capability_manifest_json=manifest_json))
         now = _now_iso()
         with self._conn:
             cur = self._conn.execute(
@@ -958,6 +1026,20 @@ class AgentFactory:
         the state read, registration, and audit commit so revoke cannot read
         a stale APPROVED snapshot during registration.
         """
+        # One ACTIVE revision per logical profile: a stale caller that
+        # activates a newer approved revision goes through the same atomic
+        # governed replacement path (reversion) instead of creating a second
+        # active identity. The transaction guard below still catches races.
+        candidate = self.get(blueprint_id, version)
+        if candidate.status is BlueprintStatus.APPROVED and not candidate.runtime_agent_id:
+            superseded = self._other_active_versions(candidate)
+            if superseded:
+                return self.reversion(
+                    blueprint_id,
+                    version,
+                    superseded[-1],
+                    evidence=f"Governed activation superseded {superseded[-1]}",
+                )
         agent: Agent | None = None
         registration_attempted = False
         try:
@@ -972,6 +1054,8 @@ class AgentFactory:
                 if bp.runtime_agent_id:
                     raise ValueError("blueprint already active (race/restart ambiguity).")
                 self.validate(bp.blueprint_id, bp.version)
+                self._require_single_active_revision(bp)
+                self._revalidate_manifest(bp)
                 metadata: dict[str, Any] = self._typed_metadata(bp)
                 if bp.prompt_refs:
                     if self._prompt_resolver is None:
@@ -1079,6 +1163,7 @@ class AgentFactory:
                         "recovery requires an ACTIVE blueprint with a recorded runtime id."
                     )
                 self.validate(bp.blueprint_id, bp.version)
+                self._revalidate_manifest(bp)
                 if bp.role is Role.UNCLASSIFIED:
                     raise ValueError(
                         "legacy ACTIVE blueprint requires approved classification before recovery."
@@ -1264,6 +1349,8 @@ class AgentFactory:
                         "reversion would change the logical identity role/owner/domain; refused."
                     )
                 self.validate(bp.blueprint_id, bp.version)
+                self._revalidate_manifest(old)
+                self._revalidate_manifest(bp)
                 metadata: dict[str, Any] = self._typed_metadata(bp)
                 if bp.prompt_refs:
                     if self._prompt_resolver is None:

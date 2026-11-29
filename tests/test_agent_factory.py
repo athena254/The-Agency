@@ -542,9 +542,12 @@ def test_version_isolation_new_version_needs_approval(tmp_path) -> None:
         with pytest.raises(ValueError):
             fac.activate("analyst", "1.0.1")
         fac.approve("analyst", "1.0.1", approver="lead", evidence="e2")
+        # A stale plain activation is routed through the governed replacement
+        # path, so it cannot leave two ACTIVE revisions behind.
         second = fac.activate("analyst", "1.0.1")
         assert second.id != first.id
-        assert kernels.get_required(first.id).revoked is False
+        assert fac.get("analyst", "1.0.0").status is BlueprintStatus.REVOKED
+        assert kernels.get_required(first.id).revoked is True
         assert {c.name for c in second.capabilities} == {"inspect", "summarize"}
     finally:
         fac.close()
@@ -1222,5 +1225,157 @@ def test_capability_manifest_payload_bounds_and_digest(tmp_path) -> None:
                     "digest": "sha256:" + "0" * 64,
                 },
             )
+    finally:
+        fac.close()
+
+
+# ---------------------------------------------------------------------------
+# Task 2 — governed manifest activation, recovery and rollback
+# ---------------------------------------------------------------------------
+
+
+def _manifest_with_pin(version: str, skill_id: str) -> Any:
+    from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
+
+    pin = CapabilityRef(CapabilityType.SKILL, skill_id, "1.0.0")
+    return CapabilityManifest(
+        1,
+        f"analyst-profile@{version}",
+        "domain",
+        "research",
+        (pin,),
+        (pin,),
+        (),
+        ("inspect",),
+    )
+
+
+def test_required_pin_retired_after_approval_keeps_old_active(tmp_path) -> None:
+    live = {"required-skill": True}
+    fac, kernels, _ = _factory(
+        tmp_path,
+        authorizer=lambda actor, perm: perm == "agent.approve",
+        is_skill_published=lambda sid, ver: live.get(sid, False),
+    )
+    try:
+        _draft(fac)
+        fac.approve("analyst", "1.0.0", approver="approver", evidence="review-1")
+        old = fac.activate("analyst", "1.0.0")
+        _draft(fac, version="1.0.1", capability_manifest=_manifest_with_pin("1.0.1", "required-skill"))
+        fac.approve("analyst", "1.0.1", approver="approver", evidence="review-2")
+        live["required-skill"] = False
+        with pytest.raises(ValueError, match="manifest pin|not published"):
+            fac.reversion("analyst", "1.0.1", "1.0.0", evidence="upgrade")
+        assert fac.get("analyst", "1.0.0").status is BlueprintStatus.ACTIVE
+        assert fac.get("analyst", "1.0.1").status is BlueprintStatus.APPROVED
+        assert fac.get("analyst", "1.0.1").runtime_agent_id is None
+        assert kernels.get_required(old.id).revoked is False
+    finally:
+        fac.close()
+
+
+def test_interrupted_replacement_is_retryable_and_recoverable(tmp_path) -> None:
+    state = {"fail": False}
+
+    def published(sid: str, ver: str) -> bool:
+        if state["fail"]:
+            raise RuntimeError("capability registry unavailable")
+        return True
+
+    fac, _kernels, _runtimes = _factory(
+        tmp_path,
+        authorizer=lambda actor, perm: perm in {"agent.approve", "agent.recover"},
+        is_skill_published=published,
+    )
+    try:
+        _draft(fac, capability_manifest=_manifest_with_pin("1.0.0", "stable-skill"))
+        fac.approve("analyst", "1.0.0", approver="approver", evidence="review-1")
+        fac.activate("analyst", "1.0.0")
+        _draft(
+            fac,
+            version="1.0.1",
+            capability_manifest=_manifest_with_pin("1.0.1", "stable-skill"),
+        )
+        fac.approve("analyst", "1.0.1", approver="approver", evidence="review-2")
+        state["fail"] = True
+        with pytest.raises(ValueError, match="failed closed"):
+            fac.reversion("analyst", "1.0.1", "1.0.0", evidence="interrupted upgrade")
+        assert fac.get("analyst", "1.0.0").status is BlueprintStatus.ACTIVE
+        assert fac.get("analyst", "1.0.1").status is BlueprintStatus.APPROVED
+        assert fac.get("analyst", "1.0.1").runtime_agent_id is None
+        state["fail"] = False
+        replacement = fac.reversion("analyst", "1.0.1", "1.0.0", evidence="retried upgrade")
+
+        restarted = AgentFactory(
+            str(tmp_path / "factory.db"),
+            authorizer=lambda actor, perm: perm in {"agent.approve", "agent.recover"},
+            is_skill_published=published,
+            allowed_capabilities={"inspect", "summarize"},
+            kernel_registry=KernelRegistry(),
+            runtime_registry=RuntimeRegistry(),
+        )
+        try:
+            recovered = restarted.recover_active(
+                "analyst", "1.0.1", actor="recovery-operator", evidence="restart"
+            )
+            assert recovered.id == replacement.id
+        finally:
+            restarted.close()
+    finally:
+        fac.close()
+
+
+def test_stale_activation_cannot_create_a_second_active_revision(tmp_path) -> None:
+    fac, kernels, _runtimes = _factory(tmp_path)
+    try:
+        _draft(fac)
+        fac.approve("analyst", "1.0.0", approver="approver", evidence="review-1")
+        fac.activate("analyst", "1.0.0")
+        _draft(fac, version="1.0.1")
+        fac.approve("analyst", "1.0.1", approver="approver", evidence="review-2")
+        replacement = fac.reversion("analyst", "1.0.1", "1.0.0", evidence="upgrade")
+        _draft(fac, version="1.0.2")
+        fac.approve("analyst", "1.0.2", approver="approver", evidence="review-3")
+        stale = fac.activate("analyst", "1.0.2")
+        assert [bp.version for bp in fac.list_versions("analyst") if bp.status is BlueprintStatus.ACTIVE] == [
+            "1.0.2"
+        ]
+        assert fac.get("analyst", "1.0.1").status is BlueprintStatus.REVOKED
+        assert stale.id != replacement.id
+        assert sum(1 for agent in kernels.list_agents() if agent.metadata.get("blueprint_id") == "analyst") == 1
+        assert kernels.get_required(replacement.id).revoked is True
+    finally:
+        fac.close()
+
+
+def test_recovery_and_rollback_revalidate_revoked_dependency(tmp_path) -> None:
+    live = {"dep-a": True, "dep-b": True}
+    fac, kernels, _runtimes = _factory(
+        tmp_path,
+        authorizer=lambda actor, perm: perm in {"agent.approve", "agent.recover"},
+        is_skill_published=lambda sid, ver: live.get(sid, False),
+    )
+    try:
+        _draft(fac, capability_manifest=_manifest_with_pin("1.0.0", "dep-a"))
+        fac.approve("analyst", "1.0.0", approver="approver", evidence="review-1")
+        old = fac.activate("analyst", "1.0.0")
+        _draft(
+            fac,
+            version="1.0.1",
+            capability_manifest=_manifest_with_pin("1.0.1", "dep-b"),
+        )
+        fac.approve("analyst", "1.0.1", approver="approver", evidence="review-2")
+        live["dep-b"] = False
+        with pytest.raises(ValueError, match="manifest pin|not published"):
+            fac.reversion("analyst", "1.0.1", "1.0.0", evidence="rollback target revoked")
+        assert fac.get("analyst", "1.0.0").status is BlueprintStatus.ACTIVE
+        assert fac.get("analyst", "1.0.1").status is BlueprintStatus.APPROVED
+        live["dep-a"] = False
+        with pytest.raises(ValueError, match="manifest pin|not published"):
+            fac.recover_active(
+                "analyst", "1.0.0", actor="recovery-operator", evidence="restart"
+            )
+        assert kernels.get_required(old.id).revoked is False
+        assert fac.get("analyst", "1.0.0").status is BlueprintStatus.ACTIVE
     finally:
         fac.close()
