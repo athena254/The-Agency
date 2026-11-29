@@ -10,7 +10,7 @@ from pathlib import Path
 
 from agency.forge.evidence import EvidenceStore
 from agency.forge.merge_queue import MergeQueueStore
-from agency.forge.orchestration import BlacksmithOps, JobState
+from agency.forge.orchestration import BlacksmithOps, ForgeJob, JobState
 from tests._fake_paths import FAKE_REPO
 from tests.test_forge_orchestration import _report
 
@@ -118,6 +118,49 @@ def test_stale_verdict_after_expired_lease_redispatch_is_fenced(tmp_path: Path) 
         assert after.report_id == before.report_id
         assert after.state == before.state
         assert any(e == "result_fenced" for e, _ in ops_events)
+    finally:
+        ops.close()
+
+
+def test_replaced_claim_cannot_block_successor(tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    def runner(*_a: object, **_k: object) -> object:
+        calls.append(1)
+        return _report()
+
+    ops = _ops(tmp_path, runner)
+    try:
+        job = ops.submit("Build", "do work", FAKE_REPO)
+        original_claim = ops._claim_job
+
+        def claim_then_replace(candidate: ForgeJob) -> ForgeJob:
+            claimed = original_claim(candidate)
+            assert claimed is not None
+            successor = claimed.model_copy(
+                update={
+                    "attempts": claimed.attempts + 1,
+                    "lease_gen": claimed.lease_gen + 1,
+                    "lease_owner": "successor",
+                }
+            )
+            with ops._transaction() as conn:
+                conn.execute(
+                    "UPDATE forge_jobs SET attempts = ?, lease_gen = ?, document = ?"
+                    " WHERE job_id = ?",
+                    (successor.attempts, successor.lease_gen, successor.model_dump_json(), job.job_id),
+                )
+            return claimed
+
+        ops._claim_job = claim_then_replace  # type: ignore[method-assign]
+        result = ops.dispatch_next()
+        stored = ops.get(job.job_id)
+        assert stored is not None
+        assert stored.state is JobState.DISPATCHED
+        assert stored.lease_gen == 2
+        assert stored.lease_owner == "successor"
+        assert result is None
+        assert calls == []
     finally:
         ops.close()
 

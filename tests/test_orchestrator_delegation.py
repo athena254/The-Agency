@@ -230,6 +230,47 @@ async def test_specialized_delegates_to_one_subagent_leaf() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("at_dispatch", [False, True])
+async def test_subagent_cannot_cross_parent_task_binding(at_dispatch: bool) -> None:
+    orch = _orchestrator()
+    await orch.start()
+    try:
+        await _typed_agent(orch, "research-domain", Role.DOMAIN, blueprint="dom-research")
+        spec = await _typed_agent(
+            orch, "frontend", Role.SPECIALIZED, parent="dom-research", blueprint="spec-frontend"
+        )
+        bound = await orch._task_manager.create_task(title="bound assignment", created_by=spec.id)
+        other = await orch._task_manager.create_task(title="other assignment", created_by=spec.id)
+        leaf = await _typed_agent(
+            orch, "leaf", Role.SUBAGENT, parent="spec-frontend", binding=_binding(bound.task_id)
+        )
+        if at_dispatch:
+            child = await orch._task_manager.create_task(
+                title="child",
+                created_by=leaf.id,
+                parent_id=other.task_id,
+                input={
+                    "_delegation": {
+                        "parent_agent_id": spec.id,
+                        "target_agent_id": leaf.id,
+                        "parent_task_id": other.task_id,
+                        "typed": True,
+                    }
+                },
+            )
+            refusal = await orch._validate_delegation_at_dispatch(child)
+            assert refusal is not None and "subagent_wrong_parent_task" in refusal
+        else:
+            with pytest.raises(ValueError, match="subagent_wrong_parent_task"):
+                await orch.delegate_task(other.task_id, leaf.id, description="do work")
+            assert all(
+                task.parent_id != other.task_id for task in await orch._task_manager.list_tasks()
+            )
+    finally:
+        await orch.stop()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["extra_level", "cross_domain", "revoked_parent"])
 async def test_denied_delegation_creates_no_child(case: str) -> None:
     orch = _orchestrator()

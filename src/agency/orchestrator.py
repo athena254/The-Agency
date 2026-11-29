@@ -681,7 +681,7 @@ class AgencyOrchestrator:
             parent_ctx.role is not Role.UNCLASSIFIED and target_ctx.role is not Role.UNCLASSIFIED
         )
         if typed_admission:
-            require_delegation(parent_ctx, target_ctx, now=utcnow())  # zero-op refusal
+            require_delegation(parent_ctx, target_ctx, parent_task_id=parent.task_id, now=utcnow())
 
         scope = f"{title.strip()}\n{description.strip()}"[:2000]
         replay_key = delegation_replay_key(parent_task_id, target.id, scope)
@@ -1457,6 +1457,8 @@ class AgencyOrchestrator:
             # Legacy untyped plumbing was admitted under the depth guard only;
             # do not re-validate it as a typed relationship at dispatch.
             return None
+        if task.parent_id is None or facts.get("parent_task_id") != task.parent_id:
+            return "recorded delegation does not match the task's parent"
         target_id = facts.get("target_agent_id")
         parent_id = facts.get("parent_agent_id")
         target = self._identity_registry.get(target_id) if isinstance(target_id, str) else None
@@ -1469,6 +1471,7 @@ class AgencyOrchestrator:
             require_delegation(
                 DelegationContext.from_agent(parent),
                 DelegationContext.from_agent(target),
+                parent_task_id=task.parent_id,
                 now=utcnow(),
             )
         except DelegationRefused as exc:

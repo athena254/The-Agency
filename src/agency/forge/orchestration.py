@@ -929,8 +929,9 @@ class BlacksmithOps:
                 f"stored role={getattr(stored, 'role', 'MISSING')!r}"
             )
             self._fenced(job, "role_swap_refused", detail)
+            # Use the original claim for the CAS so a newer lease stays untouched.
             blocked = self._transition(
-                (stored or job).model_copy(update={"failure_detail": detail[:MAX_DETAIL_CHARS]}),
+                job.model_copy(update={"failure_detail": detail[:MAX_DETAIL_CHARS]}),
                 JobState.BLOCKED,
                 "role_swap_blocked",
                 detail,
