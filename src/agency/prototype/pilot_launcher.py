@@ -630,6 +630,7 @@ async def serve(settings: Settings) -> None:
     from agency.llm.adapter import LLMAdapter
     from agency.orchestrator import AgencyOrchestrator
     from agency.prototype.app import create_app
+    from agency.prototype.planning_api import OwnerDataStore
     from agency.telegram.budget_store import BetaBudgetStore
 
     current = validate(
@@ -757,6 +758,9 @@ async def serve(settings: Settings) -> None:
         )
         app.state.memory_db_path = str(settings.data_dir / "memory.db")
         app.state.memory_markdown_root = str(settings.data_dir.parent / "memory" / "markdown")
+        app.state.planning_calendar_store = OwnerDataStore(
+            settings.data_dir / "planning_calendar.json"
+        )
         server = uvicorn.Server(build_server_config(app, settings))
         print(f"Owner token file: {settings.data_dir / 'owner.token'}")
         scheme = "https" if settings.tls_certfile is not None else "http"

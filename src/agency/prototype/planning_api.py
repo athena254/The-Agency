@@ -12,6 +12,7 @@ import secrets
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Request
@@ -90,13 +91,80 @@ class OwnerData:
     sequence: int = 0
 
 
+class _SavingLock:
+    """RLock that flushes the backing file after a successful mutating block."""
+
+    def __init__(self, store: OwnerDataStore, lock: threading.RLock) -> None:
+        self._store = store
+        self._lock = lock
+
+    def __enter__(self) -> threading.RLock:
+        self._lock.acquire()
+        return self._lock
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        try:
+            if exc_type is None:
+                self._store.save()
+        finally:
+            self._lock.release()
+        return False
+
+
 class OwnerDataStore:
-    def __init__(self) -> None:
-        self.lock = threading.RLock()
-        self._owners: dict[str, OwnerData] = {}
+    """Owner-scoped planning/calendar data, optionally backed by one JSON file.
+
+    With no ``path`` the store stays in memory (test/embedded default). A bound
+    path is loaded on construction and rewritten atomically after every
+    successful ``with store.lock:`` block, so planning items, calendar events,
+    bindings and sequences all survive an app restart from the same binding.
+    """
+
+    def __init__(self, path: str | Path | None = None) -> None:
+        self._path = Path(path) if path is not None else None
+        self._raw_lock = threading.RLock()
+        self.lock = _SavingLock(self, self._raw_lock)
+        self._owners = self._load()
+
+    @property
+    def path(self) -> Path | None:
+        return self._path
+
+    def _load(self) -> dict[str, OwnerData]:
+        if self._path is None or not self._path.exists():
+            return {}
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+            return {
+                owner_id: OwnerData(
+                    items=dict(data["items"]),
+                    events=dict(data["events"]),
+                    bindings=dict(data["bindings"]),
+                    sequence=int(data["sequence"]),
+                )
+                for owner_id, data in raw.items()
+            }
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}
+
+    def save(self) -> None:
+        if self._path is None:
+            return
+        payload = {
+            owner_id: {
+                "items": data.items,
+                "events": data.events,
+                "bindings": data.bindings,
+                "sequence": data.sequence,
+            }
+            for owner_id, data in self._owners.items()
+        }
+        tmp = self._path.with_name(self._path.name + ".tmp")
+        tmp.write_text(json.dumps(payload, sort_keys=True, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(self._path)
 
     def bucket(self, owner_id: str) -> OwnerData:
-        with self.lock:
+        with self._raw_lock:
             return self._owners.setdefault(owner_id, OwnerData())
 
 

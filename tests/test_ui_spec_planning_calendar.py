@@ -8,6 +8,7 @@ from pydantic import SecretStr
 
 from agency.admission.auth import OwnerAuthenticator
 from agency.prototype.app import create_app
+from agency.prototype.planning_api import OwnerDataStore
 from tests.test_owner_service import concrete as concrete_fixture
 from tests.test_owner_service import make_service
 
@@ -545,3 +546,81 @@ async def test_calendar_write_guard_semantics(ui_api):
     assert (
         await client.request("DELETE", "/api/pilot/calendar/events/missing", json={"version": 1})
     ).status_code == 404
+
+
+async def test_planning_and_calendar_survive_restart_and_stay_scoped(ui_api, tmp_path):
+    """Both stores are bound to one file and survive an app restart.
+
+    Request-ID replay still works after the restart, and a planning move
+    changes only planning state -- the calendar event is untouched.
+    """
+    client, c, app = ui_api
+    store_path = tmp_path / "planning_calendar.json"
+    app.state.planning_calendar_store = OwnerDataStore(store_path)
+
+    item_response = await new_item(
+        client, "durable-plan", title="Survives restart", due_date="2026-12-02"
+    )
+    assert item_response.status_code == 202, item_response.text
+    item = item_response.json()["item"]
+    event_response = await new_event(client, "durable-event")
+    assert event_response.status_code == 202, event_response.text
+    event = event_response.json()["event"]
+
+    # Rebuild the app from the same storage binding (restart).
+    app2 = create_app(
+        c["butler"],
+        pilot=app.state.pilot,
+        authenticator=app.state.owner_authenticator,
+        forge_db=tmp_path / "forge-app2.db",
+    )
+    app2.state.planning_calendar_store = OwnerDataStore(store_path)
+    async with c["client"](
+        transport=ASGITransport(app=app2), base_url="http://127.0.0.1"
+    ) as client2:
+        client2.headers.update(
+            {
+                "Authorization": f"Bearer {OWNER_TOKEN}",
+                "X-Prototype-CSRF": app2.state.csrf_token,
+                "Origin": "http://127.0.0.1",
+            }
+        )
+
+        read_item = await client2.get(f"/api/pilot/planning-items/{item['id']}")
+        assert read_item.status_code == 200, read_item.text
+        assert read_item.json() == item
+        window = (
+            await client2.get("/api/pilot/calendar?start=2026-12-01&end=2026-12-03")
+        ).json()
+        assert any(entry["id"] == event["id"] for entry in window["entries"])
+
+        # Request-ID replay survives the restart.
+        replay_item_response = await new_item(
+            client2, "durable-plan", title="Survives restart", due_date="2026-12-02"
+        )
+        assert replay_item_response.status_code == 200, replay_item_response.text
+        assert replay_item_response.json()["replayed"] is True
+        assert replay_item_response.json()["item"] == item
+        replay_event_response = await new_event(client2, "durable-event")
+        assert replay_event_response.status_code == 200, replay_event_response.text
+        assert replay_event_response.json()["replayed"] is True
+
+        # A planning move changes only planning state.
+        moved = await client2.patch(
+            f"/api/pilot/planning-items/{item['id']}",
+            json={"version": item["version"], "status": "ready"},
+        )
+        assert moved.status_code == 200, moved.text
+        assert moved.json()["status"] == "ready"
+        after = (
+            await client2.get("/api/pilot/calendar?start=2026-12-01&end=2026-12-03")
+        ).json()
+        after_events = [entry for entry in after["entries"] if entry["id"] == event["id"]]
+        assert len(after_events) == 1
+        assert after_events[0]["title"] == event["title"]
+        assert after_events[0]["version"] == event["version"]
+
+    # Reopen from disk: the move persisted and the event is unchanged.
+    reopened = OwnerDataStore(store_path)
+    assert reopened.bucket("owner").items[item["id"]]["status"] == "ready"
+    assert reopened.bucket("owner").events[event["id"]]["version"] == event["version"]
