@@ -31,6 +31,12 @@ $env:AGENCY_PYTHON = 'C:/Users/PC/The-Agency/.venv/Scripts/python.exe'
 npm.cmd --prefix gui run test:e2e -- e2e/butler.spec.ts e2e/collaboration.spec.ts                                                                                                                                       # 30 passed (desktop + mobile)
 ```
 
+**Final gate re-run at `92943d2`** (after every release-gate commit): Task 0 201 passed,
+Task 1 172 passed, Task 2 159 passed, Task 3 85 passed, Task 4 UI 23 passed, release-gate
+tests 5 passed, Playwright 30/30; Ruff check/format clean on all 27 changed Python files;
+`git diff --check` clean. The larger Python totals than the per-commit rows above are due to
+the regression tests added by the release gate.
+
 Mypy reports **9 pre-existing errors** in memory-service wiring (`memory/service/store.py`, `orchestrator.py`, `butler/service.py`, `api/server.py`) — identical to the baseline at `92a5634`; no new mypy error was introduced.
 
 ## Saved journey evidence (controlled echo provider + temporary DBs)
