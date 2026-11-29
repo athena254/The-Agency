@@ -7,12 +7,13 @@ from typing import Any
 
 import structlog
 
+from agency.agents.skill_mixin import SkillAwareAgent
 from agency.llm.adapter import LLMAdapter
 
 logger = structlog.get_logger(__name__)
 
 
-class DemoAgent:
+class DemoAgent(SkillAwareAgent):
     """A demo agent that uses the LLM adapter for responses.
 
     Works in two modes:

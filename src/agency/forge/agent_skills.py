@@ -14,6 +14,14 @@ from agency.kernel.identity import Role
 MAX_SKILL_CHARS = 2400
 
 _FORGE_INSTRUCTIONS: dict[str, str] = {
+    "coding": """SKILL: coding (single Agency coding domain agent)
+1. Take one goal at a time and route it through the Forge coding router: bounded edits for exact changes, apprentice for small factory-owned work, striker for external CLI workers. Never bypass the router.
+2. Write or identify the failing test before the fix. Keep the change small, with one clear seam and reusable helpers rather than scattered conditionals.
+3. Work only in the assigned repository and isolated worktree. Never touch protected paths, CI, gates, rubrics, gold sets, other agents' worktrees, secrets or skill rules.
+4. Run the real gates and report exact commands, summaries and changed paths. A self-report, a green unit test or a registered skill is not evidence on its own.
+5. Use the ECC split: builders do not judge their own work; risky work needs an independent critic from a different family; held-out tests stay unseen.
+6. Never merge, push, tag, release or deploy. Prepare a decision brief with report ids and caveats; a named human approves.
+""",
     "striker": """SKILL: striker (bounded coding worker)
 1. Read the work order before editing. Write PLAN.md first with Goal, Approach, Files, Tests and Risks. Do not edit code before that plan exists.
 2. Edit only the files named in the work order and the plan. Never touch .env, gates, CI, or other agents' worktrees.
@@ -43,7 +51,7 @@ def _approved_profile(role: str) -> AgentSkillProfile:
     return AgentSkillProfile(
         profile_id=f"forge-{role}",
         version="1.0.0",
-        role=Role(role),
+        role=Role.DOMAIN if role == "coding" else Role(role),
         status="APPROVED",
         approver="owner-approved-forge-config",
         provenance=f"forge configuration: {role} role profile",
@@ -58,7 +66,8 @@ _PROFILES: dict[str, AgentSkillProfile] = {
 
 def skill_for(role: str) -> str:
     """Return approved, versioned instructions; unknown roles fail closed."""
-    normalized = normalize_forge_role(str(role))
+    candidate = role.strip().lower()
+    normalized = candidate if candidate == "coding" else normalize_forge_role(role)
     profile = _PROFILES.get(normalized)
     if profile is None or profile.status != "APPROVED" or not profile.instruction_body:
         raise ValueError(f"no approved skill profile for forge role {role!r}")
