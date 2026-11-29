@@ -33,7 +33,15 @@ from agency.factory.service import AgentFactory, Blueprint, BlueprintStatus
 from agency.factory.skill_profile import ProfileResolution, ResolvedSkillPin
 from agency.kernel.audit import BetaAuditLog
 from agency.kernel.delegation_policy import delegation_replay_key
-from agency.kernel.identity import Agent, Capability, IdentitySource, Role, TaskBinding, TrustLevel, utcnow
+from agency.kernel.identity import (
+    Agent,
+    Capability,
+    IdentitySource,
+    Role,
+    TaskBinding,
+    TrustLevel,
+    utcnow,
+)
 from agency.kernel.policies import ActionClass
 from agency.llm.adapter import LLMAdapter
 from agency.llm.config import LLMConfig, ProviderKind
@@ -222,7 +230,7 @@ def _governed_blueprint(
         role=role,
         owner_id=OWNER_ID,
         parent_id=parent,
-        skill_refs=((pin.skill_id, pin.version) for pin in pins),
+        skill_refs=tuple((pin.skill_id, pin.version) for pin in pins),
         task_binding=binding,
         skill_profile_json=json.dumps(
             ProfileResolution(
@@ -248,9 +256,11 @@ def _register_typed(
 ) -> Agent:
     agent = Agent(
         id=agent_id,
-        name={"domain": "Domain Fixture", "specialized": "Specialist Fixture", "subagent": "Subagent Fixture"}.get(
-            agent_id, agent_id
-        ),
+        name={
+            "domain": "Domain Fixture",
+            "specialized": "Specialist Fixture",
+            "subagent": "Subagent Fixture",
+        }.get(agent_id, agent_id),
         domain=_DOMAIN,
         role=role,
         identity_source=IdentitySource.FACTORY_BLUEPRINT,
@@ -440,11 +450,13 @@ def create_e2e_app() -> FastAPI:
             registry.transition(skill_id, version, SkillStatus.TESTING, "e2e fixture")
             registry.transition(skill_id, version, SkillStatus.APPROVED, "e2e fixture")
             registry.publish(skill_id, version, "e2e fixture")
-            return cast(str, SkillCapabilityAdapter(registry).get(skill_id, version).content_digest)
+            return SkillCapabilityAdapter(registry).get(skill_id, version).content_digest
 
         digest = publish(_SKILL, _SKILL_VERSION)
         optional_digest = publish(_OPTIONAL_SKILL, _OPTIONAL_VERSION)
-        registry.transition(_OPTIONAL_SKILL, _OPTIONAL_VERSION, SkillStatus.DEPRECATED, "e2e fixture")
+        registry.transition(
+            _OPTIONAL_SKILL, _OPTIONAL_VERSION, SkillStatus.DEPRECATED, "e2e fixture"
+        )
         registry.transition(_OPTIONAL_SKILL, _OPTIONAL_VERSION, SkillStatus.RETIRED, "e2e fixture")
         journey["digests"] = {"skill": digest, "optional": optional_digest}
 
@@ -531,7 +543,10 @@ def create_e2e_app() -> FastAPI:
             return JSONResponse({"detail": "root_task_unavailable"}, status_code=409)
         try:
             frontend_task = await orchestrator.delegate_task(
-                root.task_id, _FRONTEND, title="a11y", description="review accessibility with approved pin"
+                root.task_id,
+                _FRONTEND,
+                title="a11y",
+                description="review accessibility with approved pin",
             )
             leaf_task = await orchestrator.delegate_task(
                 frontend_task.task_id,
@@ -570,7 +585,9 @@ def create_e2e_app() -> FastAPI:
             "manifest_digest": assignment["manifest_digest"],
             "executor_id": assignment["executor_id"],
             "operation_calls": len(operation_calls),
-            "available_pins": [pin["skill_id"] + "@" + pin["version"] for pin in assignment["pins"]],
+            "available_pins": [
+                pin["skill_id"] + "@" + pin["version"] for pin in assignment["pins"]
+            ],
             "unavailable_reason": assignment["unavailable"][0]["reason"],
             "expires_at": deadline.isoformat(),
         }

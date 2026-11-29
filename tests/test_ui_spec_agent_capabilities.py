@@ -507,7 +507,9 @@ def _publish_skill(orch: Any, skill_id: str, version: str, implementation: str) 
     return SkillCapabilityAdapter(registry).get(skill_id, version).content_digest
 
 
-def _approved_pin(skill_id: str, version: str, digest: str, *, available: bool = True) -> ResolvedSkillPin:
+def _approved_pin(
+    skill_id: str, version: str, digest: str, *, available: bool = True
+) -> ResolvedSkillPin:
     return ResolvedSkillPin(
         skill_id=skill_id,
         version=version,
@@ -547,7 +549,9 @@ async def test_factory_identity_shows_effective_assignment_evidence(api: Any) ->
         "engineering",
         (),
         tuple(
-            CapabilityRef(CapabilityType.SKILL, pin["skill_id"], pin["version"], digest=pin["digest"])
+            CapabilityRef(
+                CapabilityType.SKILL, pin["skill_id"], pin["version"], digest=pin["digest"]
+            )
             for pin in pins
         ),
         tuple(pin["graph_digest"] for pin in pins),
@@ -624,7 +628,9 @@ async def test_factory_identity_shows_effective_assignment_evidence(api: Any) ->
         input={"description": "a11y", "_capability_assignment": assignment},
     )
 
-    response = await client.get("/api/pilot/agents/frontend-specialized/capabilities?workspace=ws-1")
+    response = await client.get(
+        "/api/pilot/agents/frontend-specialized/capabilities?workspace=ws-1"
+    )
     assert response.status_code == 200, response.text
     body = response.json()
 

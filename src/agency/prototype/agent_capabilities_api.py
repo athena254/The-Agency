@@ -702,11 +702,13 @@ def _skills(ctx: _Ctx) -> dict[str, Any]:
     # Union keeps pins omitted from the admitted set by dispatch visible with
     # the same bounded reason the runtime returned, never a blank "Unknown".
     missing = {
-        (skill_id, version): pin for skill_id, version, pin in pins if (skill_id, version) not in approved
+        (skill_id, version): pin
+        for skill_id, version, pin in pins
+        if (skill_id, version) not in approved
     }
-    for key, reason in unavailable.items():
+    for key in unavailable:
         missing.setdefault(key, {})
-    for (skill_id, version), _pin in missing.items():
+    for skill_id, version in missing:
         label = f"Skill: {skill_id}@{version}"
         bounded = unavailable.get((skill_id, version))
         rows.append(
@@ -714,7 +716,7 @@ def _skills(ctx: _Ctx) -> dict[str, Any]:
                 label,
                 "unavailable" if bounded else None,
                 "runtime" if bounded else "Unknown",
-                None if bounded else None,
+                None,
                 bounded or "pinned_skill_version_unavailable",
             )
         )
@@ -805,9 +807,7 @@ async def _saved_assignment(orchestrator: Any, agent_id: str) -> Mapping[str, An
     for task in tasks:
         task_input = _value(task, "input", None)
         facts = (
-            task_input.get(_CAPABILITY_ASSIGNMENT_KEY)
-            if isinstance(task_input, Mapping)
-            else None
+            task_input.get(_CAPABILITY_ASSIGNMENT_KEY) if isinstance(task_input, Mapping) else None
         )
         if isinstance(facts, Mapping) and _text(facts.get("executor_id")) == agent_id:
             saved.append(facts)

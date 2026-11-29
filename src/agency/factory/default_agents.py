@@ -66,7 +66,9 @@ def default_agent_prompt_refs(domain: str) -> list[tuple[str, str]]:
     ]
 
 
-def default_agent_manifest(domain: str, version: str, capabilities: list[str]) -> CapabilityManifest:
+def default_agent_manifest(
+    domain: str, version: str, capabilities: list[str]
+) -> CapabilityManifest:
     """Capability manifest binding a default agent to its exact prompt pins."""
     refs = tuple(
         CapabilityRef(CapabilityType.PROMPT, prompt_id, prompt_version)

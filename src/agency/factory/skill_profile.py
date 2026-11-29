@@ -21,7 +21,7 @@ from agency.capability.contract import (
     CapabilityType,
     canonical_sha256,
 )
-from agency.capability.resolver import CapabilityResolver, ResolverError
+from agency.capability.resolver import CapabilityResolver
 from agency.kernel.identity import Agent, Role, parse_role
 
 MAX_PINS = 32
@@ -55,7 +55,7 @@ def _nonblank(value: object, label: str, maximum: int = 128) -> str:
 
 def _roles(value: Iterable[Any]) -> tuple[str, ...]:
     if isinstance(value, (str, bytes)) or not isinstance(value, Iterable):
-        raise ValueError("eligible_roles must be a sequence of canonical roles")
+        raise TypeError("eligible_roles must be a sequence of canonical roles")
     out: list[str] = []
     for item in value:
         role = parse_role(item).value
@@ -228,9 +228,7 @@ class ProfileResolution:
 
     @property
     def attached_skills(self) -> tuple[tuple[str, str], ...]:
-        return tuple(
-            (pin.skill_id, pin.version) for pin in self.pins if pin.available
-        )
+        return tuple((pin.skill_id, pin.version) for pin in self.pins if pin.available)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -300,7 +298,7 @@ class ProfileRegistry:
             raise ProfileError("no profile authorizer configured (fail closed)")
         try:
             allowed = self._authorizer(approver, "agent.approve")
-        except Exception as exc:  # noqa: BLE001 - fail closed
+        except Exception as exc:
             raise ProfileError(f"profile authorizer failed closed: {exc}") from exc
         if allowed is not True:
             raise ProfileError(f"approver {approver!r} denied for agent.approve")
@@ -368,40 +366,41 @@ class ProfileRegistry:
 
         resolved: list[ResolvedSkillPin] = []
         for pin in profile.pins:
-            if pin.eligible_roles and role is not None and parse_role(role).value not in pin.eligible_roles:
+            if (
+                pin.eligible_roles
+                and role is not None
+                and parse_role(role).value not in pin.eligible_roles
+            ):
                 reason = "role_not_eligible"
                 if pin.required:
                     raise ProfileResolutionError(reason, f"{profile.ref}: {pin.skill_id}")
-                resolved.append(
-                    self._unavailable_pin(pin, profile, reason, task_scope)
-                )
+                resolved.append(self._unavailable_pin(pin, profile, reason, task_scope))
                 continue
             if pin.min_scope and pin.min_scope not in (task_scope or ""):
                 reason = "scope_exceeded"
                 if pin.required:
                     raise ProfileResolutionError(reason, f"{profile.ref}: {pin.skill_id}")
-                resolved.append(
-                    self._unavailable_pin(pin, profile, reason, task_scope)
-                )
+                resolved.append(self._unavailable_pin(pin, profile, reason, task_scope))
                 continue
-            ref = CapabilityRef(
-                CapabilityType.SKILL, pin.skill_id, pin.version, digest=pin.digest
-            )
+            ref = CapabilityRef(CapabilityType.SKILL, pin.skill_id, pin.version, digest=pin.digest)
             try:
                 graph = resolver.resolve(ref, purpose="governed_composition")
-            except Exception as exc:  # noqa: BLE001 - resolver already fails closed
+            except Exception as exc:
                 reason = _classify_resolution_error(exc)
                 if pin.required:
-                    raise ProfileResolutionError(reason, f"{profile.ref}: {pin.skill_id}: {exc}") from exc
+                    raise ProfileResolutionError(
+                        reason, f"{profile.ref}: {pin.skill_id}: {exc}"
+                    ) from exc
                 resolved.append(self._unavailable_pin(pin, profile, reason, task_scope))
-                self._event("pin.unavailable", profile.approver, f"{profile.ref}:{pin.skill_id}={reason}")
+                self._event(
+                    "pin.unavailable", profile.approver, f"{profile.ref}:{pin.skill_id}={reason}"
+                )
                 continue
             native = next(
                 (
                     node.native_state
                     for node in graph.nodes
-                    if node.ref.capability_id == pin.skill_id
-                    and node.ref.version == pin.version
+                    if node.ref.capability_id == pin.skill_id and node.ref.version == pin.version
                 ),
                 "",
             )
@@ -410,14 +409,16 @@ class ProfileRegistry:
                 if pin.required:
                     raise ProfileResolutionError(reason, f"{profile.ref}: {pin.skill_id}")
                 resolved.append(self._unavailable_pin(pin, profile, reason, task_scope))
-                self._event("pin.unavailable", profile.approver, f"{profile.ref}:{pin.skill_id}={reason}")
+                self._event(
+                    "pin.unavailable", profile.approver, f"{profile.ref}:{pin.skill_id}={reason}"
+                )
                 continue
             permissions = ()
             if skill_registry is not None:
                 try:
                     spec = skill_registry.get(pin.skill_id, pin.version)
                     permissions = tuple(getattr(spec, "permissions", ()) or ())
-                except Exception as exc:  # noqa: BLE001 - resolver already checked existence
+                except Exception as exc:
                     if pin.required:
                         raise ProfileResolutionError(
                             _classify_resolution_error(exc), f"{profile.ref}: {pin.skill_id}"
@@ -426,7 +427,7 @@ class ProfileRegistry:
                 ResolvedSkillPin(
                     skill_id=pin.skill_id,
                     version=pin.version,
-                    digest=graph.root.digest,
+                    digest=str(graph.root.digest or ""),
                     required=pin.required,
                     form=pin.form,
                     eligible_roles=pin.eligible_roles,
@@ -439,7 +440,9 @@ class ProfileRegistry:
                     provenance=profile.provenance,
                 )
             )
-            self._event("pin.resolved", profile.approver, f"{profile.ref}:{pin.skill_id}@{pin.version}")
+            self._event(
+                "pin.resolved", profile.approver, f"{profile.ref}:{pin.skill_id}@{pin.version}"
+            )
 
         suggestion_list = tuple(dict.fromkeys(suggestions))
         ignored = tuple(
@@ -610,8 +613,8 @@ def evaluate_skill_call(
 
 
 __all__ = [
-    "AgentSkillProfile",
     "MAX_PINS",
+    "AgentSkillProfile",
     "ProfileError",
     "ProfileRegistry",
     "ProfileResolution",

@@ -604,12 +604,15 @@ def test_requested_specialty_binds_current_domain_parent_after_upgrade(tmp_path)
         restarted_factory = AgentFactory(
             str(tmp_path / "factory.db"),
             authorizer=auth,
-            allowed_capabilities=set(APPROVED_DOMAIN_ROSTER) | {"respond", "general", "search", "forge"},
+            allowed_capabilities=set(APPROVED_DOMAIN_ROSTER)
+            | {"respond", "general", "search", "forge"},
             kernel_registry=kernels,
             runtime_registry=RuntimeRegistry(),
             is_prompt_published=prompts.is_published,
             prompt_resolver=prompts,
-            is_skill_published=lambda sid, ver: skills.get(sid, ver).status is SkillStatus.PUBLISHED,
+            is_skill_published=lambda sid, ver: (
+                skills.get(sid, ver).status is SkillStatus.PUBLISHED
+            ),
         )
         restarted = RequestedAgentService(
             factory=restarted_factory,
@@ -619,9 +622,7 @@ def test_requested_specialty_binds_current_domain_parent_after_upgrade(tmp_path)
             approver="human-lead",
             self_improve_authorizer=auth,
         )
-        result = restarted.request_agent(
-            _request(domain=" ReSeArCh ", blueprint_id="specialty-v2")
-        )
+        result = restarted.request_agent(_request(domain=" ReSeArCh ", blueprint_id="specialty-v2"))
         child = kernels.get_required(result.agent_id)
         assert result.proposal is not None
         assert result.proposal.parent_id == parent_bid

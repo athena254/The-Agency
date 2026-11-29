@@ -760,7 +760,10 @@ class AgencyOrchestrator:
             "manifest_digest"
         ):
             return "digest_mismatch"
-        lease = raw.get("lease") if isinstance(raw.get("lease"), Mapping) else {}
+        lease: Mapping[str, Any] = {}
+        candidate_lease = raw.get("lease")
+        if isinstance(candidate_lease, Mapping):
+            lease = candidate_lease
         if agent.role is Role.SUBAGENT:
             try:
                 deadline = datetime.fromisoformat(str(lease.get("deadline") or ""))

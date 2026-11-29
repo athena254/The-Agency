@@ -420,7 +420,9 @@ class RequestedAgentService:
             # Provision the approved domain parent through the same governed
             # create -> approve -> activate lifecycle; no raw identity is written.
             ensure_builtin_prompts(self._prompt_registry)
-            capabilities = [name for name in (domain, "respond") if self._factory.allows_capability(name)]
+            capabilities = [
+                name for name in (domain, "respond") if self._factory.allows_capability(name)
+            ]
             self._factory.create(
                 bid,
                 "1.0.0",
@@ -491,9 +493,7 @@ class RequestedAgentService:
             role=role,
             owner_id=owner,
             task_scope=(
-                request.task_scope
-                if isinstance(getattr(request, "task_scope", None), str)
-                else ""
+                request.task_scope if isinstance(getattr(request, "task_scope", None), str) else ""
             ),
             suggestions=suggestions,
             record_ignored=True,
@@ -528,9 +528,7 @@ class RequestedAgentService:
                 lines.append(f"- {skill_id} v{version}: {description}")
         if suggestions:
             lines.append("")
-            lines.append(
-                "## Suggested skills (advisory only; NOT pinned and NOT callable)"
-            )
+            lines.append("## Suggested skills (advisory only; NOT pinned and NOT callable)")
             for skill_id, version in suggestions:
                 lines.append(f"- {skill_id} v{version}: suggestion only")
         lines.extend(
@@ -577,9 +575,7 @@ class RequestedAgentService:
         # Purpose relevance is advisory only; it never authorizes a pin.
         suggestions = self._discover_published_skills(request.purpose, limit=8)
         owner = request.owner_id.strip() or self._domain_owner
-        resolution = self._resolve_profile(
-            request, suggestions, role=Role.SPECIALIZED, owner=owner
-        )
+        resolution = self._resolve_profile(request, suggestions, role=Role.SPECIALIZED, owner=owner)
         attached = resolution.attached_skills if resolution is not None else ()
         ignored = resolution.ignored_suggestions if resolution is not None else suggestions
         profile_json = resolution.to_dict() if resolution is not None else None
@@ -627,7 +623,10 @@ class RequestedAgentService:
         prompt_refs = list(BASE_PROMPT_REFS) + [(pid, prompt_version)]
         pins = tuple(
             [CapabilityRef(CapabilityType.SKILL, sid, ver) for sid, ver in attached]
-            + [CapabilityRef(CapabilityType.PROMPT, ref_id, ref_ver) for ref_id, ref_ver in prompt_refs]
+            + [
+                CapabilityRef(CapabilityType.PROMPT, ref_id, ref_ver)
+                for ref_id, ref_ver in prompt_refs
+            ]
         )
         manifest = CapabilityManifest(
             1,

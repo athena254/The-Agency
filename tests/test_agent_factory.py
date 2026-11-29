@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from threading import Event, Thread
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -1261,7 +1262,9 @@ def test_required_pin_retired_after_approval_keeps_old_active(tmp_path) -> None:
         _draft(fac)
         fac.approve("analyst", "1.0.0", approver="approver", evidence="review-1")
         old = fac.activate("analyst", "1.0.0")
-        _draft(fac, version="1.0.1", capability_manifest=_manifest_with_pin("1.0.1", "required-skill"))
+        _draft(
+            fac, version="1.0.1", capability_manifest=_manifest_with_pin("1.0.1", "required-skill")
+        )
         fac.approve("analyst", "1.0.1", approver="approver", evidence="review-2")
         live["required-skill"] = False
         with pytest.raises(ValueError, match="manifest pin|not published"):
@@ -1337,12 +1340,19 @@ def test_stale_activation_cannot_create_a_second_active_revision(tmp_path) -> No
         _draft(fac, version="1.0.2")
         fac.approve("analyst", "1.0.2", approver="approver", evidence="review-3")
         stale = fac.activate("analyst", "1.0.2")
-        assert [bp.version for bp in fac.list_versions("analyst") if bp.status is BlueprintStatus.ACTIVE] == [
-            "1.0.2"
-        ]
+        assert [
+            bp.version for bp in fac.list_versions("analyst") if bp.status is BlueprintStatus.ACTIVE
+        ] == ["1.0.2"]
         assert fac.get("analyst", "1.0.1").status is BlueprintStatus.REVOKED
         assert stale.id != replacement.id
-        assert sum(1 for agent in kernels.list_agents() if agent.metadata.get("blueprint_id") == "analyst") == 1
+        assert (
+            sum(
+                1
+                for agent in kernels.list_agents()
+                if agent.metadata.get("blueprint_id") == "analyst"
+            )
+            == 1
+        )
         assert kernels.get_required(replacement.id).revoked is True
     finally:
         fac.close()
@@ -1372,9 +1382,7 @@ def test_recovery_and_rollback_revalidate_revoked_dependency(tmp_path) -> None:
         assert fac.get("analyst", "1.0.1").status is BlueprintStatus.APPROVED
         live["dep-a"] = False
         with pytest.raises(ValueError, match="manifest pin|not published"):
-            fac.recover_active(
-                "analyst", "1.0.0", actor="recovery-operator", evidence="restart"
-            )
+            fac.recover_active("analyst", "1.0.0", actor="recovery-operator", evidence="restart")
         assert kernels.get_required(old.id).revoked is False
         assert fac.get("analyst", "1.0.0").status is BlueprintStatus.ACTIVE
     finally:

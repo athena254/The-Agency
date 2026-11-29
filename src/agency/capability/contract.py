@@ -200,7 +200,7 @@ def _ref_from_dict(value: object) -> CapabilityRef:
     if not isinstance(value, dict):
         raise TypeError(f"invalid capability ref: {value!r}")
     return CapabilityRef(
-        CapabilityType.from_value(value.get("capability_type")),
+        CapabilityType.from_value(str(value.get("capability_type") or "")),
         str(value.get("capability_id", "")),
         str(value.get("version", "")),
         digest=value.get("digest"),

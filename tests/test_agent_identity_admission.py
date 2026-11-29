@@ -453,7 +453,9 @@ def test_legacy_active_reconciliation_requires_classification_and_live_pins(tmp_
         live["legacy-pin"] = False
         restarted = AgentFactory(
             str(tmp_path / "legacy-factory.db"),
-            authorizer=lambda actor, perm: perm in {"agent.approve", "agent.recover", "agent.classify"},
+            authorizer=lambda actor, perm: (
+                perm in {"agent.approve", "agent.recover", "agent.classify"}
+            ),
             is_skill_published=lambda sid, ver: live.get(sid, False),
             allowed_capabilities={"respond"},
             kernel_registry=KernelRegistry(),
