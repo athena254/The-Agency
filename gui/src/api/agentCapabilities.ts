@@ -25,12 +25,26 @@ export interface AgentCapabilitySectionView {
   rows: AgentCapabilityRow[]
 }
 
+export interface AgentWorkspaceScope {
+  mode: 'owner' | 'workspace'
+  workspace_id?: string | null
+  available: boolean
+  reason?: string | null
+}
+
+export interface AgentCapabilityState {
+  available: boolean
+  reason: string
+}
+
 export interface AgentCapabilitiesResponse {
   agent_id: string
   workspace_id?: string | null
   agent_version?: string | null
   sections: Partial<Record<AgentCapabilitySectionKey, AgentCapabilitySectionView>> | null
   available_actions?: string[]
+  workspace_scope?: AgentWorkspaceScope | null
+  agent_capabilities?: AgentCapabilityState | null
 }
 
 export const AGENT_CAPABILITY_SECTIONS: {

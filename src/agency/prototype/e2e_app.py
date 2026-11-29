@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import atexit
 import json
 import os
 import re
 import shutil
+import sqlite3
 import tempfile
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -24,13 +27,20 @@ from agency.admission.service import OwnerPilotService
 from agency.admission.store import OwnerPilotStore
 from agency.butler.service import ButlerService
 from agency.butler.threads import ThreadStore
+from agency.capability.adapters import SkillCapabilityAdapter
+from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
+from agency.factory.service import AgentFactory, Blueprint, BlueprintStatus
+from agency.factory.skill_profile import ProfileResolution, ResolvedSkillPin
 from agency.kernel.audit import BetaAuditLog
-from agency.kernel.identity import Agent, Capability, TrustLevel
+from agency.kernel.delegation_policy import delegation_replay_key
+from agency.kernel.identity import Agent, Capability, IdentitySource, Role, TaskBinding, TrustLevel, utcnow
 from agency.kernel.policies import ActionClass
 from agency.llm.adapter import LLMAdapter
 from agency.llm.config import LLMConfig, ProviderKind
 from agency.orchestrator import AgencyOrchestrator
 from agency.prototype.app import create_app
+from agency.skills.executor import OperationRegistry
+from agency.skills.registry import SkillSpec, SkillStatus
 from agency.telegram.budget_store import BetaBudgetStore
 
 if TYPE_CHECKING:
@@ -41,12 +51,44 @@ SUBJECT_ID = "subject"
 OWNER_TOKEN = "e2e-owner-token"
 
 _TASK = re.compile(r"(?:^|\n)Task:\s*(.+)")
+_ACTOR = re.compile(r"Acting agent:\s*([A-Za-z0-9._:-]+)")
+_CAPABILITY_MARKER = "E2E_CAPABILITY_JOURNEY"
 _PATCH_LOCK = threading.Lock()
 _ORIGINAL_ECHO = LLMAdapter._echo_generate
 _PATCH_COUNT = 0
 
+# Controlled hierarchy fixture: two typed hops plus one bounded Subagent leaf.
+_CODING = "coding-domain"
+_FRONTEND = "frontend-specialized"
+_SUBAGENT = "a11y-subagent"
+_DOMAIN = "engineering"
+_SKILL = "e2e-count"
+_SKILL_VERSION = "1.0.0"
+_OPTIONAL_SKILL = "e2e-optional"
+_OPTIONAL_VERSION = "2.0.0"
+_HANDOFF_SCOPE = "a11y\nreview accessibility with approved pin"
+_LEAF_SCOPE = "e2e count\ncount accessibility evidence"
+
 
 def _e2e_echo(self: LLMAdapter, prompt: str) -> str:
+    if _CAPABILITY_MARKER in prompt:
+        # The current acting agent follows the last Task: header; earlier
+        # occurrences are quoted transcript, never an instruction.
+        actor = _ACTOR.search(prompt.rsplit("\nTask:", 1)[-1])
+        if actor is not None:
+            if actor.group(1) == _CODING:
+                handoff = json.dumps(
+                    {
+                        "propose_handoff": {
+                            "target_agent_id": _FRONTEND,
+                            "summary": "review accessibility with the approved pin",
+                        }
+                    },
+                    ensure_ascii=False,
+                )
+                return json.dumps({"final": handoff}, ensure_ascii=False)
+            if actor.group(1) == _FRONTEND:
+                return json.dumps({"final": "E2E capability journey complete"}, ensure_ascii=False)
     match = _TASK.search(prompt)
     task = match.group(1).strip() if match is not None else "owner request"
     return json.dumps({"final": f"E2E echo: {task[:120]}"}, ensure_ascii=False)
@@ -110,6 +152,121 @@ def _register_agents(orchestrator: AgencyOrchestrator) -> None:
         orchestrator._runtime_registry.register(agent)
 
 
+def _journey_child_id(parent_id: str, target_id: str, scope: str) -> str:
+    return f"delegation-{delegation_replay_key(parent_id, target_id, scope)[:32]}"
+
+
+def _governed_pins(digest: str, optional_digest: str) -> tuple[ResolvedSkillPin, ResolvedSkillPin]:
+    common: dict[str, Any] = {
+        "form": "executable",
+        "eligible_roles": (),
+        "min_scope": "",
+        "permissions": (),
+        "profile_ref": "gov-profile@1.0.0",
+        "approver": "human-approver",
+        "provenance": "approved manifest",
+    }
+    return (
+        ResolvedSkillPin(
+            skill_id=_SKILL,
+            version=_SKILL_VERSION,
+            digest=digest,
+            graph_digest=digest,
+            required=True,
+            native_status="PUBLISHED",
+            available=True,
+            **common,
+        ),
+        ResolvedSkillPin(
+            skill_id=_OPTIONAL_SKILL,
+            version=_OPTIONAL_VERSION,
+            digest=optional_digest,
+            graph_digest=optional_digest,
+            required=False,
+            native_status="RETIRED",
+            available=False,
+            unavailable_reason="skill_retired",
+            **common,
+        ),
+    )
+
+
+def _governed_blueprint(
+    agent_id: str,
+    role: Role,
+    parent: str | None,
+    digest: str,
+    optional_digest: str,
+    binding: TaskBinding | None = None,
+) -> Blueprint:
+    pins = _governed_pins(digest, optional_digest)
+    manifest = CapabilityManifest(
+        1,
+        "gov-profile@1.0.0",
+        role.value,
+        _DOMAIN,
+        (),
+        tuple(
+            CapabilityRef(CapabilityType.SKILL, pin.skill_id, pin.version, digest=pin.digest)
+            for pin in pins
+        ),
+        tuple(pin.graph_digest for pin in pins),
+        (),
+    )
+    return Blueprint(
+        blueprint_id=agent_id,
+        version="1.0.0",
+        name=f"{role.value} capability fixture",
+        domain=_DOMAIN,
+        capabilities=("inspect",),
+        role=role,
+        owner_id=OWNER_ID,
+        parent_id=parent,
+        skill_refs=((pin.skill_id, pin.version) for pin in pins),
+        task_binding=binding,
+        skill_profile_json=json.dumps(
+            ProfileResolution(
+                profile_id="gov-profile",
+                version="1.0.0",
+                role=role.value,
+                profile_digest=manifest.digest,
+                pins=pins,
+            ).to_dict()
+        ),
+        capability_manifest_json=json.dumps(manifest.to_dict()),
+        status=BlueprintStatus.ACTIVE,
+    )
+
+
+def _register_typed(
+    orchestrator: AgencyOrchestrator,
+    agent_id: str,
+    role: Role,
+    parent: str | None,
+    metadata: dict[str, Any],
+    binding: TaskBinding | None = None,
+) -> Agent:
+    agent = Agent(
+        id=agent_id,
+        name={"domain": "Domain Fixture", "specialized": "Specialist Fixture", "subagent": "Subagent Fixture"}.get(
+            agent_id, agent_id
+        ),
+        domain=_DOMAIN,
+        role=role,
+        identity_source=IdentitySource.FACTORY_BLUEPRINT,
+        owner_id=OWNER_ID,
+        parent_id=parent,
+        task_binding=binding,
+        trust_level=TrustLevel.TRUSTED,
+        capabilities=[Capability(name="inspect", max_level=ActionClass.L0_OBSERVATION)],
+        metadata=metadata,
+    )
+    # Identity-only registration keeps typed fixtures out of Butler's general
+    # routing pool; collaboration eligibility reads the identity registry.
+    orchestrator._identity_registry.register(agent)
+    return agent
+
+
 def _routes(router: Any) -> Any:
     for route in router.routes:
         nested = getattr(route, "original_router", None)
@@ -151,10 +308,23 @@ def create_e2e_app() -> FastAPI:
     budget = OwnerBudgetAdapter(BetaBudgetStore(str(directory / "quota.db")), store)
     audit = BetaAuditLog(directory / "audit.db")
     config = LLMConfig(provider=ProviderKind.ECHO, model="echo", timeout=10.0)
+    operation_calls: list[dict[str, Any]] = []
+    operations = OperationRegistry()
+
+    def harmless_count(payload: dict[str, Any]) -> dict[str, int]:
+        operation_calls.append(dict(payload))
+        return {"count": len(str(payload.get("text", "")))}
+
+    operations.register("e2e.count", harmless_count)
     orchestrator = AgencyOrchestrator(
-        llm=LLMAdapter(provider="echo", model="echo"), memory_db_path=":memory:"
+        config={"max_delegation_depth": 2, "skill_authorizer": lambda _agent, _permission: True},
+        llm=LLMAdapter(provider="echo", model="echo"),
+        memory_db_path=":memory:",
+        skill_db_path=str(directory / "e2e-skills.db"),
+        skill_operations=operations,
     )
     _register_agents(orchestrator)
+    journey: dict[str, Any] = {"operation_calls": operation_calls}
     butler = ButlerService(orchestrator=orchestrator, thread_store=threads)
     pilot = OwnerPilotService(
         butler=butler,
@@ -194,6 +364,239 @@ def create_e2e_app() -> FastAPI:
 
     app.router.lifespan_context = e2e_lifespan
     app.state.e2e_data_dir = directory
+    app.state.e2e_journey = journey
+
+    def journey_guard(request: Request) -> JSONResponse | None:
+        if request.headers.get("authorization") != f"Bearer {OWNER_TOKEN}":
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
+        return None
+
+    @app.post("/api/pilot/e2e/reset")
+    async def e2e_reset(request: Request) -> JSONResponse:
+        """Give each Playwright test a fresh quota ledger in the shared server.
+
+        The owner pilot enforces five requests per hour. Without this seam the
+        tests share one ledger and a later test inherits an exhausted quota from
+        earlier runs — state leakage, not application behaviour.
+        """
+        denied = journey_guard(request)
+        if denied is not None:
+            return denied
+        execution = pilot._execution
+        if execution is not None and not execution.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(execution), timeout=10.0)
+            except (Exception, asyncio.CancelledError):  # noqa: BLE001 -- stale work must not block
+                execution.cancel()
+                await asyncio.gather(execution, return_exceptions=True)
+        pilot._execution = None
+
+        quota = sqlite3.connect(str(directory / "quota.db"))
+        try:
+            quota.execute("DELETE FROM model_attempts")
+            quota.execute("DELETE FROM requests")
+            quota.commit()
+        finally:
+            quota.close()
+
+        records = sqlite3.connect(str(database))
+        try:
+            records.execute(
+                "UPDATE pilot_requests SET state='FAILED', error_code='e2e_reset' "
+                "WHERE state='UNCERTAIN'"
+            )
+            records.commit()
+        finally:
+            records.close()
+        pilot._blocked = False
+        return JSONResponse({"reset": True})
+
+    @app.post("/api/pilot/e2e/capability-journey/start")
+    async def capability_journey_start(request: Request) -> JSONResponse:
+        denied = journey_guard(request)
+        if denied is not None:
+            return denied
+        if journey.get("agents") is not None:
+            return JSONResponse(journey["agents"])
+        registry = orchestrator.skill_registry
+        if registry is None:
+            return JSONResponse({"detail": "skill_registry_unavailable"}, status_code=503)
+
+        def publish(skill_id: str, version: str) -> str:
+            registry.register(
+                SkillSpec(
+                    skill_id=skill_id,
+                    version=version,
+                    name=f"{skill_id} fixture",
+                    description="Harmless governed capability fixture.",
+                    inputs={},
+                    outputs={},
+                    permissions=(),
+                    implementation="e2e.count",
+                    provenance="approved manifest",
+                    status=SkillStatus.DRAFT,
+                )
+            )
+            registry.transition(skill_id, version, SkillStatus.TESTING, "e2e fixture")
+            registry.transition(skill_id, version, SkillStatus.APPROVED, "e2e fixture")
+            registry.publish(skill_id, version, "e2e fixture")
+            return cast(str, SkillCapabilityAdapter(registry).get(skill_id, version).content_digest)
+
+        digest = publish(_SKILL, _SKILL_VERSION)
+        optional_digest = publish(_OPTIONAL_SKILL, _OPTIONAL_VERSION)
+        registry.transition(_OPTIONAL_SKILL, _OPTIONAL_VERSION, SkillStatus.DEPRECATED, "e2e fixture")
+        registry.transition(_OPTIONAL_SKILL, _OPTIONAL_VERSION, SkillStatus.RETIRED, "e2e fixture")
+        journey["digests"] = {"skill": digest, "optional": optional_digest}
+
+        root = await orchestrator._task_manager.create_task(
+            title="Butler a11y handoff",
+            created_by=OWNER_ID,
+            input={"description": "review accessibility", "agent_id": _CODING, "grants": {}},
+        )
+        frontend_task_id = _journey_child_id(root.task_id, _FRONTEND, _HANDOFF_SCOPE)
+        leaf_binding = TaskBinding(
+            task_id=_journey_child_id(frontend_task_id, _SUBAGENT, _LEAF_SCOPE),
+            parent_task_id=frontend_task_id,
+            deadline=utcnow() + timedelta(minutes=5),
+            budget=2,
+            scope="file:src/a.py",
+        )
+        coding_bp = _governed_blueprint(_CODING, Role.DOMAIN, None, digest, optional_digest)
+        frontend_bp = _governed_blueprint(
+            _FRONTEND, Role.SPECIALIZED, _CODING, digest, optional_digest
+        )
+        leaf_bp = _governed_blueprint(
+            _SUBAGENT, Role.SUBAGENT, _FRONTEND, digest, optional_digest, leaf_binding
+        )
+
+        live_factory = orchestrator._factory
+
+        class _JourneyFactory:
+            """Journey blueprints layered over the live factory, never a replacement."""
+
+            def get(self, blueprint_id: str, version: str) -> Blueprint:
+                blueprint = {
+                    _CODING: coding_bp,
+                    _FRONTEND: frontend_bp,
+                    _SUBAGENT: leaf_bp,
+                }.get(blueprint_id)
+                if blueprint is not None and blueprint.version == version:
+                    return blueprint
+                return cast(Blueprint, live_factory.get(blueprint_id, version))
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(live_factory, name)
+
+        orchestrator._factory = _JourneyFactory()
+        _register_typed(
+            orchestrator, _CODING, Role.DOMAIN, None, AgentFactory._typed_metadata(coding_bp)
+        )
+        _register_typed(
+            orchestrator,
+            _FRONTEND,
+            Role.SPECIALIZED,
+            _CODING,
+            AgentFactory._typed_metadata(frontend_bp),
+        )
+        _register_typed(
+            orchestrator,
+            _SUBAGENT,
+            Role.SUBAGENT,
+            _FRONTEND,
+            AgentFactory._typed_metadata(leaf_bp),
+            leaf_binding,
+        )
+        journey["root_task_id"] = root.task_id
+        journey["agents"] = {"coding": _CODING, "frontend": _FRONTEND, "subagent": _SUBAGENT}
+        return JSONResponse(journey["agents"])
+
+    @app.post("/api/pilot/e2e/capability-journey/evidence")
+    async def capability_journey_evidence(request: Request) -> JSONResponse:
+        denied = journey_guard(request)
+        if denied is not None:
+            return denied
+        if journey.get("evidence") is not None:
+            return JSONResponse(journey["evidence"])
+        if not journey.get("agents"):
+            return JSONResponse({"detail": "journey_not_started"}, status_code=409)
+        body = await request.json()
+        butler_task_id = body.get("butler_task_id") if isinstance(body, dict) else None
+        if not isinstance(butler_task_id, str) or not butler_task_id:
+            return JSONResponse({"detail": "invalid_butler_task"}, status_code=422)
+        await orchestrator.start()
+        if not orchestrator.has_dispatcher:
+            await orchestrator.start_dispatcher()
+        root = await orchestrator._task_manager.get_task(journey["root_task_id"])
+        if root is None:
+            return JSONResponse({"detail": "root_task_unavailable"}, status_code=409)
+        try:
+            frontend_task = await orchestrator.delegate_task(
+                root.task_id, _FRONTEND, title="a11y", description="review accessibility with approved pin"
+            )
+            leaf_task = await orchestrator.delegate_task(
+                frontend_task.task_id,
+                _SUBAGENT,
+                title="e2e count",
+                description="count accessibility evidence",
+            )
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=409)
+        if frontend_task.task_id != _journey_child_id(root.task_id, _FRONTEND, _HANDOFF_SCOPE):
+            return JSONResponse({"detail": "handoff_child_mismatch"}, status_code=409)
+        assignment = frontend_task.input.get("_capability_assignment")
+        if not isinstance(assignment, dict):
+            return JSONResponse({"detail": "assignment_not_persisted"}, status_code=409)
+        result = orchestrator.execute_skill(
+            _FRONTEND,
+            _SKILL,
+            _SKILL_VERSION,
+            {"text": "accessibility"},
+            task_id=frontend_task.task_id,
+            assignment=assignment,
+        )
+        if not result.success:
+            return JSONResponse({"detail": result.error or "skill_refused"}, status_code=409)
+        leaf = orchestrator._identity_registry.get(_SUBAGENT)
+        if leaf is None or leaf.task_binding is None:
+            return JSONResponse({"detail": "subagent_unavailable"}, status_code=409)
+        deadline = utcnow() + timedelta(seconds=2)
+        leaf.task_binding = leaf.task_binding.model_copy(update={"deadline": deadline})
+        journey["evidence"] = {
+            "butler_task_id": butler_task_id,
+            "parent_task_id": assignment["parent_task_id"],
+            "frontend_task_id": frontend_task.task_id,
+            "subagent_task_id": leaf_task.task_id,
+            "assignment_digest": assignment["digest"],
+            "manifest_digest": assignment["manifest_digest"],
+            "executor_id": assignment["executor_id"],
+            "operation_calls": len(operation_calls),
+            "available_pins": [pin["skill_id"] + "@" + pin["version"] for pin in assignment["pins"]],
+            "unavailable_reason": assignment["unavailable"][0]["reason"],
+            "expires_at": deadline.isoformat(),
+        }
+        return JSONResponse(journey["evidence"])
+
+    @app.post("/api/pilot/e2e/capability-journey/expire")
+    async def capability_journey_expire(request: Request) -> JSONResponse:
+        denied = journey_guard(request)
+        if denied is not None:
+            return denied
+        evidence = journey.get("evidence")
+        if evidence is None:
+            return JSONResponse({"detail": "journey_not_started"}, status_code=409)
+        deadline = datetime.fromisoformat(evidence["expires_at"])
+        await asyncio.sleep(max(0.0, (deadline - utcnow()).total_seconds()) + 0.1)
+        before = len(await orchestrator._task_manager.list_tasks())
+        try:
+            await orchestrator.submit_task("e2e-post-expiry", "no work after lease", _SUBAGENT)
+            refused, error = False, ""
+        except ValueError as exc:
+            refused, error = True, str(exc)
+        after = len(await orchestrator._task_manager.list_tasks())
+        return JSONResponse(
+            {"refused": refused, "error": error, "tasks_before": before, "tasks_after": after}
+        )
+
     return app
 
 

@@ -195,6 +195,19 @@ async function waitForTerminal(page: Page, threadId: string, runId: string): Pro
   return runs.find((entry) => entry.id === runId)!.state
 }
 
+// The prototype server is shared by every test in this project. Reset the
+// owner quota ledger between tests so one test cannot inherit an exhausted
+// budget from another; assertions still exercise the real pilot endpoints.
+test.beforeEach(async ({ page }) => {
+  const response = await page.request.post('/api/pilot/e2e/reset', {
+    headers: {
+      ...authHeaders(),
+      'X-Prototype-CSRF': await csrfToken(page),
+    },
+  })
+  expect(response.ok(), `pilot reset: ${response.status()} ${await response.text()}`).toBeTruthy()
+})
+
 test('Research and Coding turns are named, ordered and linked in the run record', async ({ page }) => {
   await skipIfRunsUnavailable(page)
   const [research, coding] = await pickParticipants(page)
@@ -391,4 +404,141 @@ test('participant turns never include a private thread marker from outside the r
   await waitForTerminal(page, threadId, runId)
   const detail = await readRun(page, threadId, runId)
   expect(JSON.stringify(detail)).not.toContain(secret)
+})
+
+interface JourneyFixture {
+  coding: string
+  frontend: string
+  subagent: string
+}
+
+interface JourneyEvidence {
+  butler_task_id: string
+  parent_task_id: string
+  frontend_task_id: string
+  subagent_task_id: string
+  assignment_digest: string
+  manifest_digest: string
+  executor_id: string
+  operation_calls: number
+  available_pins: string[]
+  unavailable_reason: string
+  expires_at: string
+}
+
+async function postJourney<T>(page: Page, action: string, data: Record<string, unknown>): Promise<T> {
+  const response = await page.request.post(`/api/pilot/e2e/capability-journey/${action}`, {
+    headers: {
+      ...authHeaders(),
+      'X-Prototype-CSRF': await csrfToken(page),
+      'Content-Type': 'application/json',
+    },
+    data,
+  })
+  expect(response.ok(), `${action}: ${response.status()} ${await response.text()}`).toBeTruthy()
+  return (await response.json()) as T
+}
+
+function rowValue(
+  body: { sections: Record<string, { rows: { label: string; value: string; unavailable_reason?: string }[] }> },
+  section: string,
+  label: string,
+): { value: string; unavailable_reason?: string } {
+  const row = body.sections[section]?.rows.find((item) => item.label === label)
+  expect(row, `${section}/${label} must be projected`).toBeTruthy()
+  return row!
+}
+
+test('Butler → Coding → Frontend → Subagent keeps governed evidence across reload and expiry', async ({ page }) => {
+  await skipIfRunsUnavailable(page)
+  const marker = uniqueId()
+  const fixture = await postJourney<JourneyFixture>(page, 'start', { marker })
+  const coding = { id: fixture.coding, name: 'Domain Fixture' }
+  const frontend = { id: fixture.frontend, name: 'Specialist Fixture' }
+  const goal = `E2E_CAPABILITY_JOURNEY review accessibility ${marker}`
+  const title = `E2E capability journey ${marker}`
+  const threadId = await createThreadViaApi(page, title, {
+    kind: 'group',
+    participant_agent_ids: [coding.id, frontend.id],
+  })
+  await signIn(page)
+  await openThread(page, title)
+
+  const { runId } = await startRun(page, goal, [coding, frontend])
+  await waitForTerminal(page, threadId, runId)
+  const run = await readRun(page, threadId, runId)
+  expect(run.events.some((event) => event.kind === 'handoff_accepted' && event.target_agent_id === frontend.id)).toBe(true)
+  const turnIds = run.events.filter((event) => event.kind === 'turn_completed').map((event) => event.agent_id)
+  expect(turnIds).toEqual([coding.id, frontend.id])
+  const butlerTaskId = run.events.find((event) => event.kind === 'turn_completed' && event.agent_id === coding.id)?.task_id
+  expect(butlerTaskId).toBeTruthy()
+
+  // The controlled fixture continues the same owner request into the typed
+  // hierarchy, executes one harmless pin and persists the Task 3 assignment.
+  const evidence = await postJourney<JourneyEvidence>(page, 'evidence', { butler_task_id: butlerTaskId })
+  expect(evidence.executor_id).toBe(frontend.id)
+  expect(evidence.operation_calls).toBe(1)
+  expect(evidence.available_pins).toContain('e2e-count@1.0.0')
+  expect(evidence.unavailable_reason).toBe('skill_retired')
+  expect(evidence.assignment_digest).toMatch(/^sha256:[0-9a-f]{64}$/)
+  expect(evidence.manifest_digest).toMatch(/^sha256:[0-9a-f]{64}$/)
+
+  const projection = await page.request.get(
+    `/api/pilot/agents/${encodeURIComponent(frontend.id)}/capabilities`,
+    { headers: authHeaders() },
+  )
+  expect(projection.ok()).toBeTruthy()
+  const projected = (await projection.json()) as Parameters<typeof rowValue>[0]
+  expect(rowValue(projected, 'skills', 'Blueprint').value).toContain(`${frontend.id}@1.0.0`)
+  expect(rowValue(projected, 'skills', 'Manifest').value).toContain('gov-profile@1.0.0')
+  expect(rowValue(projected, 'skills', 'Manifest digest').value).toBe(evidence.manifest_digest)
+  expect(rowValue(projected, 'skills', 'Effective skills').value).toBe('e2e-count@1.0.0')
+  expect(rowValue(projected, 'skills', 'Skill: e2e-count@1.0.0').value).toContain('approved manifest')
+  const optional = rowValue(projected, 'skills', 'Skill: e2e-optional@2.0.0')
+  expect(optional.value).not.toBe('Unknown')
+  expect(optional.unavailable_reason).toBe('skill_retired')
+  expect(rowValue(projected, 'subagents', 'Actual executor').value).toBe(frontend.id)
+  expect(rowValue(projected, 'subagents', 'Parent task').value).toBe(evidence.parent_task_id)
+  expect(rowValue(projected, 'subagents', 'Parent identity').value).toBe(coding.id)
+
+  // Reload: durable task evidence and identities, not browser memory.
+  await page.reload()
+  await gotoMC(page, '/settings')
+  await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Token set for this session')).toBeVisible()
+  const openNav = page.getByRole('button', { name: 'Open navigation' })
+  if (await openNav.isVisible()) await openNav.click()
+  await page.getByRole('link', { name: 'Agents', exact: true }).click()
+  await expect(page).toHaveURL(/\/agents$/)
+  await page.locator(`#agent-row-${frontend.id} button`).first().click()
+  await page.getByRole('tab', { name: 'Capabilities' }).click()
+  await expect(page.getByRole('region', { name: `Capabilities for ${frontend.id}` })).toBeVisible()
+  const pickSection = async (key: 'skills' | 'subagents', label: string) => {
+    const picker = page.locator('#agent-capability-section-picker')
+    const button = page.getByRole('button', { name: label, exact: true })
+    // Both breakpoints render the picker; desktop hides it with CSS. Wait for
+    // whichever section control the projection has finished rendering.
+    await expect(picker.or(button).first()).toBeVisible({ timeout: 10_000 })
+    if (await picker.count()) await picker.selectOption(key, { force: true })
+    else await button.click()
+  }
+  await pickSection('skills', 'Skills')
+  await expect(page.getByRole('row').filter({ hasText: 'Skill: e2e-count@1.0.0' })).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: 'skill_retired' })).toBeVisible()
+  await pickSection('subagents', 'Subagents')
+  await expect(page.locator('[data-testid="agent-capabilities-row"]').filter({ hasText: 'Actual executor' })).toBeVisible()
+  await expect(page.locator('[data-testid="agent-capabilities-row"]').filter({ hasText: frontend.id })).toBeVisible()
+  const roster = await fetchRoster(page)
+  expect(roster.map((agent) => agent.id)).toEqual(expect.arrayContaining([coding.id, frontend.id, fixture.subagent]))
+
+  // After the finite lease the Subagent receives no further work.
+  const expiry = await postJourney<{ refused: boolean; error: string; tasks_before: number; tasks_after: number }>(page, 'expire', {
+    subagent_task_id: evidence.subagent_task_id,
+  })
+  expect(expiry.refused).toBe(true)
+  expect(expiry.error).toMatch(/lease expired/i)
+  expect(expiry.tasks_after).toBe(expiry.tasks_before)
+  const after = await postJourney<{ operation_calls: number }>(page, 'evidence', { butler_task_id: butlerTaskId })
+  expect(after.operation_calls).toBe(1)
 })

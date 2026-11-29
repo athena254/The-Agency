@@ -88,6 +88,19 @@ async function selectThreadInButler(page: Page, title: string): Promise<void> {
   await expect(page.locator(T.window).locator(T.header)).toContainText(title)
 }
 
+// The prototype server is shared by every test in this project. Reset the
+// owner quota ledger between tests so one test cannot inherit an exhausted
+// budget from another; assertions still exercise the real pilot endpoints.
+test.beforeEach(async ({ page }) => {
+  const response = await page.request.post('/api/pilot/e2e/reset', {
+    headers: {
+      Authorization: `Bearer ${OWNER_TOKEN}`,
+      'X-Prototype-CSRF': await csrfToken(page),
+    },
+  })
+  expect(response.ok(), `pilot reset: ${response.status()} ${await response.text()}`).toBeTruthy()
+})
+
 test('Butler launches from Dashboard, Forge, Agents and a route error', async ({ page }) => {
   const routes = ['/', '/forge', '/agents', '/this-route-does-not-exist']
   for (const route of routes) {

@@ -54,6 +54,11 @@ export default defineConfig({
   testDir: './e2e',
   timeout: 30_000,
   fullyParallel: false,
+  // Both spec files share one stateful uvicorn process per browser project.
+  // Parallel files race on the owner pilot's single-flight execution slot,
+  // so keep tests serial and let the e2e reset seam give each one a clean
+  // quota ledger instead of letting one test poison the next.
+  workers: 1,
   retries: 0,
   reporter: [['list']],
   use: {
