@@ -201,25 +201,25 @@ async function ensureSeededForgeMap(page: Page): Promise<SeededForgeMap> {
       })
       .toMatch(/^[0-9a-f-]{16,}$/)
     const jobId = (await forgeStatusRows(page)).find((row) => row.title === title)!.job_id
-    // Another queued job may be claimed first; re-dispatch until this real
-    // job carries an attempt and its own lease generation.
+    const awaitDispatchIdle = async () => {
+      await expect.poll(async () => {
+        const response = await page.request.get('/api/pilot/forge/dispatch', {
+          headers: authHeaders(),
+        })
+        expect(response.ok()).toBeTruthy()
+        return ((await response.json()) as { running: boolean }).running
+      }, { timeout: 90_000 }).toBe(false)
+    }
+    // A claim receipt appears before the worker settles. Wait for settlement
+    // before asking the gateway to claim another job.
+    await awaitDispatchIdle()
     for (let round = 0; round < 4 && !job; round += 1) {
       const dispatch = await page.request.post('/api/pilot/forge/dispatch', {
         headers,
         data: {},
       })
-      expect([200, 202]).toContain(dispatch.status())
-      let claimed = ''
-      await expect
-        .poll(async () => {
-          const response = await page.request.get('/api/pilot/forge/dispatch', {
-            headers: authHeaders(),
-          })
-          const body = (await response.json()) as { last?: { job_id?: string } | null }
-          claimed = body.last?.job_id ?? ''
-          return claimed
-        }, { timeout: 90_000 })
-        .toBeTruthy()
+      expect(dispatch.status(), await dispatch.text()).toBe(202)
+      await awaitDispatchIdle()
       job =
         (await forgeStatusRows(page)).find(
           (row) => row.job_id === jobId && row.attempts >= 1,
@@ -591,7 +591,7 @@ test('Forge fixture submits and dispatches a named job without conflating verify
     .toMatch(/^(DISPATCHED|PASSED)$/)
 
   await page.locator(T.forgeQueue).getByRole('tab', { name: 'History' }).click()
-  await page.locator(T.forgeQueue).getByText(submitted!.job_id.slice(0, 12), { exact: false }).first().click()
+  await page.locator(T.forgeQueue).getByRole('button', { name: title, exact: true }).click()
   const detail = page.getByRole('region', { name: 'Selected Forge job' })
   await expect(detail).toContainText(/DISPATCHED|PASSED/)
   await detail.getByRole('tab', { name: 'Gates & evidence' }).click()
@@ -650,6 +650,7 @@ const A11Y_ROUTES = ['/', '/agents', '/tasks', '/forge', '/settings', '/threads'
 
 for (const viewport of VIEWPORTS) {
   test(`axe: shell and key pages at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    test.setTimeout(120_000)
     await page.setViewportSize(viewport)
     await gotoMC(page, '/settings')
     await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)

@@ -317,7 +317,7 @@ async def run_task_leg(run_dir: Path, timeout_s: float) -> dict:
     from agency.kernel.audit import AuditFilter, AuditLog
     from agency.kernel.task_store import TaskStore
     from agency.kernel.tasks import TaskManager
-    from agency.memory.sms.store import MemoryStore
+    from agency.memory.factory import build_memory_backend
     from agency.orchestrator import AgencyOrchestrator
 
     record: dict = {
@@ -402,7 +402,7 @@ async def run_task_leg(run_dir: Path, timeout_s: float) -> dict:
         finally:
             await evidence_store.close()
 
-        memory = MemoryStore(os.environ["AGENCY_MEMORY_DB"])
+        memory = build_memory_backend(os.environ["AGENCY_MEMORY_DB"])
         await memory.initialize()
         try:
             items = await memory.list_all(limit=100)
