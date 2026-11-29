@@ -14,6 +14,7 @@ import {
 } from '../api/pilot'
 import { fetchObserveTasks, type TaskView as ObserveTask } from '../api/observe'
 import {
+  capabilityState,
   createPlanningItem,
   executionGroup,
   failureLabel,
@@ -35,7 +36,7 @@ import {
   type IncomingItem,
 } from '../api/intake'
 import { useAuth, pilotRequest } from '../stores/auth'
-import { scopeKey, useScope } from '../components/Butler/queries'
+import { scopeKey, useRuns, useScope } from '../components/Butler/queries'
 import { useToast } from '../components/toast'
 import { Badge, ConfirmDialog, EmptyState, ErrorBlock, LoadingBlock, Notice } from '../components/ui'
 import { formatDateTime } from '../lib/format'
@@ -254,7 +255,17 @@ export function TasksPage() {
     items: visible.filter((card) => card.group === group.key),
   }))
   const availableAgents = [...new Set(cards.map((card) => card.actualAgent?.id ?? card.plannedAgent).filter(Boolean))] as string[]
-  const runsAvailable = (capabilities.data?.collaboration_runs as { status?: string } | undefined)?.status === 'Available'
+  const runsCapability = capabilityState(
+    capabilities.data?.collaboration_runs,
+    'Collaboration runs are not reported by this owner pilot; execution cards below stay owner tasks only.',
+  )
+  const runsAvailable = runsCapability.status === 'Available'
+  // Scoped to the selected task's own thread; never a global or cross-owner run list.
+  const selectedRuns = useRuns(
+    csrf,
+    token,
+    runsAvailable && selected?.source === 'execution' ? selected.threadId : null,
+  )
 
   const attributionById = useMemo(() => {
     const map = new Map<string, Attribution>()
@@ -723,7 +734,7 @@ export function TasksPage() {
       {scope === 'execution' && !runsAvailable ? (
         <p className="mc-caption">
           Collaboration runs: unavailable — reported capability does not include collaboration_runs.
-          Execution cards below are owner tasks only.
+          Execution cards below are owner tasks only. {runsCapability.reason}
         </p>
       ) : null}
 
@@ -1037,6 +1048,7 @@ export function TasksPage() {
               <div className="mc-label mb-2">Links</div>
               <ul className="flex flex-wrap gap-3 text-xs">
                 {selected.threadId ? <li><Link className="mc-link" to={`/threads?thread=${encodeURIComponent(selected.threadId)}`}>Thread</Link></li> : null}
+                {selected.threadId && runsAvailable ? <li><Link className="mc-link" to={`/threads?thread=${encodeURIComponent(selected.threadId)}`}>Runs</Link></li> : null}
                 {selected.actualAgent ? <li><Link className="mc-link" to={`/agents?agent=${encodeURIComponent(selected.actualAgent.id)}`}>Agent</Link></li> : null}
                 {selected.jobId ? <li><Link className="mc-link" to={`/forge?job=${encodeURIComponent(selected.jobId)}`}>Forge job</Link></li> : null}
                 {selected.dueDate ? <li><Link className="mc-link" to={`/calendar?view=agenda&date=${encodeURIComponent(selected.dueDate)}`}>Calendar</Link></li> : null}
@@ -1056,6 +1068,37 @@ export function TasksPage() {
                 ) : null}
               </ul>
             </div>
+
+            {selected.source === 'execution' && runsAvailable && selected.threadId ? (
+              <div className="mt-4 border-t border-line pt-4">
+                <div className="mc-label mb-1">Collaboration runs (scoped to this thread)</div>
+                {selectedRuns.isPending ? (
+                  <LoadingBlock label="Loading run summaries…" />
+                ) : selectedRuns.error ? (
+                  <ErrorBlock
+                    detail={failureLabel(selectedRuns.error)}
+                    onRetry={() => void selectedRuns.refetch()}
+                  />
+                ) : (selectedRuns.data?.runs.length ?? 0) > 0 ? (
+                  <ul className="flex flex-wrap gap-3 text-xs">
+                    {(selectedRuns.data?.runs ?? []).map((run) => (
+                      <li key={run.id}>
+                        <a
+                          className="mc-link"
+                          href={`/api/pilot/threads/${encodeURIComponent(selected.threadId ?? '')}/runs/${encodeURIComponent(run.id)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Run {run.id.slice(0, 12)} · {run.state}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mc-caption">No run summaries reported for this thread.</p>
+                )}
+              </div>
+            ) : null}
 
             {selected.source === 'execution' && ['RUNNING', 'ADMITTED'].includes(selected.status.toUpperCase()) ? (
               <div className="mt-4 border-t border-line pt-4">
