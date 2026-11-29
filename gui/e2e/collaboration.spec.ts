@@ -440,8 +440,8 @@ test('Butler → Coding → Frontend → Subagent keeps governed evidence across
   await skipIfRunsUnavailable(page)
   const marker = uniqueId()
   const fixture = await postJourney<JourneyFixture>(page, 'start', { marker })
-  const coding = { id: fixture.coding, name: 'Domain Fixture' }
-  const frontend = { id: fixture.frontend, name: 'Specialist Fixture' }
+  const coding = { id: fixture.coding, name: 'Domain Fixture', domain: 'coding', revoked: false, runtime_status: 'active' }
+  const frontend = { id: fixture.frontend, name: 'Specialist Fixture', domain: 'coding', revoked: false, runtime_status: 'active' }
   const goal = `E2E_CAPABILITY_JOURNEY review accessibility ${marker}`
   const title = `E2E capability journey ${marker}`
   const threadId = await createThreadViaApi(page, title, {

@@ -81,7 +81,7 @@ def _safe_status(status: BlacksmithStatus) -> dict[str, Any]:
 
 
 class ForgeGateway:
-    def __init__(self, db: Path, repo: Path) -> None:
+    def __init__(self, db: Path, repo: Path, *, ops: BlacksmithOps | None = None) -> None:
         self._lock = threading.RLock()
         self._dispatch_lock = threading.Lock()
         self._dispatch_running = False
@@ -90,7 +90,7 @@ class ForgeGateway:
         self._db = db
         self._repo = str(repo)
         self._closed = False
-        self._ops = BlacksmithOps(str(db))
+        self._ops = ops if ops is not None else BlacksmithOps(str(db))
         self._observe_claims(self._ops)
         self._reports = ExternalAgentStore(db)
         self._map_store: RepositoryMapStore | None = None

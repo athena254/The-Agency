@@ -32,6 +32,7 @@ from agency.capability.adapters import SkillCapabilityAdapter
 from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
 from agency.factory.service import AgentFactory, Blueprint, BlueprintStatus
 from agency.factory.skill_profile import ProfileResolution, ResolvedSkillPin
+from agency.forge.orchestration import BlacksmithOps, ForgeJob
 from agency.forge.repository_map import normalize_graph
 from agency.forge.repository_map_jobs import map_scope_for, store_paths
 from agency.forge.repository_map_store import (
@@ -56,6 +57,7 @@ from agency.llm.adapter import LLMAdapter
 from agency.llm.config import LLMConfig, ProviderKind
 from agency.orchestrator import AgencyOrchestrator
 from agency.prototype.app import create_app
+from agency.prototype.forge_api import ForgeGateway
 from agency.prototype.owner_guard import guard_owner_request
 from agency.skills.executor import OperationRegistry
 from agency.skills.registry import SkillSpec, SkillStatus
@@ -63,6 +65,15 @@ from agency.telegram.budget_store import BetaBudgetStore
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
+
+
+class _ClaimOnlyForgeOps(BlacksmithOps):
+    """Exercise the real queue claim without running an external coding model."""
+
+    def dispatch_next(self) -> ForgeJob | None:
+        job = self._peek_next()
+        return self._claim_job(job) if job is not None else None
+
 
 OWNER_ID = "owner"
 SUBJECT_ID = "subject"
@@ -425,6 +436,8 @@ def create_e2e_app() -> FastAPI:
     # here we flip the read flag and publish a fixture through the production
     # store so graph assertions exercise the real read path.
     app.state.forge_repository_map_enabled = True
+    forge_db = directory / "forge_jobs.db"
+    app.state.forge_gateway = ForgeGateway(forge_db, repository, ops=_ClaimOnlyForgeOps(forge_db))
 
     @app.post("/api/e2e/seed-repository-map")
     async def seed_repository_map(request: Request) -> JSONResponse:
