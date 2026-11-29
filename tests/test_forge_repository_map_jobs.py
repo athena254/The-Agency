@@ -183,6 +183,7 @@ def test_disabled_config_does_not_stage_extract_or_touch_the_store(
         def __getattr__(self, name: str) -> Any:
             raise AssertionError(f"store.{name} called while disabled")
 
+    disabled = RepositoryMapConfig(enabled=False)
     service = RepositoryMapJobs(cast(Any, _SpyStore()))
     result = service.request_base(
         JOB,
@@ -192,13 +193,13 @@ def test_disabled_config_does_not_stage_extract_or_touch_the_store(
         REPO_ID,
         tmp_path,
         TRACKED,
-        RepositoryMapConfig(),
+        disabled,
         tmp_path / "scratch",
     )
     assert result.status == "unavailable"
     assert result.snapshot_id == ""
     assert result.reason == "disabled"
-    assert service.summary(WORKSPACE, REPO_ID, JOB, 1, 1, config=RepositoryMapConfig()) == ""
+    assert service.summary(WORKSPACE, REPO_ID, JOB, 1, 1, config=disabled) == ""
 
     order = WorkOrder(title="t", task="x", repo=str(tmp_path))
     assert render_work_order(order, map_context="") == render_work_order(order)

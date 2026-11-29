@@ -75,22 +75,22 @@ The gate set is: `ruff check`, `ruff format --check`, strict `mypy src/`, the he
 
 To certify an arbitrary revision, run `CD` via `workflow_dispatch` with the full SHA in the `revision` input. A tag push certifies the tagged commit automatically.
 
-## Optional Forge repository map (opt-in)
+## Forge repository map (ON by default; switch off with `FORGE_REPO_MAP_ENABLED=0`)
 
-An optional, fail-closed repository map can give Blacksmith, workers and reviewers a source-linked view of the Python/TypeScript code around a work order, from a pinned local extractor. It is **OFF by default**: with `FORGE_REPO_MAP_ENABLED` unset there is no staging, no subprocess and no store access, and Forge runs on its original work orders. Do not enable it on a real repository until the comparative value below has been measured.
+An optional, fail-closed repository map can give Blacksmith, workers and reviewers a source-linked view of the Python/TypeScript code around a work order, from a pinned local extractor. It is **ON by default; switch off with `FORGE_REPO_MAP_ENABLED=0`**. An enabled map uses an explicitly supplied absolute extractor, or an absolute `graphify` resolvable on `PATH`; without one, configuration fails closed (no staging, no subprocess and no store access) and Forge runs on its original work orders. The map is advisory: it never changes a gate verdict. Do not treat its output as measured value until the comparative value below has been recorded.
 
-### Opt-in configuration
+### Enablement configuration
 
 | Variable | Default | Notes |
 |---|---|---|
-| `FORGE_REPO_MAP_ENABLED` | off (`False`) | Opt-in only; truthy values `1`, `true`, `yes`, `on`. Unset or any other value stays disabled. |
-| `FORGE_REPO_MAP_EXECUTABLE` | empty | Required when enabled: absolute path to an existing extractor executable. |
+| `FORGE_REPO_MAP_ENABLED` | on (`True`) | Unset/empty or `1`, `true`, `yes`, `on` keeps it on; `0`, `false`, `no`, `off` switch it off. Unknown values fail closed (off). |
+| `FORGE_REPO_MAP_EXECUTABLE` | absolute `graphify` from `PATH` if resolvable, else empty | When enabled, an absolute path to an existing extractor is required; an explicit value takes precedence over `PATH`. |
 | `FORGE_REPO_MAP_SCHEMA_VERSION` | `1` | Supported graph schema version; positive integer. |
 | `FORGE_REPO_MAP_MAX_GRAPH_BYTES` | `8388608` (8 MiB) | Graph byte cap; positive integer. |
 | `FORGE_REPO_MAP_TIMEOUT_S` | `30` | Per-extraction wall timeout in seconds; positive integer. |
 | `FORGE_REPO_MAP_MAX_WORKERS` | `1` | Worker count; positive integer. One extraction at a time. |
 
-Enabling with an empty, relative or missing executable is rejected; configuration errors are generic and never echo local paths back to callers.
+Enabling without an explicit executable falls back to an absolute `graphify` on `PATH`; if neither resolves, or the supplied path is relative or missing, configuration is rejected. Configuration errors are generic and never echo local paths back to callers.
 
 ### Pin evidence (qualified artifact)
 
@@ -119,7 +119,7 @@ The extractor runs on a staged, approved tracked-file snapshot with credentials 
 
 ### Rollback
 
-Unset `FORGE_REPO_MAP_ENABLED` or set it to `0`. Forge continues with its original work orders and reports honest `unavailable` / `disabled` reasons where a map would appear. Existing evidence references remain valid; no stored evidence is rewritten.
+Set `FORGE_REPO_MAP_ENABLED=0` (or `false`, `no`, `off`) to switch the map off; an unknown value also fails closed. Forge continues with its original work orders and reports honest `unavailable` / `disabled` reasons where a map would appear. Existing evidence references remain valid; no stored evidence is rewritten.
 
 ### Value qualification — not yet measured
 
