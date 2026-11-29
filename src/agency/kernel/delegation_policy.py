@@ -92,6 +92,7 @@ def validate_delegation(
     parent: DelegationContext,
     target: DelegationContext,
     *,
+    parent_task_id: str | None = None,
     now: datetime | None = None,
 ) -> DelegationDecision:
     """Decide whether ``parent`` may assign one task to ``target``."""
@@ -153,6 +154,10 @@ def validate_delegation(
             return DelegationDecision.deny(
                 "subagent_requires_binding", "subagent requires a bound parent task"
             )
+        if binding.parent_task_id != parent_task_id:
+            return DelegationDecision.deny(
+                "subagent_wrong_parent_task", "subagent is bound to a different parent task"
+            )
         if binding.budget is None:
             return DelegationDecision.deny(
                 "subagent_requires_budget", "subagent needs a finite budget"
@@ -168,10 +173,11 @@ def require_delegation(
     parent: DelegationContext,
     target: DelegationContext,
     *,
+    parent_task_id: str | None = None,
     now: datetime | None = None,
 ) -> None:
     """Raise :class:`DelegationRefused` unless the relationship is admitted."""
-    decision = validate_delegation(parent, target, now=now)
+    decision = validate_delegation(parent, target, parent_task_id=parent_task_id, now=now)
     if not decision.admitted:
         raise DelegationRefused(decision)
 

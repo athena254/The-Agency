@@ -67,9 +67,9 @@ def test_specialized_to_one_subagent_allowed() -> None:
         Role.SUBAGENT,
         name="leaf",
         parent="spec-frontend",
-        binding=_subagent_binding(),
+        binding=_subagent_binding("parent"),
     )
-    assert validate_delegation(specialized, sub).admitted is True
+    assert validate_delegation(specialized, sub, parent_task_id="parent").admitted is True
 
 
 def test_denied_extra_level_from_subagent() -> None:
@@ -124,7 +124,10 @@ def test_denied_expired_or_unbounded_subagent() -> None:
             budget=3,
         ),
     )
-    assert validate_delegation(specialized, expired).code == "subagent_lease_expired"
+    assert (
+        validate_delegation(specialized, expired, parent_task_id="parent").code
+        == "subagent_lease_expired"
+    )
     unbounded = _ctx(
         Role.SUBAGENT,
         name="no-budget",
@@ -135,7 +138,10 @@ def test_denied_expired_or_unbounded_subagent() -> None:
             deadline=utcnow() + timedelta(minutes=5),
         ),
     )
-    assert validate_delegation(specialized, unbounded).code == "subagent_requires_budget"
+    assert (
+        validate_delegation(specialized, unbounded, parent_task_id="parent").code
+        == "subagent_requires_budget"
+    )
 
 
 def test_unclassified_identities_fail_closed() -> None:
