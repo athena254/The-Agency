@@ -480,7 +480,7 @@ test('agents table reports lifecycle and activity states and only offers Message
 
   for (const agent of roster) {
     const view = byId.get(agent.id)
-    const row = table.locator('tr, [role="row"]').filter({ hasText: agent.name }).first()
+    const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: agent.id, exact: true }) })
     await expect(row, `${agent.name}: lifecycle`).toContainText(
       view ? (view.revoked ? /revoked/i : /registered/i) : /unknown/i,
     )
@@ -496,7 +496,8 @@ test('agents table reports lifecycle and activity states and only offers Message
     await expect(row, `${agent.name}: activity`).toContainText(activity)
 
     const eligible = view?.can_message === true && !view.revoked
-    const messageCount = await row.locator(T.agentMessage).count()
+    await row.getByRole('button').click()
+    const messageCount = await page.getByTestId('agent-detail').locator(T.agentMessage).count()
     if (eligible) expect(messageCount, `${agent.name}: eligible for Message`).toBeGreaterThan(0)
     else expect(messageCount, `${agent.name}: not eligible for Message`).toBe(0)
   }
@@ -504,9 +505,10 @@ test('agents table reports lifecycle and activity states and only offers Message
   for (const agent of observed.agents.filter(
     (entry) => entry.revoked && !roster.some((candidate) => candidate.id === entry.id),
   )) {
-    const row = table.locator('tr, [role="row"]').filter({ hasText: agent.name }).first()
+    const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: agent.id, exact: true }) })
     await expect(row, `${agent.name}: revoked lifecycle`).toContainText(/revoked/i)
-    expect(await row.locator(T.agentMessage).count(), `${agent.name}: revoked Message`).toBe(0)
+    await row.getByRole('button').click()
+    await expect(page.getByTestId('agent-detail').locator(T.agentMessage), `${agent.name}: revoked Message`).toHaveCount(0)
   }
 })
 

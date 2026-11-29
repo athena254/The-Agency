@@ -145,6 +145,22 @@ class OwnerDataStore:
         with self.lock:
             return self._owners.setdefault(owner_id, OwnerData())
 
+    @contextmanager
+    def edit(self, owner_id: str) -> Iterator[None]:
+        """Restore the last committed view if a durable mutation fails."""
+        with self.lock:
+            bucket = self.bucket(owner_id)
+            previous = copy.deepcopy(bucket) if self._db_path is not None else None
+            try:
+                yield
+            except BaseException:
+                if previous is not None:
+                    bucket.items = previous.items
+                    bucket.events = previous.events
+                    bucket.bindings = previous.bindings
+                    bucket.sequence = previous.sequence
+                raise
+
     def persist(self, owner_id: str) -> None:
         """Atomically mirror one owner bucket; a no-op without a configured database."""
         if self._db_path is None:
@@ -441,7 +457,7 @@ async def create_item(request: Request) -> JSONResponse:
     if payload.planned_agent_id is not None and not is_agent_id(payload.planned_agent_id):
         raise PilotError("invalid_request")
     related = await require_related(request, pilot, principal, payload.related_resource)
-    with store.lock:
+    with store.edit(principal.owner_id):
         existing, replayed = binding_for(bucket, payload.request_id, "planning_create", digest)
         if replayed:
             snapshot = copy.deepcopy(bucket.items.get(existing or ""))
@@ -467,8 +483,8 @@ async def create_item(request: Request) -> JSONResponse:
             record_id = str(record["id"])
             bucket.items[record_id] = record
             bind_request(bucket, payload.request_id, "planning_create", digest, record_id)
-            store.persist(principal.owner_id)
             snapshot = copy.deepcopy(record)
+            store.persist(principal.owner_id)
     if replayed:
         if snapshot is None:
             raise PilotError("not_found")
@@ -530,7 +546,7 @@ async def patch_item(request: Request, item_id: str) -> JSONResponse:
     if "related_resource" in changes and changes["related_resource"] is not None:
         related_change = RelatedResource.model_validate(changes["related_resource"])
         await require_related(request, pilot, principal, related_change)
-    with store.lock:
+    with store.edit(principal.owner_id):
         record = bucket.items.get(item_id)
         if record is None:
             raise PilotError("not_found")
@@ -550,8 +566,8 @@ async def patch_item(request: Request, item_id: str) -> JSONResponse:
                 )
             record["version"] += 1
             record["updated_at"] = now_iso()
-            store.persist(principal.owner_id)
             fresh = item_view(record)
             latest_related = copy.deepcopy(record["related_resource"])
+            store.persist(principal.owner_id)
     fresh["related_resource"] = await related_view(request, pilot, principal, latest_related)
     return conflict_response("item", fresh) if stale else JSONResponse(content=fresh)

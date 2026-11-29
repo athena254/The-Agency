@@ -665,12 +665,10 @@ class AgentFactory:
         for ref in manifest.direct_refs + manifest.resolved_refs:
             callback, kind = authorities.get(ref.capability_type, (None, ref.capability_type.value))
             if callback is None:
-                raise ValueError(
-                    f"manifest pin {ref} unverifiable: no {kind} publication callback"
-                )
+                raise ValueError(f"manifest pin {ref} unverifiable: no {kind} publication callback")
             try:
                 eligible = callback(ref.capability_id, ref.version)
-            except Exception as exc:  # noqa: BLE001 - dependency failure fails closed
+            except Exception as exc:
                 raise ValueError(f"manifest pin {ref} revalidation failed closed: {exc}") from exc
             if eligible is not True:
                 raise ValueError(

@@ -199,8 +199,11 @@ def _manifest_ref_list(value: object, label: str) -> tuple[CapabilityRef, ...]:
 def _ref_from_dict(value: object) -> CapabilityRef:
     if not isinstance(value, dict):
         raise TypeError(f"invalid capability ref: {value!r}")
+    capability_type = value.get("capability_type")
+    if not isinstance(capability_type, str):
+        raise TypeError(f"invalid capability type: {capability_type!r}")
     return CapabilityRef(
-        CapabilityType.from_value(value.get("capability_type")),
+        CapabilityType.from_value(capability_type),
         str(value.get("capability_id", "")),
         str(value.get("version", "")),
         digest=value.get("digest"),

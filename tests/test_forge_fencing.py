@@ -78,8 +78,8 @@ def test_two_ops_contend_exactly_one_claim(tmp_path: Path) -> None:
         count = (
             ops_instances[0]
             ._conn.execute(
-            "SELECT COUNT(*) FROM forge_job_events WHERE job_id = ? AND event = ?",
-            (job.job_id, "job_dispatched"),
+                "SELECT COUNT(*) FROM forge_job_events WHERE job_id = ? AND event = ?",
+                (job.job_id, "job_dispatched"),
             )
             .fetchone()[0]
         )

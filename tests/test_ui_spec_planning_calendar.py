@@ -665,3 +665,25 @@ async def test_restart_preserves_owner_scope_isolation(concrete, tmp_path):
             assert [row["id"] for row in window.json()["entries"]] == [event_id]
     finally:
         await service.stop()
+
+
+def test_failed_planning_commit_preserves_the_visible_bucket(tmp_path, monkeypatch):
+    from agency.prototype.planning_api import OwnerDataStore
+
+    path = tmp_path / "planning.db"
+    store = OwnerDataStore(path)
+    bucket = store.bucket("owner")
+    bucket.sequence = 1
+    store.persist("owner")
+
+    def unavailable():
+        raise OSError("injected storage failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect", unavailable)
+        with pytest.raises(OSError, match="injected storage failure"), store.edit("owner"):
+            bucket.sequence = 2
+            store.persist("owner")
+
+    assert store.bucket("owner") is bucket
+    assert bucket.sequence == OwnerDataStore(path).bucket("owner").sequence == 1

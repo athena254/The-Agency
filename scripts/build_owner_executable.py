@@ -14,9 +14,17 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path, required=True)
     output = parser.parse_args().out_dir.resolve()
     source = Path(__file__).resolve().parents[1] / "src"
-    launcher = source / "agency" / "prototype" / "pilot_launcher.py"
-    assets = launcher.parent / "static"
+    assets = source / "agency" / "prototype" / "static"
     with tempfile.TemporaryDirectory(prefix="agency-native-build-") as work:
+        entrypoint = Path(work) / "owner_entrypoint.py"
+        entrypoint.write_text(
+            "from multiprocessing import freeze_support\n"
+            "from agency.prototype.pilot_launcher import main\n\n"
+            "if __name__ == '__main__':\n"
+            "    freeze_support()\n"
+            "    raise SystemExit(main())\n",
+            encoding="utf-8",
+        )
         subprocess.run(
             [
                 sys.executable,
@@ -36,7 +44,7 @@ def main() -> None:
                 work,
                 "--specpath",
                 work,
-                str(launcher),
+                str(entrypoint),
             ],
             check=True,
         )

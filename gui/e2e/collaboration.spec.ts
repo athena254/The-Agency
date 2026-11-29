@@ -454,7 +454,7 @@ test('Butler → Coding → Frontend → Subagent keeps governed evidence across
   const { runId } = await startRun(page, goal, [coding, frontend])
   await waitForTerminal(page, threadId, runId)
   const run = await readRun(page, threadId, runId)
-  expect(run.events.some((event) => event.kind === 'handoff_accepted' && event.target_agent_id === frontend.id)).toBe(true)
+  expect(run.events).toContainEqual(expect.objectContaining({ kind: 'handoff_accepted', target_agent_id: frontend.id }))
   const turnIds = run.events.filter((event) => event.kind === 'turn_completed').map((event) => event.agent_id)
   expect(turnIds).toEqual([coding.id, frontend.id])
   const butlerTaskId = run.events.find((event) => event.kind === 'turn_completed' && event.agent_id === coding.id)?.task_id

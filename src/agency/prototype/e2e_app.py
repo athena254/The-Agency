@@ -305,7 +305,7 @@ def _governed_blueprint(
         role=role,
         owner_id=OWNER_ID,
         parent_id=parent,
-        skill_refs=((pin.skill_id, pin.version) for pin in pins),
+        skill_refs=tuple((pin.skill_id, pin.version) for pin in pins),
         task_binding=binding,
         skill_profile_json=json.dumps(
             ProfileResolution(
@@ -591,7 +591,7 @@ def create_e2e_app() -> FastAPI:
             registry.transition(skill_id, version, SkillStatus.TESTING, "e2e fixture")
             registry.transition(skill_id, version, SkillStatus.APPROVED, "e2e fixture")
             registry.publish(skill_id, version, "e2e fixture")
-            return cast(str, SkillCapabilityAdapter(registry).get(skill_id, version).content_digest)
+            return SkillCapabilityAdapter(registry).get(skill_id, version).content_digest
 
         digest = publish(_SKILL, _SKILL_VERSION)
         optional_digest = publish(_OPTIONAL_SKILL, _OPTIONAL_VERSION)
