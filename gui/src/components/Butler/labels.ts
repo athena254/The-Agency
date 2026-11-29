@@ -135,6 +135,33 @@ export function authorOf(
   return { label: message.author_display_name || 'Unknown', kind: 'system' }
 }
 
+/**
+ * Optional executor fields follow the additive wire contract; legacy rows omit
+ * them. A structural extension keeps the caller's type unchanged.
+ */
+interface ExecutorMessage extends ConversationMessage {
+  executor_agent_id?: string | null
+  executor_kind?: string | null
+}
+
+/**
+ * Who actually handled a message, kept distinct from the requested recipient.
+ * With no executor metadata the honest fallback is the message's real author.
+ */
+export function executorLabel(
+  message: ExecutorMessage,
+  agents: AgentCandidate[],
+  participants: { id: string; name: string }[],
+): string {
+  const id = message.executor_agent_id
+  if (id) {
+    return agentName(agents, id) || participants.find((p) => p.id === id)?.name || id
+  }
+  const kind = message.executor_kind?.trim()
+  if (kind) return kind.charAt(0).toUpperCase() + kind.slice(1)
+  return authorOf(message, agents, participants).label
+}
+
 export function handoffLabel(
   message: ConversationMessage,
   agents: AgentCandidate[],
