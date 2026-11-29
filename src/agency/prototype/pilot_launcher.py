@@ -205,12 +205,19 @@ def _plain(path: Path, *, directory: bool = False) -> None:
         raise LauncherError("unsafe_file_type")
 
 
+def _installation_root() -> Path:
+    frozen_root = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and isinstance(frozen_root, str):
+        return Path(frozen_root).resolve()
+    return Path(__file__).resolve().parents[3]
+
+
 def _paths(config_path: Path, data_dir: Path, *, check: bool) -> None:
     if ".." in config_path.parts or ".." in data_dir.parts:
         raise LauncherError("isolated_data_dir_required")
     if config_path.parent != data_dir or config_path.name in _RUNTIME_NAMES:
         raise LauncherError("config_must_be_inside_data_dir")
-    forbidden = (Path(__file__).resolve().parents[3], Path.home() / "theagency")
+    forbidden = (_installation_root(), Path.home() / "theagency")
     if any(data_dir.is_relative_to(root) for root in forbidden) or data_dir.drive.startswith(
         "\\\\"
     ):
@@ -292,7 +299,7 @@ def _coding_path(repo: str, data_dir: Path) -> Path:
         or str(path).startswith(("\\\\", "//"))
     ):
         raise LauncherError("invalid_configuration")
-    forbidden = (Path(__file__).resolve().parents[3], Path.home() / "theagency")
+    forbidden = (_installation_root(), Path.home() / "theagency")
     if path.is_relative_to(data_dir) or any(path.is_relative_to(root) for root in forbidden):
         raise LauncherError("invalid_configuration")
     return path

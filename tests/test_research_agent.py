@@ -50,7 +50,8 @@ def test_agent_attributes() -> None:
 
 def test_system_prompt_method() -> None:
     agent = ResearchAgent()
-    assert agent.system_prompt() == RESEARCH_SYSTEM_PROMPT
+    assert agent.system_prompt().startswith(RESEARCH_SYSTEM_PROMPT)
+    assert "skills_list()" in agent.system_prompt()
     assert PROMPT_DIRECT == RESEARCH_SYSTEM_PROMPT
 
 

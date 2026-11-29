@@ -38,7 +38,8 @@ def test_agent_attributes() -> None:
 
 def test_system_prompt_method() -> None:
     agent = GeneralAgent()
-    assert agent.system_prompt() == GENERAL_SYSTEM_PROMPT
+    assert agent.system_prompt().startswith(GENERAL_SYSTEM_PROMPT)
+    assert "skills_list()" in agent.system_prompt()
     assert PROMPT_DIRECT == GENERAL_SYSTEM_PROMPT
 
 

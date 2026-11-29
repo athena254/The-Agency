@@ -224,6 +224,24 @@ def test_parent_traversal_of_forbidden_root_is_refused_read_only(
     assert not (forbidden / "pilot.db.recover.lock").exists()
 
 
+def test_frozen_launcher_accepts_private_sibling_of_extraction_dir(
+    private_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agency.prototype import pilot_launcher as launcher
+
+    bundle = private_dir / "_MEI-test"
+    data = private_dir / "owner-data"
+    data.mkdir()
+    protect(data)
+    config = config_file(data)
+    token_file(data)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+    monkeypatch.setattr(launcher, "__file__", str(bundle / "agency/prototype/pilot_launcher.py"))
+
+    assert launcher.validate(config, data, check=True).data_dir == data
+
+
 def test_public_acl_is_refused_without_repair(private_dir: Path) -> None:
     from agency.prototype import pilot_launcher as launcher
 
