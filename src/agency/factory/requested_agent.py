@@ -17,10 +17,16 @@ from typing import TYPE_CHECKING, Any, cast
 from agency.capability.adapters import PromptCapabilityAdapter, SkillCapabilityAdapter
 from agency.capability.attestation import AttestationError
 from agency.capability.contract import CapabilityRef, CapabilityType
+from agency.capability.resolver import CapabilityResolver
 from agency.core.hashing import canonical_sha256
 from agency.factory.prompts import PromptKind, PromptRegistry, PromptSpec, PromptStatus
 from agency.factory.prompts_builtin import ensure_builtin_prompts
 from agency.factory.service import AgentFactory, BlueprintStatus
+from agency.factory.skill_profile import (
+    ProfileRegistry,
+    ProfileResolution,
+    ProfileResolutionError,
+)
 from agency.kernel.identity import Agent, IdentitySource, Role, parse_identity_source, parse_role
 from agency.kernel.identity_admission import (
     APPROVED_DOMAIN_ROSTER,
@@ -80,6 +86,10 @@ class RequestedAgentRequest:
     grants: Any = None
     parent_id: str | None = None
     owner_id: str = REQUESTED_AGENT_OWNER
+    # Exact approved profile reference; purpose search never authorizes pins.
+    profile_id: str = ""
+    profile_version: str = ""
+    task_scope: str = ""
 
 
 @dataclass(frozen=True)
@@ -91,6 +101,10 @@ class RequestedAgentResult:
     prompt_refs: tuple[tuple[str, str], ...]
     note: str
     proposal: TypedAgentProposal | None = None
+    suggestions: tuple[tuple[str, str], ...] = ()
+    ignored_suggestions: tuple[tuple[str, str], ...] = ()
+    profile_ref: str = ""
+    profile_digest: str = ""
 
 
 @dataclass(frozen=True)
@@ -258,6 +272,7 @@ class RequestedAgentService:
         attestation_store: AttestationStore | None = None,
         approver: str = "factory-improvement",
         auto_promote: bool = True,
+        profile_registry: ProfileRegistry | None = None,
         self_improve_authorizer: Callable[[str, str], bool] | None = None,
         approved_domains: frozenset[str] | set[str] | tuple[str, ...] = APPROVED_DOMAIN_ROSTER,
         domain_owner: str = REQUESTED_AGENT_OWNER,
@@ -269,6 +284,7 @@ class RequestedAgentService:
         self._skill_registry = skill_registry
         self._kernel = kernel_registry if kernel_registry is not None else factory.kernel_registry
         self._attestation_store = attestation_store
+        self._profile_registry = profile_registry
         self._approver = approver
         self._auto_promote = bool(auto_promote)
         # Human gate for self-modification (gaps.md #2): prompt refinement and
@@ -392,8 +408,47 @@ class RequestedAgentService:
                 break
         return tuple(out)
 
+    def _resolve_profile(
+        self,
+        request: RequestedAgentRequest,
+        suggestions: tuple[tuple[str, str], ...],
+        *,
+        role: Role,
+        owner: str,
+    ) -> ProfileResolution | None:
+        """Resolve an exact approved profile; search results stay advisory."""
+        if not request.profile_id and not request.profile_version:
+            return None
+        if self._profile_registry is None:
+            raise ProfileResolutionError(
+                "profile_registry_unavailable", "no approved profile authority configured"
+            )
+        version = request.profile_version or "1.0.0"
+        lookup = self._attestation_store.lookup if self._attestation_store is not None else None
+        resolver = CapabilityResolver(
+            [SkillCapabilityAdapter(self._skill_registry, attestation_lookup=lookup)]
+        )
+        return self._profile_registry.resolve(
+            request.profile_id,
+            version,
+            resolver=resolver,
+            role=role,
+            owner_id=owner,
+            task_scope=(
+                request.task_scope
+                if isinstance(getattr(request, "task_scope", None), str)
+                else ""
+            ),
+            suggestions=suggestions,
+            record_ignored=True,
+            skill_registry=self._skill_registry,
+        )
+
     def _purpose_body(
-        self, request: RequestedAgentRequest, attached: tuple[tuple[str, str], ...]
+        self,
+        request: RequestedAgentRequest,
+        attached: tuple[tuple[str, str], ...],
+        suggestions: tuple[tuple[str, str], ...] = (),
     ) -> str:
         lines = [
             f"# {request.name}",
@@ -415,6 +470,13 @@ class RequestedAgentService:
                 except Exception:  # noqa: BLE001
                     description = ""
                 lines.append(f"- {skill_id} v{version}: {description}")
+        if suggestions:
+            lines.append("")
+            lines.append(
+                "## Suggested skills (advisory only; NOT pinned and NOT callable)"
+            )
+            for skill_id, version in suggestions:
+                lines.append(f"- {skill_id} v{version}: suggestion only")
         lines.extend(
             [
                 "",
@@ -455,13 +517,21 @@ class RequestedAgentService:
 
         versions = [bp.version for bp in self._factory.list_versions(request.blueprint_id)]
         version = _next_version(versions)
-        attached = self._discover_published_skills(request.purpose, limit=8)
+        # Purpose relevance is advisory only; it never authorizes a pin.
+        suggestions = self._discover_published_skills(request.purpose, limit=8)
+        owner = request.owner_id.strip() or self._domain_owner
+        resolution = self._resolve_profile(
+            request, suggestions, role=Role.SPECIALIZED, owner=owner
+        )
+        attached = resolution.attached_skills if resolution is not None else ()
+        ignored = resolution.ignored_suggestions if resolution is not None else suggestions
+        profile_json = resolution.to_dict() if resolution is not None else None
 
         pid = _purpose_prompt_id(request.blueprint_id)
         prompt_version = _next_version(
             [s.version for s in self._prompt_registry.list_versions(pid)]
         )
-        body = self._purpose_body(request, attached)
+        body = self._purpose_body(request, attached, suggestions)
         self._prompt_registry.register(
             PromptSpec(
                 prompt_id=pid,
@@ -522,6 +592,7 @@ class RequestedAgentService:
             owner_id=proposal.owner_id,
             parent_id=proposal.parent_id,
             identity_source=proposal.identity_source,
+            skill_profile=profile_json,
             creator=request.creator,
         )
         approver = request.approver or self._approver
@@ -549,6 +620,10 @@ class RequestedAgentService:
             prompt_refs=tuple(prompt_refs),
             note=note,
             proposal=proposal,
+            suggestions=suggestions,
+            ignored_suggestions=ignored,
+            profile_ref=resolution.ref if resolution is not None else "",
+            profile_digest=resolution.profile_digest if resolution is not None else "",
         )
 
     def is_factory_issued(self, agent_id: str) -> bool:
@@ -717,6 +792,7 @@ class RequestedAgentService:
                 parent_id=bp.parent_id,
                 identity_source=bp.identity_source,
                 task_binding=bp.task_binding,
+                skill_profile=bp.skill_profile_json,
                 creator=bp.creator,
             )
             self._factory.approve(

@@ -45,6 +45,7 @@ from agency.consensus.fencing_commit import (
     FencingCommitOutcome,
     GrantFencingCommit,
 )
+from agency.capability.adapters import SkillCapabilityAdapter
 from agency.dispatch import TaskDispatcher
 from agency.evidence.store.models import (
     Finding,
@@ -53,6 +54,7 @@ from agency.evidence.store.models import (
 )
 from agency.evidence.store.store import EvidenceStore
 from agency.factory.requested_agent import RequestedAgentService, _derived_gaps
+from agency.factory.skill_profile import evaluate_skill_call
 from agency.forge.orchestration import BlacksmithOps, JobState
 from agency.kernel.audit import AuditEntry, AuditLog, BetaAuditLog
 from agency.kernel.delegation_policy import (
@@ -2268,6 +2270,42 @@ class AgencyOrchestrator:
             skill = self._skill_registry.get(skill_id, version)
         except (KeyError, ValueError):
             return failed("unknown skill version")
+
+        # Phase 4: re-read the live spec and the approved pin at call time.
+        # The exact-pin check above is necessary but no longer sufficient.
+        status = str(getattr(skill.status, "value", skill.status)).upper()
+        if status in {"DEPRECATED", "RETIRED"}:
+            return failed("skill_retired")
+
+        pins = agent.metadata.get("skills")
+        pin: dict[str, Any] | None = None
+        if isinstance(pins, list):
+            pin = next(
+                (
+                    item
+                    for item in pins
+                    if isinstance(item, dict)
+                    and item.get("skill_id") == skill_id
+                    and item.get("version") == version
+                ),
+                None,
+            )
+        if pin is not None:
+            try:
+                current_digest = SkillCapabilityAdapter(
+                    self._skill_registry
+                ).get(skill_id, version).content_digest
+            except Exception:  # noqa: BLE001 - fail closed if digest unavailable
+                return failed("digest_unavailable")
+            reason = evaluate_skill_call(
+                pin,
+                agent,
+                current_digest=current_digest,
+                skill_status=status,
+                authorizer=self._skill_authorizer,
+            )
+            if reason is not None:
+                return failed(reason)
 
         grants: set[str] = set()
         if skill.permissions:

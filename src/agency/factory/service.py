@@ -325,6 +325,8 @@ class Blueprint:
     parent_id: str | None = None
     identity_source: IdentitySource = IdentitySource.UNKNOWN
     task_binding: TaskBinding | None = None
+    #: Serialized approved profile resolution (pins, digests, provenance).
+    skill_profile_json: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Return a defensive deep copy as plain data."""
@@ -356,6 +358,7 @@ class Blueprint:
             "task_binding": self.task_binding.model_dump(mode="json")
             if self.task_binding
             else None,
+            "skill_profile_json": self.skill_profile_json,
         }
 
 
@@ -448,6 +451,7 @@ class AgentFactory:
             "parent_id": "TEXT DEFAULT NULL",
             "identity_source": "TEXT NOT NULL DEFAULT 'unknown'",
             "task_binding_json": "TEXT NOT NULL DEFAULT ''",
+            "skill_profile_json": "TEXT NOT NULL DEFAULT ''",
         }
         for name, ddl in additions.items():
             if name not in columns:
@@ -474,7 +478,7 @@ class AgentFactory:
 
     @staticmethod
     def _typed_metadata(bp: Blueprint) -> dict[str, Any]:
-        return {
+        metadata: dict[str, Any] = {
             "blueprint_id": bp.blueprint_id,
             "blueprint_version": bp.version,
             "factory": "agent-factory-v1",
@@ -486,6 +490,37 @@ class AgentFactory:
             "skill_refs": [list(ref) for ref in bp.skill_refs],
             "workflow_refs": [list(ref) for ref in bp.workflow_refs],
         }
+        # Phase 4 projection: the capability view reads "skills"; the legacy
+        # execute_skill pin check reads "skill_refs". Both are written here so
+        # no issued identity can show one contract and enforce another.
+        metadata["skills"] = []
+        metadata["skill_profile"] = None
+        metadata["approved_profiles"] = []
+        if bp.skill_profile_json:
+            try:
+                profile = json.loads(bp.skill_profile_json)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"corrupt skill profile record: {exc}") from exc
+            if not isinstance(profile, dict):
+                raise ValueError("corrupt skill profile record: expected mapping")
+            pins = profile.get("pins", [])
+            if not isinstance(pins, list):
+                raise ValueError("corrupt skill profile record: pins must be a list")
+            metadata["skills"] = pins
+            metadata["skill_profile"] = {
+                key: profile.get(key)
+                for key in (
+                    "profile_id",
+                    "version",
+                    "role",
+                    "profile_digest",
+                    "suggestions",
+                    "ignored_suggestions",
+                )
+            }
+            ref = f"{profile.get('profile_id')}@{profile.get('version')}"
+            metadata["approved_profiles"] = [ref]
+        return metadata
 
     def _agent_from_blueprint(
         self, bp: Blueprint, *, metadata: dict[str, Any] | None = None, agent_id: str | None = None
@@ -576,6 +611,7 @@ class AgentFactory:
         parent_id: str | None = None,
         identity_source: Any = IdentitySource.UNKNOWN,
         task_binding: Any = None,
+        skill_profile: Any = None,
         creator: str,
     ) -> Blueprint:
         """Store a new blueprint in DRAFT; duplicates raise ValueError."""
@@ -599,6 +635,22 @@ class AgentFactory:
         typed_role = parse_role(role)
         typed_source = parse_identity_source(identity_source)
         binding = self._normalize_binding(task_binding)
+        profile_json = ""
+        if skill_profile:
+            if isinstance(skill_profile, str):
+                profile_json = skill_profile
+            elif isinstance(skill_profile, Mapping):
+                profile_json = json.dumps(dict(skill_profile), sort_keys=True)
+            else:
+                raise TypeError("skill_profile must be a mapping or JSON string")
+            if len(profile_json.encode("utf-8")) > MAX_JSON_BYTES:
+                raise ValueError("skill_profile exceeds 64KB serialized cap")
+            try:
+                parsed = json.loads(profile_json)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"invalid skill_profile JSON: {exc}") from exc
+            if not isinstance(parsed, dict):
+                raise ValueError("skill_profile must encode a mapping")
         if typed_role is not Role.UNCLASSIFIED and typed_source is IdentitySource.UNKNOWN:
             raise ValueError("typed roles require a trusted identity_source.")
         owner = owner_id.strip() if isinstance(owner_id, str) else ""
@@ -637,6 +689,7 @@ class AgentFactory:
             parent_id=parent_id,
             identity_source=typed_source,
             task_binding=binding,
+            skill_profile_json=profile_json,
         )
         self._validate_typed_blueprint(candidate)
         now = _now_iso()
@@ -649,9 +702,9 @@ class AgentFactory:
                     " prompt_params_json, prompt_override, creator,"
                     " status, approver, evidence, runtime_agent_id,"
                     " created_at, updated_at, role, owner_id, parent_id,"
-                    " identity_source, task_binding_json)"
+                    " identity_source, task_binding_json, skill_profile_json)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                    " ?, ?, ?, ?, ?)",
+                    " ?, ?, ?, ?, ?, ?)",
                     (
                         bid,
                         ver,
@@ -677,6 +730,7 @@ class AgentFactory:
                         parent_id,
                         typed_source.value,
                         json.dumps(binding.model_dump(mode="json")) if binding else "",
+                        profile_json,
                     ),
                 )
                 self._conn.execute(
@@ -1325,6 +1379,7 @@ class AgentFactory:
             created_at=bp.created_at,
             updated_at=bp.updated_at,
             metadata=bp.metadata,
+            skill_profile_json=bp.skill_profile_json,
             role=typed_role,
             owner_id=owner_id.strip(),
             parent_id=parent_id,
@@ -1366,7 +1421,8 @@ class AgentFactory:
             " prompts_json, prompt_params_json,"
             " prompt_override, creator, status, approver, evidence,"
             " runtime_agent_id, created_at, updated_at,"
-            " role, owner_id, parent_id, identity_source, task_binding_json"
+            " role, owner_id, parent_id, identity_source, task_binding_json,"
+            " skill_profile_json"
             " FROM blueprints WHERE blueprint_id = ? AND version = ?",
             (blueprint_id, version),
         ).fetchone()
@@ -1382,7 +1438,8 @@ class AgentFactory:
             " prompts_json, prompt_params_json,"
             " prompt_override, creator, status, approver, evidence,"
             " runtime_agent_id, created_at, updated_at,"
-            " role, owner_id, parent_id, identity_source, task_binding_json"
+            " role, owner_id, parent_id, identity_source, task_binding_json,"
+            " skill_profile_json"
             " FROM blueprints WHERE blueprint_id = ?",
             (blueprint_id,),
         ).fetchall()
@@ -1427,6 +1484,7 @@ class AgentFactory:
             parent_id,
             identity_source,
             task_binding_json,
+            skill_profile_json,
         ) = row
         try:
             caps = tuple(json.loads(caps_j))
@@ -1480,6 +1538,7 @@ class AgentFactory:
             parent_id=parent_id,
             identity_source=parse_identity_source(identity_source),
             task_binding=binding,
+            skill_profile_json=skill_profile_json or "",
         )
 
 
