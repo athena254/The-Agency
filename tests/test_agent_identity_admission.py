@@ -472,3 +472,46 @@ def test_legacy_active_reconciliation_requires_classification_and_live_pins(tmp_
         assert kernels.get_required(agent.id).revoked is False
     finally:
         factory.close()
+
+
+@pytest.mark.asyncio
+async def test_http_classify_binds_actor_to_principal(tmp_path: Path) -> None:
+    """The classify route takes the actor from the bearer principal, not the body."""
+    from agency.api.auth import Principal, TokenRegistry
+    from agency.factory.service import AgentFactory
+
+    factory = AgentFactory(
+        str(tmp_path / "http-classify.db"),
+        authorizer=lambda actor, permission: actor == "governor" and permission == "agent.classify",
+        kernel_registry=KernelRegistry(),
+        runtime_registry=RuntimeRegistry(),
+    )
+    app = _app()
+    app.state.token_registry = TokenRegistry(
+        [("token-governor-1234567890", Principal("governor", "owner", frozenset({"tasks:write"})))]
+    )
+    app.state.agent_factory = factory
+    try:
+        factory.create("legacy-http", "1.0.0", "Legacy Http", domain="research", creator="importer")
+        body: dict[str, Any] = {
+            "blueprint_id": "legacy-http",
+            "version": "1.0.0",
+            "role": "domain",
+            "owner_id": "owner-default",
+            "identity_source": "factory_blueprint",
+            "evidence": "owner reconciliation",
+        }
+        headers = {"Authorization": "Bearer token-governor-1234567890"}
+        async with _client(app) as client:
+            injected = await client.post(
+                "/v1/agents/classify", json=dict(body, actor="intruder"), headers=headers
+            )
+            assert injected.status_code == 422
+            accepted = await client.post("/v1/agents/classify", json=body, headers=headers)
+        assert accepted.status_code == 200
+        assert accepted.json()["role"] == "domain"
+        event = factory.list_events("legacy-http", "1.0.0")[-1]
+        assert event["actor"] == "governor"
+        assert event["evidence"] == "owner reconciliation"
+    finally:
+        factory.close()

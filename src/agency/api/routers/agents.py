@@ -19,6 +19,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from agency.api.auth import Principal, principal_dependency
 from agency.api.authority import require_agent_intake_authority, require_peer_authority
 from agency.kernel.identity import Agent, Capability, TrustLevel, parse_identity_source, parse_role
 from agency.kernel.identity_admission import (
@@ -28,6 +29,8 @@ from agency.kernel.identity_admission import (
 from agency.kernel.registry import AgentRegistry
 
 log = structlog.get_logger(__name__)
+
+_classify_principal = principal_dependency("tasks:write")
 
 # POST /v1/agents uses the swapped, owner-gated verifier (gaps.md #21e). Every
 # other route keeps the unchanged peer-authority gate.
@@ -72,6 +75,24 @@ class CapabilityUpdateRequest(BaseModel):
     mode: Literal["merge", "replace"] = Field(default="merge")
 
 
+class AgentClassifyRequest(BaseModel):
+    """Owner-approved classification of a legacy Factory blueprint.
+
+    The actor is bound server-side to the authenticated principal; a
+    caller-supplied actor is refused by ``extra="forbid"``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    blueprint_id: str = Field(min_length=1)
+    version: str = Field(min_length=1)
+    role: Any
+    owner_id: str = Field(min_length=1)
+    evidence: str = Field(min_length=1, max_length=4096)
+    parent_id: str | None = None
+    identity_source: Any = None
+
+
 # --------------------------------------------------------------------------- #
 # Dependencies
 # --------------------------------------------------------------------------- #
@@ -85,6 +106,16 @@ def _registry(request: Request) -> AgentRegistry:
             detail="Agent registry is not initialised.",
         )
     return cast(AgentRegistry, registry)
+
+
+def _factory(request: Request) -> Any:
+    factory = getattr(request.app.state, "agent_factory", None)
+    if factory is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Agent Factory is not initialised.",
+        )
+    return factory
 
 
 # --------------------------------------------------------------------------- #
@@ -172,6 +203,43 @@ def register_agent(payload: AgentCreateRequest, request: Request) -> Agent:
         raise
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@router.post(
+    "/classify",
+    summary="Classify a legacy Factory blueprint",
+    dependencies=[Depends(_classify_principal)],
+)
+async def classify_blueprint(
+    payload: AgentClassifyRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """Record an owner-approved classification through the governed Factory.
+
+    The actor is the authenticated principal. The Factory re-checks the typed
+    contract, singleton and parent lifecycle, and reconciliation of any live
+    identity before it commits the classification event.
+    """
+    factory = _factory(request)
+    principal = cast(Principal, request.state.principal)
+    try:
+        blueprint = factory.classify(
+            payload.blueprint_id,
+            payload.version,
+            role=payload.role,
+            owner_id=payload.owner_id,
+            actor=principal.caller_id,
+            evidence=payload.evidence,
+            parent_id=payload.parent_id,
+            identity_source=payload.identity_source,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return cast(dict[str, Any], blueprint.to_dict())
 
 
 @router.get(

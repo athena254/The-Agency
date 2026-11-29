@@ -503,6 +503,51 @@ def agent_request(
     )
 
 
+@agent_app.command("classify")
+def agent_classify(
+    blueprint_id: str = typer.Option(
+        ..., "--blueprint-id", "-b", help="Legacy Factory blueprint id."
+    ),
+    version: str = typer.Option(..., "--version", help="Blueprint version to classify."),
+    role: str = typer.Option(..., "--role", help="Approved typed role."),
+    owner_id: str = typer.Option(..., "--owner", help="Owner scope for the identity."),
+    evidence: str = typer.Option(..., "--evidence", help="Durable owner decision evidence."),
+    parent_id: str | None = typer.Option(None, "--parent-id", help="Approved parent identity."),
+    identity_source: str | None = typer.Option(
+        None, "--identity-source", help="Trusted identity source."
+    ),
+    server_url: str = typer.Option(DEFAULT_SERVER_URL, "--server-url", "-u"),
+    token: str | None = typer.Option(
+        None, "--token", help="Bearer token (overrides AGENCY_API_TOKEN)."
+    ),
+    output_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
+) -> None:
+    """Classify a legacy blueprint with the server-bound actor."""
+    body: dict[str, Any] = {
+        "blueprint_id": blueprint_id,
+        "version": version,
+        "role": role,
+        "owner_id": owner_id,
+        "evidence": evidence,
+    }
+    if parent_id:
+        body["parent_id"] = parent_id
+    if identity_source:
+        body["identity_source"] = identity_source
+    with _client(_server_url(server_url), headers=_headers(token)) as client:
+        payload = _handle_response(client.post("/v1/agents/classify", json=body))
+    if output_json:
+        _print_json(payload)
+        return
+    console.print(
+        Panel(
+            f"[green]Classified blueprint[/green] [bold]{payload.get('blueprint_id')}[/bold]"
+            f" v{payload.get('version')} as {payload.get('role')}",
+            expand=False,
+        )
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Tasks: agency task create / list
 # --------------------------------------------------------------------------- #
