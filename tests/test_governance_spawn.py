@@ -31,7 +31,7 @@ class FakeRegistry:
     def register(self, agent):
         self._agents.append(agent)
 
-    def list_agents(self):
+    def list_agents(self, *, include_revoked=False):
         return list(self._agents)
 
 
@@ -352,8 +352,11 @@ async def test_full_spawn_flow(orchestrator, backend, lattice):
         proposal_type="spawn_agent",
         payload={
             "name": "TestBot",
-            "domain": "testing",
-            "capabilities": ["run_diagnostics", "report"],
+            "domain": "coding",
+            "capabilities": ["coding", "respond"],
+            "role": "domain",
+            "identity_source": "factory_blueprint",
+            "owner_id": "owner-default",
         },
         quorum=0.66,
     )
@@ -381,7 +384,8 @@ async def test_full_spawn_flow(orchestrator, backend, lattice):
     agents = await orchestrator.list_agents()
     test_bot = next((a for a in agents if a.name == "TestBot"), None)
     assert test_bot is not None, "Agent should be in registry after proposal passes"
-    assert test_bot.domain == "testing"
+    assert test_bot.domain == "coding"
+    assert test_bot.role.value == "domain"
 
 
 @pytest.mark.asyncio
@@ -392,7 +396,7 @@ async def test_spawn_with_no_name(orchestrator, backend, lattice):
     proposal_id = await lattice.submit_proposal(
         proposer_id="test_user",
         proposal_type="spawn_agent",
-        payload={"domain": "testing"},
+        payload={"domain": "coding", "role": "domain", "identity_source": "factory_blueprint"},
         quorum=0.66,
     )
 

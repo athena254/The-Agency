@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from agency.forge.agent_skills import MAX_SKILL_CHARS, skill_for
 from agency.forge.planning import check_plan
 from agency.forge.work_order import WorkOrder, render_work_order
@@ -17,7 +19,8 @@ def test_skill_bundles_are_bounded_and_role_specific() -> None:
     assert "promotion" in apprentice
     assert "AWAITING_HUMAN" in blacksmith
     assert len(striker) <= MAX_SKILL_CHARS
-    assert skill_for("unknown") == ""
+    with pytest.raises(ValueError, match="unknown forge role"):
+        skill_for("unknown")
 
 
 def test_plan_gate_requires_sections(tmp_path: Path) -> None:

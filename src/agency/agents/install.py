@@ -16,7 +16,16 @@ from typing import Any
 
 from agency.factory.manager import InstalledAgent
 from agency.kernel.identity import Agent, Capability
+from agency.kernel.identity_admission import require_admissible
 from agency.kernel.policies import ActionClass
+
+# Legacy manifest names resolve to the canonical Factory-issued identity so
+# an install never creates a second live Coding/Blacksmith agent.
+LEGACY_CANONICAL_IDS: dict[str, str] = {
+    "coding": "coding-agent",
+    "legacy-coding-agent": "coding-agent",
+    "blacksmith-agent": "blacksmith",
+}
 
 _METADATA_KEYS = (
     "name",
@@ -31,12 +40,19 @@ _METADATA_KEYS = (
 
 def _agent_for(entry: InstallPlanEntry) -> Agent:
     a = entry.agent
+    metadata = {key: getattr(a, key) for key in _METADATA_KEYS}
+    if a.source_digest:
+        metadata["source_digest"] = a.source_digest
     return Agent(
         id=a.id,
         name=a.name,
         domain=a.domain,
         capabilities=[Capability(name=a.id, max_level=ActionClass.L0_OBSERVATION)],
-        metadata={key: getattr(a, key) for key in _METADATA_KEYS},
+        metadata=metadata,
+        role=a.role,
+        owner_id=a.owner_id,
+        parent_id=a.parent_id,
+        identity_source=a.identity_source,
     )
 
 
@@ -99,11 +115,20 @@ def check(plan: InstallPlan) -> list[str]:
 
 
 def apply_install_plan(plan: InstallPlan, kernel_registry: Any) -> list[str]:
+    """Install only approved, typed manifests; never a raw untyped identity."""
     applied: list[str] = []
+    existing = kernel_registry.list_agents(include_revoked=True)
     for entry in plan.installs:
+        canonical_id = LEGACY_CANONICAL_IDS.get(entry.agent.id, entry.agent.id)
+        canonical = kernel_registry.get(canonical_id)
+        if canonical is not None:
+            applied.append(canonical.id)
+            continue
         agent = _agent_for(entry)
+        require_admissible(agent, existing=existing)
         if kernel_registry.get(agent.id) is None:
             kernel_registry.register(agent)
+            existing.append(agent)
         kernel_registry.grant_capability(agent.id, agent.capabilities[0])
         applied.append(agent.id)
     for agent_id in plan.removals:

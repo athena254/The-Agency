@@ -20,6 +20,7 @@ from agency.agents.install import (
 )
 from agency.factory.manager import AgentManager, InstalledAgent
 from agency.factory.service import AgentFactory
+from agency.kernel.identity import IdentitySource, Role
 from agency.kernel.registry import AgentRegistry
 
 
@@ -28,11 +29,15 @@ def _agent(agent_id: str) -> InstalledAgent:
         name=agent_id,
         id=agent_id,
         version="1.0.0",
-        domain="general",
+        domain="coding",
         prompt_id=agent_id,
         description="test",
         path="docs/agents/test.md",
         modified_date="2026-11-21T00:00:00+00:00",
+        role=Role.DOMAIN,
+        owner_id="owner-default",
+        identity_source=IdentitySource.APPROVED_MANIFEST,
+        source_digest="sha256:test-manifest-digest",
     )
 
 

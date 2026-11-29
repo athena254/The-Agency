@@ -23,6 +23,7 @@ from agency.forge.apprentice_policy import (
     PromotionEvidence,
     render_apprentice_policy,
 )
+from agency.forge.assignment_policy import APPROVED_FORGE_ROLES
 from agency.forge.handoff import make_handoff, validate_handoff
 from agency.forge.protected_paths import protected_paths
 
@@ -75,6 +76,14 @@ class WorkOrder(BaseModel):
         if not Path(value).is_absolute():
             raise ValueError("repo must be an absolute path (isolation rule)")
         return value
+
+    @field_validator("role")
+    @classmethod
+    def _approved_role(cls, value: str) -> str:
+        normalized = (value or "").strip().lower()
+        if normalized not in APPROVED_FORGE_ROLES:
+            raise ValueError(f"unknown forge role {value!r}")
+        return normalized
 
 
 def render_work_order(order: WorkOrder, *, map_context: str = "") -> str:

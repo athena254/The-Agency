@@ -158,17 +158,39 @@ async def test_gated_happy_path_with_stubbed_verifier(
     app = _app()
     attach_grant_authority(app)
     setattr(app.state, FINALITY_STATE, lambda proof: True)
+    # Intake now requires a typed proposal under an approved domain parent.
+    from agency.kernel.identity import Agent, IdentitySource, Role
+
+    app.state.agent_registry.register(
+        Agent(
+            id="research-agent",
+            name="research-agent",
+            domain="research",
+            role=Role.DOMAIN,
+            owner_id="owner-default",
+            identity_source=IdentitySource.FACTORY_BLUEPRINT,
+            metadata={"blueprint_id": "research-agent"},
+        )
+    )
     header = _grant_header(app.state.grant_ledger, ids[0])
 
     async with _client(app) as client:
         response = await client.post(
             "/v1/agents",
-            json={"name": "intake-agent", "domain": "general"},
+            json={
+                "name": "intake-agent",
+                "domain": "research",
+                "role": "specialized",
+                "identity_source": "factory_blueprint",
+                "owner_id": "owner-default",
+                "parent_id": "research-agent",
+            },
             headers={"X-Agency-Grant": header, "X-Agency-Finality": FINALITY_PROOF},
         )
     assert response.status_code == 201
     created = response.json()
     assert created["name"] == "intake-agent"
+    assert created["role"] == "specialized"
     assert app.state.agent_registry.get(created["id"]) is not None
 
 
@@ -224,17 +246,37 @@ async def test_replayed_grant_refused(tmp_path: Path, monkeypatch: pytest.Monkey
     app = _app()
     attach_grant_authority(app)
     setattr(app.state, FINALITY_STATE, lambda proof: True)
+    from agency.kernel.identity import Agent, IdentitySource, Role
+
+    app.state.agent_registry.register(
+        Agent(
+            id="research-agent",
+            name="research-agent",
+            domain="research",
+            role=Role.DOMAIN,
+            owner_id="owner-default",
+            identity_source=IdentitySource.FACTORY_BLUEPRINT,
+            metadata={"blueprint_id": "research-agent"},
+        )
+    )
     header = _grant_header(app.state.grant_ledger, ids[0])
 
+    typed_payload = {
+        "domain": "research",
+        "role": "specialized",
+        "identity_source": "factory_blueprint",
+        "owner_id": "owner-default",
+        "parent_id": "research-agent",
+    }
     async with _client(app) as client:
         first = await client.post(
             "/v1/agents",
-            json={"name": "first-agent"},
+            json={"name": "first-agent", **typed_payload},
             headers={"X-Agency-Grant": header, "X-Agency-Finality": FINALITY_PROOF},
         )
         second = await client.post(
             "/v1/agents",
-            json={"name": "second-agent"},
+            json={"name": "second-agent", **typed_payload},
             headers={"X-Agency-Grant": header, "X-Agency-Finality": FINALITY_PROOF},
         )
     assert first.status_code == 201

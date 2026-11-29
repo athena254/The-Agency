@@ -39,6 +39,7 @@ from agency.agents.prompts import issued_system_prompt
 from agency.agents.registry import AgentRegistry as RuntimeAgentRegistry
 from agency.agents.verifier import AgentVerifier
 from agency.bridges.coordinator import ExternalCoordinator
+from agency.capability.adapters import SkillCapabilityAdapter
 from agency.consensus.fencing import FencingStoreError, FinalityReceipt
 from agency.consensus.fencing_commit import (
     EXECUTED_OUTCOME_COMPLETED,
@@ -53,9 +54,28 @@ from agency.evidence.store.models import (
 )
 from agency.evidence.store.store import EvidenceStore
 from agency.factory.requested_agent import RequestedAgentService, _derived_gaps
+from agency.factory.skill_profile import evaluate_skill_call
 from agency.forge.orchestration import BlacksmithOps, JobState
 from agency.kernel.audit import AuditEntry, AuditLog, BetaAuditLog
-from agency.kernel.identity import Agent, Capability, TrustLevel
+from agency.kernel.delegation_policy import (
+    DelegationContext,
+    DelegationRefused,
+    classify_delegation_expiry,
+    delegation_replay_key,
+    require_delegation,
+)
+from agency.kernel.identity import (
+    Agent,
+    Capability,
+    IdentitySource,
+    Role,
+    TaskBinding,
+    TrustLevel,
+    parse_identity_source,
+    parse_role,
+    utcnow,
+)
+from agency.kernel.identity_admission import APPROVED_DOMAIN_ROSTER, require_admissible
 from agency.kernel.policies import ActionClass, Permission, PolicyEngine
 from agency.kernel.registry import AgentRegistry
 from agency.kernel.tasks import Task, TaskManager, TaskStatus
@@ -375,6 +395,14 @@ class AgencyOrchestrator:
         )
         self._dispatcher: TaskDispatcher | None = None
         self._task_locks: dict[str, asyncio.Lock] = {}
+        # Phase 3 delegation governance: the replay key maps one admitted
+        # (parent, target, scope) to exactly one child task; the set enforces
+        # a single Subagent leaf per parent assignment. Both are held under
+        # ``_delegation_lock`` across check-and-create so two concurrent
+        # admissions yield one outcome.
+        self._delegation_lock = asyncio.Lock()
+        self._delegation_receipts: dict[str, str] = {}
+        self._delegated_subagent_parents: set[str] = set()
 
         # Agents
         self._runtime_registry = RuntimeAgentRegistry()
@@ -434,6 +462,8 @@ class AgencyOrchestrator:
                     factory=factory,
                     prompt_registry=prompt_registry,
                     skill_registry=self._skill_registry,
+                    profile_registry=self._config.get("profile_registry"),
+                    attestation_store=self._config.get("attestation_store"),
                     approver=str(
                         self._config.get("factory_improvement_approver", "factory-improvement")
                     ),
@@ -629,30 +659,98 @@ class AgencyOrchestrator:
         depth = await self._delegation_depth(parent)
         if depth >= self._max_delegation_depth:
             raise ValueError(f"delegation depth limit reached ({self._max_delegation_depth})")
-        child = await self._task_manager.create_task(
-            title=(title or f"Delegated: {parent.title}")[:200],
-            created_by=target.id,
-            input={"description": description},
-            parent_id=parent_task_id,
-            priority=priority,
+        # The typed parent executor is the identity recorded on the parent
+        # task, not whatever agent resolution happens to pick at dispatch.
+        executor_id = parent.input.get("agent_id")
+        if not isinstance(executor_id, str) or not executor_id:
+            executor_id = parent.created_by or ""
+        executor = self._identity_registry.get(executor_id) if executor_id else None
+        if executor is None:
+            fallback = self._resolve_execution_agent(parent)
+            executor = self._identity_registry.get(fallback) if fallback else None
+        if executor is None:
+            raise ValueError("parent task has no registered executor identity")
+        parent_ctx = DelegationContext.from_agent(executor)
+        target_ctx = DelegationContext.from_agent(target)
+        # Typed identities must pass the full hierarchy matrix. Legacy callers
+        # without a role are internal plumbing (e.g. the autonomy engine's
+        # root task) that Phase 2 keeps readable but never live-routes; they
+        # retain the pre-Phase-3 depth-bounded behaviour and are marked as
+        # untyped so the dispatch re-check does not silently escalate them.
+        typed_admission = (
+            parent_ctx.role is not Role.UNCLASSIFIED and target_ctx.role is not Role.UNCLASSIFIED
         )
+        if typed_admission:
+            require_delegation(parent_ctx, target_ctx, now=utcnow())  # zero-op refusal
+
+        scope = f"{title.strip()}\n{description.strip()}"[:2000]
+        replay_key = delegation_replay_key(parent_task_id, target.id, scope)
+        async with self._delegation_lock:
+            replayed_id = self._delegation_receipts.get(replay_key)
+            if replayed_id is None:
+                if (
+                    target.role is Role.SUBAGENT
+                    and parent_task_id in self._delegated_subagent_parents
+                ):
+                    raise ValueError("only one subagent per parent assignment is allowed")
+                child = await self._task_manager.create_task(
+                    title=(title or f"Delegated: {parent.title}")[:200],
+                    created_by=target.id,
+                    input={
+                        "description": description,
+                        "_delegation": {
+                            "parent_agent_id": executor.id,
+                            "target_agent_id": target.id,
+                            "parent_task_id": parent_task_id,
+                            "scope": scope,
+                            "replay_key": replay_key,
+                            "typed": typed_admission,
+                        },
+                    },
+                    parent_id=parent_task_id,
+                    priority=priority,
+                )
+                child_id = child.task_id
+                self._delegation_receipts[replay_key] = child_id
+                if target.role is Role.SUBAGENT:
+                    self._delegated_subagent_parents.add(parent_task_id)
+            else:
+                child_id = replayed_id
         self._log.info(
             "task_delegated",
             parent_task_id=parent_task_id,
-            child_task_id=child.task_id,
+            child_task_id=child_id,
             target_agent_id=target.id,
+            replayed=child_id == replayed_id,
         )
         try:
-            return await self.wait_task_result(child.task_id, timeout=timeout)
+            result = await self.wait_task_result(child_id, timeout=timeout)
         except TimeoutError:  # asyncio.TimeoutError aliases TimeoutError
-            # Cancel only work that has not started; running children keep
-            # going and their result stays visible via the task API.
-            if child.status is TaskStatus.PENDING:
-                with suppress(ValueError):
-                    await self._task_manager.update_status(
-                        child.task_id, TaskStatus.BLOCKED, error="delegation wait timed out"
-                    )
+            current = await self._task_manager.get_task(child_id)
+            if current is not None:
+                kind = classify_delegation_expiry(
+                    current.status,
+                    reached_running=current.status is not TaskStatus.PENDING,
+                )
+                if kind == "expired":
+                    # Clean expiry: the child never started, so BLOCKED is a
+                    # terminal, honest outcome and re-admission needs a new
+                    # fence token (a new replay key). Never claim completion.
+                    with suppress(ValueError):
+                        current = await self._task_manager.update_status(
+                            child_id,
+                            TaskStatus.BLOCKED,
+                            error=(
+                                "delegation_expired: clean lease expiry; "
+                                "re-admission requires a new fence token"
+                            ),
+                        )
+                    return current
+            # SIDE EFFECTS POSSIBLE: a running/replayed child keeps its state
+            # and the caller sees UNCERTAIN; never auto-resume or fabricate a
+            # completed result.
             raise
+        return result
 
     async def _delegation_depth(self, task: Task) -> int:
         """Count ancestors of ``task``; cycle-safe (a repeated id stops the walk)."""
@@ -828,8 +926,27 @@ class AgencyOrchestrator:
         domain: str,
         capabilities: list[str],
         trust_level: TrustLevel = TrustLevel.OBSERVED,
+        *,
+        role: Any = None,
+        owner_id: str = "",
+        parent_id: str | None = None,
+        identity_source: Any = None,
+        task_binding: TaskBinding | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> Agent:
-        """Register a new agent with identity + runtime record."""
+        """Register a new agent with identity + runtime record.
+
+        Typed callers (Factory/Butler/Lattice adapters) pass ``role`` and
+        ``identity_source`` and are gated by the shared admission policy.
+        Untyped legacy callers keep the previous internal-adapter behavior but
+        are not admitted to live routing by :func:`audit_active_identities`.
+        """
+        typed_role = parse_role(role) if role is not None else Role.UNCLASSIFIED
+        typed_source = (
+            parse_identity_source(identity_source)
+            if identity_source is not None
+            else IdentitySource.UNKNOWN
+        )
         agent = Agent(
             name=name,
             domain=domain,
@@ -837,7 +954,17 @@ class AgencyOrchestrator:
                 Capability(name=c, max_level=ActionClass.L1_SAFE_ANALYSIS) for c in capabilities
             ],
             trust_level=trust_level,
+            role=typed_role,
+            owner_id=owner_id,
+            parent_id=parent_id,
+            identity_source=typed_source,
+            task_binding=task_binding,
+            metadata=dict(metadata or {}),
         )
+        if typed_role is not Role.UNCLASSIFIED:
+            require_admissible(
+                agent, existing=self._identity_registry.list_agents(include_revoked=True)
+            )
         self._identity_registry.register(agent)
         self._runtime_registry.register(agent)
 
@@ -900,11 +1027,10 @@ class AgencyOrchestrator:
             evidence=evidence,
         )
 
-        # Auto-spawn only once per proposal
+        # Auto-spawn only once per proposal, and only after the typed proposal
+        # was actually admitted by the issuance adapter.
         if result.get("status") == "passed" and proposal_id not in self._spawned_proposals:
-            self._spawned_proposals.add(proposal_id)
             await self._spawn_from_proposal(proposal_id, proposal_payload)
-
         return result
 
     async def _spawn_from_proposal(
@@ -941,20 +1067,46 @@ class AgencyOrchestrator:
         if not name:
             name = f"agent-{proposal_id[:8]}"
 
-        domain = payload.get("domain", "general")
+        domain = str(payload.get("domain", "")).strip().lower()
+        if domain not in APPROVED_DOMAIN_ROSTER:
+            self._log.warning("lattice.spawn_domain_not_approved", proposal_id=proposal_id)
+            return
+        # A Lattice quorum is a proposal, not issuance. The payload must name
+        # an approved typed role/source; otherwise nothing is spawned.
+        try:
+            role = parse_role(payload.get("role"))
+            source = parse_identity_source(payload.get("identity_source"))
+        except (TypeError, ValueError):
+            self._log.warning("lattice.spawn_untyped_payload", proposal_id=proposal_id)
+            return
+        if role not in {Role.DOMAIN, Role.SPECIALIZED}:
+            self._log.warning("lattice.spawn_role_not_approved", proposal_id=proposal_id)
+            return
         capabilities = payload.get("capabilities", [domain, "respond"])
+        owner_id = str(payload.get("owner_id") or "owner-default")
+        parent_id = payload.get("parent_id")
 
         # Validate: Agent requires non-empty name
         if len(name) < 1:
             self._log.warning("lattice.spawn_invalid_name", proposal_id=proposal_id)
             return
 
-        agent = await self.register_agent(
-            name=name,
-            domain=domain,
-            capabilities=capabilities,
-            trust_level=TrustLevel.OBSERVED,
-        )
+        try:
+            agent = await self.register_agent(
+                name=name,
+                domain=domain,
+                capabilities=capabilities,
+                trust_level=TrustLevel.OBSERVED,
+                role=role,
+                owner_id=owner_id,
+                parent_id=parent_id,
+                identity_source=source,
+                metadata={"blueprint_id": payload.get("blueprint_id") or name},
+            )
+        except (ValueError, TypeError) as exc:
+            self._log.warning("lattice.spawn_not_admitted", proposal_id=proposal_id, error=str(exc))
+            return
+        self._spawned_proposals.add(proposal_id)
         self._log.info(
             "agent_spawned_via_governance",
             agent_id=agent.id,
@@ -1026,6 +1178,17 @@ class AgencyOrchestrator:
         record = self._runtime_registry.get_agent(agent_id)
         if record is None:
             return
+        # A runtime spawn is not issuance. Mirror only identities that satisfy
+        # the typed admission contract; unknown workers are dropped from the
+        # identity directory and Lattice (their runtime evidence remains).
+        try:
+            require_admissible(
+                record.agent,
+                existing=self._identity_registry.list_agents(include_revoked=True),
+            )
+        except (ValueError, TypeError):
+            self._log.warning("lattice.spawn_mirror_refused", agent_id=agent_id)
+            return
         with suppress(ValueError):
             self._identity_registry.register(record.agent)
         if self._lattice is not None:
@@ -1074,6 +1237,12 @@ class AgencyOrchestrator:
                     status="uncertain",
                     child_task_id=None,
                     detail="delegation wait timed out; child may still be running",
+                )
+            if "delegation_expired" in (child.error or ""):
+                return DispatchOutcome(
+                    status="expired",
+                    child_task_id=child.task_id,
+                    detail=child.error or "delegation expired",
                 )
             if child.status is TaskStatus.COMPLETED:
                 return DispatchOutcome(
@@ -1274,6 +1443,38 @@ class AgencyOrchestrator:
             finally:
                 self._task_locks.pop(task_id, None)
 
+    async def _validate_delegation_at_dispatch(self, task: Task) -> str | None:
+        """Re-check the admitted relationship at queue dispatch time.
+
+        Delegated children carry their parent/target facts on the task so the
+        same policy is enforced after any revocation, re-parenting or expiry
+        between admission and execution. Non-delegated tasks are unchanged.
+        """
+        facts = task.input.get("_delegation") if isinstance(task.input, dict) else None
+        if not isinstance(facts, dict):
+            return None
+        if facts.get("typed") is False:
+            # Legacy untyped plumbing was admitted under the depth guard only;
+            # do not re-validate it as a typed relationship at dispatch.
+            return None
+        target_id = facts.get("target_agent_id")
+        parent_id = facts.get("parent_agent_id")
+        target = self._identity_registry.get(target_id) if isinstance(target_id, str) else None
+        parent = self._identity_registry.get(parent_id) if isinstance(parent_id, str) else None
+        if target is None or parent is None:
+            return "delegation identity is no longer available"
+        if self._resolve_execution_agent(task) != target.id:
+            return "actual executor differs from the admitted target"
+        try:
+            require_delegation(
+                DelegationContext.from_agent(parent),
+                DelegationContext.from_agent(target),
+                now=utcnow(),
+            )
+        except DelegationRefused as exc:
+            return str(exc)
+        return None
+
     async def _execute_fenced(
         self,
         task: Task,
@@ -1292,6 +1493,10 @@ class AgencyOrchestrator:
         with an honest FAILED outcome. Tasks admitted without a grant (the
         bearer path and internally created tasks) run byte-for-byte unchanged.
         """
+
+        refusal = await self._validate_delegation_at_dispatch(task)
+        if refusal is not None:
+            return await self._refuse_fenced(task, "delegation dispatch refused: " + refusal)
 
         fencer = self._grant_fencing
         digest = task.input.get("grant_digest") if isinstance(task.input, dict) else None
@@ -2064,6 +2269,44 @@ class AgencyOrchestrator:
             skill = self._skill_registry.get(skill_id, version)
         except (KeyError, ValueError):
             return failed("unknown skill version")
+
+        # Phase 4: re-read the live spec and the approved pin at call time.
+        # The exact-pin check above is necessary but no longer sufficient.
+        status = str(getattr(skill.status, "value", skill.status)).upper()
+        if status in {"DEPRECATED", "RETIRED"}:
+            return failed("skill_retired")
+
+        pins = agent.metadata.get("skills")
+        pin: dict[str, Any] | None = None
+        if isinstance(pins, list):
+            pin = next(
+                (
+                    item
+                    for item in pins
+                    if isinstance(item, dict)
+                    and item.get("skill_id") == skill_id
+                    and item.get("version") == version
+                ),
+                None,
+            )
+        if pin is not None:
+            try:
+                current_digest = (
+                    SkillCapabilityAdapter(self._skill_registry)
+                    .get(skill_id, version)
+                    .content_digest
+                )
+            except Exception:  # noqa: BLE001 - fail closed if digest unavailable
+                return failed("digest_unavailable")
+            reason = evaluate_skill_call(
+                pin,
+                agent,
+                current_digest=current_digest,
+                skill_status=status,
+                authorizer=self._skill_authorizer,
+            )
+            if reason is not None:
+                return failed(reason)
 
         grants: set[str] = set()
         if skill.permissions:

@@ -134,6 +134,9 @@ def activate_for_caps(
     name: str | None = None,
     prompt_refs: list[tuple[str, str]] | None = None,
     tool_requirements: tuple[str, ...] | None = None,
+    role: Any = None,
+    owner_id: str = "",
+    identity_source: Any = None,
 ) -> str:
     """Auto-approve + activate a blueprint for ``caps``; return agent id.
 
@@ -178,6 +181,12 @@ def activate_for_caps(
             create_kwargs["prompt_refs"] = list(prompt_refs)
         if tool_requirements:
             create_kwargs["tool_requirements"] = list(tool_requirements)
+        if role is not None:
+            create_kwargs["role"] = role
+        if owner_id:
+            create_kwargs["owner_id"] = owner_id
+        if identity_source is not None:
+            create_kwargs["identity_source"] = identity_source
         resolved.create(**create_kwargs)
     except (ValueError, TypeError):
         existing = None

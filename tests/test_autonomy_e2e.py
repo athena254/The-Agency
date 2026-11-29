@@ -48,16 +48,19 @@ def test_run_autonomous_e2e() -> None:
         required_tools=["web_search", "quantum_sim"],
     )
     assert result.plan_id
-    # spawns: quantum-compute missing -> 1 spawn, registered + assigned
+    # spawns are proposals, not admitted runtime identities
     assert len(result.spawns) == 1
     assert result.spawns[0]["capabilities"] == ["quantum-compute"]
     assert isinstance(result.spawns[0]["agent_id"], str)
-    assert result.spawns[0]["agent_id"] in reg
+    assert result.spawns[0]["agent_id"] not in reg
+    assert reg.get_agent(result.spawns[0]["agent_id"]) is None
     # planner state reflects assignment (router agent_id may be None when busy)
     graph = planner.get_plan(result.plan_id)
     assert graph is not None
-    assert all(s.assigned_agent_id for s in graph.subtasks)
     assert "a1" in {s.assigned_agent_id for s in graph.subtasks}
+    # The proposed generic worker has no admitted identity, so its subtask is
+    # left unassigned until a governed issuance path materialises one.
+    assert any(s.assigned_agent_id is None for s in graph.subtasks)
     # tool gaps: present -> USE, missing -> BUILD
     gaps = {g["tool"]: g for g in result.tool_gaps}
     assert gaps["web_search"]["action"] == "USE"
@@ -98,10 +101,11 @@ async def test_submit_autonomous_task_e2e(tmp_path) -> None:  # type: ignore[no-
             "quantum_sim": "BUILD",
         }
         assert verify_chain(result.proof.events) is True
-        # spawned agent mirrored into identity registry
-        assert await orch.list_agents()
+        # generic autonomy spawns are proposals, not admitted identities.
         spawn_id = result.spawns[0]["agent_id"]
-        assert any(a.id == spawn_id for a in await orch.list_agents())
+        assert spawn_id.startswith("spawned-")
+        assert all(a.id != spawn_id for a in await orch.list_agents())
+        assert orch._runtime_registry.get_agent(spawn_id) is None
         # lattice nodes created (task node from submit_task mirror)
         after = await orch._lattice.find_nodes(NodeType.TASK, limit=10000)
         assert len(after) > len(before)

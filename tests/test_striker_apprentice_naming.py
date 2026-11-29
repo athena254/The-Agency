@@ -9,6 +9,13 @@ from agency.autonomy.loop_workers import ExternalWorker, striker_label
 from agency.factory.prompts import PromptRegistry
 from agency.factory.prompts_builtin import ensure_builtin_prompts
 from agency.factory.service import AgentFactory
+from agency.forge.assignment_policy import (
+    APPROVED_FORGE_ROLES,
+    ROLE_RUNNER_BINDING,
+    RUNNER_EXTERNAL,
+    RUNNER_INTERNAL,
+    validate_forge_role,
+)
 from agency.kernel.registry import AgentRegistry as KernelRegistry
 
 
@@ -52,3 +59,13 @@ def test_blacksmith_keeps_manager_name() -> None:
         assert kernels.get_required(aid).name == "blacksmith"
     finally:
         factory.close()
+
+
+def test_assignment_taxonomy_binds_worker_role_to_runner() -> None:
+    """The display label and the enforced role/runner binding agree."""
+    assert striker_label(ExternalWorker(["opencode"])) == "striker:opencode"
+    assert ROLE_RUNNER_BINDING["striker"] == RUNNER_EXTERNAL
+    assert ROLE_RUNNER_BINDING["apprentice"] == RUNNER_INTERNAL
+    assert "blacksmith" in APPROVED_FORGE_ROLES
+    assert validate_forge_role("apprentice").admitted is True
+    assert validate_forge_role("wizard").admitted is False

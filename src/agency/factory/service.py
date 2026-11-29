@@ -39,12 +39,26 @@ from agency.factory.prompts import (
     PromptResolver,
     reap_packs_missing_safety,
 )
-from agency.kernel.identity import Agent, Capability, TrustLevel
+from agency.kernel.identity import (
+    Agent,
+    Capability,
+    IdentitySource,
+    Role,
+    TaskBinding,
+    TrustLevel,
+    parse_identity_source,
+    parse_role,
+    validate_agent_role,
+)
 from agency.kernel.policies import ActionClass
 
 logger = structlog.get_logger(__name__)
 
 APPROVE_PERMISSION = "agent.approve"
+CLASSIFY_PERMISSION = "agent.classify"
+RECOVER_PERMISSION = "agent.recover"
+PARENT_ROLES = frozenset({Role.SPECIALIZED, Role.SUBAGENT, Role.STRIKER, Role.APPRENTICE})
+SINGLETON_ROLES = frozenset({Role.BUTLER, Role.BLACKSMITH})
 
 _VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -306,6 +320,13 @@ class Blueprint:
     created_at: str = ""
     updated_at: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    role: Role = Role.UNCLASSIFIED
+    owner_id: str = ""
+    parent_id: str | None = None
+    identity_source: IdentitySource = IdentitySource.UNKNOWN
+    task_binding: TaskBinding | None = None
+    #: Serialized approved profile resolution (pins, digests, provenance).
+    skill_profile_json: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Return a defensive deep copy as plain data."""
@@ -330,6 +351,14 @@ class Blueprint:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "metadata": copy.deepcopy(self.metadata),
+            "role": self.role.value,
+            "owner_id": self.owner_id,
+            "parent_id": self.parent_id,
+            "identity_source": self.identity_source.value,
+            "task_binding": self.task_binding.model_dump(mode="json")
+            if self.task_binding
+            else None,
+            "skill_profile_json": self.skill_profile_json,
         }
 
 
@@ -392,6 +421,10 @@ class AgentFactory:
             "status TEXT NOT NULL, approver TEXT, evidence TEXT NOT NULL, "
             "runtime_agent_id TEXT, created_at TEXT NOT NULL, "
             "updated_at TEXT NOT NULL, "
+            "role TEXT NOT NULL DEFAULT 'unclassified', "
+            "owner_id TEXT NOT NULL DEFAULT '', parent_id TEXT DEFAULT NULL, "
+            "identity_source TEXT NOT NULL DEFAULT 'unknown', "
+            "task_binding_json TEXT NOT NULL DEFAULT '', "
             "PRIMARY KEY (blueprint_id, version))"
         )
         self._conn.execute(
@@ -413,10 +446,134 @@ class AgentFactory:
             "prompts_json": "TEXT NOT NULL DEFAULT '[]'",
             "prompt_params_json": "TEXT NOT NULL DEFAULT '{}'",
             "prompt_override": "TEXT NOT NULL DEFAULT ''",
+            "role": "TEXT NOT NULL DEFAULT 'unclassified'",
+            "owner_id": "TEXT NOT NULL DEFAULT ''",
+            "parent_id": "TEXT DEFAULT NULL",
+            "identity_source": "TEXT NOT NULL DEFAULT 'unknown'",
+            "task_binding_json": "TEXT NOT NULL DEFAULT ''",
+            "skill_profile_json": "TEXT NOT NULL DEFAULT ''",
         }
         for name, ddl in additions.items():
             if name not in columns:
                 self._conn.execute(f"ALTER TABLE blueprints ADD COLUMN {name} {ddl}")
+
+    @staticmethod
+    def _normalize_binding(value: Any) -> TaskBinding | None:
+        if value is None:
+            return None
+        if isinstance(value, TaskBinding):
+            return value
+        if isinstance(value, dict):
+            return TaskBinding.model_validate(value)
+        raise TypeError("task_binding must be a TaskBinding or mapping.")
+
+    def _parent_blueprint(self, parent_id: str) -> Blueprint | None:
+        versions = self.list_versions(parent_id)
+        active = [bp for bp in versions if bp.status is BlueprintStatus.ACTIVE]
+        if active:
+            return active[-1]
+        if any(bp.status is BlueprintStatus.REVOKED for bp in versions):
+            raise ValueError("parent identity is revoked; child issuance refused.")
+        return None
+
+    @staticmethod
+    def _typed_metadata(bp: Blueprint) -> dict[str, Any]:
+        metadata: dict[str, Any] = {
+            "blueprint_id": bp.blueprint_id,
+            "blueprint_version": bp.version,
+            "factory": "agent-factory-v1",
+            "role": bp.role.value,
+            "owner_id": bp.owner_id,
+            "parent_id": bp.parent_id,
+            "identity_source": bp.identity_source.value,
+            "task_binding": bp.task_binding.model_dump(mode="json") if bp.task_binding else None,
+            "skill_refs": [list(ref) for ref in bp.skill_refs],
+            "workflow_refs": [list(ref) for ref in bp.workflow_refs],
+        }
+        # Phase 4 projection: the capability view reads "skills"; the legacy
+        # execute_skill pin check reads "skill_refs". Both are written here so
+        # no issued identity can show one contract and enforce another.
+        metadata["skills"] = []
+        metadata["skill_profile"] = None
+        metadata["approved_profiles"] = []
+        if bp.skill_profile_json:
+            try:
+                profile = json.loads(bp.skill_profile_json)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"corrupt skill profile record: {exc}") from exc
+            if not isinstance(profile, dict):
+                raise ValueError("corrupt skill profile record: expected mapping")
+            pins = profile.get("pins", [])
+            if not isinstance(pins, list):
+                raise ValueError("corrupt skill profile record: pins must be a list")
+            metadata["skills"] = pins
+            metadata["skill_profile"] = {
+                key: profile.get(key)
+                for key in (
+                    "profile_id",
+                    "version",
+                    "role",
+                    "profile_digest",
+                    "suggestions",
+                    "ignored_suggestions",
+                )
+            }
+            ref = f"{profile.get('profile_id')}@{profile.get('version')}"
+            metadata["approved_profiles"] = [ref]
+        return metadata
+
+    def _agent_from_blueprint(
+        self, bp: Blueprint, *, metadata: dict[str, Any] | None = None, agent_id: str | None = None
+    ) -> Agent:
+        ceilings: dict[str, ActionClass] = {}
+        for name, value in bp.capability_ceilings:
+            action = ActionClass(value)
+            if action.level > ActionClass.L2_CONTROLLED_TESTING.level:
+                raise ValueError("factory ceiling exceeds L2_CONTROLLED_TESTING (v1 hard cap).")
+            ceilings[name] = action
+        fields: dict[str, Any] = {
+            "name": bp.name,
+            "domain": bp.domain,
+            "capabilities": [
+                Capability(name=c, max_level=ceilings.get(c, ActionClass.L0_OBSERVATION))
+                for c in bp.capabilities
+            ],
+            "trust_level": TrustLevel.UNKNOWN,
+            "metadata": metadata if metadata is not None else self._typed_metadata(bp),
+            "role": bp.role,
+            "owner_id": bp.owner_id,
+            "parent_id": bp.parent_id,
+            "identity_source": bp.identity_source,
+            "task_binding": bp.task_binding,
+        }
+        if agent_id is not None:
+            fields["id"] = agent_id
+        return Agent(**fields)
+
+    def _validate_typed_blueprint(self, bp: Blueprint) -> None:
+        if bp.role is Role.UNCLASSIFIED:
+            return
+        parent = None
+        if bp.parent_id:
+            parent_bp = self._parent_blueprint(bp.parent_id)
+            if parent_bp is None:
+                raise ValueError(f"{bp.role.value} requires an active parent blueprint.")
+            parent = self._agent_from_blueprint(parent_bp)
+        validate_agent_role(self._agent_from_blueprint(bp), parent=parent)
+
+    def _check_singleton_role(self, bp: Blueprint) -> None:
+        if bp.role not in SINGLETON_ROLES:
+            return
+        rows = self._conn.execute(
+            "SELECT COUNT(*) FROM blueprints WHERE role = ? AND owner_id = ? "
+            "AND status IN ('APPROVED', 'ACTIVE') AND blueprint_id <> ?",
+            (bp.role.value, bp.owner_id, bp.blueprint_id),
+        ).fetchone()[0]
+        if rows:
+            raise ValueError(
+                f"singleton role {bp.role.value} already approved or active for owner "
+                f"{bp.owner_id!r}."
+            )
 
     def close(self) -> None:
         """Close the underlying SQLite connection (idempotent)."""
@@ -428,6 +585,11 @@ class AgentFactory:
     def kernel_registry(self) -> Any:
         """Kernel registry this factory registers activated identities into."""
         return self._kernels
+
+    @property
+    def runtime_registry(self) -> Any:
+        """Runtime registry this factory registers activated workers into."""
+        return self._runtimes
 
     def create(
         self,
@@ -444,6 +606,12 @@ class AgentFactory:
         prompt_refs: Any = (),
         prompt_params: Any = None,
         prompt_override: Any = "",
+        role: Any = Role.UNCLASSIFIED,
+        owner_id: str = "",
+        parent_id: str | None = None,
+        identity_source: Any = IdentitySource.UNKNOWN,
+        task_binding: Any = None,
+        skill_profile: Any = None,
         creator: str,
     ) -> Blueprint:
         """Store a new blueprint in DRAFT; duplicates raise ValueError."""
@@ -464,6 +632,30 @@ class AgentFactory:
         prompts = _normalize_refs(prompt_refs, "prompt")
         params = _normalize_prompt_params(prompt_params)
         override = _check_prompt_override(prompt_override)
+        typed_role = parse_role(role)
+        typed_source = parse_identity_source(identity_source)
+        binding = self._normalize_binding(task_binding)
+        profile_json = ""
+        if skill_profile:
+            if isinstance(skill_profile, str):
+                profile_json = skill_profile
+            elif isinstance(skill_profile, Mapping):
+                profile_json = json.dumps(dict(skill_profile), sort_keys=True)
+            else:
+                raise TypeError("skill_profile must be a mapping or JSON string")
+            if len(profile_json.encode("utf-8")) > MAX_JSON_BYTES:
+                raise ValueError("skill_profile exceeds 64KB serialized cap")
+            try:
+                parsed = json.loads(profile_json)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"invalid skill_profile JSON: {exc}") from exc
+            if not isinstance(parsed, dict):
+                raise ValueError("skill_profile must encode a mapping")
+        if typed_role is not Role.UNCLASSIFIED and typed_source is IdentitySource.UNKNOWN:
+            raise ValueError("typed roles require a trusted identity_source.")
+        owner = owner_id.strip() if isinstance(owner_id, str) else ""
+        if typed_role is not Role.UNCLASSIFIED and not owner:
+            raise ValueError(f"{typed_role.value} requires a nonblank owner_id.")
         if (params or override.strip()) and not prompts:
             raise ValueError("prompt params/override require at least one prompt ref.")
         _check_json_bounded(
@@ -478,6 +670,28 @@ class AgentFactory:
                 "po": override,
             }
         )
+        candidate = Blueprint(
+            blueprint_id=bid,
+            version=ver,
+            name=nm,
+            domain=dom,
+            capabilities=caps,
+            capability_ceilings=ceilings,
+            tool_requirements=tools,
+            skill_refs=skills,
+            workflow_refs=workflows,
+            prompt_refs=prompts,
+            prompt_params=params,
+            prompt_override=override,
+            creator=creator,
+            role=typed_role,
+            owner_id=owner,
+            parent_id=parent_id,
+            identity_source=typed_source,
+            task_binding=binding,
+            skill_profile_json=profile_json,
+        )
+        self._validate_typed_blueprint(candidate)
         now = _now_iso()
         try:
             with self._conn:
@@ -487,8 +701,10 @@ class AgentFactory:
                     " workflows_json, prompts_json,"
                     " prompt_params_json, prompt_override, creator,"
                     " status, approver, evidence, runtime_agent_id,"
-                    " created_at, updated_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " created_at, updated_at, role, owner_id, parent_id,"
+                    " identity_source, task_binding_json, skill_profile_json)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+                    " ?, ?, ?, ?, ?, ?)",
                     (
                         bid,
                         ver,
@@ -509,6 +725,12 @@ class AgentFactory:
                         None,
                         now,
                         now,
+                        typed_role.value,
+                        owner,
+                        parent_id,
+                        typed_source.value,
+                        json.dumps(binding.model_dump(mode="json")) if binding else "",
+                        profile_json,
                     ),
                 )
                 self._conn.execute(
@@ -534,6 +756,7 @@ class AgentFactory:
         _normalize_caps(list(bp.capabilities), self._allowed)
         _normalize_ceilings(list(bp.capability_ceilings), bp.capabilities)
         _normalize_tool_requirements(list(bp.tool_requirements))
+        self._validate_typed_blueprint(bp)
         self._check_published_refs(bp)
         return bp
 
@@ -590,6 +813,8 @@ class AgentFactory:
         bp = self.get(blueprint_id, version)
         if bp.status is not BlueprintStatus.DRAFT:
             raise ValueError(f"approve requires DRAFT, found {bp.status.value}.")
+        self._validate_typed_blueprint(bp)
+        self._check_singleton_role(bp)
         if approver == bp.creator:
             raise ValueError("approver must differ from creator (no self-approval).")
         if self._authorizer is None:
@@ -687,13 +912,7 @@ class AgentFactory:
                 if bp.runtime_agent_id:
                     raise ValueError("blueprint already active (race/restart ambiguity).")
                 self.validate(bp.blueprint_id, bp.version)
-                metadata: dict[str, Any] = {
-                    "blueprint_id": bp.blueprint_id,
-                    "blueprint_version": bp.version,
-                    "factory": "agent-factory-v1",
-                    "skill_refs": [list(ref) for ref in bp.skill_refs],
-                    "workflow_refs": [list(ref) for ref in bp.workflow_refs],
-                }
+                metadata: dict[str, Any] = self._typed_metadata(bp)
                 if bp.prompt_refs:
                     if self._prompt_resolver is None:
                         raise ValueError(
@@ -711,27 +930,7 @@ class AgentFactory:
                     metadata["prompt_composed_sha256"] = composed.sha256
                     if params:
                         metadata["prompt_params"] = params
-                ceilings: dict[str, ActionClass] = {}
-                for name, value in bp.capability_ceilings:
-                    action = ActionClass(value)
-                    if action.level > ActionClass.L2_CONTROLLED_TESTING.level:
-                        raise ValueError(
-                            "factory ceiling exceeds L2_CONTROLLED_TESTING (v1 hard cap)."
-                        )
-                    ceilings[name] = action
-                agent = Agent(
-                    name=bp.name,
-                    domain=bp.domain,
-                    capabilities=[
-                        Capability(
-                            name=c,
-                            max_level=ceilings.get(c, ActionClass.L0_OBSERVATION),
-                        )
-                        for c in bp.capabilities
-                    ],
-                    trust_level=TrustLevel.UNKNOWN,
-                    metadata=metadata,
-                )
+                agent = self._agent_from_blueprint(bp, metadata=metadata)
                 registration_attempted = True
                 try:
                     self._kernels.register(agent)
@@ -820,14 +1019,12 @@ class AgentFactory:
                         "recovery requires an ACTIVE blueprint with a recorded runtime id."
                     )
                 self.validate(bp.blueprint_id, bp.version)
+                if bp.role is Role.UNCLASSIFIED:
+                    raise ValueError(
+                        "legacy ACTIVE blueprint requires approved classification before recovery."
+                    )
 
-                expected_metadata: dict[str, Any] = {
-                    "blueprint_id": bp.blueprint_id,
-                    "blueprint_version": bp.version,
-                    "factory": "agent-factory-v1",
-                    "skill_refs": [list(ref) for ref in bp.skill_refs],
-                    "workflow_refs": [list(ref) for ref in bp.workflow_refs],
-                }
+                expected_metadata: dict[str, Any] = self._typed_metadata(bp)
                 if bp.prompt_refs:
                     if self._prompt_resolver is None:
                         raise ValueError("prompt refs pinned but no prompt resolver configured.")
@@ -856,6 +1053,11 @@ class AgentFactory:
                         or existing.trust_level is not TrustLevel.UNKNOWN
                         or existing.revoked
                         or {cap.name for cap in existing.capabilities} != set(bp.capabilities)
+                        or existing.role != bp.role
+                        or existing.owner_id != bp.owner_id
+                        or existing.parent_id != bp.parent_id
+                        or existing.identity_source != bp.identity_source
+                        or existing.task_binding != bp.task_binding
                         or existing.metadata != expected_metadata
                         or runtime_record.agent is not existing
                     ):
@@ -864,13 +1066,8 @@ class AgentFactory:
                         )
                     agent = existing
                 else:
-                    agent = Agent(
-                        id=bp.runtime_agent_id,
-                        name=bp.name,
-                        domain=bp.domain,
-                        capabilities=[Capability(name=c) for c in bp.capabilities],
-                        trust_level=TrustLevel.UNKNOWN,
-                        metadata=expected_metadata,
+                    agent = self._agent_from_blueprint(
+                        bp, metadata=expected_metadata, agent_id=bp.runtime_agent_id
                     )
                     if any(
                         cap.max_level is not ActionClass.L0_OBSERVATION
@@ -996,14 +1193,18 @@ class AgentFactory:
                     )
                 if bp.runtime_agent_id:
                     raise ValueError("blueprint already active (race/restart ambiguity).")
+                if (
+                    bp.role != old.role
+                    or bp.owner_id != old.owner_id
+                    or bp.parent_id != old.parent_id
+                    or bp.identity_source != old.identity_source
+                    or bp.domain != old.domain
+                ):
+                    raise ValueError(
+                        "reversion would change the logical identity role/owner/domain; refused."
+                    )
                 self.validate(bp.blueprint_id, bp.version)
-                metadata: dict[str, Any] = {
-                    "blueprint_id": bp.blueprint_id,
-                    "blueprint_version": bp.version,
-                    "factory": "agent-factory-v1",
-                    "skill_refs": [list(ref) for ref in bp.skill_refs],
-                    "workflow_refs": [list(ref) for ref in bp.workflow_refs],
-                }
+                metadata: dict[str, Any] = self._typed_metadata(bp)
                 if bp.prompt_refs:
                     if self._prompt_resolver is None:
                         raise ValueError(
@@ -1021,27 +1222,7 @@ class AgentFactory:
                     metadata["prompt_composed_sha256"] = composed.sha256
                     if params:
                         metadata["prompt_params"] = params
-                ceilings: dict[str, ActionClass] = {}
-                for name, value in bp.capability_ceilings:
-                    action = ActionClass(value)
-                    if action.level > ActionClass.L2_CONTROLLED_TESTING.level:
-                        raise ValueError(
-                            "factory ceiling exceeds L2_CONTROLLED_TESTING (v1 hard cap)."
-                        )
-                    ceilings[name] = action
-                agent = Agent(
-                    name=bp.name,
-                    domain=bp.domain,
-                    capabilities=[
-                        Capability(
-                            name=c,
-                            max_level=ceilings.get(c, ActionClass.L0_OBSERVATION),
-                        )
-                        for c in bp.capabilities
-                    ],
-                    trust_level=TrustLevel.UNKNOWN,
-                    metadata=metadata,
-                )
+                agent = self._agent_from_blueprint(bp, metadata=metadata)
                 registration_attempted = True
                 try:
                     self._kernels.register(agent)
@@ -1133,6 +1314,105 @@ class AgentFactory:
         assert agent is not None
         return agent
 
+    def classify(
+        self,
+        blueprint_id: str,
+        version: str,
+        *,
+        role: Any,
+        owner_id: str,
+        actor: str,
+        evidence: str,
+        parent_id: str | None = None,
+        identity_source: Any = None,
+        task_binding: Any = None,
+    ) -> Blueprint:
+        """Record an owner-approved classification for a legacy blueprint.
+
+        Classification is the only way an UNCLASSIFIED historical record may
+        enter the active roster. It needs the trusted ``agent.classify``
+        permission and durable evidence; the typed role is then validated like
+        any newly issued identity.
+        """
+        if not _is_nonblank(actor):
+            raise ValueError("classification actor must be nonblank.")
+        actor = actor.strip()
+        ev = _check_evidence(evidence, "classification evidence")
+        if self._authorizer is None:
+            raise PermissionError("no authorizer configured (fail closed).")
+        try:
+            allowed = self._authorizer(actor, CLASSIFY_PERMISSION)
+        except PermissionError:
+            raise
+        except Exception as exc:
+            raise PermissionError(f"classification authorizer failed closed: {exc}") from exc
+        if allowed is not True:
+            raise PermissionError(f"actor {actor!r} denied for agent.classify.")
+        typed_role = parse_role(role)
+        if typed_role is Role.UNCLASSIFIED:
+            raise ValueError("classification requires a typed role.")
+        typed_source = (
+            parse_identity_source(identity_source)
+            if identity_source is not None
+            else IdentitySource.FACTORY_BLUEPRINT
+        )
+        binding = self._normalize_binding(task_binding)
+        bp = self.get(blueprint_id, version)
+        classified = Blueprint(
+            blueprint_id=bp.blueprint_id,
+            version=bp.version,
+            name=bp.name,
+            domain=bp.domain,
+            capabilities=bp.capabilities,
+            capability_ceilings=bp.capability_ceilings,
+            tool_requirements=bp.tool_requirements,
+            skill_refs=bp.skill_refs,
+            workflow_refs=bp.workflow_refs,
+            prompt_refs=bp.prompt_refs,
+            prompt_params=bp.prompt_params,
+            prompt_override=bp.prompt_override,
+            creator=bp.creator,
+            status=bp.status,
+            approver=bp.approver,
+            evidence=bp.evidence,
+            runtime_agent_id=bp.runtime_agent_id,
+            created_at=bp.created_at,
+            updated_at=bp.updated_at,
+            metadata=bp.metadata,
+            skill_profile_json=bp.skill_profile_json,
+            role=typed_role,
+            owner_id=owner_id.strip(),
+            parent_id=parent_id,
+            identity_source=typed_source,
+            task_binding=binding,
+        )
+        self._validate_typed_blueprint(classified)
+        now = _now_iso()
+        with self._conn:
+            cur = self._conn.execute(
+                "UPDATE blueprints SET role = ?, owner_id = ?, parent_id = ?,"
+                " identity_source = ?, task_binding_json = ?, updated_at = ?"
+                " WHERE blueprint_id = ? AND version = ?",
+                (
+                    typed_role.value,
+                    classified.owner_id,
+                    parent_id,
+                    typed_source.value,
+                    json.dumps(binding.model_dump(mode="json")) if binding else "",
+                    now,
+                    blueprint_id,
+                    version,
+                ),
+            )
+            if cur.rowcount != 1:
+                raise ValueError("classification lost a concurrent transition (fail closed).")
+            self._conn.execute(
+                "INSERT INTO factory_events (blueprint_id, version, from_status,"
+                " to_status, actor, evidence, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (blueprint_id, version, bp.status.value, bp.status.value, actor, ev, now),
+            )
+        return self.get(blueprint_id, version)
+
     def get(self, blueprint_id: str, version: str) -> Blueprint:
         """Return one blueprint snapshot; unknown raises KeyError."""
         row = self._conn.execute(
@@ -1140,7 +1420,9 @@ class AgentFactory:
             " capability_ceilings_json, tools_json, skills_json, workflows_json,"
             " prompts_json, prompt_params_json,"
             " prompt_override, creator, status, approver, evidence,"
-            " runtime_agent_id, created_at, updated_at"
+            " runtime_agent_id, created_at, updated_at,"
+            " role, owner_id, parent_id, identity_source, task_binding_json,"
+            " skill_profile_json"
             " FROM blueprints WHERE blueprint_id = ? AND version = ?",
             (blueprint_id, version),
         ).fetchone()
@@ -1155,7 +1437,9 @@ class AgentFactory:
             " capability_ceilings_json, tools_json, skills_json, workflows_json,"
             " prompts_json, prompt_params_json,"
             " prompt_override, creator, status, approver, evidence,"
-            " runtime_agent_id, created_at, updated_at"
+            " runtime_agent_id, created_at, updated_at,"
+            " role, owner_id, parent_id, identity_source, task_binding_json,"
+            " skill_profile_json"
             " FROM blueprints WHERE blueprint_id = ?",
             (blueprint_id,),
         ).fetchall()
@@ -1195,6 +1479,12 @@ class AgentFactory:
             runtime_id,
             created_at,
             updated_at,
+            role,
+            owner_id,
+            parent_id,
+            identity_source,
+            task_binding_json,
+            skill_profile_json,
         ) = row
         try:
             caps = tuple(json.loads(caps_j))
@@ -1204,6 +1494,11 @@ class AgentFactory:
             wfs = tuple(tuple(r) for r in json.loads(wf_j))
             prompts = tuple(tuple(r) for r in json.loads(pr_j))
             params = dict(json.loads(pp_j))
+            binding = (
+                TaskBinding.model_validate(json.loads(task_binding_json))
+                if task_binding_json
+                else None
+            )
         except (TypeError, ValueError) as exc:
             raise ValueError(f"corrupt blueprint record: {exc}") from None
         try:
@@ -1238,7 +1533,19 @@ class AgentFactory:
             runtime_agent_id=runtime_id,
             created_at=created_at,
             updated_at=updated_at,
+            role=parse_role(role),
+            owner_id=owner_id,
+            parent_id=parent_id,
+            identity_source=parse_identity_source(identity_source),
+            task_binding=binding,
+            skill_profile_json=skill_profile_json or "",
         )
 
 
-__all__ = ["APPROVE_PERMISSION", "AgentFactory", "Blueprint", "BlueprintStatus"]
+__all__ = [
+    "APPROVE_PERMISSION",
+    "CLASSIFY_PERMISSION",
+    "AgentFactory",
+    "Blueprint",
+    "BlueprintStatus",
+]

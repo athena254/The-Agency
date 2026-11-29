@@ -19,7 +19,7 @@ from typing import Any
 
 import structlog
 
-from agency.kernel.identity import Agent, Capability
+from agency.kernel.identity import Agent, Capability, Role, validate_agent_role
 
 
 class AgentRegistry:
@@ -61,6 +61,17 @@ class AgentRegistry:
         with self._lock:
             if instance.id in self._agents:
                 raise ValueError(f"agent {instance.id!r} is already registered")
+            if instance.role is not Role.UNCLASSIFIED:
+                parent = next(
+                    (
+                        candidate
+                        for candidate in self._agents.values()
+                        if instance.parent_id
+                        and candidate.metadata.get("blueprint_id") == instance.parent_id
+                    ),
+                    None,
+                )
+                validate_agent_role(instance, parent=parent)
             self._agents[instance.id] = instance
         self._log.info("registry.register", agent_id=instance.id, trust=instance.trust_level.value)
         return instance

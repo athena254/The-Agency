@@ -20,7 +20,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency.api.authority import require_agent_intake_authority, require_peer_authority
-from agency.kernel.identity import Agent, Capability, TrustLevel
+from agency.kernel.identity import Agent, Capability, TrustLevel, parse_identity_source, parse_role
+from agency.kernel.identity_admission import (
+    RESERVED_METADATA_KEYS,
+    assert_admissible,
+)
 from agency.kernel.registry import AgentRegistry
 
 log = structlog.get_logger(__name__)
@@ -36,7 +40,13 @@ router = APIRouter(tags=["agents"])
 
 
 class AgentCreateRequest(BaseModel):
-    """Payload for ``POST /v1/agents``. Mirrors :class:`agency.kernel.identity.Agent`."""
+    """Payload for ``POST /v1/agents``.
+
+    Intake is a *typed proposal* ingress, not a raw identity write: the caller
+    supplies role/parent/source for an already-approved definition, and the
+    admission gate re-checks the hierarchy contract. Grants and reserved
+    typed metadata are refused outright.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -46,6 +56,11 @@ class AgentCreateRequest(BaseModel):
     capabilities: list[str | Capability] = Field(default_factory=list)
     trust_level: TrustLevel = Field(default=TrustLevel.UNKNOWN)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    role: Any = None
+    owner_id: str = ""
+    parent_id: str | None = None
+    identity_source: Any = None
+    grants: Any = None
 
 
 class CapabilityUpdateRequest(BaseModel):
@@ -102,15 +117,60 @@ def list_agents(
     dependencies=[Depends(require_agent_intake_authority)],
 )
 def register_agent(payload: AgentCreateRequest, request: Request) -> Agent:
-    """Register a new agent identity (grants no permissions by itself)."""
+    """Register a new typed agent identity (grants no permissions by itself).
+
+    The existing intake authority gate is preserved. On top of it the payload
+    must be a typed proposal: no caller-supplied grants or reserved metadata,
+    and the role/parent/source contract must pass the shared admission gate.
+    """
     from agency.kernel.identity import Agent as AgentModel
 
     registry = _registry(request)
-    fields: dict[str, Any] = payload.model_dump(exclude_none=True)
+    if payload.grants is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="caller-supplied grants are refused"
+        )
+    reserved = sorted(set(payload.metadata) & RESERVED_METADATA_KEYS)
+    if reserved:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"reserved identity metadata keys are refused: {', '.join(reserved)}",
+        )
+    if payload.role is None or payload.identity_source is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="a typed proposal with role and identity_source is required",
+        )
+    try:
+        role = parse_role(payload.role)
+        source = parse_identity_source(payload.identity_source)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+
+    fields: dict[str, Any] = {
+        "name": payload.name,
+        "domain": payload.domain,
+        "capabilities": list(payload.capabilities),
+        "trust_level": payload.trust_level,
+        "metadata": dict(payload.metadata),
+        "role": role,
+        "owner_id": payload.owner_id,
+        "parent_id": payload.parent_id,
+        "identity_source": source,
+    }
+    if payload.id is not None:
+        fields["id"] = payload.id
     try:
         agent = AgentModel(**fields)
+        decision = assert_admissible(agent, existing=registry.list_agents(include_revoked=True))
+        if not decision.admitted:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=decision.reason)
         return registry.register(agent)
-    except ValueError as exc:
+    except HTTPException:
+        raise
+    except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 

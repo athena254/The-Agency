@@ -79,7 +79,8 @@ async def test_orchestrator_request_agent_then_task_improves_it(tmp_path) -> Non
                 capabilities=("search",),
             )
         )
-        assert result.attached_skills == (("search-docs", "1.0.0"),)
+        assert result.attached_skills == ()
+        assert ("search-docs", "1.0.0") in result.suggestions
         agent = kernels.get_required(result.agent_id)
         orch._identity_registry.register(agent)
         assert orch._tool_driver is not None

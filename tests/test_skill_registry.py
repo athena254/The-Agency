@@ -392,3 +392,78 @@ def test_inputs_outputs_json_roundtrip_size_boundary(tmp_path):
         assert reg.get("summarize-docs", "1.0.0").inputs == payload
     finally:
         reg.close()
+
+
+def test_profile_approval_requires_distinct_owner_and_exact_pins(tmp_path) -> None:
+    from agency.factory.skill_profile import (
+        AgentSkillProfile,
+        ProfileError,
+        ProfileRegistry,
+        SkillPin,
+    )
+    from agency.kernel.identity import Role
+
+    profiles = ProfileRegistry(authorizer=lambda actor, perm: perm == "agent.approve")
+    draft = AgentSkillProfile(
+        profile_id="a11y",
+        version="1.0.0",
+        role=Role.SPECIALIZED,
+        pins=(SkillPin(skill_id="a11y-check", version="1.2.0", form="executable"),),
+        owner_id="owner-default",
+        creator="requester",
+    )
+    with pytest.raises(ProfileError):
+        profiles.approve("a11y", "1.0.0", approver="requester", evidence="self approval")
+    profiles.register(draft)
+    approved = profiles.approve("a11y", "1.0.0", approver="owner", evidence="decision-9")
+    assert approved.status == "APPROVED"
+    assert approved.approver == "owner"
+    assert approved.digest() != draft.digest()
+    with pytest.raises(ValueError, match="invalid version"):
+        SkillPin(skill_id="a11y-check", version="latest")
+
+
+def test_profile_pin_tracks_registry_digest_and_retirement(tmp_path) -> None:
+    from agency.capability.adapters import SkillCapabilityAdapter
+    from agency.capability.attestation import AttestationStore
+    from agency.capability.contract import CapabilityRef, CapabilityType
+    from agency.capability.resolver import CapabilityResolver
+    from agency.factory.skill_profile import (
+        AgentSkillProfile,
+        ProfileRegistry,
+        ProfileResolutionError,
+        SkillPin,
+    )
+    from agency.kernel.identity import Role
+
+    reg = _registry(tmp_path)
+    reg.register(_make_spec())
+    for status in (SkillStatus.TESTING, SkillStatus.APPROVED):
+        reg.transition("summarize-docs", "1.0.0", status, "evidence")
+    reg.publish("summarize-docs", "1.0.0", "evidence")
+    store = AttestationStore(authorizer=lambda actor, perm: perm == "capability.publish")
+    ref = CapabilityRef(CapabilityType.SKILL, "summarize-docs", "1.0.0")
+    digest = SkillCapabilityAdapter(reg).get(ref.capability_id, ref.version).content_digest
+    store.issue(ref, digest, approver="lead", decision_ref="d1", evidence_ref="e1")
+    resolver = CapabilityResolver([SkillCapabilityAdapter(reg, attestation_lookup=store.lookup)])
+    profiles = ProfileRegistry(authorizer=lambda actor, perm: perm == "agent.approve")
+    profiles.register(
+        AgentSkillProfile(
+            profile_id="summarizer",
+            version="1.0.0",
+            role=Role.SPECIALIZED,
+            pins=(SkillPin(skill_id="summarize-docs", version="1.0.0", digest=digest),),
+            owner_id="owner-default",
+            creator="requester",
+        )
+    )
+    profiles.approve("summarizer", "1.0.0", approver="owner", evidence="decision")
+    resolution = profiles.resolve("summarizer", "1.0.0", resolver=resolver, role=Role.SPECIALIZED)
+    assert resolution.pins[0].digest == digest
+    assert resolution.pins[0].available is True
+
+    reg.transition("summarize-docs", "1.0.0", SkillStatus.DEPRECATED)
+    reg.transition("summarize-docs", "1.0.0", SkillStatus.RETIRED)
+    with pytest.raises(ProfileResolutionError) as exc:
+        profiles.resolve("summarizer", "1.0.0", resolver=resolver, role=Role.SPECIALIZED)
+    assert exc.value.reason == "skill_retired"

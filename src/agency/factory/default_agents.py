@@ -1,8 +1,8 @@
 """Governed factory blueprints for the built-in default domain agents.
 
 Startup seeding (slice 2 of ``docs/PLAN_FACTORY_MANAGED_DEFAULT_AGENTS.md``):
-turns each default domain agent (personal, work, business, security, research,
-general) into a factory-issued identity whose system prompt is the versioned
+turns each approved default domain agent (coding, personal, work, business,
+research) into a factory-issued identity whose system prompt is the versioned
 builtin prompt record composed from ``BASE_PROMPT_REFS`` plus the domain body.
 
 This is *not* the ``POST /v1/agent-requests`` intake path — it seeds the
@@ -33,24 +33,19 @@ from typing import TYPE_CHECKING
 from agency.factory.prompts_builtin import ensure_builtin_prompts
 from agency.factory.requested_agent import BASE_PROMPT_REFS
 from agency.factory.service import BlueprintStatus
+from agency.kernel.identity import IdentitySource, Role
+from agency.kernel.identity_admission import APPROVED_DOMAIN_ROSTER, RETIRED_DEFAULT_DOMAINS
 
 if TYPE_CHECKING:
     from agency.factory.prompts import PromptRegistry
     from agency.factory.service import AgentFactory
     from agency.kernel.identity import Agent
 
-DEFAULT_AGENT_DOMAINS: tuple[str, ...] = (
-    "personal",
-    "work",
-    "business",
-    "security",
-    "research",
-    "general",
-    "coding",
-)
+DEFAULT_AGENT_DOMAINS: tuple[str, ...] = APPROVED_DOMAIN_ROSTER
 DEFAULT_AGENT_PROMPT_VERSION = "1.0.0"
 DEFAULT_AGENT_BLUEPRINT_VERSION = "1.0.0"
 DEFAULT_AGENT_CREATOR = "factory-default-agents"
+DEFAULT_AGENT_OWNER = "owner-default"
 
 
 def default_agent_blueprint_id(domain: str) -> str:
@@ -100,6 +95,12 @@ def seed_default_agent_blueprints(
     creator = creator.strip()
     if approver == creator:
         raise ValueError("approver must differ from creator (no self-approval).")
+    # Fail before any write if an unapproved domain entered the roster (e.g. a
+    # monkeypatched or misconfigured startup list). Retired domains are only
+    # fixtures/history and are never admitted to live routing.
+    unapproved = set(DEFAULT_AGENT_DOMAINS) - set(APPROVED_DOMAIN_ROSTER)
+    if unapproved:
+        raise ValueError(f"unapproved default domains: {sorted(unapproved)} (fail closed).")
     # Explicit pre-gate through the caller-supplied callback: no write happens
     # unless the approver is authorized for agent.approve. The factory's own
     # construction-time authorizer re-enforces this on every lifecycle write
@@ -153,6 +154,9 @@ def _seed_domain(
         domain=domain,
         capabilities=[domain, "respond"],
         prompt_refs=default_agent_prompt_refs(domain),
+        role=Role.DOMAIN,
+        owner_id=DEFAULT_AGENT_OWNER,
+        identity_source=IdentitySource.FACTORY_BLUEPRINT,
         creator=creator,
     )
     factory.approve(
@@ -165,10 +169,13 @@ def _seed_domain(
 
 
 __all__ = [
+    "APPROVED_DOMAIN_ROSTER",
     "DEFAULT_AGENT_BLUEPRINT_VERSION",
     "DEFAULT_AGENT_CREATOR",
     "DEFAULT_AGENT_DOMAINS",
+    "DEFAULT_AGENT_OWNER",
     "DEFAULT_AGENT_PROMPT_VERSION",
+    "RETIRED_DEFAULT_DOMAINS",
     "default_agent_blueprint_id",
     "default_agent_prompt_id",
     "default_agent_prompt_refs",
