@@ -24,6 +24,7 @@ export interface PendingSubmission {
   state: 'sending' | 'queued' | 'ambiguous'
   targetAgentId?: string
   replyToMessageId?: string
+  taskId?: string
   serverState?: string
   error?: string
 }
