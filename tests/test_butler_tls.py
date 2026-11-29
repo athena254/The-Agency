@@ -62,8 +62,11 @@ def test_start_passes_tls_kwargs_to_uvicorn(monkeypatch: pytest.MonkeyPatch) -> 
 
     with pytest.raises(ValueError, match="tls_cert_and_key_required"):
         butler_cli.start(
-            host="127.0.0.1", port=8123, daemon=False,
-            tls_certfile=Path("cert.pem"), tls_keyfile=None,
+            host="127.0.0.1",
+            port=8123,
+            daemon=False,
+            tls_certfile=Path("cert.pem"),
+            tls_keyfile=None,
         )
 
 
@@ -102,9 +105,7 @@ async def test_https_round_trip_verified_against_generated_test_ca(
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     kwargs = butler_cli.tls_kwargs(out / "server.cert.pem", out / "server.key.pem")
-    config = uvicorn.Config(
-        app, host="127.0.0.1", port=port, log_level="warning", **kwargs
-    )
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", **kwargs)
 
     class ShutdownServer(uvicorn.Server):
         async def serve(self, sockets: list[socket.socket] | None = None) -> None:

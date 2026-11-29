@@ -9,8 +9,8 @@ from __future__ import annotations
 import pytest
 
 from agency.butler.service import ButlerService
-from agency.memory.service.types import MemoryItem
 from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.types import MemoryItem
 from agency.orchestrator import AgencyOrchestrator
 
 

@@ -75,10 +75,14 @@ def test_two_ops_contend_exactly_one_claim(tmp_path: Path) -> None:
         assert stored.attempts == 1
         assert stored.lease_gen == 1
         assert stored.state is JobState.AWAITING_HUMAN
-        count = ops_instances[0]._conn.execute(
+        count = (
+            ops_instances[0]
+            ._conn.execute(
             "SELECT COUNT(*) FROM forge_job_events WHERE job_id = ? AND event = ?",
             (job.job_id, "job_dispatched"),
-        ).fetchone()[0]
+            )
+            .fetchone()[0]
+        )
         assert count == 1
     finally:
         for ops in ops_instances:

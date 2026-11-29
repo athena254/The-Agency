@@ -193,8 +193,7 @@ def parse_markdown(text: str) -> dict[str, Any]:
         raise MarkdownInvalid("invalid_kind_or_visibility")
     title = _scalar_value(fields["title"])
     heading = f"# {title}\n\n"
-    if body.startswith(heading):
-        body = body[len(heading) :]
+    body = body.removeprefix(heading)
     updated_at = _scalar_value(fields["updated_at"])
     if not 1 <= len(title) <= MAX_TITLE_CHARS or not 1 <= len(updated_at) <= 64:
         raise MarkdownInvalid("invalid_field_length")

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from agency.memory.service.embedder import SentenceTransformerEmbedder, default_embedder
-from agency.memory.service.types import MemoryItem
-from agency.memory.service.retrieval import RetrievalEngine
 from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.retrieval import RetrievalEngine
+from agency.memory.service.types import MemoryItem
 
 _VECTORS: dict[str, list[float]] = {
     "alpha": [1.0, 0.0],

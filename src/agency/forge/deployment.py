@@ -24,7 +24,14 @@ BoundedStr = Annotated[str, StringConstraints(max_length=200)]
 
 CANONICAL_STEPS: tuple[str, ...] = ("staging", "smoke", "canary", "prod")
 _NON_HUMAN_APPROVERS = frozenset({"", "human", "owner", "admin", "auto", "system"})
-_DIGEST_KEYS = ("digest", "report_digest", "artifact_sha", "artifact_sha256", "source_sha", "sha256")
+_DIGEST_KEYS = (
+    "digest",
+    "report_digest",
+    "artifact_sha",
+    "artifact_sha256",
+    "source_sha",
+    "sha256",
+)
 _STAGED_NOTE = (
     "Observation only; no production rollout or rollback executed. "
     "Real rollout, observation windows and rollback remain out of scope."
@@ -95,9 +102,7 @@ def _verification_digest(report: Any) -> str:
                 sources.append(nested)
     for source in sources:
         for key in _DIGEST_KEYS:
-            value = (
-                source.get(key, "") if isinstance(source, Mapping) else getattr(source, key, "")
-            )
+            value = source.get(key, "") if isinstance(source, Mapping) else getattr(source, key, "")
             if isinstance(value, str) and value.strip():
                 return value.strip()
     return ""

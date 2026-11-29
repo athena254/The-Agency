@@ -23,7 +23,13 @@ def _receipt() -> TurnReceipt:
         task_id="task-9",
         events=(
             ProgressEvent(
-                "req-1", 1, EventKind.ACKNOWLEDGED, "accepted", True, "task-9", (),
+                "req-1",
+                1,
+                EventKind.ACKNOWLEDGED,
+                "accepted",
+                True,
+                "task-9",
+                (),
                 "2026-01-01T00:00:00+00:00",
             ),
         ),
@@ -44,7 +50,10 @@ def test_telegram_adapter_reuses_the_platform_neutral_contract() -> None:
     )
     assert inbound is not None
     assert (inbound.platform, inbound.sender_id, inbound.channel_id, inbound.text) == (
-        "telegram", "9", "42", "hello"
+        "telegram",
+        "9",
+        "42",
+        "hello",
     )
     assert inbound.metadata["update_id"] == 7
     assert adapter.normalize({"update_id": 8, "message": {"text": "  "}}) is None

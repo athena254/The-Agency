@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport
 from pydantic import SecretStr
 
 from agency.admission.auth import OwnerAuthenticator
@@ -61,7 +61,7 @@ async def _propose(client, request_id: str = "proposal-1", title: str = "Storage
 
 
 async def test_scoped_search_and_get(api):
-    client, c, app, _ = api
+    client, c, _app, _ = api
     made = await _propose(client)
     assert made.status_code == 200, made.text
     rid = made.json()["record_id"]
@@ -145,15 +145,20 @@ async def test_other_owner_and_workspace_are_scoped_out(api, monkeypatch):
     app.state.owner_authenticator = _auth("owner", "subject", OWNER_TOKEN)
     client.headers["Authorization"] = f"Bearer {OWNER_TOKEN}"
     client.headers["Cookie"] = f"{workspaces_api.COOKIE_NAME}={session.token}"
-    assert (await client.get(f"/api/pilot/memory/records/{rid}?workspace_id=ws_alice")).status_code == 404
+    assert (
+        await client.get(f"/api/pilot/memory/records/{rid}?workspace_id=ws_alice")
+    ).status_code == 404
 
-    own = await client.post("/api/pilot/memory/proposals?workspace_id=ws_alice", json={
-        "request_id": "ws-proposal",
-        "kind": "fact",
-        "title": "Alice note",
-        "body_md": BODY,
-        "source_refs": [],
-    })
+    own = await client.post(
+        "/api/pilot/memory/proposals?workspace_id=ws_alice",
+        json={
+            "request_id": "ws-proposal",
+            "kind": "fact",
+            "title": "Alice note",
+            "body_md": BODY,
+            "source_refs": [],
+        },
+    )
     assert own.status_code == 200, own.text
     own_rid = own.json()["record_id"]
     visible = await client.get(f"/api/pilot/memory/records/{own_rid}?workspace_id=ws_alice")
@@ -169,10 +174,12 @@ async def test_markdown_download_reauthorizes_and_reports_lag(api, monkeypatch):
     assert before.status_code == 200 and before.json()["markdown"] is None
     assert before.json()["projection_lag"] is True
 
-    assert (await client.post(
-        f"/api/pilot/memory/records/{rid}/approve",
-        json={"request_id": "md-approve", "expected_revision": 1},
-    )).status_code == 200
+    assert (
+        await client.post(
+            f"/api/pilot/memory/records/{rid}/approve",
+            json={"request_id": "md-approve", "expected_revision": 1},
+        )
+    ).status_code == 200
     assert (await app.state.memory_service.project_pending())["published"] >= 1
     md = await client.get(f"/api/pilot/memory/records/{rid}/markdown")
     assert md.status_code == 200 and md.json()["projection_lag"] is False
@@ -197,10 +204,12 @@ async def test_markdown_download_reauthorizes_and_reports_lag(api, monkeypatch):
 async def test_export_import_round_trip(api):
     client, c, app, tmp = api
     rid = (await _propose(client, "x-proposal")).json()["record_id"]
-    assert (await client.post(
-        f"/api/pilot/memory/records/{rid}/approve",
-        json={"request_id": "x-approve", "expected_revision": 1},
-    )).status_code == 200
+    assert (
+        await client.post(
+            f"/api/pilot/memory/records/{rid}/approve",
+            json={"request_id": "x-approve", "expected_revision": 1},
+        )
+    ).status_code == 200
     exported = await client.post("/api/pilot/memory/exports", json={"record_ids": [rid]})
     assert exported.status_code == 200, exported.text
     bundle = exported.json()
@@ -211,7 +220,9 @@ async def test_export_import_round_trip(api):
     )
 
     second = tmp / "second"
-    app2 = create_app(c["butler"], pilot=c["service"], authenticator=_auth("owner", "subject", OWNER_TOKEN))
+    app2 = create_app(
+        c["butler"], pilot=c["service"], authenticator=_auth("owner", "subject", OWNER_TOKEN)
+    )
     app2.state.memory_db_path = str(second / "memory.db")
     app2.state.memory_markdown_root = str(second / "markdown")
     async with (
@@ -229,13 +240,23 @@ async def test_export_import_round_trip(api):
         assert preview.status_code == 200, preview.text
         assert preview.json()["conflicts"] == []
         digest = preview.json()["preview_hash"]
-        bad = await client2.post("/api/pilot/memory/imports/apply", json={
-            "request_id": "bad-hash", "preview_hash": "0" * 64, "bundle": bundle,
-        })
+        bad = await client2.post(
+            "/api/pilot/memory/imports/apply",
+            json={
+                "request_id": "bad-hash",
+                "preview_hash": "0" * 64,
+                "bundle": bundle,
+            },
+        )
         assert bad.status_code == 409
-        applied = await client2.post("/api/pilot/memory/imports/apply", json={
-            "request_id": "apply-1", "preview_hash": digest, "bundle": bundle,
-        })
+        applied = await client2.post(
+            "/api/pilot/memory/imports/apply",
+            json={
+                "request_id": "apply-1",
+                "preview_hash": digest,
+                "bundle": bundle,
+            },
+        )
         assert applied.status_code == 200, applied.text
         assert applied.json()["applied"] == [rid]
         got = await client2.get(f"/api/pilot/memory/records/{rid}")
@@ -260,15 +281,20 @@ async def test_owner_guard_and_bounded_input(api):
     client.headers["Authorization"] = f"Bearer {OWNER_TOKEN}"
 
     payload = {
-        "request_id": "guard", "kind": "decision", "title": "t",
-        "body_md": "b", "source_refs": [],
+        "request_id": "guard",
+        "kind": "decision",
+        "title": "t",
+        "body_md": "b",
+        "source_refs": [],
     }
-    assert (await client.post(
-        "/api/pilot/memory/proposals", json={**payload, "principal": "forged"}
-    )).status_code == 422
-    assert (await client.post(
-        "/api/pilot/memory/proposals", json=payload, headers={"X-Prototype-CSRF": "wrong"}
-    )).status_code == 403
+    assert (
+        await client.post("/api/pilot/memory/proposals", json={**payload, "principal": "forged"})
+    ).status_code == 422
+    assert (
+        await client.post(
+            "/api/pilot/memory/proposals", json=payload, headers={"X-Prototype-CSRF": "wrong"}
+        )
+    ).status_code == 403
     oversized = await client.post(
         "/api/pilot/memory/proposals",
         content=b'{"body_md":"' + b"x" * 33000 + b'"}',

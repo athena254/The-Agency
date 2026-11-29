@@ -19,10 +19,10 @@ from agency.kernel.policies import ActionClass, Permission, PolicyEngine
 from agency.kernel.registry import AgentRegistry
 from agency.kernel.tasks import TaskManager
 from agency.memory.factory import build_memory_backend
-from agency.memory.service.lifecycle import TieredMemoryEngine
-from agency.memory.service.types import MemoryItem
-from agency.memory.service.secrets import SecretsStore
 from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.lifecycle import TieredMemoryEngine
+from agency.memory.service.secrets import SecretsStore
+from agency.memory.service.types import MemoryItem
 from agency.risk.engine.engine import RiskEngine
 from agency.security.blue.defender import BlueTeam
 from agency.security.purple.validator import PurpleTeam

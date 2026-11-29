@@ -186,10 +186,9 @@ def plan_remote_merge(
         blocked.append("human_approval_required")
     if remote not in allowed:
         blocked.append("remote_not_allow_listed")
-    if (
+    if expected_destination and _normalize_destination(
         expected_destination
-        and _normalize_destination(expected_destination) != _normalize_destination(remote)
-    ):
+    ) != _normalize_destination(remote):
         blocked.append("expected_destination_mismatch")
     if "@" in remote or "://" in remote and not remote.startswith(("http://", "https://")):
         blocked.append("remote_credential_or_scheme_invalid")
@@ -249,10 +248,9 @@ def plan_remote_merge(
         current_sha = head_now.stdout.strip().lower() if head_now.returncode == 0 else ""
         if head_now.returncode != 0 or (expected_sha and current_sha != expected_sha):
             blocked.append("expected_sha_mismatch_on_execute")
-        if (
+        if expected_destination and _normalize_destination(
             expected_destination
-            and _normalize_destination(expected_destination) != _normalize_destination(remote)
-        ):
+        ) != _normalize_destination(remote):
             blocked.append("expected_destination_mismatch_on_execute")
         if remote not in allowed:
             blocked.append("remote_not_allow_listed_on_execute")

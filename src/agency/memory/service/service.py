@@ -24,6 +24,7 @@ from typing import Any, Self
 
 import structlog
 
+from agency.memory.service.lexical import build_fts_match
 from agency.memory.service.markdown import (
     MAX_SOURCES,
     MarkdownConflict,
@@ -51,7 +52,6 @@ from agency.memory.service.models import (
     normalize_identifier,
 )
 from agency.memory.service.store import MemoryStore, destination_for
-from agency.memory.service.lexical import build_fts_match
 
 logger = structlog.get_logger(__name__)
 
@@ -195,9 +195,7 @@ class MemoryService:
         if markdown_status == "ready" and state:
             try:
                 current = read_markdown(
-                    markdown_path(
-                        self._root, str(record["workspace_id"]), str(record["record_id"])
-                    )
+                    markdown_path(self._root, str(record["workspace_id"]), str(record["record_id"]))
                 )
             except (MarkdownInvalid, OSError):
                 current = None
