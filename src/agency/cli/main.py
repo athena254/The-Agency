@@ -1946,6 +1946,34 @@ def forge_audit_replay(
         raise typer.Exit(code=1)
 
 
+@forge_app.command("pak-sync")
+def forge_pak_sync(
+    repo: str = typer.Option(
+        "", "--repo", help="Optional catalog path; defaults to AGENCY_PAK_CATALOG."
+    ),
+) -> None:
+    """Preview a bring-your-own PAK catalog. Never installs anything."""
+    from agency.factory.pak_catalog import configured_catalog_root, load_pak_catalog
+
+    root = repo.strip() or configured_catalog_root()
+    if root is None:
+        console.print(
+            "PAK catalog is not configured; nothing to do (set AGENCY_PAK_CATALOG or pass --repo)."
+        )
+        return
+    try:
+        report = load_pak_catalog(root)
+    except (ValueError, OSError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print(
+        f"repository: {report.root} | agents: {len(report.agents)} | skipped: {len(report.skipped)}"
+    )
+    for agent in report.agents[:10]:
+        console.print(f"- {agent.id} ({agent.domain}): {agent.description[:80]}")
+    console.print("dry-run: no agents installed; apply requires a named human decision")
+
+
 @forge_app.command("adopt")
 def forge_adopt(
     repo: Annotated[

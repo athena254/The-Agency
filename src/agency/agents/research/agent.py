@@ -6,6 +6,8 @@ from typing import Any
 
 import structlog
 
+from agency.agents.skill_mixin import SkillAwareAgent
+
 logger = structlog.get_logger(__name__)
 
 RESEARCH_SYSTEM_PROMPT = """You are the Research Agent of The Agency — a rigorous research analyst.
@@ -21,7 +23,7 @@ Rules:
 9. If you already have enough information from search snippets after 2 fetch attempts, answer from what you have."""
 
 
-class ResearchAgent:
+class ResearchAgent(SkillAwareAgent):
     """Domain specialist for research tasks (standalone-usable)."""
 
     def __init__(self) -> None:
@@ -32,12 +34,12 @@ class ResearchAgent:
 
     def system_prompt(self) -> str:
         """Return the research system prompt."""
-        return RESEARCH_SYSTEM_PROMPT
+        return self.with_skills(RESEARCH_SYSTEM_PROMPT)
 
     async def handle(self, message: str, context: dict[str, Any] | None = None) -> str:
         """Return the system prompt concatenated with the message."""
         _ = context
-        return f"{RESEARCH_SYSTEM_PROMPT}\n\n{message}"
+        return f"{self.system_prompt()}\n\n{message}"
 
 
 __all__ = ["RESEARCH_SYSTEM_PROMPT", "ResearchAgent"]
