@@ -123,3 +123,100 @@ def test_unattested_component_rejected() -> None:
     eng = _engine(lifecycle="PUBLISHED_UNATTESTED")
     with pytest.raises(ResolverError):
         eng.compose_agent(_req())
+
+
+def _profile_engine(
+    lifecycle: str = "PUBLISHED",
+) -> tuple[object, object, object]:
+    from agency.factory.skill_profile import AgentSkillProfile, ProfileRegistry, SkillPin
+    from agency.kernel.identity import Role
+
+    ctype = CapabilityType.SKILL
+    store = {("s1", "1.0.0"): _contract("s1", ctype, lifecycle)}
+    skill = FakeAdapter(ctype, store)
+    resolver = CapabilityResolver(
+        [skill, FakeAdapter(CapabilityType.WORKFLOW, {}), FakeAdapter(CapabilityType.PROMPT, {})]
+    )
+    profiles = ProfileRegistry(authorizer=lambda actor, perm: perm == "agent.approve")
+    profiles.register(
+        AgentSkillProfile(
+            profile_id="analyst-profile",
+            version="1.0.0",
+            role=Role.SPECIALIZED,
+            pins=(SkillPin(skill_id="s1", version="1.0.0", form="executable"),),
+            owner_id="owner-default",
+            creator="requester",
+        )
+    )
+    profiles.approve("analyst-profile", "1.0.0", approver="owner", evidence="decision")
+    return profiles, resolver, store
+
+
+def test_approved_profile_digests_feed_composition() -> None:
+    from agency.kernel.identity import Role
+
+    profiles, resolver, _ = _profile_engine()
+    resolution = profiles.resolve(
+        "analyst-profile", "1.0.0", resolver=resolver, role=Role.SPECIALIZED
+    )
+    pin = resolution.pins[0]
+    assert pin.available is True
+    draft = _engine().compose_agent(
+        _req(
+            skill_refs=(
+                CapabilityRef(CapabilityType.SKILL, pin.skill_id, pin.version, digest=pin.digest),
+            )
+        )
+    )
+    assert draft.graphs[0].root.digest == pin.digest
+    assert draft.graphs[0].graph_digest == pin.graph_digest
+
+
+def test_optional_pin_unavailable_does_not_block_composition() -> None:
+    from agency.factory.skill_profile import (
+        AgentSkillProfile,
+        ProfileRegistry,
+        ProfileResolutionError,
+        SkillPin,
+    )
+    from agency.kernel.identity import Role
+
+    store = {("missing", "1.0.0"): _contract("missing", CapabilityType.SKILL, "PUBLISHED")}
+    resolver = CapabilityResolver([FakeAdapter(CapabilityType.SKILL, store)])
+    profiles = ProfileRegistry(authorizer=lambda actor, perm: perm == "agent.approve")
+    profiles.register(
+        AgentSkillProfile(
+            profile_id="optional-profile",
+            version="1.0.0",
+            role=Role.SPECIALIZED,
+            pins=(
+                SkillPin(skill_id="absent", version="1.0.0", required=True),
+                SkillPin(skill_id="missing", version="1.0.0", required=False),
+            ),
+            owner_id="owner-default",
+            creator="requester",
+        )
+    )
+    profiles.approve("optional-profile", "1.0.0", approver="owner", evidence="decision")
+    with pytest.raises(ProfileResolutionError) as exc:
+        profiles.resolve("optional-profile", "1.0.0", resolver=resolver, role=Role.SPECIALIZED)
+    assert exc.value.reason == "missing_required_pin"
+
+    profiles2 = ProfileRegistry(authorizer=lambda actor, perm: perm == "agent.approve")
+    profiles2.register(
+        AgentSkillProfile(
+            profile_id="optional-profile",
+            version="1.0.0",
+            role=Role.SPECIALIZED,
+            pins=(SkillPin(skill_id="absent", version="1.0.0", required=False),),
+            owner_id="owner-default",
+            creator="requester",
+        )
+    )
+    profiles2.approve("optional-profile", "1.0.0", approver="owner", evidence="decision")
+    resolution = profiles2.resolve(
+        "optional-profile", "1.0.0", resolver=resolver, role=Role.SPECIALIZED
+    )
+    assert resolution.attached_skills == ()
+    assert resolution.pins[0].unavailable_reason == "missing_required_pin"
+    assert _engine().compose_agent(_req(skill_refs=())).blueprint.skill_refs == ()

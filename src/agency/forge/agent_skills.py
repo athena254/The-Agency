@@ -1,15 +1,19 @@
-"""Bounded skill bundles for the factory roles.
+"""Versioned, approved skill profiles for the factory roles.
 
-One small interface: ``skill_for(role)`` returns a short, deterministic text
-block that the work-order renderer can append. No file IO, no network, no
-hidden state.
+``skill_for(role)`` is profile-backed: it renders the approved instruction
+body for a canonical Forge role and fails closed on any unknown role. No file
+IO, no network, no hidden state, and never an empty instruction block.
 """
 
 from __future__ import annotations
 
+from agency.factory.skill_profile import AgentSkillProfile
+from agency.forge.assignment_policy import normalize_forge_role
+from agency.kernel.identity import Role
+
 MAX_SKILL_CHARS = 2400
 
-_SKILLS = {
+_FORGE_INSTRUCTIONS: dict[str, str] = {
     "striker": """SKILL: striker (bounded coding worker)
 1. Read the work order before editing. Write PLAN.md first with Goal, Approach, Files, Tests and Risks. Do not edit code before that plan exists.
 2. Edit only the files named in the work order and the plan. Never touch .env, gates, CI, or other agents' worktrees.
@@ -35,6 +39,31 @@ _SKILLS = {
 }
 
 
+def _approved_profile(role: str) -> AgentSkillProfile:
+    return AgentSkillProfile(
+        profile_id=f"forge-{role}",
+        version="1.0.0",
+        role=Role(role),
+        status="APPROVED",
+        approver="owner-approved-forge-config",
+        provenance=f"forge configuration: {role} role profile",
+        instruction_body=_FORGE_INSTRUCTIONS[role],
+    )
+
+
+_PROFILES: dict[str, AgentSkillProfile] = {
+    role: _approved_profile(role) for role in _FORGE_INSTRUCTIONS
+}
+
+
 def skill_for(role: str) -> str:
-    """Return the bounded skill text for a role, or an empty string."""
-    return _SKILLS.get(str(role).strip().lower(), "")[:MAX_SKILL_CHARS]
+    """Return approved, versioned instructions; unknown roles fail closed."""
+    normalized = normalize_forge_role(str(role))
+    profile = _PROFILES.get(normalized)
+    if profile is None or profile.status != "APPROVED" or not profile.instruction_body:
+        raise ValueError(f"no approved skill profile for forge role {role!r}")
+    header = f"PROFILE: {profile.ref} (role={profile.role.value}, approved_by={profile.approver})\n"
+    return (header + profile.instruction_body)[:MAX_SKILL_CHARS]
+
+
+__all__ = ["MAX_SKILL_CHARS", "skill_for"]

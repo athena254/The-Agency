@@ -131,17 +131,20 @@ def test_request_agent_activates_and_pins_purpose_prompt(tmp_path) -> None:
         skills.close()
 
 
-def test_request_agent_attaches_only_published_skills(tmp_path) -> None:
+def test_request_agent_treats_purpose_search_as_non_authoritative(tmp_path) -> None:
     service, factory, prompts, skills, _ = _service(tmp_path)
     try:
         skills.register(_skill("search-docs"))
         _publish(skills, "search-docs")
-        skills.register(_skill("draft-docs"))  # stays DRAFT: must not attach
+        skills.register(_skill("draft-docs"))  # stays DRAFT: must not be suggested
         result = service.request_agent(_request())
-        assert result.attached_skills == (("search-docs", "1.0.0"),)
-        assert ("draft-docs", "1.0.0") not in result.attached_skills
+        assert result.attached_skills == ()
+        assert ("search-docs", "1.0.0") in result.suggestions
+        assert ("draft-docs", "1.0.0") not in result.suggestions
+        assert result.ignored_suggestions == result.suggestions
         body = prompts.get("purpose-scout", "1.0.0").body
         assert "search-docs v1.0.0" in body
+        assert "NOT pinned and NOT callable" in body
     finally:
         factory.close()
         prompts.close()
