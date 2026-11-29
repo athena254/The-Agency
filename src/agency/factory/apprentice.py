@@ -32,37 +32,68 @@ def promote_apprentice_a1(
     versions = factory.list_versions(blueprint_id)
     if not versions:
         raise ValueError(f"unknown blueprint {blueprint_id!r}.")
-    previous = versions[-1]
+    if factory._is_prompt_published is None or factory._prompt_resolver is None:
+        raise ValueError("promotion requires prompt publication callbacks (fail closed).")
+
+    latest = versions[-1]
+    existing_promotion = (
+        len(versions) >= 2
+        and latest.creator == _CREATOR
+        and latest.capabilities == A1_CAPABILITIES
+        and latest.capability_ceilings == A1_CEILINGS
+        and latest.prompt_refs == _A1_PROMPT_REFS
+        and latest.version == _next_version(versions[-2].version)
+        and latest.name == versions[-2].name
+        and latest.domain == versions[-2].domain
+    )
+    previous = versions[-2] if existing_promotion else latest
     if previous.status not in (BlueprintStatus.ACTIVE, BlueprintStatus.APPROVED):
         raise ValueError(
             f"promotion requires an ACTIVE or APPROVED blueprint, found {previous.status.value}."
         )
-    if factory._is_prompt_published is None or factory._prompt_resolver is None:
-        raise ValueError("promotion requires prompt publication callbacks (fail closed).")
 
-    candidate = factory.create(
-        blueprint_id,
-        _next_version(previous.version),
-        previous.name,
-        domain=previous.domain,
-        capabilities=A1_CAPABILITIES,
-        capability_ceilings=A1_CEILINGS,
-        prompt_refs=_A1_PROMPT_REFS,
-        creator=_CREATOR,
-    )
-    factory.approve(
-        candidate.blueprint_id,
-        candidate.version,
-        approver=approver,
-        evidence=evidence,
-    )
-    agent = factory.activate(candidate.blueprint_id, candidate.version)
+    if existing_promotion:
+        candidate = latest
+    else:
+        candidate = factory.create(
+            blueprint_id,
+            _next_version(previous.version),
+            previous.name,
+            domain=previous.domain,
+            capabilities=A1_CAPABILITIES,
+            capability_ceilings=A1_CEILINGS,
+            prompt_refs=_A1_PROMPT_REFS,
+            creator=_CREATOR,
+        )
+    if candidate.status is BlueprintStatus.DRAFT:
+        candidate = factory.approve(
+            candidate.blueprint_id,
+            candidate.version,
+            approver=approver,
+            evidence=evidence,
+        )
+    else:
+        authorizer = factory._authorizer
+        if (
+            candidate.approver != approver
+            or authorizer is None
+            or authorizer(approver, "agent.approve") is not True
+        ):
+            raise PermissionError(
+                "only the recorded authorized approver may resume this promotion."
+            )
+    if candidate.status is BlueprintStatus.APPROVED:
+        agent_id = factory.activate(candidate.blueprint_id, candidate.version).id
+    elif candidate.status is BlueprintStatus.ACTIVE and candidate.runtime_agent_id:
+        agent_id = candidate.runtime_agent_id
+    else:
+        raise ValueError("promotion candidate cannot be activated or resumed.")
     factory.revoke(
         previous.blueprint_id,
         previous.version,
         evidence="superseded by A1 promotion",
     )
-    return agent.id
+    return agent_id
 
 
 __all__ = ["A1_CAPABILITIES", "A1_CEILINGS", "promote_apprentice_a1"]

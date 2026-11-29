@@ -108,6 +108,20 @@ def test_external_agent_no_changes_fails(tmp_path):
     assert report.changed_paths == ()
 
 
+def test_external_worker_refuses_apprentice_before_launch(tmp_path):
+    repo = _git_repo(tmp_path)
+    marker = tmp_path / "ran"
+    agent = _write_agent(tmp_path, f"from pathlib import Path\nPath({str(marker)!r}).touch()\n")
+    report = run_external_agent(
+        repo, [sys.executable, str(agent)], "docs", role="apprentice", route="trivial"
+    )
+    assert report.gate == "FAIL"
+    assert not report.policy_allowed
+    assert "external_worker_cannot_enforce_apprentice_tool_budget" in report.policy_reasons
+    assert not marker.exists()
+    assert report.changed_paths == ()
+
+
 def _readme_agent(tmp_path: Path) -> Path:
     return _write_agent(
         tmp_path,

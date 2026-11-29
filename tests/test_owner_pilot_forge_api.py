@@ -34,6 +34,7 @@ _DISPATCH_CAVEATS = ["external_agent_runs", "no_ship_no_merge_no_release"]
 _SECRET_TEXT = "SYNTHETIC_KEY_CANARY"
 _SECRET_PATH = "C:\\canary\\private\\path"
 _PAYLOAD = {
+    "scope": "docs",
     "request_id": "forge-1",
     "title": "Synthetic forge job",
     "task": "Add one tested line.",
@@ -366,7 +367,6 @@ async def test_status_metrics_submit_get_replay_conflict_and_sanitization(forge_
     replay = await client.post("/api/pilot/forge/jobs", json=_PAYLOAD)
     assert replay.status_code == 200, replay.text
     assert replay.json() == {"job": job, "replayed": True, "caveats": ["queued_not_dispatched"]}
-
     conflict = await client.post(
         "/api/pilot/forge/jobs", json={**_PAYLOAD, "task": "Different task."}
     )
@@ -387,6 +387,26 @@ async def test_status_metrics_submit_get_replay_conflict_and_sanitization(forge_
     assert metrics.json()["metrics"]["total_jobs"] == 1
     assert c["requests"] == []
     assert isinstance(app.state.forge_gateway, ForgeGateway)
+
+
+async def test_scopes_and_owner_approved_contract_are_bound_to_job(forge_api):
+    client, _, _, _ = forge_api
+    request = {key: value for key, value in _PAYLOAD.items() if key != "scope"}
+    request["request_id"] = "code-without-authorization"
+    queued = await client.post("/api/pilot/forge/jobs", json=request)
+    assert queued.status_code == 202, queued.text
+    assert queued.json()["job"]["scope"] == "code"
+    assert queued.json()["job"]["contract_sha256"] == ""
+
+    request.update(request_id="approved-code", authorize_code=True)
+    approved = await client.post("/api/pilot/forge/jobs", json=request)
+    assert approved.status_code == 202, approved.text
+    job = approved.json()["job"]
+    assert len(job["contract_sha256"]) == 64
+    assert job["acceptance_ids"]
+    replay = await client.post("/api/pilot/forge/jobs", json=request)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["job"] == job
 
 
 @pytest.mark.parametrize(

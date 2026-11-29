@@ -107,6 +107,7 @@ class ForgeJob(BaseModel):
     # promotion evidence. Defaults keep legacy job documents loadable.
     job_class: str = Field(default="", max_length=32)
     promotion_evidence: PromotionEvidence | None = None
+    apprentice_scaffold: bool = False
     route: str = Field(default="standard", max_length=32)
     feature: str = Field(default="", max_length=64)
     spec_required: bool = False
@@ -505,6 +506,7 @@ class BlacksmithOps:
         contract_sha256: str = "",
         job_class: str = "",
         promotion_evidence: PromotionEvidence | None = None,
+        apprentice_scaffold: bool = False,
     ) -> ForgeJob:
         if not isinstance(repo, str) or not Path(repo).is_absolute():
             raise ValueError(f"repo must be an absolute path, got {repo!r}.")
@@ -519,10 +521,23 @@ class BlacksmithOps:
         # refused at submission, before a job row or any work can exist.
         normalized_role = normalize_forge_role(str(role or "striker"))
         resolved_class = str(job_class).strip().lower() or (
-            "risky" if str(route).strip().lower() == "risky" else "standard"
+            "trivial"
+            if apprentice_scaffold
+            else "risky"
+            if str(route).strip().lower() == "risky"
+            else "standard"
         )
         acc = tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE]
         tests = tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS]
+        if apprentice_scaffold and (
+            normalized_role != "apprentice"
+            or route != "trivial"
+            or scope_text != "code"
+            or not tests
+        ):
+            raise ValueError(
+                "an Apprentice scaffold needs explicit code scope, trivial route, and tests."
+            )
         ids = tuple(
             str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS] for x in acceptance_ids if str(x).strip()
         )[:MAX_ACCEPTANCE_IDS]
@@ -539,6 +554,7 @@ class BlacksmithOps:
             role=normalized_role,
             job_class=resolved_class[:32],
             promotion_evidence=promotion_evidence,
+            apprentice_scaffold=apprentice_scaffold,
             route=str(route or "standard").strip()[:32],
             feature=str(feature or "").strip()[:64],
             spec_required=bool(spec_required) if spec_required is not None else bool(feature),
@@ -577,6 +593,9 @@ class BlacksmithOps:
         acceptance: tuple[str, ...] | list[str] = (),
         test_paths: tuple[str, ...] | list[str] = (),
         language: str = "",
+        scope: Literal["docs", "code"] = "docs",
+        acceptance_ids: tuple[str, ...] = (),
+        contract_sha256: str = "",
     ) -> tuple[ForgeJob, bool]:
         """Insert a job and its request key in one transaction.
 
@@ -619,6 +638,9 @@ class BlacksmithOps:
                 acceptance=tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE],
                 test_paths=tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS],
                 language=str(language or "").strip()[:32],
+                scope=scope,
+                acceptance_ids=acceptance_ids[:MAX_ACCEPTANCE_IDS],
+                contract_sha256=contract_sha256,
                 state=JobState.QUEUED,
                 created_at=now,
                 updated_at=now,
@@ -943,7 +965,7 @@ class BlacksmithOps:
         available, worker_reason = self._worker_available(job)
         decision = validate_forge_assignment(
             role=job.role,
-            runner_kind=self._runner_kind,
+            runner_kind=RUNNER_INTERNAL if job.apprentice_scaffold else self._runner_kind,
             worker_available=available,
             worker_reason=worker_reason,
             job_class=job.job_class,
@@ -1027,16 +1049,32 @@ class BlacksmithOps:
                 job.lease_gen,
                 attempt=job.attempts,
             ):
-                report = self._runner(
-                    job.repo,
-                    list(self._command),
-                    render_work_order(order, map_context=map_context),
-                    branch=f"blacksmith-{job.job_id[:8]}-a{job.attempts}",
-                    worktree_root=self._worktree_root,
-                    run_tests_flag=bool(job.test_paths),
-                    test_paths=list(job.test_paths) or None,
-                    **runner_kwargs,
-                )
+                branch = f"blacksmith-{job.job_id[:8]}-a{job.attempts}"
+                if job.apprentice_scaffold:
+                    from agency.forge.apprentice import run_apprentice
+
+                    report = run_apprentice(
+                        job.repo,
+                        [],
+                        job.task,
+                        branch=branch,
+                        worktree_root=self._worktree_root,
+                        run_tests_flag=True,
+                        test_paths=list(job.test_paths),
+                        language=job.language,
+                        acceptance=job.acceptance,
+                    )
+                else:
+                    report = self._runner(
+                        job.repo,
+                        list(self._command),
+                        render_work_order(order, map_context=map_context),
+                        branch=branch,
+                        worktree_root=self._worktree_root,
+                        run_tests_flag=bool(job.test_paths),
+                        test_paths=list(job.test_paths) or None,
+                        **runner_kwargs,
+                    )
         except Exception as exc:  # noqa: BLE001 - a worker crash must fail the job honestly
             detail = f"{type(exc).__name__}: {exc}"[:MAX_DETAIL_CHARS]
             failed = self._transition(

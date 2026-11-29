@@ -901,7 +901,7 @@ class IntakeDispatcher:
             job, _ = _call(
                 request,
                 lambda gateway: gateway.submit(
-                    request_id=bound, fingerprint=fingerprint, payload=payload
+                    request_id=bound, fingerprint=fingerprint, payload=payload, scope="code"
                 ),
             )
             return {"id": job["job_id"], "state": "queued", "output_summary": "work order queued"}

@@ -52,6 +52,9 @@ def _git_repo(tmp_path: Path) -> Path:
 class _StubLLM:
     """Answers per-file calls in sequence (one file per apprentice call)."""
 
+    model = "fixture-scaffold-model"
+    provider = "fixture"
+
     def __init__(self, responses: list[str | Exception]) -> None:
         self.responses = list(responses)
         self.prompts: list[str] = []
@@ -135,17 +138,71 @@ def test_apprentice_pass_path_builds_and_gates(tmp_path: Path) -> None:
         test_paths=["test_app.py"],
         run_review_flag=False,
         llm=stub,
+        acceptance=["The test checks the exact requested value."],
     )
     assert report.gate == "PASS", report.failure_detail
     assert report.tests is not None and report.tests.gate == "PASS"
     assert set(report.changed_paths) == {"app.py", "test_app.py", "server.py"}
-    assert report.command == ("apprentice", "hy4-flash:free")
+    assert report.command == ("apprentice", stub.model)
+    assert report.model_applied == stub.model
+    assert report.worker_provider == stub.provider
     assert "apprentice_generated" in report.caveats
     assert "review_not_run" in report.caveats
     # per-file protocol: exactly one planned file per call
     assert len(stub.prompts) == 2
     assert "NOW WRITE exactly one file: app.py" in stub.prompts[0]
     assert "NOW WRITE exactly one file: test_app.py" in stub.prompts[1]
+    assert all("build a minimal module" in prompt for prompt in stub.prompts)
+    assert all("The test checks the exact requested value." in prompt for prompt in stub.prompts)
+
+
+def test_apprentice_does_not_overwrite_an_existing_scaffold(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    (repo / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
+    stub = _StubLLM([])
+    report = run_apprentice(repo, [], "scaffold", llm=stub)
+    assert report.gate == "FAIL"
+    assert "would overwrite existing file: app.py" in report.failure_detail
+    assert not stub.prompts
+
+
+def test_blacksmith_can_dispatch_internal_apprentice_scaffold(tmp_path: Path, monkeypatch) -> None:
+    from agency.forge.orchestration import BlacksmithOps, JobState
+
+    repo = _git_repo(tmp_path)
+    stub = _StubLLM([_file("VALUE = 41\n"), _file("def test_result():\n    assert True\n")])
+    monkeypatch.setattr(apprentice_module, "build_apprentice_llm", lambda: stub)
+    native_runner = run_apprentice
+
+    def controlled_review(*args, **kwargs):
+        return native_runner(*args, run_review_flag=False, **kwargs)
+
+    monkeypatch.setattr(apprentice_module, "run_apprentice", controlled_review)
+
+    def no_external_worker(*args, **kwargs):
+        raise AssertionError("the approved scaffold must run on the internal lane")
+
+    ops = BlacksmithOps(tmp_path / "queue.db", runner=no_external_worker)
+    try:
+        job = ops.submit(
+            "Build a fixture scaffold",
+            "Build the bounded Python fixture",
+            str(repo),
+            role="apprentice",
+            route="trivial",
+            scope="code",
+            contract_sha256="a" * 64,
+            acceptance_ids=("fixture",),
+            test_paths=("test_app.py",),
+            apprentice_scaffold=True,
+        )
+        outcome = ops.dispatch_next()
+        assert outcome is not None and outcome.job_id == job.job_id
+        assert outcome.state is JobState.AWAITING_HUMAN
+        evidence = ops.evidence.load(outcome.report_id)
+        assert evidence is not None and evidence.command == ("apprentice", stub.model)
+    finally:
+        ops.close()
 
 
 def test_apprentice_language_kwarg_overrides_empty_repo(tmp_path: Path) -> None:

@@ -152,7 +152,12 @@ def test_replaced_claim_cannot_block_successor(tmp_path: Path) -> None:
                 conn.execute(
                     "UPDATE forge_jobs SET attempts = ?, lease_gen = ?, document = ?"
                     " WHERE job_id = ?",
-                    (successor.attempts, successor.lease_gen, successor.model_dump_json(), job.job_id),
+                    (
+                        successor.attempts,
+                        successor.lease_gen,
+                        successor.model_dump_json(),
+                        job.job_id,
+                    ),
                 )
             return claimed
 
@@ -269,7 +274,15 @@ def test_code_job_without_contract_blocks_at_dispatch(tmp_path: Path) -> None:
         audit_sink=lambda event, payload: events.append((event, payload)),
     )
     try:
-        job = ops.submit("t", "task", FAKE_REPO, scope="code")
+        job, replayed = ops.submit_once(
+            request_key="software-build",
+            fingerprint="software-build-v1",
+            title="Build a web app",
+            task="Implement the approved work order",
+            repo=FAKE_REPO,
+            scope="code",
+        )
+        assert not replayed
         assert job.scope == "code"
         done = ops.dispatch_next()
         assert done is not None and done.state is JobState.BLOCKED
