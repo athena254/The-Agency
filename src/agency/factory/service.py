@@ -551,6 +551,11 @@ class AgentFactory:
         """Kernel registry this factory registers activated identities into."""
         return self._kernels
 
+    @property
+    def runtime_registry(self) -> Any:
+        """Runtime registry this factory registers activated workers into."""
+        return self._runtimes
+
     def create(
         self,
         blueprint_id: str,

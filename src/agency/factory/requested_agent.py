@@ -21,6 +21,12 @@ from agency.core.hashing import canonical_sha256
 from agency.factory.prompts import PromptKind, PromptRegistry, PromptSpec, PromptStatus
 from agency.factory.prompts_builtin import ensure_builtin_prompts
 from agency.factory.service import AgentFactory, BlueprintStatus
+from agency.kernel.identity import Agent, IdentitySource, Role, parse_identity_source, parse_role
+from agency.kernel.identity_admission import (
+    APPROVED_DOMAIN_ROSTER,
+    TypedAgentProposal,
+    require_admissible,
+)
 from agency.selfimprove.distiller import TaskTrace, _description_from_trace, _slugify
 from agency.selfimprove.loop import SelfImprovementLoop
 from agency.skills.executor import DOCUMENTATION_ONLY_IMPLEMENTATION
@@ -39,6 +45,11 @@ MAX_NEW_SKILLS = 8
 MAX_LIFETIME_LEARNED_SKILLS = 32
 SELF_IMPROVE_PERMISSION = "agent.self_improve"
 MAX_ID_CHARS = 128
+
+#: Mirrors ``factory.default_agents.DEFAULT_AGENT_OWNER`` without importing it
+#: at module scope (that module imports BASE_PROMPT_REFS from here).
+REQUESTED_AGENT_OWNER = "owner-default"
+REQUESTED_AGENT_PARENT_CREATOR = "requested-agent-parent"
 
 BASE_PROMPT_REFS: tuple[tuple[str, str], ...] = (
     ("agency-base-identity", "1.0.0"),
@@ -60,6 +71,15 @@ class RequestedAgentRequest:
     approver: str = ""
     tool_requirements: Sequence[str] | None = None
     use_default_profile: bool = False
+    # Typed proposal fields. ``role``/``identity_source``/``grants`` are
+    # accepted only so they can be rejected explicitly: callers never choose
+    # their own role or grants. ``parent_id`` defaults to an approved domain
+    # parent resolved by the service.
+    role: Any = None
+    identity_source: Any = None
+    grants: Any = None
+    parent_id: str | None = None
+    owner_id: str = REQUESTED_AGENT_OWNER
 
 
 @dataclass(frozen=True)
@@ -70,6 +90,7 @@ class RequestedAgentResult:
     attached_skills: tuple[tuple[str, str], ...]
     prompt_refs: tuple[tuple[str, str], ...]
     note: str
+    proposal: TypedAgentProposal | None = None
 
 
 @dataclass(frozen=True)
@@ -238,7 +259,11 @@ class RequestedAgentService:
         approver: str = "factory-improvement",
         auto_promote: bool = True,
         self_improve_authorizer: Callable[[str, str], bool] | None = None,
+        approved_domains: frozenset[str] | set[str] | tuple[str, ...] = APPROVED_DOMAIN_ROSTER,
+        domain_owner: str = REQUESTED_AGENT_OWNER,
     ) -> None:
+        self._approved_domains = frozenset(approved_domains)
+        self._domain_owner = domain_owner.strip() or REQUESTED_AGENT_OWNER
         self._factory = factory
         self._prompt_registry = prompt_registry
         self._skill_registry = skill_registry
@@ -266,6 +291,88 @@ class RequestedAgentService:
         _nonblank(request.creator, MAX_ID_CHARS)
         if request.approver:
             _nonblank(request.approver, MAX_ID_CHARS)
+        domain = request.domain.strip().lower()
+        if domain not in self._approved_domains:
+            raise ValueError(
+                f"domain {request.domain!r} is not an approved domain "
+                f"(approved: {sorted(self._approved_domains)})."
+            )
+        if request.role is not None and parse_role(request.role) is not Role.SPECIALIZED:
+            raise ValueError("caller-supplied role is not permitted (specialized only).")
+        if request.identity_source is not None and (
+            parse_identity_source(request.identity_source) is not IdentitySource.FACTORY_BLUEPRINT
+        ):
+            raise ValueError("caller-supplied identity source is not permitted.")
+        if request.grants is not None:
+            raise ValueError("caller-supplied grants are not permitted.")
+
+    def _require_domain_parent(self, request: RequestedAgentRequest) -> Agent:
+        """Resolve an approved, active DOMAIN parent for the typed proposal."""
+        from agency.factory.default_agents import (
+            default_agent_blueprint_id,
+            default_agent_prompt_refs,
+        )
+
+        owner = request.owner_id.strip() or self._domain_owner
+        parent_id = request.parent_id
+        if parent_id is not None:
+            parent = self._kernel.get(parent_id)
+            if parent is None:
+                parent = next(
+                    (
+                        candidate
+                        for candidate in self._kernel.list_agents(include_revoked=True)
+                        if candidate.metadata.get("blueprint_id") == parent_id
+                    ),
+                    None,
+                )
+            if parent is None or parent.role is not Role.DOMAIN or parent.revoked:
+                raise ValueError("parent must be an active DOMAIN agent.")
+            if parent.owner_id != owner:
+                raise ValueError("cross-owner parent attachment refused.")
+            if parent.domain != request.domain.strip().lower():
+                raise ValueError("parent domain differs from the requested domain.")
+            return cast(Agent, parent)
+
+        existing = next(
+            (
+                candidate
+                for candidate in self._kernel.list_agents()
+                if candidate.role is Role.DOMAIN
+                and candidate.domain == request.domain.strip().lower()
+                and candidate.owner_id == owner
+            ),
+            None,
+        )
+        if existing is not None:
+            return cast(Agent, existing)
+        # Provision the approved domain parent through the same governed
+        # create -> approve -> activate lifecycle; no raw identity is written.
+        bid = default_agent_blueprint_id(request.domain)
+        if not self._factory.list_versions(bid):
+            ensure_builtin_prompts(self._prompt_registry)
+            self._factory.create(
+                bid,
+                "1.0.0",
+                f"{request.domain} Agent",
+                domain=request.domain.strip().lower(),
+                capabilities=[request.domain.strip().lower(), "respond"],
+                prompt_refs=default_agent_prompt_refs(request.domain.strip().lower()),
+                role=Role.DOMAIN,
+                owner_id=owner,
+                identity_source=IdentitySource.FACTORY_BLUEPRINT,
+                creator=REQUESTED_AGENT_PARENT_CREATOR,
+            )
+            self._factory.approve(
+                bid,
+                "1.0.0",
+                approver=self._approver,
+                evidence=f"Approved domain parent for requested agent {request.blueprint_id}",
+            )
+        self._factory.activate(bid, "1.0.0")
+        parent = self._kernel.get_required(str(self._factory.get(bid, "1.0.0").runtime_agent_id))
+        require_admissible(parent, existing=self._kernel.list_agents())
+        return cast(Agent, parent)
 
     def _discover_published_skills(
         self, purpose: str, *, limit: int = 8
@@ -384,16 +491,37 @@ class RequestedAgentService:
             approver=self._approver,
         )
 
+        # Resolve and validate the approved domain parent before any factory
+        # write; unapproved domains and caller-chosen roles/grants fail above.
+        parent = self._require_domain_parent(request)
+        parent_bp_id = str(parent.metadata.get("blueprint_id") or parent.id)
+        owner = request.owner_id.strip() or self._domain_owner
+
         prompt_refs = list(BASE_PROMPT_REFS) + [(pid, prompt_version)]
+        proposal = TypedAgentProposal(
+            blueprint_id=request.blueprint_id,
+            version=version,
+            role=Role.SPECIALIZED,
+            owner_id=owner,
+            parent_id=parent_bp_id,
+            identity_source=IdentitySource.FACTORY_BLUEPRINT,
+            domain=request.domain.strip().lower(),
+            capabilities=tuple(request.capabilities),
+            source_digest=f"factory:{request.blueprint_id}@{version}",
+        )
         self._factory.create(
             request.blueprint_id,
             version,
             request.name,
-            domain=request.domain,
+            domain=request.domain.strip().lower(),
             capabilities=list(request.capabilities),
             tool_requirements=list(tool_requirements or ()),
             skill_refs=list(attached),
             prompt_refs=prompt_refs,
+            role=proposal.role,
+            owner_id=proposal.owner_id,
+            parent_id=proposal.parent_id,
+            identity_source=proposal.identity_source,
             creator=request.creator,
         )
         approver = request.approver or self._approver
@@ -406,9 +534,12 @@ class RequestedAgentService:
             evidence=f"Requested agent {request.name!r} approved",
         )
         agent = self._factory.activate(request.blueprint_id, version)
+        require_admissible(agent, existing=self._kernel.list_agents())
         note = (
             f"Activated agent {agent.id}; pinned skills: {attached or 'none'}; "
-            f"purpose prompt {pid} v{prompt_version}"
+            f"purpose prompt {pid} v{prompt_version}; "
+            f"typed proposal {proposal.role.value}/{proposal.identity_source.value} "
+            f"under {proposal.parent_id}"
         )
         return RequestedAgentResult(
             blueprint_id=request.blueprint_id,
@@ -417,6 +548,7 @@ class RequestedAgentService:
             attached_skills=attached,
             prompt_refs=tuple(prompt_refs),
             note=note,
+            proposal=proposal,
         )
 
     def is_factory_issued(self, agent_id: str) -> bool:
@@ -580,6 +712,11 @@ class RequestedAgentService:
                 prompt_refs=new_refs,
                 prompt_params=dict(bp.prompt_params),
                 prompt_override=bp.prompt_override,
+                role=bp.role,
+                owner_id=bp.owner_id,
+                parent_id=bp.parent_id,
+                identity_source=bp.identity_source,
+                task_binding=bp.task_binding,
                 creator=bp.creator,
             )
             self._factory.approve(
@@ -721,6 +858,7 @@ __all__ = [
     "MAX_NAME_CHARS",
     "MAX_NEW_SKILLS",
     "MAX_PURPOSE_CHARS",
+    "REQUESTED_AGENT_OWNER",
     "SELF_IMPROVE_PERMISSION",
     "ImprovementReport",
     "RequestedAgentRequest",

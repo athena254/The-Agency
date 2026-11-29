@@ -19,7 +19,8 @@ from agency.factory.requested_agent import (
     RequestedAgentService,
 )
 from agency.factory.service import AgentFactory, BlueprintStatus
-from agency.kernel.identity import Agent
+from agency.kernel.identity import Agent, IdentitySource, Role
+from agency.kernel.identity_admission import APPROVED_DOMAIN_ROSTER
 from agency.kernel.registry import AgentRegistry as KernelRegistry
 from agency.selfimprove.distiller import TaskTrace
 from agency.skills.executor import DOCUMENTATION_ONLY_IMPLEMENTATION
@@ -43,7 +44,8 @@ def _service(
     factory = AgentFactory(
         str(tmp_path / "factory.db"),
         authorizer=_allow,
-        allowed_capabilities={"general", "search", "forge"},
+        allowed_capabilities=set(APPROVED_DOMAIN_ROSTER)
+        | {"respond", "general", "search", "forge"},
         kernel_registry=kernels,
         runtime_registry=RuntimeRegistry(),
         is_prompt_published=prompts.is_published,
@@ -232,6 +234,99 @@ def test_improve_agent_refines_prompt_and_supersedes_blueprint(tmp_path) -> None
         assert set(report.pending_promotions) == set(
             report.evolved_skills + report.distilled_skills + report.new_skills
         )
+    finally:
+        factory.close()
+        prompts.close()
+        skills.close()
+
+
+# ------------------------------------------------------------------ #
+# Phase 2 — requested agents are typed proposals, not free-form identities
+# ------------------------------------------------------------------ #
+
+
+def test_request_agent_produces_typed_specialized_proposal(tmp_path) -> None:
+    service, factory, prompts, skills, kernels = _service(tmp_path)
+    try:
+        result = service.request_agent(_request())
+        assert result.proposal is not None
+        assert result.proposal.role is Role.SPECIALIZED
+        assert result.proposal.identity_source is IdentitySource.FACTORY_BLUEPRINT
+        assert result.proposal.parent_id == "research-agent"
+        agent = kernels.get_required(result.agent_id)
+        assert agent.role is Role.SPECIALIZED
+        assert agent.owner_id == result.proposal.owner_id
+        assert agent.parent_id == "research-agent"
+        assert agent.identity_source is IdentitySource.FACTORY_BLUEPRINT
+        assert factory.get("research-agent", "1.0.0").role is Role.DOMAIN
+    finally:
+        factory.close()
+        prompts.close()
+        skills.close()
+
+
+@pytest.mark.parametrize(
+    "over,match",
+    [
+        ({"domain": "general"}, "not an approved domain"),
+        ({"domain": "security"}, "not an approved domain"),
+        ({"parent_id": "missing-parent"}, "parent must be an active DOMAIN agent"),
+    ],
+)
+def test_request_agent_rejects_unapproved_domain_or_parent(tmp_path, over, match) -> None:
+    service, factory, prompts, skills, kernels = _service(tmp_path)
+    try:
+        with pytest.raises(ValueError, match=match):
+            service.request_agent(_request(**over))
+        assert factory.list_versions("scout") == []
+        assert kernels.list_agents() == []
+    finally:
+        factory.close()
+        prompts.close()
+        skills.close()
+
+
+def test_request_agent_rejects_caller_supplied_role_or_grants(tmp_path) -> None:
+    service, factory, prompts, skills, kernels = _service(tmp_path)
+    try:
+        with pytest.raises(ValueError, match="caller-supplied role"):
+            service.request_agent(_request(role="butler"))
+        with pytest.raises(ValueError, match="caller-supplied grants"):
+            service.request_agent(_request(grants={"inspect": "L2"}))
+        assert factory.list_versions("scout") == []
+        assert kernels.list_agents() == []
+    finally:
+        factory.close()
+        prompts.close()
+        skills.close()
+
+
+def test_improve_keeps_role_parent_source_across_reversion(tmp_path) -> None:
+    service, factory, prompts, skills, kernels = _service(tmp_path, self_improve_authorizer=_allow)
+    try:
+        result = service.request_agent(_request())
+        old = kernels.get_required(result.agent_id)
+        trace = TaskTrace(
+            task_id="task-role-1",
+            title="Find docs",
+            description="Search the document store for matching keywords.",
+            status="completed",
+            tool_steps=[],
+        )
+        report = service.improve_agent(
+            old.id, trace, prompt_gaps=["Be concise."], approver="human-lead"
+        )
+        new = kernels.get_required(report.agent_id)
+        assert new.id != old.id
+        assert (new.role, new.parent_id, new.owner_id, new.identity_source) == (
+            old.role,
+            old.parent_id,
+            old.owner_id,
+            old.identity_source,
+        )
+        assert new.role is Role.SPECIALIZED
+        assert new.parent_id == "research-agent"
+        assert old.revoked is True
     finally:
         factory.close()
         prompts.close()

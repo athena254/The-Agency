@@ -25,6 +25,7 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]
 
 from agency.factory.service import AgentFactory, Blueprint, BlueprintStatus
+from agency.kernel.identity import IdentitySource, Role
 
 DEFAULT_AGENTS_DIR = Path("data/agents")
 AGENTS_FILE = DEFAULT_AGENTS_DIR / "agents.yaml"
@@ -41,9 +42,16 @@ class InstalledAgent:
     description: str = ""
     path: str = ""
     modified_date: str = ""
+    # Phase 2 identity contract. A manifest only becomes a live identity when
+    # it carries an approved role/source and a digest-pinned reference.
+    role: Role = Role.UNCLASSIFIED
+    owner_id: str = ""
+    parent_id: str | None = None
+    identity_source: IdentitySource = IdentitySource.UNKNOWN
+    source_digest: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "id": self.id,
             "name": self.name,
             "version": self.version,
@@ -53,6 +61,15 @@ class InstalledAgent:
             "path": self.path,
             "modified_date": self.modified_date,
         }
+        if self.role is not Role.UNCLASSIFIED:
+            data["role"] = self.role.value
+            data["owner_id"] = self.owner_id
+            data["identity_source"] = self.identity_source.value
+            if self.parent_id:
+                data["parent_id"] = self.parent_id
+            if self.source_digest:
+                data["source_digest"] = self.source_digest
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> InstalledAgent:
@@ -65,6 +82,15 @@ class InstalledAgent:
             description=str(data.get("description", "")),
             path=str(data.get("path", "")),
             modified_date=str(data.get("modified_date", "")),
+            role=Role(str(data["role"])) if data.get("role") else Role.UNCLASSIFIED,
+            owner_id=str(data.get("owner_id", "")),
+            parent_id=data.get("parent_id"),
+            identity_source=(
+                IdentitySource(str(data["identity_source"]))
+                if data.get("identity_source")
+                else IdentitySource.UNKNOWN
+            ),
+            source_digest=str(data.get("source_digest", "")),
         )
 
 
@@ -142,21 +168,7 @@ class AgentManager:
         return self.load()
 
     def save(self, agents: Iterable[InstalledAgent]) -> None:
-        payload = {
-            "agents": [
-                {
-                    "id": agent.id,
-                    "name": agent.name,
-                    "version": agent.version,
-                    "domain": agent.domain,
-                    "prompt_id": agent.prompt_id,
-                    "description": agent.description,
-                    "path": agent.path,
-                    "modified_date": agent.modified_date,
-                }
-                for agent in agents
-            ]
-        }
+        payload = {"agents": [agent.to_dict() for agent in agents]}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(yaml.safe_dump(payload, sort_keys=True), encoding="utf-8")
 

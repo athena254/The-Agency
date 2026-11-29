@@ -42,7 +42,7 @@ from agency.butler.router import MessageRouter
 from agency.butler.threads import Thread, ThreadMessage, ThreadStore, Workspace
 from agency.factory.default_agents import DEFAULT_AGENT_DOMAINS, seed_default_agent_blueprints
 from agency.kernel.audit import AuditEntry, AuditLog
-from agency.kernel.identity import Agent
+from agency.kernel.identity import Agent, IdentitySource, Role
 from agency.kernel.tasks import TaskStatus
 from agency.llm.metered import MeteredDenied, MeteredError
 from agency.memory.sms.models import MemoryItem, MemoryTier
@@ -344,19 +344,30 @@ class ButlerService:
             self._log.info("butler.factory_agent_seeded", domain=domain, agent_id=agent.id)
 
     async def _seed_legacy_agents(self, existing: set[str]) -> None:
-        """Seed plain agents per default domain (offline/hermetic path)."""
+        """Seed the same approved roster through the typed internal adapter.
+
+        There is no second, ungoverned creator here: every seeded identity
+        carries the canonical Domain role and Factory-style source, so the
+        shared admission gate can audit it in the kernel, runtime and router.
+        """
+        from agency.factory.default_agents import DEFAULT_AGENT_OWNER
+
         for domain in _DEFAULT_DOMAINS:
-            if domain not in existing:
-                try:
-                    agent = await self._orchestrator.register_agent(
-                        name=f"{domain}-agent",
-                        domain=domain,
-                        capabilities=[domain, "respond"],
-                    )
-                    self._router.register_agent(agent)
-                    self._log.info("butler.agent_seeded", domain=domain, agent_id=agent.id)
-                except Exception:  # noqa: BLE001 — continue seeding other domains.
-                    self._log.exception("butler.seed_failed", domain=domain)
+            if domain in existing:
+                continue
+            try:
+                agent = await self._orchestrator.register_agent(
+                    name=f"{domain}-agent",
+                    domain=domain,
+                    capabilities=[domain, "respond"],
+                    role=Role.DOMAIN,
+                    owner_id=DEFAULT_AGENT_OWNER,
+                    identity_source=IdentitySource.FACTORY_BLUEPRINT,
+                )
+                self._router.register_agent(agent)
+                self._log.info("butler.agent_seeded", domain=domain, agent_id=agent.id)
+            except Exception:  # noqa: BLE001 — continue seeding other domains.
+                self._log.exception("butler.seed_failed", domain=domain)
 
     # ------------------------------------------------------------------ #
     # Core API
@@ -496,9 +507,7 @@ class ButlerService:
         execution = asyncio.create_task(
             self._execute_result(agent, text, merged, task_holder=task_holder)
         )
-        execution.add_done_callback(
-            lambda task: task.exception() if not task.cancelled() else None
-        )
+        execution.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
         try:
             response, task_id = await asyncio.wait_for(
                 asyncio.shield(execution), timeout=self._config.timeout

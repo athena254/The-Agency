@@ -82,8 +82,10 @@ def test_detect_domain_single_hit_unchanged() -> None:
 
 @pytest.mark.asyncio
 async def test_router_routes_to_correct_agent(service: ButlerService) -> None:
+    # ``security`` is retired from the live roster: a security-keyword request
+    # now falls back to the first approved domain agent (coding).
     agent = await service.route("check the firewall for intrusions", {"sender": "t"})
-    assert agent.domain == "security"
+    assert agent.domain == "coding"
     agent = await service.route("research the latest AI news", {"sender": "t"})
     assert agent.domain == "research"
 

@@ -9,9 +9,13 @@ kernel (identity) and runtime (worker) registries.
 from __future__ import annotations
 
 from agency.agents.registry import AgentRegistry as RuntimeAgentRegistry
-from agency.kernel.identity import Agent, Capability
+from agency.kernel.identity import Agent, Capability, IdentitySource, Role
+from agency.kernel.identity_admission import require_admissible
 from agency.kernel.policies import ActionClass
 from agency.kernel.registry import AgentRegistry as KernelAgentRegistry
+
+CODING_DOMAIN_OWNER = "owner-default"
+CODING_BLUEPRINT_ID = "coding-agent"
 
 
 def register_coding_agent(
@@ -21,18 +25,32 @@ def register_coding_agent(
     agent_id: str = "coding-agent",
     name: str = "Coding Agent",
 ) -> Agent:
-    """Create and register the coding agent identity in both registries.
+    """Resolve (or issue) the canonical Coding Domain identity.
 
-    The identity carries only L0-bounded capabilities (``code-edit``,
-    ``verify``, ``inspect``) and no permission grants. Returns the created
-    :class:`Agent`.
+    The legacy bootstrap alias is now a typed Factory-style Domain identity;
+    repeated calls resolve to the one canonical identity instead of creating a
+    duplicate in either registry. Callers keep the existing authority checks.
     """
+    existing = kernel_registry.get(agent_id)
+    if existing is not None:
+        require_admissible(existing, existing=kernel_registry.list_agents(include_revoked=True))
+        return existing
     capabilities = [
         Capability(name="code-edit", max_level=ActionClass.L0_OBSERVATION),
         Capability(name="verify", max_level=ActionClass.L0_OBSERVATION),
         Capability(name="inspect", max_level=ActionClass.L0_OBSERVATION),
     ]
-    agent = Agent(id=agent_id, name=name, capabilities=capabilities)
+    agent = Agent(
+        id=agent_id,
+        name=name,
+        domain="coding",
+        capabilities=capabilities,
+        role=Role.DOMAIN,
+        owner_id=CODING_DOMAIN_OWNER,
+        identity_source=IdentitySource.FACTORY_BLUEPRINT,
+        metadata={"blueprint_id": CODING_BLUEPRINT_ID, "factory": "agent-factory-v1"},
+    )
+    require_admissible(agent, existing=kernel_registry.list_agents(include_revoked=True))
     kernel_registry.register(agent)
     runtime_registry.register(agent)
     return agent

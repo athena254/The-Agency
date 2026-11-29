@@ -40,7 +40,6 @@ from agency.autonomy.spawner import decide_spawn
 from agency.autonomy.toolforge import decide_tool_gap
 from agency.factory.service import AgentFactory
 from agency.forge.orchestration import BlacksmithOps
-from agency.kernel.identity import Agent, Capability
 from agency.peers.canonical import digest_json
 
 
@@ -113,24 +112,23 @@ def _spawn_agent(
     subtask_id: str,
     caps: list[str],
 ) -> str | None:
-    """Register a new runtime agent for ``caps`` and assign subtask. KISS."""
+    """Plan a generic worker id without issuing an active identity.
+
+    Autonomy may *request* a worker, but it may not mint a live identity: the
+    generic ``spawned-*`` shape has no approved role/parent/source. It is
+    therefore never registered in the runtime directory, mirrored into the
+    kernel or exposed through the router. Governed issuance (Factory/Forge)
+    is the only path that admits an identity.
+    """
     if not caps:
         caps = ["general"]
     agent_id = f"spawned-{subtask_id[:8]}-{caps[0]}"
-    if agent_id not in registry:
-        agent = Agent(
-            id=agent_id,
-            name=agent_id,
-            domain="general",
-            capabilities=[Capability(name=c) for c in caps],
-        )
-        with suppress(ValueError):
-            registry.register(agent)
     graph = planner.get_plan(plan_id)
     sub = graph.get(subtask_id) if graph is not None else None
     if sub is not None and sub.assigned_agent_id != agent_id:
-        with suppress(ValueError, KeyError):
-            planner.assign_subtask(agent_id, sub, plan_id=plan_id)
+        # The runtime registry has no admitted worker for this id; a governed
+        # assignment materialises it later through the delegation path.
+        pass
     return agent_id
 
 

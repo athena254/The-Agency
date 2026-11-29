@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from agency.autonomy.factory_auto import activate_for_caps
 from agency.factory.service import AgentFactory
+from agency.kernel.identity import IdentitySource, Role
 
 BLACKSMITH_PROMPT_REFS: tuple[tuple[str, str], ...] = (
     ("agency-base-identity", "1.0.0"),
@@ -35,6 +36,9 @@ def activate_blacksmith(factory: AgentFactory) -> str:
         domain="forge",
         name="blacksmith",
         prompt_refs=list(BLACKSMITH_PROMPT_REFS),
+        role=Role.BLACKSMITH,
+        owner_id="forge-owner",
+        identity_source=IdentitySource.FORGE_CONFIG,
     )
 
 

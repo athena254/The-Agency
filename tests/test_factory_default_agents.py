@@ -19,8 +19,13 @@ from agency.agents.security.agent import SECURITY_SYSTEM_PROMPT
 from agency.agents.work.agent import WORK_SYSTEM_PROMPT
 from agency.factory.compose import compose_system_prompt
 from agency.factory.default_agents import (
+    APPROVED_DOMAIN_ROSTER,
+    DEFAULT_AGENT_BLUEPRINT_VERSION,
+    DEFAULT_AGENT_CREATOR,
     DEFAULT_AGENT_DOMAINS,
+    DEFAULT_AGENT_OWNER,
     default_agent_blueprint_id,
+    default_agent_prompt_refs,
     seed_default_agent_blueprints,
 )
 from agency.factory.prompts import (
@@ -31,6 +36,8 @@ from agency.factory.prompts import (
 from agency.factory.prompts_builtin import ensure_builtin_prompts
 from agency.factory.requested_agent import BASE_PROMPT_REFS
 from agency.factory.service import AgentFactory, BlueprintStatus
+from agency.kernel.identity import IdentitySource, Role
+from agency.kernel.identity_admission import audit_active_identities
 from agency.kernel.registry import AgentRegistry as KernelRegistry
 
 DEFAULT_DOMAIN_PROMPTS: dict[str, str] = {
@@ -273,3 +280,126 @@ def test_seed_recovers_active_identity_after_restart(tmp_path) -> None:
     finally:
         restarted_factory.close()
         restarted_prompts.close()
+
+
+# ------------------------------------------------------------------ #
+# Phase 2 — approved startup roster and three-store resolution
+# ------------------------------------------------------------------ #
+
+
+def test_startup_roster_is_exactly_approved_domains(tmp_path) -> None:
+    factory, prompts = _default_factory(tmp_path)
+    try:
+        issued = seed_default_agent_blueprints(
+            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+        )
+        assert set(issued) == {
+            "coding",
+            "personal",
+            "work",
+            "business",
+            "research",
+        }
+        for retired in ("general", "security", "demo"):
+            assert retired not in issued
+            assert factory.list_versions(default_agent_blueprint_id(retired)) == []
+        for domain, agent in issued.items():
+            assert agent.role is Role.DOMAIN
+            assert agent.owner_id == DEFAULT_AGENT_OWNER
+            assert agent.parent_id is None
+            assert agent.identity_source is IdentitySource.FACTORY_BLUEPRINT
+            assert agent.metadata["blueprint_id"] == default_agent_blueprint_id(domain)
+            assert agent.metadata["blueprint_version"] == DEFAULT_AGENT_BLUEPRINT_VERSION
+    finally:
+        factory.close()
+        prompts.close()
+
+
+@pytest.mark.parametrize("bad_domain", ["general", "security", "demo"])
+def test_seed_rejects_unapproved_domain(tmp_path, monkeypatch, bad_domain) -> None:
+    import agency.factory.default_agents as defaults
+
+    factory, prompts = _default_factory(tmp_path)
+    try:
+        monkeypatch.setattr(
+            defaults,
+            "DEFAULT_AGENT_DOMAINS",
+            APPROVED_DOMAIN_ROSTER + (bad_domain,),
+        )
+        with pytest.raises(ValueError, match="unapproved default domains"):
+            seed_default_agent_blueprints(
+                factory, prompts, _allow_approve_and_recover, approver="human-lead"
+            )
+        assert factory.list_versions(default_agent_blueprint_id(bad_domain)) == []
+        assert factory.list_versions(default_agent_blueprint_id("coding")) == []
+    finally:
+        factory.close()
+        prompts.close()
+
+
+def test_repeat_startup_and_rollback_preserve_logical_roster(tmp_path) -> None:
+    factory, prompts = _default_factory(tmp_path)
+    try:
+        first = seed_default_agent_blueprints(
+            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+        )
+        second = seed_default_agent_blueprints(
+            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+        )
+        assert {d: a.id for d, a in second.items()} == {d: a.id for d, a in first.items()}
+
+        bid = default_agent_blueprint_id("coding")
+        old = first["coding"]
+        factory.create(
+            bid,
+            "1.0.1",
+            bid,
+            domain="coding",
+            capabilities=["coding", "respond"],
+            prompt_refs=default_agent_prompt_refs("coding"),
+            role=Role.DOMAIN,
+            owner_id=DEFAULT_AGENT_OWNER,
+            identity_source=IdentitySource.FACTORY_BLUEPRINT,
+            creator=DEFAULT_AGENT_CREATOR,
+        )
+        factory.approve(bid, "1.0.1", approver="human-lead", evidence="approved rollback target")
+        new = factory.reversion(bid, "1.0.1", "1.0.0", evidence="approved rollback")
+        assert new.role is old.role
+        assert new.owner_id == old.owner_id
+        assert new.parent_id == old.parent_id
+        assert new.identity_source is old.identity_source
+        assert set(DEFAULT_AGENT_DOMAINS) <= {
+            a.domain for a in factory.kernel_registry.list_agents()
+        }
+        assert factory.kernel_registry.get(old.id).revoked is True
+    finally:
+        factory.close()
+        prompts.close()
+
+
+def test_each_issued_identity_resolves_in_all_three_directories(tmp_path) -> None:
+    from agency.butler.router import MessageRouter
+
+    factory, prompts = _default_factory(tmp_path)
+    router = MessageRouter()
+    try:
+        issued = seed_default_agent_blueprints(
+            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+        )
+        for agent in issued.values():
+            router.register_agent(agent)
+        report = audit_active_identities(factory.kernel_registry, factory.runtime_registry, router)
+        assert report.quarantined == []
+        assert {agent.id for agent in report.admitted} == {agent.id for agent in issued.values()}
+        for domain, agent in issued.items():
+            kernel_agent = factory.kernel_registry.get(agent.id)
+            runtime_record = factory.runtime_registry.get_agent(agent.id)
+            routed = next(a for a in router.list_agents() if a.id == agent.id)
+            assert kernel_agent is not None and runtime_record is not None
+            assert routed.role is agent.role
+            assert routed.owner_id == agent.owner_id
+            assert routed.identity_source is agent.identity_source
+            assert routed.metadata["blueprint_id"] == default_agent_blueprint_id(domain)
+    finally:
+        factory.close()
+        prompts.close()

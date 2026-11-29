@@ -55,7 +55,17 @@ from agency.evidence.store.store import EvidenceStore
 from agency.factory.requested_agent import RequestedAgentService, _derived_gaps
 from agency.forge.orchestration import BlacksmithOps, JobState
 from agency.kernel.audit import AuditEntry, AuditLog, BetaAuditLog
-from agency.kernel.identity import Agent, Capability, TrustLevel
+from agency.kernel.identity import (
+    Agent,
+    Capability,
+    IdentitySource,
+    Role,
+    TaskBinding,
+    TrustLevel,
+    parse_identity_source,
+    parse_role,
+)
+from agency.kernel.identity_admission import APPROVED_DOMAIN_ROSTER, require_admissible
 from agency.kernel.policies import ActionClass, Permission, PolicyEngine
 from agency.kernel.registry import AgentRegistry
 from agency.kernel.tasks import Task, TaskManager, TaskStatus
@@ -828,8 +838,27 @@ class AgencyOrchestrator:
         domain: str,
         capabilities: list[str],
         trust_level: TrustLevel = TrustLevel.OBSERVED,
+        *,
+        role: Any = None,
+        owner_id: str = "",
+        parent_id: str | None = None,
+        identity_source: Any = None,
+        task_binding: TaskBinding | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> Agent:
-        """Register a new agent with identity + runtime record."""
+        """Register a new agent with identity + runtime record.
+
+        Typed callers (Factory/Butler/Lattice adapters) pass ``role`` and
+        ``identity_source`` and are gated by the shared admission policy.
+        Untyped legacy callers keep the previous internal-adapter behavior but
+        are not admitted to live routing by :func:`audit_active_identities`.
+        """
+        typed_role = parse_role(role) if role is not None else Role.UNCLASSIFIED
+        typed_source = (
+            parse_identity_source(identity_source)
+            if identity_source is not None
+            else IdentitySource.UNKNOWN
+        )
         agent = Agent(
             name=name,
             domain=domain,
@@ -837,7 +866,17 @@ class AgencyOrchestrator:
                 Capability(name=c, max_level=ActionClass.L1_SAFE_ANALYSIS) for c in capabilities
             ],
             trust_level=trust_level,
+            role=typed_role,
+            owner_id=owner_id,
+            parent_id=parent_id,
+            identity_source=typed_source,
+            task_binding=task_binding,
+            metadata=dict(metadata or {}),
         )
+        if typed_role is not Role.UNCLASSIFIED:
+            require_admissible(
+                agent, existing=self._identity_registry.list_agents(include_revoked=True)
+            )
         self._identity_registry.register(agent)
         self._runtime_registry.register(agent)
 
@@ -900,11 +939,10 @@ class AgencyOrchestrator:
             evidence=evidence,
         )
 
-        # Auto-spawn only once per proposal
+        # Auto-spawn only once per proposal, and only after the typed proposal
+        # was actually admitted by the issuance adapter.
         if result.get("status") == "passed" and proposal_id not in self._spawned_proposals:
-            self._spawned_proposals.add(proposal_id)
             await self._spawn_from_proposal(proposal_id, proposal_payload)
-
         return result
 
     async def _spawn_from_proposal(
@@ -941,20 +979,46 @@ class AgencyOrchestrator:
         if not name:
             name = f"agent-{proposal_id[:8]}"
 
-        domain = payload.get("domain", "general")
+        domain = str(payload.get("domain", "")).strip().lower()
+        if domain not in APPROVED_DOMAIN_ROSTER:
+            self._log.warning("lattice.spawn_domain_not_approved", proposal_id=proposal_id)
+            return
+        # A Lattice quorum is a proposal, not issuance. The payload must name
+        # an approved typed role/source; otherwise nothing is spawned.
+        try:
+            role = parse_role(payload.get("role"))
+            source = parse_identity_source(payload.get("identity_source"))
+        except (TypeError, ValueError):
+            self._log.warning("lattice.spawn_untyped_payload", proposal_id=proposal_id)
+            return
+        if role not in {Role.DOMAIN, Role.SPECIALIZED}:
+            self._log.warning("lattice.spawn_role_not_approved", proposal_id=proposal_id)
+            return
         capabilities = payload.get("capabilities", [domain, "respond"])
+        owner_id = str(payload.get("owner_id") or "owner-default")
+        parent_id = payload.get("parent_id")
 
         # Validate: Agent requires non-empty name
         if len(name) < 1:
             self._log.warning("lattice.spawn_invalid_name", proposal_id=proposal_id)
             return
 
-        agent = await self.register_agent(
-            name=name,
-            domain=domain,
-            capabilities=capabilities,
-            trust_level=TrustLevel.OBSERVED,
-        )
+        try:
+            agent = await self.register_agent(
+                name=name,
+                domain=domain,
+                capabilities=capabilities,
+                trust_level=TrustLevel.OBSERVED,
+                role=role,
+                owner_id=owner_id,
+                parent_id=parent_id,
+                identity_source=source,
+                metadata={"blueprint_id": payload.get("blueprint_id") or name},
+            )
+        except (ValueError, TypeError) as exc:
+            self._log.warning("lattice.spawn_not_admitted", proposal_id=proposal_id, error=str(exc))
+            return
+        self._spawned_proposals.add(proposal_id)
         self._log.info(
             "agent_spawned_via_governance",
             agent_id=agent.id,
@@ -1025,6 +1089,17 @@ class AgencyOrchestrator:
             return
         record = self._runtime_registry.get_agent(agent_id)
         if record is None:
+            return
+        # A runtime spawn is not issuance. Mirror only identities that satisfy
+        # the typed admission contract; unknown workers are dropped from the
+        # identity directory and Lattice (their runtime evidence remains).
+        try:
+            require_admissible(
+                record.agent,
+                existing=self._identity_registry.list_agents(include_revoked=True),
+            )
+        except (ValueError, TypeError):
+            self._log.warning("lattice.spawn_mirror_refused", agent_id=agent_id)
             return
         with suppress(ValueError):
             self._identity_registry.register(record.agent)
