@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -14,22 +15,49 @@ from agency.admission.models import (
     OwnerError,
     OwnerPrincipal,
     OwnerTaskRequest,
-    PilotCapabilities,
     PilotError,
 )
 from agency.admission.service import OwnerPilotService
 from agency.factory.coding_models import FactoryCodingRequest
+from agency.prototype.collaboration import (
+    CancelRunRequest,
+    CollaborationEngine,
+    ConversationStore,
+    RunLimits,
+    RuntimeAgentDirectory,
+    StartRunRequest,
+    event_of,
+    paginate,
+    summary_of,
+    validate_thread_metadata,
+)
 from agency.prototype.owner_guard import guard_owner_request
 
 router = APIRouter(prefix="/api/pilot", tags=["owner-pilot"])
 _RequestId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", max_length=128)]
+_ResourceId = Annotated[str, Field(min_length=1, max_length=128)]
 
 
 class NewThread(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     request_id: _RequestId
     title: Annotated[str, Field(min_length=1, max_length=120)]
-    parent_thread_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+    parent_thread_id: _ResourceId | None = None
+    kind: Literal["butler", "direct", "group"] | None = None
+    participant_agent_ids: list[_ResourceId] | None = None
+    source_channel: Annotated[str | None, Field(max_length=64)] = None
+    visibility: Literal["private", "workspace", "members"] | None = None
+    shared_with_principal_ids: list[_ResourceId] | None = None
+    workspace_id: _ResourceId | None = None
+
+
+class ExtendedTask(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    request_id: _RequestId
+    thread_id: _ResourceId
+    message: Annotated[str, Field(min_length=1, max_length=8000)]
+    target_agent_id: _ResourceId | None = None
+    reply_to_message_id: _ResourceId | None = None
 
 
 class CancelTask(BaseModel):
@@ -66,10 +94,148 @@ async def _boundary(
     return pilot, principal, body
 
 
-@router.get("/capabilities", response_model=PilotCapabilities)
-async def capabilities(request: Request) -> PilotCapabilities:
+async def _conversation_store(request: Request, pilot: OwnerPilotService) -> ConversationStore:
+    store = getattr(request.app.state, "collaboration_store", None)
+    if type(store) is ConversationStore:
+        return store
+    lock = getattr(request.app.state, "collaboration_lock", None)
+    if type(lock) is not asyncio.Lock:
+        lock = asyncio.Lock()
+        request.app.state.collaboration_lock = lock
+    async with lock:
+        store = getattr(request.app.state, "collaboration_store", None)
+        if type(store) is not ConversationStore:
+            store = ConversationStore(pilot._store._db_path)
+            await store.initialize()
+            request.app.state.collaboration_store = store
+        return store
+
+
+async def _engine(request: Request, pilot: OwnerPilotService) -> CollaborationEngine:
+    engine = getattr(request.app.state, "collaboration_engine", None)
+    if type(engine) is CollaborationEngine:
+        return engine
+    store = await _conversation_store(request, pilot)
+    lock = request.app.state.collaboration_lock
+    async with lock:
+        engine = getattr(request.app.state, "collaboration_engine", None)
+        if type(engine) is not CollaborationEngine:
+            directory = getattr(request.app.state, "collaboration_directory", None)
+            if directory is None:
+                directory = RuntimeAgentDirectory(pilot)
+            limits = getattr(request.app.state, "collaboration_limits", None)
+            engine = CollaborationEngine(
+                pilot, store, directory, limits=limits if type(limits) is RunLimits else None
+            )
+            await engine.reconcile()
+            request.app.state.collaboration_engine = engine
+        return engine
+
+
+def _resolve_target(ext: dict[str, Any], supplied: str | None) -> str | None:
+    kind = ext["kind"]
+    participants = [str(value) for value in ext["participant_agent_ids"]]
+    if kind == "butler":
+        if supplied is not None:
+            raise PilotError("invalid_request")
+        return None
+    if kind == "direct":
+        sole = participants[0] if len(participants) == 1 else None
+        if sole is None or (supplied is not None and supplied != sole):
+            raise PilotError("not_found")
+        return sole
+    if supplied is None:
+        return None
+    if supplied not in participants:
+        raise PilotError("not_found")
+    return supplied
+
+
+def _run_body(data: dict[str, Any]) -> dict[str, Any]:
+    return summary_of(data).model_dump(mode="json", exclude_none=True)
+
+
+def _scopes() -> Any:
+    from agency.prototype import workspaces_api
+
+    return workspaces_api
+
+
+def _subsystem_map(request: Request, pilot: OwnerPilotService) -> dict[str, dict[str, Any]]:
+    def entry(available: bool, reason: str) -> dict[str, Any]:
+        return {"available": available, "reason": reason}
+
+    from agency.prototype.inventories_api import (
+        inventory_state,
+        registered_paths,
+        schedule_feed_state,
+    )
+
+    state = request.app.state
+    orchestrator = getattr(getattr(pilot, "_butler", None), "_orchestrator", None)
+    registry = getattr(orchestrator, "_identity_registry", None)
+    forge = bool(getattr(state, "forge_db", None))
+    paths = registered_paths(request.app.routes)
+    planning = any(path.startswith("/api/pilot/planning-items") for path in paths)
+    calendar = any(path.startswith("/api/pilot/calendar") for path in paths)
+    return {
+        "butler": entry(True, "owner_pilot"),
+        "channels": entry(False, "no_verified_channel_owner_mapping"),
+        "agents": entry(registry is not None, "identity_registry" if registry else "no_registry"),
+        "blueprints": inventory_state(request.app, "blueprints"),
+        "prompts": inventory_state(request.app, "prompts"),
+        "tools": entry(True, "owner_tool_policy"),
+        "skills": entry(False, "owner_skill_read_unavailable"),
+        "workflows": inventory_state(request.app, "workflows"),
+        "tasks": entry(True, "owner_admission"),
+        "autonomy_loop": entry(False, "owner_loop_read_unavailable"),
+        "memory": entry(
+            any(path.startswith("/api/pilot/memory") for path in paths),
+            "agency_memory_service",
+        ),
+        "evidence": entry(False, "owner_evidence_read_unavailable"),
+        "audit": entry(True, "owner_audit_log"),
+        "forge": entry(forge, "forge_database" if forge else "forge_not_configured"),
+        "approvals": entry(False, "approval_service_absent"),
+        "lattice": entry(False, "separate_governance_grant"),
+        "peers": entry(False, "no_authorized_peer"),
+        "bridges": entry(False, "no_authorized_bridge"),
+        "provider_usage": entry(True, "owner_spending_read"),
+        "planning": entry(
+            planning, "owner_planning_read" if planning else "owner_planning_read_unavailable"
+        ),
+        "calendar": entry(
+            calendar, "owner_calendar_read" if calendar else "owner_calendar_read_unavailable"
+        ),
+        "schedule_feed": schedule_feed_state(request.app),
+        "collaboration": entry(True, "bounded_run_engine"),
+        "collaboration_runs": entry(True, "bounded_run_engine"),
+    }
+
+
+@router.get("/capabilities")
+async def capabilities(request: Request) -> JSONResponse:
     pilot, principal, _ = await _boundary(request)
-    return await pilot.capabilities(principal)
+    base = (await pilot.capabilities(principal)).model_dump(mode="json")
+    base.update(
+        {
+            "direct_chat": True,
+            "group_chat": True,
+            "collaboration_runs": True,
+            "subsystems": _subsystem_map(request, pilot),
+        }
+    )
+    from agency.prototype.agent_capabilities_api import capability_state
+    from agency.prototype.channels_api import channel_state
+
+    channels = channel_state(request.app)
+    base.update(channels)
+    base["subsystems"]["channels"] = {
+        "available": channels["available"],
+        "reason": channels["reason"],
+    }
+    base.update(capability_state(request.app))
+    return JSONResponse(content=base)
 
 
 @router.get("/tool-status")
@@ -88,8 +254,20 @@ async def spending(request: Request) -> JSONResponse:
 @router.get("/threads")
 async def threads(request: Request) -> JSONResponse:
     pilot, principal, _ = await _boundary(request)
-    rows = await pilot.list_threads(principal)
-    return JSONResponse(content={"threads": [row.model_dump(mode="json") for row in rows]})
+    store = await _conversation_store(request, pilot)
+    decorated = await store.decorate_threads(principal, await pilot.list_threads(principal))
+    visible = _scopes().scope_visible(request, "thread")
+    if visible is not None:
+        decorated = [row for row in decorated if row["id"] in visible]
+    window, next_cursor = paginate(
+        decorated,
+        cursor=request.query_params.get("cursor"),
+        scope="threads",
+        owner_id=principal.owner_id,
+        thread_id="",
+        key=lambda row: row["id"],
+    )
+    return JSONResponse(content={"threads": window, "next_cursor": next_cursor})
 
 
 @router.post("/threads")
@@ -99,33 +277,113 @@ async def create_thread(request: Request) -> JSONResponse:
         payload = NewThread.model_validate(body)
     except ValidationError:
         raise PilotError("invalid_request") from None
+    kind, participants = validate_thread_metadata(payload.kind, payload.participant_agent_ids)
+    scopes = _scopes()
+    scope = scopes.thread_scope(
+        request, payload.workspace_id, payload.visibility, payload.shared_with_principal_ids
+    )
     receipt, thread = await pilot.create_thread(
         principal, payload.request_id, payload.title, payload.parent_thread_id
     )
+    store = await _conversation_store(request, pilot)
+    ext, _ = await store.put_thread(
+        principal,
+        thread.id,
+        payload.request_id,
+        kind,
+        participants,
+        payload.source_channel,
+    )
+    view = {
+        **thread.model_dump(mode="json"),
+        "kind": ext["kind"],
+        "participant_agent_ids": ext["participant_agent_ids"],
+        "source_channel": ext.get("source_channel"),
+        "latest_activity_at": ext.get("latest_activity_at") or thread.updated_at,
+    }
+    if scope is not None:
+        scopes.upsert_pilot_resource(request, scope, "thread", thread.id, payload.title)
+        view["workspace_id"] = scope.workspace_id
+        view["visibility"] = scope.visibility
+        view["shared_with_principal_ids"] = list(scope.shared_with)
     return JSONResponse(
         status_code=200 if receipt.replayed else 201,
-        content={
-            "request": receipt.model_dump(mode="json"),
-            "thread": thread.model_dump(mode="json"),
-        },
+        content={"request": receipt.model_dump(mode="json"), "thread": view},
     )
 
 
 @router.get("/threads/{thread_id}/messages")
 async def messages(request: Request, thread_id: str) -> JSONResponse:
     pilot, principal, _ = await _boundary(request)
-    rows = await pilot.list_messages(principal, thread_id)
-    return JSONResponse(content={"messages": [row.model_dump(mode="json") for row in rows]})
+    _scopes().scope_open(request, "thread", thread_id)
+    store = await _conversation_store(request, pilot)
+    decorated = await store.decorate_messages(
+        principal, await pilot.list_messages(principal, thread_id)
+    )
+    cursor = request.query_params.get("cursor")
+    window, next_cursor = paginate(
+        decorated,
+        cursor=cursor,
+        scope="messages",
+        owner_id=principal.owner_id,
+        thread_id=thread_id,
+        key=lambda row: row["id"],
+    )
+    body: dict[str, Any] = {"messages": window}
+    if cursor is not None or bool(decorated):
+        body["next_cursor"] = next_cursor
+    return JSONResponse(content=body)
 
 
 @router.post("/tasks")
 async def submit(request: Request) -> JSONResponse:
     pilot, principal, body = await _boundary(request, write=True)
     try:
-        payload = OwnerTaskRequest.model_validate(body)
+        payload = ExtendedTask.model_validate(body)
     except ValidationError:
         raise PilotError("invalid_request") from None
-    view = await pilot.submit(principal, payload)
+    store = await _conversation_store(request, pilot)
+    threads = await pilot.list_threads(principal)
+    if not any(row.id == payload.thread_id for row in threads):
+        raise PilotError("not_found")
+    ext = await store.thread_ext(principal, payload.thread_id)
+    target = _resolve_target(ext, payload.target_agent_id)
+    if payload.reply_to_message_id is not None:
+        messages = await pilot.list_messages(principal, payload.thread_id)
+        if not any(row.id == payload.reply_to_message_id for row in messages):
+            raise PilotError("not_found")
+    view = await pilot.submit(
+        principal,
+        OwnerTaskRequest(
+            request_id=payload.request_id, thread_id=payload.thread_id, message=payload.message
+        ),
+    )
+    if not view.replayed:
+        row = await pilot._store.get(principal, view.task_id)
+        owner_fields: dict[str, Any] = {
+            "author_kind": "owner",
+            "author_id": principal.owner_id,
+            "task_id": view.task_id,
+        }
+        if target is not None:
+            owner_fields["target_agent_ids"] = [target]
+        if payload.reply_to_message_id is not None:
+            owner_fields["reply_to_message_id"] = payload.reply_to_message_id
+        assistant_fields = {
+            "author_kind": "agent" if target is not None else "butler",
+            "author_id": target,
+            "author_display_name": target,
+            "task_id": view.task_id,
+        }
+        await store.link_task(
+            principal,
+            payload.thread_id,
+            view.task_id,
+            row.user_message_id or "",
+            row.assistant_message_id or "",
+            owner_fields,
+            assistant_fields,
+        )
     return JSONResponse(
         status_code=200 if view.replayed else 202, content=view.model_dump(mode="json")
     )
@@ -213,3 +471,67 @@ async def cancel(request: Request, task_id: str) -> JSONResponse:
         status_code=200 if view.replayed else 202,
         content={"task": view.model_dump(mode="json")},
     )
+
+
+@router.post("/threads/{thread_id}/runs")
+async def start_run(request: Request, thread_id: str) -> JSONResponse:
+    pilot, principal, body = await _boundary(request, write=True)
+    try:
+        payload = StartRunRequest.model_validate(body)
+    except ValidationError:
+        raise PilotError("invalid_request") from None
+    engine = await _engine(request, pilot)
+    data, replayed = await engine.start(
+        principal, thread_id, payload.request_id, payload.goal, payload.initial_agent_ids
+    )
+    return JSONResponse(status_code=200 if replayed else 202, content=_run_body(data))
+
+
+@router.get("/threads/{thread_id}/runs")
+async def list_runs(request: Request, thread_id: str) -> JSONResponse:
+    pilot, principal, _ = await _boundary(request)
+    await _engine(request, pilot)
+    store = await _conversation_store(request, pilot)
+    rows = await store.list_runs(principal, thread_id)
+    window, next_cursor = paginate(
+        rows,
+        cursor=request.query_params.get("cursor"),
+        scope="runs",
+        owner_id=principal.owner_id,
+        thread_id=thread_id,
+        key=lambda row: row["id"],
+    )
+    return JSONResponse(
+        content={"runs": [_run_body(row) for row in window], "next_cursor": next_cursor}
+    )
+
+
+@router.get("/threads/{thread_id}/runs/{run_id}")
+async def read_run(request: Request, thread_id: str, run_id: str) -> JSONResponse:
+    pilot, principal, _ = await _boundary(request)
+    await _engine(request, pilot)
+    store = await _conversation_store(request, pilot)
+    raw = request.query_params.get("after", "0")
+    if re.fullmatch(r"[0-9]{1,10}", raw) is None:
+        raise PilotError("invalid_request")
+    data = await store.get_run(principal, thread_id, run_id)
+    events, next_after = await store.list_events(principal, thread_id, run_id, int(raw))
+    return JSONResponse(
+        content={
+            "run": _run_body(data),
+            "events": [event_of(row).model_dump(mode="json", exclude_none=True) for row in events],
+            "next_after": next_after,
+        }
+    )
+
+
+@router.post("/threads/{thread_id}/runs/{run_id}/cancel")
+async def cancel_run(request: Request, thread_id: str, run_id: str) -> JSONResponse:
+    pilot, principal, body = await _boundary(request, write=True)
+    try:
+        payload = CancelRunRequest.model_validate(body)
+    except ValidationError:
+        raise PilotError("invalid_request") from None
+    engine = await _engine(request, pilot)
+    data, replayed = await engine.cancel(principal, thread_id, run_id, payload.request_id)
+    return JSONResponse(status_code=200 if replayed else 202, content=_run_body(data))

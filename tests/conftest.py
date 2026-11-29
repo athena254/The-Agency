@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import pytest_asyncio
@@ -18,10 +18,11 @@ from agency.kernel.identity import Agent, Capability, TrustLevel
 from agency.kernel.policies import ActionClass, Permission, PolicyEngine
 from agency.kernel.registry import AgentRegistry
 from agency.kernel.tasks import TaskManager
-from agency.memory.sms.lifecycle import TieredMemoryEngine
-from agency.memory.sms.models import MemoryItem
-from agency.memory.sms.secrets import SecretsStore
-from agency.memory.sms.store import MemoryStore
+from agency.memory.factory import build_memory_backend
+from agency.memory.service.lifecycle import TieredMemoryEngine
+from agency.memory.service.types import MemoryItem
+from agency.memory.service.secrets import SecretsStore
+from agency.memory.service.item_store import MemoryStore
 from agency.risk.engine.engine import RiskEngine
 from agency.security.blue.defender import BlueTeam
 from agency.security.purple.validator import PurpleTeam
@@ -128,8 +129,8 @@ async def initialized_audit_log(tmp_path) -> AsyncGenerator[AuditLog, None]:
 
 
 @pytest_asyncio.fixture
-async def test_memory_store() -> AsyncGenerator[MemoryStore, None]:
-    store = MemoryStore(":memory:")
+async def test_memory_store(tmp_path: Path) -> AsyncGenerator[MemoryStore, None]:
+    store = cast(MemoryStore, build_memory_backend(str(tmp_path / "memory.db")))
     await store.initialize()
     try:
         yield store

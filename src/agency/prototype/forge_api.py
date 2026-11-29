@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agency.admission.models import PilotError
+from agency.forge.external_agent import ExternalAgentReport, ExternalAgentStore
 from agency.forge.metrics import compute_metrics
 from agency.forge.orchestration import BlacksmithOps, BlacksmithStatus, ForgeJob
 from agency.prototype.pilot import _boundary
@@ -88,6 +89,8 @@ class ForgeGateway:
         self._repo = str(repo)
         self._closed = False
         self._ops = BlacksmithOps(str(db))
+        self._observe_claims(self._ops)
+        self._reports = ExternalAgentStore(db)
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -101,6 +104,49 @@ class ForgeGateway:
     def get(self, job_id: str) -> dict[str, Any]:
         with self._lock:
             return _safe_job(self._ops.get(job_id))
+
+    def raw_job(self, job_id: str) -> ForgeJob:
+        with self._lock:
+            return self._ops.get(job_id)
+
+    def list_jobs(
+        self, anchor: int | None, limit: int
+    ) -> tuple[list[tuple[ForgeJob, int]], bool]:
+        """Keyset page of real jobs, newest first, with a rowid cursor anchor."""
+        sql = "SELECT rowid, document FROM forge_jobs"
+        params: tuple[object, ...] = ()
+        if anchor is not None:
+            sql += " WHERE rowid < ?"
+            params = (anchor,)
+        sql += " ORDER BY rowid DESC LIMIT ?"
+        with self._lock:
+            rows = self._ops._conn.execute(sql, (*params, limit + 1)).fetchall()
+        page = [
+            (ForgeJob.model_validate_json(row[1]), int(row[0])) for row in rows[:limit]
+        ]
+        return page, len(rows) > limit
+
+    def events(self, job_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._ops._conn.execute(
+                "SELECT seq, event, from_state, to_state, at, detail FROM forge_job_events"
+                " WHERE job_id = ? ORDER BY seq",
+                (job_id,),
+            ).fetchall()
+        keys = ("seq", "event", "from_state", "to_state", "at", "detail")
+        return [dict(zip(keys, row)) for row in rows]
+
+    def external_report(self, report_id: str) -> ExternalAgentReport | None:
+        with self._lock:
+            return self._reports.load(report_id)
+
+    def evidence(self, report_id: str) -> Any:
+        with self._lock:
+            return self._ops.evidence.load(report_id)
+
+    def merge_report(self, report_id: str) -> Any:
+        with self._lock:
+            return self._ops.merge_queue.load(report_id)
 
     def submit(
         self, *, request_id: str, fingerprint: str, payload: ForgeJobRequest
@@ -121,11 +167,35 @@ class ForgeGateway:
                 raise PilotError("conflict") from None
             return _safe_job(job), replayed
 
+    def _observe_claims(self, ops: Any) -> None:
+        """Observe the committed CAS claim without changing the lease or fence.
+
+        Blacksmith's claim method is wrapped on this gateway's own ops instance:
+        its return is the job that this dispatch actually claimed. The receipt
+        is published at commit time; the worker's verdict replaces it later.
+        """
+        original: Callable[[ForgeJob], ForgeJob | None] = ops._claim_job
+
+        def observed(candidate: ForgeJob) -> ForgeJob | None:
+            claimed = original(candidate)
+            if claimed is not None:
+                with self._dispatch_lock:
+                    self._last = {
+                        "ok": True,
+                        "job_id": claimed.job_id,
+                        "state": claimed.state.value,
+                        "error": None,
+                    }
+            return claimed
+
+        ops._claim_job = observed
+
     def dispatch(self) -> None:
         with self._dispatch_lock:
             if self._dispatch_running:
                 raise PilotError("conflict")
             self._dispatch_running = True
+            self._last = None
             thread = threading.Thread(target=self._run_dispatch, daemon=True)
             self._dispatch_thread = thread
         thread.start()
@@ -192,6 +262,7 @@ class ForgeGateway:
                 return
             self._closed = True
             self._ops.close()
+            self._reports.close()
 
     def shutdown(self) -> None:
         with self._dispatch_lock:

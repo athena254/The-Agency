@@ -11,7 +11,7 @@ from pydantic import SecretStr
 from agency.admission.auth import OwnerAuthenticator
 from agency.admission.models import OwnerExecutionGrant, OwnerTaskRequest
 from agency.admission.policy import OwnerToolPolicy
-from agency.memory.sms.scope import PrincipalMemoryScope, PrincipalScope
+from agency.memory.service.scope import PrincipalMemoryScope, PrincipalScope
 from agency.prototype.app import create_app
 from agency.tools.base import ToolContext, ToolRisk, ToolSpec
 from tests.test_owner_service import concrete as concrete_fixture

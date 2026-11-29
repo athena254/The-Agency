@@ -1,0 +1,410 @@
+/* Searchable owner-thread directory shared by the compact window and Threads page. */
+
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Link, useSearchParams } from 'react-router-dom'
+import { AlertTriangle, Plus, RefreshCw } from 'lucide-react'
+import { isPilotAuthFailure, pilotErrorMessage, useCsrf } from '../../api/pilot'
+import {
+  channelLabel,
+  channelStates,
+  fetchChannelThreads,
+  isUnavailable,
+  availabilityReason,
+  type ChannelThread,
+  type ConversationThread,
+} from '../../api/conversation'
+import { EmptyState, LoadingBlock } from '../ui'
+import { useAuth } from '../../stores/auth'
+import { useButler } from '../../stores/butler'
+import { ChannelNotice } from './ChannelNotice'
+import { scopeKey, useAgentDirectory, useScope, useThreadPages } from './queries'
+import {
+  activityOf,
+  hasVisibilityMetadata,
+  matchesVisibility,
+  participantsOf,
+  VISIBILITY_FILTERS,
+  visibilityLabel,
+  visibleKind,
+  type VisibilityFilter,
+} from './labels'
+import { NewConversation } from './NewConversation'
+
+export type ThreadFilter = 'All' | 'Butler' | 'Direct' | 'Groups' | 'Archived'
+const FILTERS: ThreadFilter[] = ['All', 'Butler', 'Direct', 'Groups']
+
+export function ThreadDirectory({
+  search,
+  filter,
+  onSearch,
+  onFilter,
+  onSelect,
+  selectedId,
+  testId = 'thread-directory',
+  compact = false,
+}: {
+  search: string
+  filter: ThreadFilter
+  onSearch: (value: string) => void
+  onFilter: (value: ThreadFilter) => void
+  onSelect: (id: string) => void
+  selectedId: string | null
+  testId?: string
+  compact?: boolean
+}) {
+  const token = useAuth((s) => s.ownerToken)
+  const setOwnerToken = useAuth((s) => s.setOwnerToken)
+  const setAuthNotice = useAuth((s) => s.setAuthNotice)
+  const principalId = useAuth((s) => s.principalId ?? s.humanId)
+  const workspaceId = useAuth((s) => s.workspaceId)
+  const csrf = useCsrf()
+  const directTarget = useButler((s) => s.directTarget)
+  const setDirectTarget = useButler((s) => s.setDirectTarget)
+  const setNewConversationOpen = useButler((s) => s.setNewConversationOpen)
+  const newConversationOpen = useButler((s) => s.newConversationOpen)
+  const [localVisibility, setLocalVisibility] = useState<VisibilityFilter>('All accessible')
+  const [params, setParams] = useSearchParams()
+  const requestedVisibility = params.get('visibility') as VisibilityFilter | null
+  const visibility = compact
+    ? localVisibility
+    : requestedVisibility && VISIBILITY_FILTERS.includes(requestedVisibility)
+      ? requestedVisibility
+      : 'All accessible'
+
+  const setVisibility = (value: VisibilityFilter) => {
+    if (compact) {
+      setLocalVisibility(value)
+      return
+    }
+    const next = new URLSearchParams(params)
+    if (value === 'All accessible') next.delete('visibility')
+    else next.set('visibility', value)
+    setParams(next)
+  }
+
+  const threads = useThreadPages(csrf, token)
+  const agents = useAgentDirectory(csrf, token)
+  const scope = useScope()
+  const channelQuery = useQuery({
+    queryKey: scopeKey(scope, 'channel-threads'),
+    queryFn: ({ signal }) => fetchChannelThreads(csrf, scope.workspaceId, null, signal),
+    enabled: Boolean(token && csrf),
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+  })
+  const channelRows = useMemo(() => channelQuery.data?.threads ?? [], [channelQuery.data])
+  const channels = useMemo(() => channelStates(channelQuery.data), [channelQuery.data])
+
+  useEffect(() => {
+    if (isPilotAuthFailure(threads.error)) {
+      setAuthNotice(pilotErrorMessage(threads.error))
+      setOwnerToken(null)
+    }
+    if (isPilotAuthFailure(channelQuery.error)) {
+      setAuthNotice(pilotErrorMessage(channelQuery.error))
+      setOwnerToken(null)
+    }
+  }, [threads.error, channelQuery.error, setAuthNotice, setOwnerToken])
+
+  const all = useMemo(() => {
+    const byId = new Map<string, ConversationThread>()
+    for (const page of threads.data?.pages ?? []) {
+      for (const thread of page.threads ?? []) {
+        if (workspaceId && thread.workspace_id && thread.workspace_id !== workspaceId) continue
+        byId.set(thread.id, thread)
+      }
+    }
+    const merge = (row: ChannelThread) => {
+      if (row.verified_binding !== 'verified') return
+      if (workspaceId && row.workspace_id && row.workspace_id !== workspaceId) return
+      const existing = byId.get(row.thread_id)
+      const channelFields: Partial<ConversationThread> = {
+        shared_thread_id: row.shared_thread_id,
+        verified_binding: row.verified_binding,
+        channels: row.channels,
+        source_channel: existing?.source_channel ?? row.source_channel,
+        visibility: existing?.visibility ?? row.visibility ?? null,
+        participant_names:
+          existing?.participant_names ?? row.participant_names ?? [],
+        workspace_id: existing?.workspace_id ?? row.workspace_id ?? null,
+        latest_activity_at: existing?.latest_activity_at ?? row.latest_activity_at ?? null,
+      }
+      byId.set(row.thread_id, {
+        ...(existing ?? { id: row.thread_id, title: row.title }),
+        ...channelFields,
+      })
+    }
+    for (const row of channelRows) merge(row)
+    return [...byId.values()].sort((a, b) =>
+      (b.latest_activity_at ?? b.updated_at ?? '').localeCompare(
+        a.latest_activity_at ?? a.updated_at ?? '',
+      ),
+    )
+  }, [threads.data, workspaceId, channelRows])
+
+  // An agent's Message action opens Butler with a direct conversation already
+  // selected when one exists; otherwise the new-conversation form is prepared.
+  useEffect(() => {
+    if (!directTarget || !threads.data) return
+    const match = all.find(
+      (thread) =>
+        thread.kind === 'direct' &&
+        (thread.participant_agent_ids ?? []).includes(directTarget.agentId),
+    )
+    if (match) {
+      onSelect(match.id)
+      setDirectTarget(null)
+    } else if (!threads.hasNextPage) {
+      setNewConversationOpen(true)
+    }
+  }, [
+    directTarget,
+    all,
+    threads.data,
+    threads.hasNextPage,
+    onSelect,
+    setDirectTarget,
+    setNewConversationOpen,
+  ])
+
+  const hasArchived = all.some(
+    (thread) => thread.archived === true || thread.state?.toLowerCase() === 'archived',
+  )
+  const filters = hasArchived ? [...FILTERS, 'Archived' as ThreadFilter] : FILTERS
+  const participantList = agents.data?.agents ?? []
+  const query = search.trim().toLowerCase()
+  const visibilityKnown = all.some(hasVisibilityMetadata)
+  const shown = all.filter((thread) => {
+    if (!matchesVisibility(thread, visibility, principalId)) return false
+    if (thread.verified_binding && thread.verified_binding !== 'verified') return false
+    const kind = visibleKind(thread)
+    const matchesFilter =
+      filter === 'All'
+        ? true
+        : filter === 'Groups'
+          ? kind === 'Group'
+          : filter === 'Archived'
+            ? thread.archived === true || thread.state?.toLowerCase() === 'archived'
+            : kind === filter
+    if (!matchesFilter) return false
+    if (!query) return true
+    const names = participantsOf(thread, participantList)
+      .map((p) => p.name)
+      .join(' ')
+    return `${thread.title} ${names} ${thread.source_channel ?? ''}`.toLowerCase().includes(query)
+  })
+
+  return (
+    <section
+      className={`flex min-h-0 flex-col ${compact ? '' : 'mc-panel'}`}
+      data-testid={testId}
+      aria-label="Thread directory"
+    >
+      <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
+        <h2 className="mc-section-title flex-1 truncate">Threads</h2>
+        <button
+          type="button"
+          data-testid="thread-new"
+          className="mc-btn mc-btn-primary flex-none"
+          onClick={() => setNewConversationOpen(!newConversationOpen)}
+          aria-expanded={newConversationOpen}
+        >
+          <Plus size={13} aria-hidden="true" /> New conversation
+        </button>
+        <button
+          type="button"
+          className="mc-icon-btn flex-none"
+          onClick={() => void threads.refetch()}
+          disabled={threads.isFetching}
+          aria-label="Refresh threads"
+        >
+          <RefreshCw size={13} className={threads.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
+        </button>
+      </div>
+
+      {newConversationOpen ? (
+        <NewConversation
+          compact={compact}
+          onCreated={(id) => {
+            setNewConversationOpen(false)
+            setDirectTarget(null)
+            onSelect(id)
+          }}
+          onCancel={() => {
+            setNewConversationOpen(false)
+            setDirectTarget(null)
+          }}
+        />
+      ) : null}
+
+      {!token ? (
+        <div className="p-4" role="status">
+          <p className="text-sm text-text-1">Sign in to open your threads</p>
+          <p className="mc-caption mt-1">
+            Threads are owner-scoped. Add the bearer token in Settings to load them.
+          </p>
+          <Link to="/settings" className="mc-btn mc-btn-primary mt-3">
+            Settings
+          </Link>
+        </div>
+      ) : (
+        <>
+          <div className="space-y-2 border-b border-line p-3">
+            <label className="sr-only" htmlFor={compact ? 'butler-thread-search' : 'page-thread-search'}>
+              Search threads
+            </label>
+            <input
+              id={compact ? 'butler-thread-search' : 'page-thread-search'}
+              className="mc-input"
+              type="search"
+              value={search}
+              placeholder="Search threads"
+              onChange={(event) => onSearch(event.target.value)}
+            />
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Thread filters">
+              {filters.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`mc-btn ${filter === value ? 'mc-btn-primary' : ''}`}
+                  aria-pressed={filter === value}
+                  onClick={() => onFilter(value)}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+            <div
+              className="flex flex-wrap gap-1"
+              role="group"
+              aria-label="Thread visibility"
+              data-testid="thread-visibility"
+            >
+              {VISIBILITY_FILTERS.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`mc-btn ${visibility === value ? 'mc-btn-primary' : ''}`}
+                  aria-pressed={visibility === value}
+                  onClick={() => setVisibility(value)}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+            {visibility !== 'All accessible' && !visibilityKnown ? (
+              <p className="mc-caption" role="status">
+                Visibility metadata is not exposed by this server. No threads can be classified.
+              </p>
+            ) : null}
+            <ChannelNotice
+              channels={channels}
+              reason={channelQuery.error ? availabilityReason(channelQuery.error) : channelQuery.data?.reason}
+            />
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {threads.isPending ? (
+              <LoadingBlock label="Loading threads…" />
+            ) : threads.error ? (
+              <div className="m-3" role="alert">
+                <div className="mc-notice mc-notice-warning">
+                  <AlertTriangle size={14} className="mt-0.5 flex-none" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium">Thread directory unavailable</div>
+                    <div className="mt-0.5 text-xs opacity-90">
+                      {isUnavailable(threads.error)
+                        ? 'This server does not expose the thread directory.'
+                        : availabilityReason(threads.error)}
+                    </div>
+                  </div>
+                  <button type="button" className="mc-btn flex-none" onClick={() => void threads.refetch()}>
+                    Retry
+                  </button>
+                </div>
+              </div>
+            ) : shown.length === 0 ? (
+              <EmptyState
+                title={all.length === 0 ? 'No threads yet' : 'No matching threads'}
+                detail={
+                  all.length === 0
+                    ? 'Start a conversation with Butler, an agent, or a group.'
+                    : visibility !== 'All accessible' && !visibilityKnown
+                      ? 'The server did not report thread ownership or sharing metadata.'
+                      : 'Adjust the search or filter to see more threads.'
+                }
+              />
+            ) : (
+              <ul className="divide-y divide-line">
+                {shown.map((thread) => {
+                  const participants = participantsOf(thread, participantList)
+                  const parent = thread.parent_thread_id
+                    ? all.find((item) => item.id === thread.parent_thread_id)
+                    : null
+                  return (
+                    <li key={thread.id}>
+                      <button
+                        type="button"
+                        aria-current={selectedId === thread.id ? 'true' : undefined}
+                        className={`block w-full px-3 py-3 text-left transition-colors ${
+                          selectedId === thread.id ? 'bg-signal-dim' : 'hover:bg-ink-1'
+                        }`}
+                        onClick={() => onSelect(thread.id)}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="min-w-0 flex-1 truncate text-sm text-text-1">
+                            {thread.title}
+                          </span>
+                          <span className="mc-badge flex-none">{visibleKind(thread)}</span>
+                          <span className="mc-badge flex-none">{visibilityLabel(thread)}</span>
+                        </div>
+                        {participants.length ? (
+                          <div className="mc-caption mt-1 truncate">
+                            {participants.map((p) => p.name).join(', ')}
+                          </div>
+                        ) : null}
+                        <div className="mc-value mt-1 text-[10.5px] text-text-3">
+                          {activityOf(thread)}
+                          {thread.state ? ` · ${thread.state}` : ''}
+                        </div>
+                        {thread.source_channel ? (
+                          <div className="mc-caption mt-0.5 truncate" data-testid="thread-channel">
+                            Channel: {channelLabel(thread.source_channel)} ·{' '}
+                            {thread.verified_binding === 'verified'
+                              ? 'Verified binding'
+                              : 'Unverified binding'}
+                          </div>
+                        ) : null}
+                        {thread.workspace_name || parent ? (
+                          <div className="mc-caption mt-0.5 truncate">
+                            {thread.workspace_name
+                              ? `Workspace: ${thread.workspace_name}`
+                              : `Branch of ${parent?.title ?? thread.parent_thread_id}`}
+                          </div>
+                        ) : null}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+            {threads.hasNextPage ? (
+              <div className="p-3">
+                <button
+                  type="button"
+                  className="mc-btn w-full justify-center"
+                  onClick={() => void threads.fetchNextPage()}
+                  disabled={threads.isFetchingNextPage}
+                >
+                  {threads.isFetchingNextPage ? 'Loading…' : `Load more (${all.length} loaded)`}
+                </button>
+                <p className="mc-caption mt-1 text-center">Showing a bounded loaded window.</p>
+              </div>
+            ) : null}
+          </div>
+        </>
+      )}
+    </section>
+  )
+}

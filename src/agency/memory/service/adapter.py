@@ -1,0 +1,420 @@
+"""Legacy ``MemoryBackend`` over the Agency Memory Service (AMS).
+
+Callers keep the Agency Memory Service-shaped :class:`MemoryItem` API; every note itself is
+stored, indexed and retrieved through :class:`MemoryService`. AMS records have
+no tier/importance/tags/access time, so those legacy fields live in a small
+side table in the *same* SQLite file on a second connection. The side table is
+metadata only -- note content never comes from it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import aiosqlite
+import structlog
+
+from agency.memory.service.embedder import Embedder
+from agency.memory.service.lexical import tokenize
+from agency.memory.service.models import MemoryPrincipal
+from agency.memory.service.service import MemoryService
+from agency.memory.service.types import MemoryItem, MemoryQuery, MemoryTier, ensure_utc
+
+logger = structlog.get_logger(__name__)
+
+_TITLE = "legacy memory"
+_KIND = "fact"
+
+_META_SCHEMA = """
+CREATE TABLE IF NOT EXISTS legacy_memory_meta (
+    item_id      TEXT PRIMARY KEY,
+    record_id    TEXT NOT NULL UNIQUE,
+    agent_id     TEXT NOT NULL,
+    tier         TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    accessed_at  TEXT NOT NULL,
+    importance   REAL NOT NULL,
+    tags         TEXT NOT NULL,
+    embedding    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_legacy_meta_agent ON legacy_memory_meta(agent_id);
+CREATE INDEX IF NOT EXISTS idx_legacy_meta_tier ON legacy_memory_meta(tier);
+CREATE INDEX IF NOT EXISTS idx_legacy_meta_record ON legacy_memory_meta(record_id);
+"""
+
+
+def _parse_dt(raw: str) -> datetime:
+    return ensure_utc(datetime.fromisoformat(raw))
+
+
+def _request_id() -> str:
+    return f"ams-{uuid4().hex}"
+
+
+def _principal_for(agent_id: str) -> MemoryPrincipal:
+    """Map a legacy agent id onto a server-owned AMS workspace."""
+
+    workspace = "legacy_" + hashlib.sha256(agent_id.encode("utf-8")).hexdigest()[:24]
+    return MemoryPrincipal(
+        principal_id=workspace,
+        principal_kind="service",
+        workspace_id=workspace,
+        roles=frozenset({"owner"}),
+    )
+
+
+class AMSMemoryAdapter:
+    """Agency Memory Service-shaped memory backend whose notes live in AMS storage."""
+
+    def __init__(self, db_path: str, embedder: Embedder | None = None) -> None:
+        self._db_path = str(db_path)
+        self._embedder = embedder
+        markdown_root = (
+            Path(self._db_path).parent / "memory_markdown"
+            if self._db_path != ":memory:"
+            else Path("memory_markdown")
+        )
+        self._service = MemoryService(self._db_path, markdown_root=markdown_root)
+        self._conn: aiosqlite.Connection | None = None
+        self._initialized = False
+        self._init_lock = asyncio.Lock()
+
+    @property
+    def db_path(self) -> str:
+        return self._db_path
+
+    @property
+    def embedder(self) -> Embedder | None:
+        """Compatibility with Agency Memory Service retrieval engines (embeddings stay best-effort)."""
+
+        return self._embedder
+
+    @property
+    def connection(self) -> aiosqlite.Connection:
+        """AMS persistence seam, kept for legacy readiness probes."""
+
+        return self._service.store.connection
+
+    def principal_for(self, agent_id: str) -> MemoryPrincipal:
+        """The server-owned principal backing ``agent_id`` (an operator seam)."""
+
+        return _principal_for(agent_id)
+
+    async def record_id_for(self, item_id: str) -> str | None:
+        """The AMS record id for a legacy item id, if the item is live."""
+
+        row = await self._meta_by_id(item_id)
+        return str(row["record_id"]) if row is not None else None
+
+    async def initialize(self) -> None:
+        if self._initialized:
+            return
+        async with self._init_lock:
+            if self._initialized:
+                return
+            await self._service.initialize()
+            self._conn = await aiosqlite.connect(self._db_path)
+            self._conn.row_factory = aiosqlite.Row
+            await self._conn.execute("PRAGMA journal_mode=WAL")
+            await self._conn.execute("PRAGMA busy_timeout=5000")
+            await self._conn.executescript(_META_SCHEMA)
+            await self._conn.commit()
+            self._initialized = True
+            logger.debug("ams_adapter.initialized")
+
+    async def close(self) -> None:
+        if self._conn is not None:
+            await self._conn.close()
+            self._conn = None
+        await self._service.close()
+        self._initialized = False
+
+    async def check_ready(self) -> bool:
+        """Legacy readiness probe against the AMS store."""
+
+        await self.initialize()
+        return await self._service.store.check_ready()
+
+    # ------------------------------------------------------------ metadata
+
+    @property
+    def _meta(self) -> aiosqlite.Connection:
+        if self._conn is None:
+            raise RuntimeError("AMSMemoryAdapter is not initialized")
+        return self._conn
+
+    async def _meta_by_id(self, item_id: str) -> aiosqlite.Row | None:
+        await self.initialize()
+        async with self._meta.execute(
+            "SELECT * FROM legacy_memory_meta WHERE item_id = ?", (item_id,)
+        ) as cursor:
+            return await cursor.fetchone()
+
+    async def _meta_by_record(self, record_id: str) -> aiosqlite.Row | None:
+        await self.initialize()
+        async with self._meta.execute(
+            "SELECT * FROM legacy_memory_meta WHERE record_id = ?", (record_id,)
+        ) as cursor:
+            return await cursor.fetchone()
+
+    async def _agent_ids(self) -> list[str]:
+        await self.initialize()
+        async with self._meta.execute("SELECT DISTINCT agent_id FROM legacy_memory_meta") as cursor:
+            return [str(row["agent_id"]) for row in await cursor.fetchall()]
+
+    async def _item_from_row(self, row: aiosqlite.Row) -> MemoryItem | None:
+        """Read note content from AMS; the meta row supplies legacy fields only."""
+
+        agent_id = str(row["agent_id"])
+        view = await self._service.get(_principal_for(agent_id), str(row["record_id"]))
+        if view is None:
+            return None
+        embedding = row["embedding"]
+        return MemoryItem(
+            id=str(row["item_id"]),
+            agent_id=agent_id,
+            content=str(view["body_md"]),
+            tier=MemoryTier(str(row["tier"])),
+            created_at=_parse_dt(str(row["created_at"])),
+            accessed_at=_parse_dt(str(row["accessed_at"])),
+            importance=float(row["importance"]),
+            tags=json.loads(str(row["tags"])),
+            embedding=json.loads(str(embedding)) if embedding else None,
+        )
+
+    async def _write_meta(self, record_id: str, item: MemoryItem) -> None:
+        embedding = item.embedding
+        if embedding is None and self._embedder is not None:
+            try:
+                embedding = await self._embedder(item.content)
+            except Exception:  # noqa: BLE001 - embeddings are best-effort
+                logger.warning("ams_adapter.embed_failed")
+        await self._meta.execute(
+            """
+            INSERT INTO legacy_memory_meta
+                (item_id, record_id, agent_id, tier, created_at, accessed_at,
+                 importance, tags, embedding)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(item_id) DO UPDATE SET
+                record_id=excluded.record_id, agent_id=excluded.agent_id,
+                tier=excluded.tier, created_at=excluded.created_at,
+                accessed_at=excluded.accessed_at, importance=excluded.importance,
+                tags=excluded.tags, embedding=excluded.embedding
+            """,
+            (
+                item.id,
+                record_id,
+                item.agent_id,
+                item.tier.value,
+                item.created_at.isoformat(),
+                item.accessed_at.isoformat(),
+                item.importance,
+                json.dumps(item.tags),
+                json.dumps(embedding) if embedding is not None else None,
+            ),
+        )
+        await self._meta.commit()
+
+    # ----------------------------------------------------------- protocol
+
+    async def store(self, item: MemoryItem) -> MemoryItem:
+        await self.initialize()
+        previous = await self._meta_by_id(item.id)
+        if previous is not None:
+            old_principal = _principal_for(str(previous["agent_id"]))
+            old = await self._service.get(old_principal, str(previous["record_id"]))
+            if old is not None:
+                await self._service.withdraw(
+                    old_principal,
+                    str(previous["record_id"]),
+                    _request_id(),
+                    int(old["revision"]),
+                )
+
+        principal = _principal_for(item.agent_id)
+        proposed = await self._service.propose(
+            principal, _request_id(), _KIND, _TITLE, item.content, [], "workspace"
+        )
+        record_id = str(proposed["record_id"])
+        await self._service.approve(principal, record_id, _request_id(), int(proposed["revision"]))
+        await self._write_meta(record_id, item)
+        logger.debug("ams_adapter.stored", tier=item.tier.value)
+        return item
+
+    async def get(self, item_id: str) -> MemoryItem | None:
+        row = await self._meta_by_id(item_id)
+        return await self._item_from_row(row) if row is not None else None
+
+    async def search(self, query: MemoryQuery) -> list[MemoryItem]:
+        await self.initialize()
+        clauses: list[str] = []
+        params: list[Any] = []
+        if query.agent_id is not None:
+            clauses.append("agent_id = ?")
+            params.append(query.agent_id)
+        if query.tier is not None:
+            clauses.append("tier = ?")
+            params.append(query.tier.value)
+        if query.tags:
+            placeholders = ", ".join("?" for _ in query.tags)
+            clauses.append(
+                f"EXISTS (SELECT 1 FROM json_each(tags) AS tag WHERE tag.value IN ({placeholders}))"
+            )
+            params.extend(query.tags)
+        where = " AND ".join(clauses) if clauses else "1 = 1"
+        params.append(query.limit)
+        async with self._meta.execute(
+            "SELECT * FROM legacy_memory_meta WHERE "
+            + where
+            + " ORDER BY importance DESC, accessed_at DESC LIMIT ?",
+            params,
+        ) as cursor:
+            rows = await cursor.fetchall()
+        items: list[MemoryItem] = []
+        for row in rows:
+            item = await self._item_from_row(row)
+            if item is not None:
+                items.append(item)
+        return items
+
+    async def _ams_items(self, text: str, *, agent_id: str | None, limit: int) -> list[MemoryItem]:
+        await self.initialize()
+        agent_ids = [agent_id] if agent_id is not None else await self._agent_ids()
+        found: list[MemoryItem] = []
+        for candidate_agent in agent_ids:
+            result = await self._service.search(_principal_for(candidate_agent), text, limit=limit)
+            for view in result["items"]:
+                row = await self._meta_by_record(str(view["record_id"]))
+                if row is None:
+                    continue
+                item = await self._item_from_row(row)
+                if item is not None and item not in found:
+                    found.append(item)
+                if len(found) >= limit:
+                    return found
+        return found
+
+    async def search_text(
+        self, text: str, *, agent_id: str | None = None, limit: int = 10
+    ) -> list[MemoryItem]:
+        found = await self._ams_items(text, agent_id=agent_id, limit=limit)
+        if found:
+            return found
+        terms = tokenize(text)
+        if not terms:
+            return []
+        candidates = (
+            await self.list_by_agent(agent_id, limit=1000)
+            if agent_id is not None
+            else await self.list_all(limit=1000)
+        )
+        scored: list[tuple[int, MemoryItem]] = []
+        for item in candidates:
+            haystack = (item.content + " " + " ".join(item.tags)).lower()
+            score = sum(1 for term in terms if term in haystack)
+            if score:
+                scored.append((score, item))
+        scored.sort(key=lambda pair: (-pair[0], -pair[1].importance))
+        return [item for _, item in scored[:limit]]
+
+    async def search_fts(
+        self, match: str, *, agent_id: str | None = None, limit: int = 10
+    ) -> list[MemoryItem]:
+        # AMS re-tokenizes and quotes before FTS5; raw match syntax is text here.
+        return await self._ams_items(match, agent_id=agent_id, limit=limit)
+
+    async def list_by_agent(self, agent_id: str, limit: int = 100) -> list[MemoryItem]:
+        await self.initialize()
+        async with self._meta.execute(
+            "SELECT * FROM legacy_memory_meta WHERE agent_id = ? ORDER BY accessed_at DESC LIMIT ?",
+            (agent_id, limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [item for row in rows if (item := await self._item_from_row(row)) is not None]
+
+    async def list_by_tier(self, tier: MemoryTier, limit: int = 1000) -> list[MemoryItem]:
+        await self.initialize()
+        async with self._meta.execute(
+            "SELECT * FROM legacy_memory_meta WHERE tier = ? ORDER BY accessed_at DESC LIMIT ?",
+            (tier.value, limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [item for row in rows if (item := await self._item_from_row(row)) is not None]
+
+    async def list_all(self, limit: int = 10000) -> list[MemoryItem]:
+        await self.initialize()
+        async with self._meta.execute(
+            "SELECT * FROM legacy_memory_meta ORDER BY accessed_at ASC LIMIT ?", (limit,)
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [item for row in rows if (item := await self._item_from_row(row)) is not None]
+
+    async def touch(self, item_id: str, accessed_at: datetime | None = None) -> bool:
+        return await self.touch_many([item_id], accessed_at) > 0
+
+    async def touch_many(self, item_ids: list[str], accessed_at: datetime | None = None) -> int:
+        if not item_ids:
+            return 0
+        await self.initialize()
+        when = ensure_utc(accessed_at or datetime.now(UTC)).isoformat()
+        placeholders = ", ".join("?" for _ in item_ids)
+        cursor = await self._meta.execute(
+            f"UPDATE legacy_memory_meta SET accessed_at = ? WHERE item_id IN ({placeholders})",
+            (when, *item_ids),
+        )
+        await self._meta.commit()
+        return cursor.rowcount
+
+    async def count(self) -> int:
+        await self.initialize()
+        async with self._meta.execute("SELECT COUNT(*) AS n FROM legacy_memory_meta") as cursor:
+            row = await cursor.fetchone()
+        return int(row["n"]) if row is not None else 0
+
+    async def update_tier(self, item_id: str, tier: MemoryTier) -> MemoryItem | None:
+        row = await self._meta_by_id(item_id)
+        if row is None:
+            return None
+        principal = _principal_for(str(row["agent_id"]))
+        view = await self._service.get(principal, str(row["record_id"]))
+        if view is not None:
+            await self._service.revise(
+                principal,
+                str(row["record_id"]),
+                _request_id(),
+                int(view["revision"]),
+            )
+        cursor = await self._meta.execute(
+            "UPDATE legacy_memory_meta SET tier = ? WHERE item_id = ?", (tier.value, item_id)
+        )
+        await self._meta.commit()
+        if cursor.rowcount == 0:
+            return None
+        return await self.get(item_id)
+
+    async def delete(self, item_id: str) -> bool:
+        row = await self._meta_by_id(item_id)
+        if row is None:
+            return False
+        principal = _principal_for(str(row["agent_id"]))
+        view = await self._service.get(principal, str(row["record_id"]))
+        if view is not None:
+            await self._service.withdraw(
+                principal,
+                str(row["record_id"]),
+                _request_id(),
+                int(view["revision"]),
+            )
+        await self._meta.execute("DELETE FROM legacy_memory_meta WHERE item_id = ?", (item_id,))
+        await self._meta.commit()
+        logger.debug("ams_adapter.deleted")
+        return True
+
+
+__all__ = ["AMSMemoryAdapter"]

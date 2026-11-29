@@ -279,7 +279,7 @@ async def test_reopen_restart_persistence(tmp_path: Any) -> None:
 
 @pytest.mark.asyncio
 async def test_context_record_turn_denies_foreign_owner(tmp_path: Any) -> None:
-    from agency.memory.sms.store import MemoryStore
+    from agency.memory.service.item_store import MemoryStore
 
     store = ThreadStore(":memory:")
     memory = MemoryStore(str(tmp_path / "memory.db"))

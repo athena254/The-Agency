@@ -23,9 +23,10 @@ from agency.kernel.audit import AuditEntry
 from agency.kernel.identity import Agent, Capability, TrustLevel
 from agency.kernel.policies import ActionClass
 from agency.kernel.tasks import TaskStatus
-from agency.memory.sms.models import MemoryItem, MemoryTier
+from agency.memory.service import MemoryPrincipal
 from agency.prototype import observe
 from agency.prototype.app import create_app
+from agency.prototype.memory_api import service_from_state
 from tests.test_owner_service import concrete as concrete_fixture
 from tests.test_owner_service import make_service
 
@@ -48,7 +49,7 @@ OBSERVE_PATHS = [
 
 
 @pytest.fixture
-async def api(concrete):
+async def api(concrete, tmp_path):
     c = concrete
     service = make_service(c)
     auth = OwnerAuthenticator(
@@ -57,6 +58,8 @@ async def api(concrete):
         bearer_secret=SecretStr(TOKEN),
     )
     app = create_app(c["butler"], pilot=service, authenticator=auth)
+    app.state.memory_db_path = str(tmp_path / "observe-memory.db")
+    app.state.memory_markdown_root = str(tmp_path / "observe-markdown")
     try:
         async with (
             app.router.lifespan_context(app),
@@ -85,13 +88,36 @@ async def api(concrete):
                 await close()
 
 
-async def _seed_local_state(c) -> None:
-    """Populate the orchestrator's own stores so the reads prove they are real.
+# --------------------------------------------------------------------------- #
+# AMS seeding — the observe route must project this, never the legacy store.
+# --------------------------------------------------------------------------- #
 
-    The stores are initialized directly (not via ``orchestrator.start()``) because
-    the Lattice lease is bound to the fixture's event loop, and this test runs in
-    its own loop. The reads under test only need the stores, not the lease.
-    """
+
+def _owner_memory_principal() -> MemoryPrincipal:
+    return MemoryPrincipal(
+        principal_id="owner",
+        principal_kind="owner",
+        workspace_id="legacy-owner-local",
+        roles=frozenset({"owner"}),
+    )
+
+
+async def _seed_ams(app) -> str:
+    service = await service_from_state(app.state)
+    made = await service.propose(
+        _owner_memory_principal(),
+        "observe-proposal",
+        "decision",
+        "Storage decision",
+        "Use the object store for BRIDGE-314.",
+        [{"kind": "message", "id": "msg_842"}],
+    )
+    await service.approve(_owner_memory_principal(), made["record_id"], "observe-approval", 1)
+    return str(made["record_id"])
+
+
+async def _seed_local_state(c) -> None:
+    """Populate non-memory local stores; memory is seeded through AMS only."""
     orch = c["orch"]
     await orch._memory_store.initialize()
     await orch._evidence_store.initialize()
@@ -106,10 +132,6 @@ async def _seed_local_state(c) -> None:
     orch._runtime_registry.register(agent)
     task = await orch._task_manager.create_task(title="observe-me", created_by="observer-agent")
     await orch._task_manager.update_status(task.task_id, TaskStatus.COMPLETED)
-    store = orch._memory_store
-    await store.store(
-        MemoryItem(agent_id="observer-agent", content="local memory body", tier=MemoryTier.HOT)
-    )
     evidence: EvidenceStore = orch._evidence_store
     finding = await evidence.add_finding(
         Finding(
@@ -243,15 +265,52 @@ async def test_observe_tasks_reads_the_real_task_manager(api):
     assert body["by_status"] == {"completed": 1}
 
 
-async def test_observe_memories_reads_the_real_memory_store(api):
-    client, c, _ = api
-    await _seed_local_state(c)
+async def test_observe_memories_reads_ams_records(api):
+    client, _c, app = api
+    record_id = await _seed_ams(app)
     body = (await client.get("/api/pilot/observe/memories")).json()
-    assert body["total"] == 1, body
-    assert body["items"][0]["content"] == "local memory body"
-    assert body["items"][0]["tier"] == "hot"
-    assert body["items"][0]["agent_id"] == "observer-agent"
-    assert body["by_tier"] == {"hot": 1}
+    assert body["available"] is True and body["reason"] is None
+    assert body["source"] == "agency_memory_service"
+    assert body["total"] == 1 and body["limit"] == 50
+    row = body["items"][0]
+    assert set(row) == {
+        "record_id",
+        "revision",
+        "kind",
+        "title",
+        "snippet",
+        "source_refs",
+        "scope_label",
+        "markdown_status",
+        "freshness",
+        "available_actions",
+        "source",
+    }
+    assert row["record_id"] == record_id
+    assert row["revision"] == 2 and row["kind"] == "decision"
+    assert row["title"] == "Storage decision"
+    assert "BRIDGE-314" in row["snippet"]
+    assert row["source_refs"] == [{"kind": "message", "id": "msg_842"}]
+    assert row["scope_label"] == "private"
+    assert row["markdown_status"] in {"pending", "ready", "conflict", "failed"}
+    assert row["freshness"] in {"fresh", "aging", "stale", "unknown"}
+    assert row["available_actions"] == ["read", "cite", "export", "revise", "withdraw"]
+    assert row["source"] == "agency_memory_service"
+
+
+async def test_observe_memories_search_uses_ams_scoped_recall(api):
+    client, _c, app = api
+    rid = await _seed_ams(app)
+    body = (
+        await client.get("/api/pilot/observe/memories", params={"query": "object store"})
+    ).json()
+    assert body["available"] is True
+    assert [row["record_id"] for row in body["items"]] == [rid]
+    assert body["total"] == 1
+    missed = (
+        await client.get("/api/pilot/observe/memories", params={"query": "unrelated-thing"})
+    ).json()
+    assert missed["items"] == [] and missed["total"] == 0
 
 
 async def test_observe_evidence_computes_local_heuristic_risk(api):
@@ -310,14 +369,17 @@ async def test_observe_skills_and_tools_report_shape_honestly(api):
 
 
 async def test_observe_overview_merges_every_section(api):
-    client, c, _ = api
+    client, c, app = api
     await _seed_local_state(c)
+    record_id = await _seed_ams(app)
     body = (await client.get("/api/pilot/observe/overview")).json()
     assert body["runtime"]["status"] == "started"
     assert body["runtime"]["pilot_configured"] is True
     assert body["agents"]["total"] >= 1
     assert body["tasks"]["total"] == 1
+    assert [row["record_id"] for row in body["memories"]["items"]] == [record_id]
     assert body["memories"]["total"] == 1
+    assert body["memories"]["source"] == "agency_memory_service"
     assert body["evidence"]["total"] == 1
     assert body["audit"]["total"] == 1
     assert body["collected_at"]

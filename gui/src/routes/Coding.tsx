@@ -11,7 +11,9 @@ import {
   useCsrf,
   type CodingReceiptView,
 } from '../api/pilot'
+import { currentCacheScope } from '../api/client'
 import { useTaskSettle } from '../api/useTaskSettle'
+import { scopeKey, useScope } from '../components/Butler/queries'
 import { useAuth } from '../stores/auth'
 import { EmptyState } from '../components/ui'
 import { useToast } from '../components/toast'
@@ -20,6 +22,9 @@ import { LockedPanel } from './Locked'
 import { Chip, LoadingBlock, PanelRow, PilotErrorNote, PilotGate, StateChip } from './PilotShared'
 
 export function CodingPage() {
+  const scope = useScope()
+  const scopeId = `${scope.session}|${scope.workspace}`
+  const [renderedScope, setRenderedScope] = useState(scopeId)
   const token = useAuth((s) => s.ownerToken)
   const setOwnerToken = useAuth((s) => s.setOwnerToken)
   const setAuthNotice = useAuth((s) => s.setAuthNotice)
@@ -34,15 +39,26 @@ export function CodingPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const [taskId, setTaskId] = useState<string | null>(null)
 
+  if (renderedScope !== scopeId) {
+    setRenderedScope(scopeId)
+    setRequestId(`ui-${scope.session}`)
+    setThreadId('')
+    setTask('Set x to integer 2')
+    setSubmitting(false)
+    setError(null)
+    setNotice(null)
+    setTaskId(null)
+  }
+
   const status = useQuery({
-    queryKey: ['pilot-coding-status', token],
+    queryKey: scopeKey(scope, 'pilot-coding-status'),
     queryFn: () => fetchCodingStatus(csrf),
     enabled: Boolean(token),
     refetchInterval: 30_000,
   })
 
   const threads = useQuery({
-    queryKey: ['pilot-threads', token],
+    queryKey: scopeKey(scope, 'pilot-threads'),
     queryFn: () => fetchThreads(csrf),
     enabled: Boolean(token),
     refetchInterval: 15_000,
@@ -73,6 +89,7 @@ export function CodingPage() {
     const id = requestId.trim()
     const text = task.trim()
     if (!id || !threadId || !text || submitting) return
+    const scopeAtSubmit = scopeId
     setSubmitting(true)
     setError(null)
     setNotice(null)
@@ -83,6 +100,7 @@ export function CodingPage() {
         profile_id: 'literal-assignment-v1',
         task: text,
       })
+      if (currentCacheScope() !== scopeAtSubmit) return
       setTaskId(next.task_id)
       setRequestId(`ui-${Date.now()}`)
       setNotice(
@@ -92,6 +110,7 @@ export function CodingPage() {
       )
       toast('Coding task submitted', 'success')
     } catch (err) {
+      if (currentCacheScope() !== scopeAtSubmit) return
       if (isPilotAuthFailure(err)) {
         handleAuthFailure(pilotErrorMessage(err))
       }
@@ -99,7 +118,7 @@ export function CodingPage() {
     } finally {
       setSubmitting(false)
     }
-  }, [requestId, threadId, task, submitting, csrf, handleAuthFailure, toast])
+  }, [requestId, threadId, task, submitting, csrf, handleAuthFailure, toast, scopeId])
 
   const threadList = threads.data?.threads ?? []
   const available = status.data?.available ?? false

@@ -17,18 +17,14 @@ test('chat turn produces a reply or an honest error', async ({ page }) => {
   await page.getByRole('button', { name: 'Send message' }).click()
 
   await expect(page.getByText('Hello from the e2e suite').first()).toBeVisible()
-  // The pending indicator must resolve: either a reply renders or the error
-  // note appears. Both are honest outcomes.
-  await expect(
-    page.getByText(/thinking|failed|unavailable|timed out|could not/i).first(),
-  ).toBeHidden({ timeout: 60_000 }).catch(() => {
-    // The "thinking" state may already be gone when the first assertion runs.
-  })
-  const reply = page
-    .locator('li')
-    .filter({ hasText: /Butler|Request failed|could not|timed out|unavailable/i })
+  // The pending indicator must resolve: either a Butler reply renders or an
+  // explicit error note appears. Both are honest outcomes; a stuck spinner is
+  // not. Match the error role and the transcript author label precisely so a
+  // still-visible "thinking" row cannot satisfy this by accident.
+  const reply = page.locator('[role="log"] li').filter({ hasText: /Butler/ })
   const honestError = page
     .getByRole('alert')
     .filter({ hasText: /Request rejected|CSRF|Request failed|could not|timed out|unavailable/i })
-  await expect(reply.or(honestError).first()).toBeVisible({ timeout: 60_000 })
+  await expect(reply.or(honestError).first()).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('[role="log"]').getByText('thinking', { exact: true })).toHaveCount(0)
 })

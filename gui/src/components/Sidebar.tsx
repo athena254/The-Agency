@@ -4,6 +4,7 @@ import {
   Activity,
   Bot,
   Brain,
+  CalendarDays,
   Code,
   Crosshair,
   FolderKanban,
@@ -23,6 +24,7 @@ import {
 import { NavLink } from 'react-router-dom'
 import { api, type HealthResponse } from '../api/client'
 import { useAuth } from '../stores/auth'
+import { WorkspaceSelector } from './Butler/WorkspaceSelector'
 
 export interface NavItem {
   to: string
@@ -34,35 +36,32 @@ export interface NavItem {
 
 const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
-    label: 'Operate',
+    label: 'Work',
     items: [
       { to: '/', label: 'Dashboard', icon: Gauge },
-      { to: '/observability', label: 'Observability', icon: Activity },
+      { to: '/threads', label: 'Threads', icon: MessageSquareText },
+      { to: '/agents', label: 'Agents', icon: Bot },
+      { to: '/tasks', label: 'Tasks', icon: FolderKanban },
+      // The Calendar route lands in a separate slice; the link is valid now.
+      { to: '/calendar', label: 'Calendar', icon: CalendarDays },
+    ],
+  },
+  {
+    label: 'Build',
+    items: [
+      { to: '/forge', label: 'Forge', icon: Shield },
+      { to: '/coding', label: 'Coding', icon: Code },
       { to: '/ide', label: 'IDE', icon: MessagesSquare },
     ],
   },
   {
-    label: 'Work',
+    label: 'System',
     items: [
-      { to: '/threads', label: 'Threads', icon: MessageSquareText },
-      { to: '/tasks', label: 'Tasks', icon: FolderKanban },
-      { to: '/coding', label: 'Coding', icon: Code },
-      { to: '/agents', label: 'Agents', icon: Bot },
-    ],
-  },
-  {
-    label: 'Inspect',
-    items: [
+      { to: '/skills', label: 'Skills', icon: Sparkles },
       { to: '/memories', label: 'Memories', icon: Brain },
       { to: '/evidence', label: 'Evidence', icon: ScrollText },
-      { to: '/skills', label: 'Skills', icon: Sparkles },
-    ],
-  },
-  {
-    label: 'Platform',
-    items: [
       { to: '/lattice', label: 'Lattice', icon: Layers },
-      { to: '/forge', label: 'Forge', icon: Shield },
+      { to: '/observability', label: 'Observability', icon: Activity },
       { to: '/settings', label: 'Settings', icon: Settings },
     ],
   },
@@ -239,6 +238,7 @@ export function Topbar({
         {subtitle ? <div className="mc-label mt-0.5 truncate">{subtitle}</div> : null}
       </div>
       <div className="flex flex-none items-center gap-2">
+        <WorkspaceSelector />
         <span
           className={`mc-status-dot ${token ? 'bg-green' : 'bg-amber'}`}
           aria-hidden="true"

@@ -13,9 +13,11 @@ import pytest
 import pytest_asyncio
 
 from agency.butler.commands import CommandError, ThreadCommands
+from agency.butler.config import ButlerConfig
 from agency.butler.context import ThreadContextEngine
 from agency.butler.service import ButlerService
 from agency.butler.threads import ThreadStore
+from agency.llm.adapter import LLMAdapter
 from agency.orchestrator import AgencyOrchestrator
 
 
@@ -28,7 +30,7 @@ def store() -> ThreadStore:
 
 @pytest_asyncio.fixture
 async def memory(tmp_path):
-    from agency.memory.sms.store import MemoryStore
+    from agency.memory.service.item_store import MemoryStore
 
     m = MemoryStore(str(tmp_path / "memory.db"))
     await m.initialize()
@@ -357,8 +359,25 @@ def test_current_reports_state(store: ThreadStore) -> None:
 
 def _make_service(tmp_path) -> ButlerService:
     store = ThreadStore(str(tmp_path / "threads.db"))
-    orch = AgencyOrchestrator(memory_db_path=str(tmp_path / "memory.db"))
-    return ButlerService(orchestrator=orch, thread_store=store), store
+    orch = AgencyOrchestrator(
+        memory_db_path=str(tmp_path / "memory.db"),
+        llm=LLMAdapter(provider="echo", model="echo"),
+    )
+    config = ButlerConfig(
+        llm_provider="none",
+        decision_provider="none",
+        persona_enabled=False,
+        timeout=2.0,
+    )
+    service = ButlerService(config=config, orchestrator=orch, thread_store=store)
+
+    async def echo_result(agent, text, merged, task_holder=None):
+        if task_holder is not None:
+            task_holder["task_id"] = "test-task"
+        return f"echo: {text}", "test-task"
+
+    service._execute_result = echo_result
+    return service, store
 
 
 @pytest.mark.asyncio

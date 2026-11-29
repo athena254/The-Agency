@@ -1,0 +1,594 @@
+import { AxeBuilder } from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
+import { gotoMC } from './helpers.js'
+
+const OWNER_TOKEN = process.env.AGENCY_OWNER_TOKEN ?? 'e2e-owner-token'
+
+const T = {
+  agentsTable: '[data-testid="agents-table"]',
+  agentMessage: '[data-testid="agent-message"]',
+  tasksBoard: '[data-testid="tasks-board"]',
+  tasksList: '[data-testid="tasks-list"]',
+  taskCard: '[data-testid="task-card"]',
+  taskDetail: '[data-testid="task-detail"]',
+  taskMoveTo: '[data-testid="task-move-to"]',
+  calendarMonth: '[data-testid="calendar-month"]',
+  calendarAgenda: '[data-testid="calendar-agenda"]',
+  calendarEvent: '[data-testid="calendar-event"]',
+  calendarNewEvent: '[data-testid="calendar-new-event"]',
+  forgeQueue: '[data-testid="forge-queue"]',
+  forgeDispatch: '[data-testid="forge-dispatch"]',
+  forgeWorkOrder: '[data-testid="forge-work-order"]',
+  capabilitiesTable: '[data-testid="capabilities-table"]',
+  needsAttention: '[data-testid="needs-attention"]',
+  launcher: '[data-testid="butler-launcher"]',
+  composer: '[data-testid="butler-composer"]',
+  send: '[data-testid="butler-send"]',
+}
+
+function uniqueId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function authHeaders(): Record<string, string> {
+  return { Authorization: `Bearer ${OWNER_TOKEN}` }
+}
+
+async function openNavIfNeeded(page: Page): Promise<void> {
+  const openNav = page.getByRole('button', { name: 'Open navigation' })
+  if (await openNav.isVisible()) await openNav.click()
+}
+
+async function navigateViaSidebar(page: Page, name: string, url: RegExp): Promise<void> {
+  await openNavIfNeeded(page)
+  await page.getByRole('link', { name, exact: true }).click()
+  await expect(page).toHaveURL(url)
+}
+
+async function signIn(page: Page, name: string, url: RegExp): Promise<void> {
+  await gotoMC(page, '/settings')
+  await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Token set for this session')).toBeVisible()
+  await navigateViaSidebar(page, name, url)
+}
+
+async function reSignInAfterReload(page: Page, expectedUrl: URL): Promise<void> {
+  await gotoMC(page, '/settings')
+  await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Token set for this session')).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(new RegExp(`${expectedUrl.pathname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*`))
+}
+
+async function csrfToken(page: Page): Promise<string> {
+  const response = await page.request.get('/api/session')
+  expect(response.ok()).toBeTruthy()
+  return ((await response.json()) as { csrf_token: string }).csrf_token
+}
+
+async function fetchTasks(page: Page): Promise<unknown> {
+  const response = await page.request.get('/api/pilot/tasks?limit=100', { headers: authHeaders() })
+  expect(response.ok()).toBeTruthy()
+  return await response.json()
+}
+
+async function skipIfServerUnavailable(page: Page, key: string, feature: string): Promise<void> {
+  const response = await page.request.get('/api/pilot/capabilities', { headers: authHeaders() })
+  if (!response.ok()) return
+  const body = (await response.json()) as Record<string, unknown>
+  const availability = {
+    ...((body.subsystems ?? {}) as Record<string, unknown>),
+    ...((body.capabilities ?? {}) as Record<string, unknown>),
+    ...((body.availability ?? {}) as Record<string, unknown>),
+  }
+  const entry = availability[key] as { available?: boolean; reason?: string } | boolean | undefined
+  const explicitlyFalse =
+    body.enabled === false ||
+    body.ready === false ||
+    body[key] === false ||
+    entry === false ||
+    (typeof entry === 'object' && entry !== null && entry.available === false) ||
+    (Array.isArray(body.disabled) && body.disabled.includes(key))
+  const reason = typeof entry === 'object' && entry ? (entry.reason ?? 'no reason given') : 'explicit server flag'
+  test.skip(explicitlyFalse, `${feature} is explicitly unavailable in the server capability response (${key}: ${reason})`)
+}
+
+function normalizeCards(values: string[]): string[] {
+  return values.map((value) => value.replace(/\s+/g, ' ').trim()).sort()
+}
+
+test('Board and List show the same tasks and keep view, scope and filters in the URL', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, 'Tasks', /\/tasks/)
+
+  await expect(page.locator(T.tasksBoard)).toBeVisible()
+  const boardCards = normalizeCards(await page.locator(T.tasksBoard).locator(T.taskCard).allInnerTexts())
+
+  await page.getByRole('button', { name: 'List', exact: true }).click()
+  await expect(page.locator(T.tasksList)).toBeVisible()
+  expect(new URL(page.url()).searchParams.get('view')).toBe('list')
+  const listCards = normalizeCards(await page.locator(T.tasksList).locator(T.taskCard).allInnerTexts())
+  expect(listCards).toEqual(boardCards)
+
+  await page.getByRole('button', { name: /planning/i }).first().click()
+  expect(new URL(page.url()).searchParams.get('scope')).toBe('planning')
+
+  const beforeFilter = page.url()
+  const selects = page.locator('select')
+  if (await selects.count()) {
+    await selects.first().selectOption({ index: 1 })
+  } else {
+    await page.getByRole('button', { name: /status|filter/i }).first().click()
+    await page.getByRole('option', { name: /queued|running|ready|active/i }).first().click()
+  }
+  expect(page.url()).not.toBe(beforeFilter)
+
+  const expected = new URL(page.url())
+  await reSignInAfterReload(page, expected)
+  expect(new URL(page.url()).searchParams.toString()).toBe(expected.searchParams.toString())
+})
+
+test('a planning Move to never changes authoritative execution state', async ({ page }) => {
+  const title = `E2E plan ${uniqueId()}`
+  const created = await page.request.post('/api/pilot/planning-items', {
+    headers: { ...authHeaders(), 'X-Prototype-CSRF': await csrfToken(page), 'Content-Type': 'application/json' },
+    data: {
+      request_id: `e2e-plan-${uniqueId()}`,
+      title,
+      due_date: new Date().toISOString().slice(0, 10),
+    },
+  })
+  expect(created.ok(), `planning create must be real: ${created.status()}`).toBeTruthy()
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const before = await fetchTasks(page)
+  const executionWrites: string[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && /\/api\/pilot\/tasks(?:\?|$)/.test(request.url())) {
+      executionWrites.push(request.postData() ?? '')
+    }
+  })
+
+  await signIn(page, 'Calendar', /\/calendar/)
+  await page.locator(T.calendarEvent).filter({ hasText: title }).first().click()
+  await page.getByRole('link', { name: 'Open planning item' }).click()
+  await expect(page).toHaveURL(/scope=planning/)
+  await page.locator(T.taskDetail).getByRole('button', { name: /close/i }).first().click()
+  await expect(page.locator(T.taskDetail)).toBeHidden()
+  const card = page.locator(T.taskCard).filter({ hasText: title }).first()
+  await expect(card).toBeVisible()
+  await expect(card).toContainText(/backlog/i)
+  await card.click()
+  await expect(page.locator(T.taskDetail)).toBeVisible()
+  await page.locator(T.taskDetail).locator(T.taskMoveTo).selectOption('ready')
+
+  await expect(page.locator(T.tasksBoard).getByText('Ready', { exact: true }).first()).toBeVisible()
+  await expect(page.locator(T.taskCard).filter({ hasText: title }).first()).toContainText(/ready/i)
+  expect(executionWrites).toEqual([])
+  expect(await fetchTasks(page)).toEqual(before)
+})
+
+test('a task opens in the URL and focus returns to its card on close', async ({ page }) => {
+  await signIn(page, 'Tasks', /\/tasks/)
+  const card = page.locator(T.taskCard).first()
+  await expect(card).toBeVisible()
+  const cardTitle = (await card.locator('span').first().innerText()).trim()
+  await card.click()
+  await expect(page.locator(T.taskDetail)).toBeVisible()
+  expect(new URL(page.url()).searchParams.has('task')).toBe(true)
+
+  const close = page.locator(T.taskDetail).getByRole('button', { name: /close/i }).first()
+  if (await close.count()) await close.click()
+  else await page.keyboard.press('Escape')
+  await expect(page.locator(T.taskDetail)).toBeHidden()
+  await expect(page.locator(T.taskCard).filter({ hasText: cardTitle }).first()).toBeFocused()
+})
+
+test('calendar owner events support create, edit and confirmed delete', async ({ page }) => {
+  await signIn(page, 'Calendar', /\/calendar/)
+  const title = `E2E event ${uniqueId()}`
+  const edited = `${title} edited`
+
+  await page.locator(T.calendarNewEvent).click()
+  const createDialog = page.getByRole('dialog')
+  await createDialog.getByLabel(/title/i).fill(title)
+  const allDay = createDialog
+    .getByRole('checkbox', { name: /all.day/i })
+    .or(createDialog.getByRole('switch', { name: /all.day/i }))
+  if (await allDay.count()) await allDay.first().check()
+  await createDialog.getByRole('button', { name: /create|save/i }).first().click()
+  await expect(page.locator(T.calendarEvent).filter({ hasText: title })).toBeVisible()
+
+  await page.locator(T.calendarEvent).filter({ hasText: title }).first().click()
+  await page.getByRole('button', { name: 'Edit event' }).click()
+  const editDialog = page.getByRole('dialog')
+  await editDialog.getByLabel(/title/i).fill(edited)
+  await editDialog.getByRole('button', { name: /save|apply/i }).first().click()
+  await expect(page.locator(T.calendarEvent).filter({ hasText: edited })).toBeVisible()
+
+  await page.locator(T.calendarEvent).filter({ hasText: edited }).first().click()
+  await page.getByRole('button', { name: /delete/i }).first().click()
+  await expect(page.getByRole('dialog')).toContainText(/confirm|delete/i)
+  const confirm = page.getByRole('dialog').getByRole('button', { name: /delete|confirm/i }).first()
+  await expect(confirm).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.locator(T.calendarEvent).filter({ hasText: edited })).toHaveCount(0)
+})
+
+test('a task deadline is linked from Calendar and keeps its date across a display-zone change', async ({ page }) => {
+  const title = `E2E deadline ${uniqueId()}`
+  const date = new Date().toISOString().slice(0, 10)
+  const response = await page.request.post('/api/pilot/planning-items', {
+    headers: { ...authHeaders(), 'X-Prototype-CSRF': await csrfToken(page), 'Content-Type': 'application/json' },
+    data: { request_id: `e2e-deadline-${uniqueId()}`, title, due_date: date },
+  })
+  expect(response.ok(), `planning endpoint must be real: ${response.status()}`).toBeTruthy()
+  const itemId = ((await response.json()) as { item: { id: string } }).item.id
+  await signIn(page, 'Calendar', /\/calendar/)
+
+  const deadline = page.locator(T.calendarEvent).filter({ hasText: title })
+  await expect(deadline).toBeVisible()
+  await expect(deadline).toContainText(/due date/i)
+  const textBefore = await deadline.innerText()
+  await deadline.first().click()
+  await page.getByRole('link', { name: 'Open planning item' }).click()
+  await expect(page).toHaveURL(new RegExp(`scope=planning.*task=${itemId}`))
+  await page.goBack()
+
+  const zone = page.getByLabel(/time zone/i).first()
+  await zone.selectOption('Asia/Dhaka')
+  // innerText inserts line breaks between the title and the source badge;
+  // the DOM text is one string. Compare with whitespace normalized so the
+  // date-only deadline must stay identical across display-zone changes.
+  const after = await page.locator(T.calendarEvent).filter({ hasText: title }).innerText()
+  expect(after.replace(/\s+/g, '')).toBe(textBefore.replace(/\s+/g, ''))
+})
+
+test('generated schedule artifacts never appear as confirmed booked runs', async ({ page }) => {
+  await signIn(page, 'Calendar', /\/calendar/)
+  const artifacts = /cron|systemd|timer unit|schedule artifact|generated schedule/i
+  const scheduled = page.locator(T.calendarEvent).filter({ hasText: /scheduled run/i })
+  await expect(scheduled.filter({ hasText: artifacts })).toHaveCount(0)
+  // Mobile defaults to Agenda, so the month grid legitimately does not exist;
+  // waiting on its locator would consume the whole test timeout.
+  const monthText = (await page.locator(T.calendarMonth).count())
+    ? await page.locator(T.calendarMonth).innerText()
+    : ''
+  if (monthText) expect(monthText).not.toMatch(artifacts)
+  if (await page.getByText(/run scheduling unavailable/i).count()) {
+    await expect(scheduled).toHaveCount(0)
+    await openNavIfNeeded(page)
+    const schedulingStatus = page
+      .getByRole('status')
+      .filter({ hasText: /run scheduling unavailable/i })
+    await expect(schedulingStatus.getByRole('link', { name: /settings/i })).toBeVisible()
+  }
+})
+
+test('agents table reports lifecycle and activity states and only offers Message when eligible', async ({ page }) => {
+  await signIn(page, 'Agents', /\/agents/)
+  const [observedResponse, rosterResponse] = await Promise.all([
+    page.request.get('/api/pilot/observe/agents', { headers: authHeaders() }),
+    page.request.get('/api/agents', { headers: authHeaders() }),
+  ])
+  expect(observedResponse.ok()).toBeTruthy()
+  expect(rosterResponse.ok()).toBeTruthy()
+  const observed = (await observedResponse.json()) as {
+    agents: {
+      id: string
+      name: string
+      revoked: boolean
+      runtime_status: string | null
+      available: boolean
+      can_message?: boolean
+      message_unavailable_reason?: string
+    }[]
+  }
+  const roster = ((await rosterResponse.json()) as { agents: { id: string; name: string }[] }).agents
+  const byId = new Map(observed.agents.map((agent) => [agent.id, agent]))
+
+  const table = page.locator(T.agentsTable)
+  await expect(table).toBeVisible()
+  await expect(table).toContainText(/lifecycle/i)
+  await expect(table).toContainText(/activity/i)
+
+  for (const agent of roster) {
+    const view = byId.get(agent.id)
+    const row = table.locator('tr, [role="row"]').filter({ hasText: agent.name }).first()
+    await expect(row, `${agent.name}: lifecycle`).toContainText(
+      view ? (view.revoked ? /revoked/i : /registered/i) : /unknown/i,
+    )
+    const activity = !view?.runtime_status
+      ? /unknown/i
+      : view.runtime_status === 'busy'
+        ? /working/i
+        : view.runtime_status === 'idle'
+          ? view.available
+            ? /available/i
+            : /idle/i
+          : new RegExp(view.runtime_status, 'i')
+    await expect(row, `${agent.name}: activity`).toContainText(activity)
+
+    const eligible = view?.can_message === true && !view.revoked
+    const messageCount = await row.locator(T.agentMessage).count()
+    if (eligible) expect(messageCount, `${agent.name}: eligible for Message`).toBeGreaterThan(0)
+    else expect(messageCount, `${agent.name}: not eligible for Message`).toBe(0)
+  }
+
+  for (const agent of observed.agents.filter(
+    (entry) => entry.revoked && !roster.some((candidate) => candidate.id === entry.id),
+  )) {
+    const row = table.locator('tr, [role="row"]').filter({ hasText: agent.name }).first()
+    await expect(row, `${agent.name}: revoked lifecycle`).toContainText(/revoked/i)
+    expect(await row.locator(T.agentMessage).count(), `${agent.name}: revoked Message`).toBe(0)
+  }
+})
+
+test('Forge fixture submits and dispatches a named job without conflating verify, approval and ship', async ({ page }) => {
+  await skipIfServerUnavailable(page, 'forge_dispatch', 'Forge dispatch')
+  await signIn(page, 'Forge', /\/forge/)
+  const title = `E2E forge ${uniqueId()}`
+  const intake = page.getByRole('region', { name: 'New work order' })
+  await intake.getByLabel('Title', { exact: true }).fill(title)
+  await intake.getByLabel('Task', { exact: true }).fill('Inspect the bounded echo fixture.')
+  await intake.getByLabel(/^Acceptance criteria \(one per line\)/).fill('one\ntwo')
+  const submitButton = intake.getByRole('button', { name: 'Submit work order' })
+  await expect(submitButton).toBeEnabled()
+  const workOrder = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/pilot/forge/jobs') && response.request().method() === 'POST',
+  )
+  await submitButton.click()
+  expect([200, 201, 202]).toContain((await workOrder).status())
+
+  // The status projection settles after the intake write; poll for the new
+  // durable record instead of assuming a single GET sees it.
+  await expect
+    .poll(async () => {
+      const response = await page.request.get('/api/pilot/forge/status', { headers: authHeaders() })
+      const snapshot = (await response.json()) as {
+        status: { recent: { job_id: string; title: string; state: string }[] }
+      }
+      return snapshot.status.recent.some((job) => job.title === title)
+    }, { timeout: 15_000 })
+    .toBe(true)
+  const statusResponse = await page.request.get('/api/pilot/forge/status', { headers: authHeaders() })
+  expect(statusResponse.ok()).toBeTruthy()
+  const snapshot = (await statusResponse.json()) as {
+    status: { recent: { job_id: string; title: string; state: string }[] }
+  }
+  const submitted = snapshot.status.recent.find((job) => job.title === title)
+  expect(submitted, 'the submitted job must be a real server record').toBeTruthy()
+
+  const dispatchButton = page.locator(T.forgeDispatch)
+  await expect(dispatchButton).toBeVisible()
+  // The button is gated on server state; let Playwright wait for the queued
+  // job to land in the status query before requiring it to be actionable.
+  await expect(dispatchButton, 'a queued fixture job must be dispatchable').toBeEnabled()
+  await dispatchButton.click()
+  await expect(page.getByRole('dialog')).toContainText(/No ship, merge or release is performed/)
+  const dispatched = page.waitForResponse(
+    (response) => response.url().endsWith('/api/pilot/forge/dispatch') && response.request().method() === 'POST',
+  )
+  await page.getByRole('button', { name: 'Confirm dispatch' }).click()
+  expect((await dispatched).status()).toBe(202)
+
+  // Dispatch is accepted asynchronously: GET /dispatch reports `running`
+  // with `last: null` until the claim settles. Wait for the real receipt.
+  await expect
+    .poll(async () => {
+      const receipt = await page.request.get('/api/pilot/forge/dispatch', { headers: authHeaders() })
+      const body = (await receipt.json()) as { last?: { job_id?: string } | null }
+      return body.last?.job_id ?? ''
+    }, { timeout: 60_000 })
+    .toBe(submitted!.job_id)
+  const claimed = submitted!.job_id
+  // The UI shows its dispatch receipt from the query snapshot. Recover the
+  // settled server state by reload before checking that the receipt names the
+  // claimed job (spec §9), rather than relying on a stale in-memory query.
+  await page.reload()
+  await gotoMC(page, '/settings')
+  await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Token set for this session')).toBeVisible()
+  await navigateViaSidebar(page, 'Forge', /\/forge$/)
+  await expect(page.getByRole('status').filter({ hasText: /Dispatch receipt/ })).toContainText(claimed)
+
+  // The fixture job is claimed and DISPATCHED; a PASSED gate is a later,
+  // separate stage. The requirement here is that the receipt names the claim.
+  await expect
+    .poll(async () => {
+      const response = await page.request.get('/api/pilot/forge/status', { headers: authHeaders() })
+      const body = (await response.json()) as { status: { recent: { job_id: string; state: string }[] } }
+      return body.status.recent.find((job) => job.job_id === submitted!.job_id)?.state
+    }, { timeout: 60_000 })
+    .toMatch(/^(DISPATCHED|PASSED)$/)
+
+  await page.locator(T.forgeQueue).getByRole('tab', { name: 'History' }).click()
+  await page.locator(T.forgeQueue).getByText(submitted!.job_id.slice(0, 12), { exact: false }).first().click()
+  const detail = page.getByRole('region', { name: 'Selected Forge job' })
+  await expect(detail).toContainText(/DISPATCHED|PASSED/)
+  await detail.getByRole('tab', { name: 'Gates & evidence' }).click()
+  await expect(detail).toContainText(/approval and delivery remain separate records|No evidence available/)
+  await detail.getByRole('tab', { name: 'Approval & delivery' }).click()
+  await expect(detail).toContainText('Human review')
+  await expect(detail).toContainText('Delivery')
+  await expect(detail).toContainText(/A Forge gate pass is not approval|Approval unavailable/)
+  await expect(detail).toContainText(/Nothing is shipped by this UI|Delivery unavailable/)
+  await expect(page.getByRole('button', { name: /ship|merge|release/i })).toHaveCount(0)
+})
+
+test('Lattice keeps governance authority distinct from the owner bearer', async ({ page }) => {
+  await signIn(page, 'Lattice', /\/lattice/)
+  await expect(page.getByText(/real ballots only|explicit human attestation/i).first()).toBeVisible()
+  await expect(page.getByText(OWNER_TOKEN)).toHaveCount(0)
+
+  // The owner bearer never unlocks governance: reads need a separately minted
+  // signed grant, and a malformed one must yield an explicit refused read.
+  await expect(page.getByText('Owner read grant')).toBeVisible()
+  await expect(page.getByText(/signed, task-scoped grant/i)).toBeVisible()
+  const grant = page.getByLabel(/Signed X-Agency-Grant header value/i)
+  await expect(grant).toBeVisible()
+  await grant.fill('not-a-signed-grant-e2e')
+  await page.getByRole('button', { name: 'Use grant' }).click()
+  await expect(page.getByText(/proposals read was refused/i)).toBeVisible()
+  await expect(page.getByText(/Re-mint the grant/i)).toBeVisible()
+  await expect(page.getByRole('button', { name: /submit.*ballot/i })).toHaveCount(0)
+  await expect(page.locator('#main-content')).not.toContainText(OWNER_TOKEN)
+})
+
+test('Settings capability table shows honest states and never displays the bearer', async ({ page }) => {
+  await signIn(page, 'Settings', /\/settings/)
+  const table = page.locator(T.capabilitiesTable)
+  await expect(table).toBeVisible()
+  const rows = table.locator('tr, [role="row"]').filter({ hasText: /\S/ })
+  expect(await rows.count()).toBeGreaterThan(0)
+  for (let index = 0; index < (await rows.count()); index += 1) {
+    await expect(rows.nth(index)).toContainText(
+      /available|read only|requires authority|cli only|unavailable/i,
+    )
+  }
+  const text = await table.innerText()
+  expect(text).not.toContain(OWNER_TOKEN)
+  expect(text).not.toMatch(/bearer\s+[a-z0-9_-]{8,}/i)
+})
+
+const VIEWPORTS = [
+  { width: 1440, height: 900 },
+  { width: 1024, height: 768 },
+  { width: 390, height: 844 },
+  { width: 320, height: 720 },
+]
+
+const A11Y_ROUTES = ['/', '/agents', '/tasks', '/forge', '/settings', '/threads', '/calendar']
+
+for (const viewport of VIEWPORTS) {
+  test(`axe: shell and key pages at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await gotoMC(page, '/settings')
+    await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByText('Token set for this session')).toBeVisible()
+    await navigateViaSidebar(page, 'Dashboard', /\/mission-control\/?$/)
+
+    for (const route of A11Y_ROUTES) {
+      await gotoMC(page, route)
+      if (route !== '/settings') await reSignInAfterReload(page, new URL(page.url()))
+      const results = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+        .analyze()
+      const serious = results.violations.filter(
+        (violation) => violation.impact === 'critical' || violation.impact === 'serious',
+      )
+      expect(serious.map((violation) => `${route}: ${violation.id}`), `${route}: axe`).toEqual([])
+    }
+  })
+}
+
+test('keyboard-only navigation keeps focus visible and Escape restores the trigger', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await gotoMC(page)
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused()
+
+  const trigger = page.getByRole('button', { name: 'Open navigation' })
+  if (await trigger.isVisible()) {
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    const close = page.getByRole('button', { name: /close navigation/i }).first()
+    if (await close.count()) {
+      await close.focus()
+      await page.keyboard.press('Escape')
+      await expect(trigger).toBeFocused()
+    }
+  }
+
+  await page.locator(T.launcher).focus()
+  const box = await page.locator(T.launcher).boundingBox()
+  expect(box).not.toBeNull()
+  expect(box!.width).toBeGreaterThanOrEqual(44)
+  expect(box!.height).toBeGreaterThanOrEqual(44)
+})
+
+test('reduced motion removes Butler animation and 200% zoom keeps the shell usable', async ({ page }) => {
+  // Open a real conversation first: the composer only renders for a selected
+  // thread, and this journey checks its animation and zoom behaviour.
+  const title = `E2E motion ${uniqueId()}`
+  const created = await page.request.post('/api/pilot/threads', {
+    headers: { ...authHeaders(), 'X-Prototype-CSRF': await csrfToken(page), 'Content-Type': 'application/json' },
+    data: { request_id: `e2e-motion-${uniqueId()}`, title },
+  })
+  expect(created.ok()).toBeTruthy()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  // Select the thread in the non-modal desktop window; at compact widths the
+  // sheet's overlay sits above its own controls (tracked as a product defect).
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, 'Dashboard', /\/mission-control\/?$/)
+  await page.locator(T.launcher).click()
+  const window = page.locator('[data-testid="butler-window"]')
+  await window.locator('[data-testid="butler-directory"]').getByText(title, { exact: true }).first().click()
+  await expect(window.locator('[data-testid="butler-header"]')).toContainText(title)
+  const durations = await window.evaluate((element) => {
+    const view = (
+      element as unknown as {
+        ownerDocument?: {
+          defaultView?: {
+            getComputedStyle: (node: unknown) => { animationDuration: string; transitionDuration: string }
+          }
+        }
+      }
+    ).ownerDocument?.defaultView
+    return view
+      ? (() => {
+          const style = view.getComputedStyle(element)
+          return [style.animationDuration, style.transitionDuration]
+        })()
+      : undefined
+  })
+  expect(durations, 'computed animation styles must be readable').toBeDefined()
+  // The reduced-motion stylesheet uses 0.01ms rather than 0s so that
+  // animation/transition end events still fire; both mean "no visible motion".
+  const seconds = (value: string) => {
+    const text = value.trim()
+    if (!text) return 0
+    const amount = Number.parseFloat(text)
+    if (!Number.isFinite(amount)) return Number.NaN
+    return amount * (text.endsWith('ms') ? 0.001 : 1)
+  }
+  for (const duration of durations!) {
+    expect(seconds(duration), `${duration} must be effectively zero`).toBeLessThanOrEqual(0.01)
+  }
+
+  await page.setViewportSize({ width: 720, height: 450 })
+  const overflow = await page.evaluate(() => {
+    const scope = globalThis as unknown as {
+      document: { documentElement: { scrollWidth: number }; defaultView: { innerWidth: number } }
+    }
+    return scope.document.documentElement.scrollWidth - scope.document.defaultView.innerWidth
+  })
+  expect(overflow).toBeLessThanOrEqual(2)
+  await expect(page.locator(T.launcher)).toBeVisible()
+  await expect(page.locator(T.composer)).toBeVisible()
+})
+
+test('touch targets are at least 44px and status is carried by text, not colour alone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page, 'Agents', /\/agents/)
+  const targets = [T.launcher]
+  for (const selector of targets) {
+    const box = await page.locator(selector).boundingBox()
+    expect(box, `${selector}: touch target`).not.toBeNull()
+    expect(box!.width).toBeGreaterThanOrEqual(44)
+    expect(box!.height).toBeGreaterThanOrEqual(44)
+  }
+  const table = page.locator(T.agentsTable)
+  await expect(table).toBeVisible()
+  const badges = table.locator('[class*="badge"], [class*="chip"], [role="status"]')
+  const count = Math.min(await badges.count(), 5)
+  for (let index = 0; index < count; index += 1) {
+    const text = (await badges.nth(index).innerText()).trim()
+    expect(text.length).toBeGreaterThan(0)
+  }
+})

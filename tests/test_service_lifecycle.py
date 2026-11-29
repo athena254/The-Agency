@@ -19,7 +19,7 @@ from agency.butler.service import ButlerService
 from agency.butler.threads import ThreadStore
 from agency.evidence.store.store import EvidenceStore
 from agency.kernel.audit import AuditLog
-from agency.memory.sms.store import MemoryStore
+from agency.memory.service.item_store import MemoryStore
 from agency.orchestrator import AgencyOrchestrator
 
 

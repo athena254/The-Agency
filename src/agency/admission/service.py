@@ -60,8 +60,8 @@ from agency.llm.adapter import LLMAdapter
 from agency.llm.config import LLMConfig
 from agency.llm.metered import MeteredDenied, MeteredError, MeteredModel
 from agency.memory.factory import build_memory_backend
-from agency.memory.sms.embedder import default_embedder
-from agency.memory.sms.scope import PrincipalMemoryScope, PrincipalScope
+from agency.memory.service.embedder import default_embedder
+from agency.memory.service.scope import PrincipalMemoryScope, PrincipalScope
 from agency.tools.builtin.calculator import CalculatorTool
 from agency.tools.builtin.memory import MemoryQueryTool, MemoryWriteTool
 from agency.tools.builtin.utc_time import UtcTimeTool

@@ -2,11 +2,18 @@
 
 ## What The Agency is
 
-A governed multi-agent execution system. A human talks to a Butler gateway, which
-routes tasks to an orchestrator that runs agents (research, general, demo,
-planner, executor, verifier) and tools (web search/fetch, memory, sandbox).
-Around that core: Lattice coordination, memory, policies/audit/sandbox, Agent
-Factory v1, skill/workflow registries, and a Forge inspection gate.
+A governed multi-agent execution system. The owner talks to Butler, which routes
+work to Domain Agents for areas such as Coding, Personal, Work, Business and
+Research. Each Domain Agent coordinates its Specialized Agents. A Specialized
+Agent can create a short-lived Subagent for a specific assignment. Forge has its
+own worker hierarchy with Blacksmith managing Strikers and Apprentices.
+
+These are the approved role types. Planning, execution and verification are
+functions of the runtime. The [glossary](GLOSSARY.md) defines each role, and the
+[Agent Factory enforcement plan](docs/plans/2026-11-29-agent-hierarchy-and-skill-loading.md)
+tracks the work required to enforce the hierarchy in the current implementation.
+Lattice coordination, memory, policy, audit, sandbox and the registries support
+these execution paths.
 
 Canonical direction: `docs/SOURCE_CONSOLIDATED_BRIEF.md` and
 `docs/SPEC_AGENCY_CORE_RECONCILIATION.md`. Status words are coarse

@@ -2,7 +2,7 @@
 
 The orchestrator connects all components into a working agent:
 kernel (identity, policies, tasks, audit), agents (planner, executor,
-verifier, loop), memory (SMS), evidence, risk, and bridges.
+verifier, loop), memory (Agency Memory Service), evidence, risk, and bridges.
 
 Every component is injected or created with defaults. No global state.
 """
@@ -63,10 +63,10 @@ from agency.lattice import LatticeLease, acquire_lattice
 from agency.lattice.api import Lattice
 from agency.llm.adapter import LLMAdapter
 from agency.memory.factory import build_memory_backend
-from agency.memory.sms.embedder import default_embedder
-from agency.memory.sms.lifecycle import TieredMemoryEngine
-from agency.memory.sms.models import MemoryItem, MemoryTier
-from agency.memory.sms.retrieval import RetrievalEngine
+from agency.memory.service.embedder import default_embedder
+from agency.memory.service.lifecycle import TieredMemoryEngine
+from agency.memory.service.retrieval import RetrievalEngine
+from agency.memory.service.types import MemoryItem, MemoryTier
 from agency.risk.engine.engine import RiskEngine
 from agency.security.sandbox.config import SandboxBackend, SandboxConfig
 from agency.security.sandbox.manager import SandboxManager

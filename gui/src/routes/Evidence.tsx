@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { RefreshCw, ScrollText } from 'lucide-react'
 import { pilotErrorMessage, useCsrf } from '../api/pilot'
 import { fetchObserveEvidence, type FindingView, type RiskView } from '../api/observe'
+import { scopeKey, useScope } from '../components/Butler/queries'
 import {
   Badge,
   EmptyState,
@@ -20,10 +21,11 @@ import { PilotGate } from './PilotShared'
 */
 
 export function EvidencePage() {
+  const scope = useScope()
   const token = useAuth((state) => state.ownerToken)
   const csrf = useCsrf()
   const evidence = useQuery({
-    queryKey: ['observe-evidence', token],
+    queryKey: scopeKey(scope, 'observe-evidence'),
     queryFn: () => fetchObserveEvidence(csrf),
     enabled: Boolean(token && csrf),
     refetchInterval: 30_000,

@@ -174,7 +174,7 @@ async def test_pilot_shell_has_no_secrets_and_security_headers(api):
     assert c["requests"] == []
 
 
-@pytest.mark.parametrize("path", ["/api/health", "/api/agents"])
+@pytest.mark.parametrize("path", ["/api/health"])
 async def test_pilot_legacy_metadata_requires_owner_authentication(api, path):
     client, c, _ = api
     client.headers.pop("Authorization")

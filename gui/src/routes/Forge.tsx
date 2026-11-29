@@ -1,624 +1,853 @@
-import { useState, type FormEvent } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ClipboardList, RefreshCw, Shield } from 'lucide-react'
+import { Fragment, useMemo, useState, type FormEvent } from 'react'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useSearchParams } from 'react-router-dom'
+import { RefreshCw, Search } from 'lucide-react'
 import {
   dispatchForgeJob,
+  fetchCapabilities,
   fetchForgeDispatch,
   fetchForgeJob,
   fetchForgeMetrics,
   fetchForgeStatus,
   submitForgeJob,
   useCsrf,
-  type ForgeDispatchResult,
   type ForgeJob,
   type ForgeJobInput,
 } from '../api/pilot'
-import { useAuth } from '../stores/auth'
 import {
-  ConfirmDialog,
-  EmptyState,
-  LoadingBlock,
-  PageHeader as Header,
-  Notice,
-  Row,
-} from '../components/ui'
+  fetchForgeApprovalReceipt,
+  fetchForgeAttemptRecord,
+  fetchForgeDeliveryReceipt,
+  fetchForgeJobHistory,
+  FORGE_RECORD_REASONS,
+  type ForgeApprovalRecord,
+  type ForgeAttempt,
+  type ForgeCheckRow,
+  type ForgeDeliveryReceipt,
+} from '../api/forgeRecords'
+import { capabilityState, failureLabel, subsystemState, type OwnerCapabilities, type SubsystemAvailability } from '../api/planning'
+import { useAuth } from '../stores/auth'
+import { scopeKey, useScope } from '../components/Butler/queries'
 import { useToast } from '../components/toast'
 import {
-  Chip,
-  PilotErrorNote,
-  PilotGate,
-  StateChip,
-} from './PilotShared'
+  Badge,
+  ConfirmDialog,
+  EmptyState,
+  ErrorBlock,
+  LoadingBlock,
+  PageHeader,
+  Row,
+} from '../components/ui'
+import { formatDateTime } from '../lib/format'
 
-const HONESTY_NOTE = 'dispatch runs an external agent; no ship/merge/release from this UI'
+/*
+  Forge: a work order becomes a tested code candidate for human review. A gate
+  pass is not an approval and never implies delivery.
+*/
 
-function bound(value: string, limit = 240): string {
-  const text = value.trim()
-  return text.length > limit ? `${text.slice(0, limit)}…` : text
+type ForgeTab = 'queue' | 'review' | 'attention' | 'history'
+type JobTab = 'work_order' | 'attempts' | 'gates' | 'delivery'
+
+interface GateRow {
+  name: string
+  result: string
+  sha?: string
+  at?: string
+  evidence_id?: string
+  explicitly_not_run?: boolean
 }
 
-function listOrDash(values: string[] | undefined): string {
-  return values && values.length > 0 ? values.join(', ') : '—'
+interface JobExtras extends ForgeJob {
+  role?: string
+  scope?: string
+  acceptance_ids?: string[]
+  contract_sha256?: string
+  heartbeat_at?: string
+  lease_owner?: string
+  trace?: {
+    phases?: { name: string; duration_s: number }[]
+    attempts?: { at?: string; actor?: string; outcome?: string; sha?: string }[]
+    gates?: GateRow[]
+    worker?: string
+    worktree_ref?: string
+    candidate_sha?: string
+    approval?: { actor?: string; scope?: string; result?: string; binding?: string; at?: string }
+    delivery?: { destination?: string; result?: string; receipt?: string; at?: string }
+  }
 }
 
-function rate(value: number): string {
-  return `${(value * 100).toFixed(0)}%`
+const STAGES = ['Work order', 'Blacksmith queue', 'Build', 'Verify', 'Human review', 'Ship']
+const TABS: { key: ForgeTab; label: string }[] = [
+  { key: 'queue', label: 'Queue' },
+  { key: 'review', label: 'Needs review' },
+  { key: 'attention', label: 'Needs attention' },
+  { key: 'history', label: 'History' },
+]
+const JOB_TABS: { key: JobTab; label: string }[] = [
+  { key: 'work_order', label: 'Work order' },
+  { key: 'attempts', label: 'Attempts' },
+  { key: 'gates', label: 'Gates & evidence' },
+  { key: 'delivery', label: 'Approval & delivery' },
+]
+
+function tabForState(state: string): ForgeTab {
+  switch (String(state).toUpperCase()) {
+    case 'QUEUED':
+    case 'DISPATCHED':
+      return 'queue'
+    case 'AWAITING_HUMAN':
+      return 'review'
+    case 'BLOCKED':
+    case 'UNCERTAIN':
+      return 'attention'
+    case 'PASSED':
+    case 'FAILED':
+      return 'history'
+    default:
+      return 'queue'
+  }
 }
 
-function blockedCount(blocked: number | string[]): number {
-  return Array.isArray(blocked) ? blocked.length : blocked
+function stateLabel(state: string): string {
+  const value = String(state).toUpperCase()
+  if (value === 'DISPATCHED') return 'In progress'
+  return value || 'Unknown'
 }
 
-function shortId(jobId: string): string {
-  return jobId.slice(0, 8)
+function dash(value: string | null | undefined): string {
+  return value ? value : '—'
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function resultTone(result: string | null): 'green' | 'red' | 'amber' {
+  const value = String(result ?? '').toUpperCase()
+  if (value === 'PASS' || value === 'PASSED' || value === 'OK') return 'green'
+  if (value === 'FAIL' || value === 'FAILED' || value === 'DENIED' || value === 'REJECTED') return 'red'
+  return 'amber'
+}
+
+function historyGroups(jobs: JobExtras[]): { label: string; jobs: JobExtras[] }[] {
+  const groups: { label: string; jobs: JobExtras[] }[] = []
+  for (const state of ['PASSED', 'FAILED']) {
+    const inState = jobs.filter((job) => job.state === state)
+    if (inState.length) {
+      groups.push({ label: stateLabel(state), jobs: inState })
+    }
+  }
+  const other = new Map<string, JobExtras[]>()
+  for (const job of jobs) {
+    if (job.state === 'PASSED' || job.state === 'FAILED') continue
+    const key = job.state || 'UNKNOWN'
+    const existing = other.get(key)
+    if (existing) existing.push(job)
+    else other.set(key, [job])
+  }
+  for (const [state, list] of other) groups.push({ label: stateLabel(state), jobs: list })
+  return groups
+}
+
+function EvidenceLink({ id }: { id: string }) {
   return (
-    <div className="rounded-control border border-line bg-ink-1 px-3 py-2">
-      <div className="mc-label">{label}</div>
-      <div className="mc-value mt-1 text-sm text-text-1">{value}</div>
-    </div>
+    <Link to={`/evidence?evidence=${encodeURIComponent(id)}`} className="mc-link text-xs" title={id}>
+      Evidence {id.slice(0, 12)}
+    </Link>
   )
 }
 
-function EvidenceRefs({ job }: { job: ForgeJob }) {
-  const refs = [
-    ...(job.report_ref ? [`report ${job.report_ref}`] : []),
-    ...(job.report_id ? [`report id ${job.report_id}`] : []),
-    ...(job.merge_report_id ? [`merge report ${job.merge_report_id}`] : []),
-    ...(job.artifact_sha256 ? [`artifact ${job.artifact_sha256}`] : []),
-    ...(job.evidence_refs ?? []).map((ref) => `evidence ${ref}`),
-  ]
-  return <Row label="Evidence / report refs" value={listOrDash(refs)} stacked />
+function JobRow({
+  job,
+  stageName,
+  onSelect,
+}: {
+  job: JobExtras
+  stageName?: string
+  onSelect: (id: string) => void
+}) {
+  return (
+    <tr className="hover:bg-ink-1">
+      <td className="px-4 py-2.5">
+        <button type="button" className="mc-link text-left text-xs" onClick={() => onSelect(job.job_id)}>
+          {job.title || job.job_id.slice(0, 8)}
+        </button>
+        <div className="mc-value text-[10.5px] text-text-3">{job.job_id.slice(0, 12)}</div>
+      </td>
+      <td className="px-3 py-2.5 text-xs text-text-2">{stageName ?? 'Stage unavailable'}</td>
+      <td className="px-3 py-2.5 text-xs text-text-2">{dash(job.trace?.worker ?? job.role)}</td>
+      <td className="px-3 py-2.5 mc-value text-[11px] text-text-3">{formatDateTime(job.updated_at, true)}</td>
+      <td className="px-4 py-2.5">
+        <Badge tone={job.state === 'UNCERTAIN' || job.state === 'BLOCKED' ? 'amber' : job.state === 'FAILED' ? 'red' : 'muted'}>
+          {stateLabel(job.state)}
+        </Badge>
+      </td>
+    </tr>
+  )
 }
 
 export function ForgePage() {
+  const scope = useScope()
   const token = useAuth((s) => s.ownerToken)
   const csrf = useCsrf()
   const toast = useToast()
   const queryClient = useQueryClient()
-
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
-  const [confirmOpen, setConfirmOpen] = useState(false)
-  const [lastResult, setLastResult] = useState<ForgeDispatchResult | null>(null)
+  const [params, setParams] = useSearchParams()
+  const selectedId = params.get('job')
+  const [tab, setTab] = useState<ForgeTab>('queue')
+  const [jobTab, setJobTab] = useState<JobTab>('work_order')
+  const [confirmDispatch, setConfirmDispatch] = useState(false)
+  const [inspectId, setInspectId] = useState('')
   const [requestId, setRequestId] = useState<string>(() => crypto.randomUUID())
+  const [goal, setGoal] = useState('')
   const [title, setTitle] = useState('')
-  const [task, setTask] = useState('')
-  const [language, setLanguage] = useState('')
   const [acceptance, setAcceptance] = useState('')
-  const [testPaths, setTestPaths] = useState('')
+
+  const prefill = params.get('work_order')
+  const effectiveTitle = title || prefill?.slice(0, 200) || ''
+  const effectiveGoal = goal || prefill || ''
 
   const status = useQuery({
-    queryKey: ['pilot-forge-status', token],
+    queryKey: scopeKey(scope, 'pilot-forge-status'),
     queryFn: () => fetchForgeStatus(csrf),
     enabled: Boolean(token && csrf),
     refetchInterval: 12_000,
   })
-  const metrics = useQuery({
-    queryKey: ['pilot-forge-metrics', token],
-    queryFn: () => fetchForgeMetrics(csrf),
-    enabled: Boolean(token && csrf),
-    refetchInterval: 12_000,
-  })
-  const detail = useQuery({
-    queryKey: ['pilot-forge-job', selectedJobId, token],
-    queryFn: () => fetchForgeJob(csrf, selectedJobId as string),
-    enabled: Boolean(token && csrf && selectedJobId),
-  })
   const dispatch = useQuery({
-    queryKey: ['pilot-forge-dispatch', token],
+    queryKey: scopeKey(scope, 'pilot-forge-dispatch'),
     queryFn: () => fetchForgeDispatch(csrf),
     enabled: Boolean(token && csrf),
     refetchInterval: 5_000,
   })
+  const metrics = useQuery({
+    queryKey: scopeKey(scope, 'pilot-forge-metrics'),
+    queryFn: () => fetchForgeMetrics(csrf),
+    enabled: Boolean(token && csrf),
+  })
+  const capability = useQuery({
+    queryKey: scopeKey(scope, 'pilot-capabilities'),
+    queryFn: () => fetchCapabilities(csrf) as Promise<OwnerCapabilities>,
+    enabled: Boolean(token && csrf),
+    staleTime: 60_000,
+  })
+  const history = useInfiniteQuery({
+    queryKey: scopeKey(scope, 'pilot-forge-jobs'),
+    queryFn: ({ pageParam }) => fetchForgeJobHistory(csrf, pageParam, 50),
+    initialPageParam: '',
+    getNextPageParam: (lastPage) => lastPage.next_cursor || undefined,
+    enabled: Boolean(token && csrf),
+    retry: false,
+  })
+  const detail = useQuery({
+    queryKey: scopeKey(scope, 'pilot-forge-job', selectedId),
+    queryFn: () => fetchForgeJob(csrf, selectedId as string),
+    enabled: Boolean(token && csrf && selectedId),
+  })
+  const attemptRecord = useQuery({
+    queryKey: [...scopeKey(scope, 'pilot-forge-record'), 'attempts', selectedId],
+    queryFn: () => fetchForgeAttemptRecord(csrf, selectedId as string),
+    enabled: Boolean(token && csrf && selectedId),
+    retry: false,
+  })
+  const approvalReceipt = useQuery({
+    queryKey: [...scopeKey(scope, 'pilot-forge-record'), 'approval', selectedId],
+    queryFn: () => fetchForgeApprovalReceipt(csrf, selectedId as string),
+    enabled: Boolean(token && csrf && selectedId),
+    retry: false,
+  })
+  const deliveryReceipt = useQuery({
+    queryKey: [...scopeKey(scope, 'pilot-forge-record'), 'delivery', selectedId],
+    queryFn: () => fetchForgeDeliveryReceipt(csrf, selectedId as string),
+    enabled: Boolean(token && csrf && selectedId),
+    retry: false,
+  })
+
+  const dispatchCapability = subsystemState(
+    capability.data,
+    ['forge_dispatch', 'forge', 'forge.dispatch'],
+    'Forge dispatch capability is not reported by the owner-pilot capability surface.',
+  )
+  const directChat = capabilityState(
+    capability.data?.direct_chat as boolean | SubsystemAvailability | undefined,
+    'Direct chat is not reported.',
+  )
+  const authority = subsystemState(
+    capability.data,
+    ['forge_approval', 'forge_delivery', 'forge_ship', 'forge.approval'],
+    'No sanctioned approval or delivery authority path is exposed to this console.',
+  )
+
+  const recentJobs = useMemo<JobExtras[]>(() => (status.data?.status.recent ?? []) as JobExtras[], [status.data])
+  const historyJobs = useMemo<JobExtras[]>(
+    () => (history.data?.pages ?? []).flatMap((page) => page.jobs) as JobExtras[],
+    [history.data],
+  )
+  const historyLive = Boolean(history.data)
+  const showRecent = !historyLive || historyJobs.length === 0
+  const historyUnavailable = Boolean(history.error) && !historyLive
+  const listJobs = tab === 'history'
+    ? (showRecent ? recentJobs : historyJobs)
+    : recentJobs.filter((job) => tabForState(job.state) === tab)
+  const groups = tab === 'history' ? historyGroups(listJobs) : []
 
   const runDispatch = useMutation({
     mutationFn: () => dispatchForgeJob(csrf),
-    onSuccess: (result) => {
-      setLastResult(result)
-      setConfirmOpen(false)
-      toast(
-        `${result.replayed ? 'Replayed' : 'Started'} dispatch · ${result.caveats.join(', ') || HONESTY_NOTE}`,
-        'success',
-      )
-      void queryClient.invalidateQueries({ queryKey: ['pilot-forge-dispatch'] })
-      void queryClient.invalidateQueries({ queryKey: ['pilot-forge-status'] })
-      void queryClient.invalidateQueries({ queryKey: ['pilot-forge-metrics'] })
+    onSuccess: async () => {
+      setConfirmDispatch(false)
+      await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-forge-dispatch') })
+      await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-forge-status') })
+      await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-forge-jobs') })
+      await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-forge-record') })
+      toast('Dispatch accepted. The receipt below names the job the server actually claimed.', 'success')
     },
-    onError: () => toast('Forge dispatch failed', 'danger'),
   })
+
+  const queuedCount = recentJobs.filter((job) => job.state === 'QUEUED').length
+  const dispatchAllowed =
+    Boolean(token && csrf) &&
+    dispatchCapability.status === 'Available' &&
+    queuedCount > 0 &&
+    !dispatch.data?.running &&
+    !dispatch.error &&
+    !runDispatch.isPending
 
   const submit = useMutation({
     mutationFn: (input: ForgeJobInput) => submitForgeJob(csrf, input),
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
       toast(
-        `${result.replayed ? 'Replayed' : 'Queued'} job ${shortId(result.job.job_id)} · ${HONESTY_NOTE}`,
+        `${result.replayed ? 'Replayed' : 'Queued'} work order ${result.job.job_id.slice(0, 8)}. No ship or merge is performed.`,
         'success',
       )
       setRequestId(crypto.randomUUID())
+      setGoal('')
       setTitle('')
-      setTask('')
-      setLanguage('')
       setAcceptance('')
-      setTestPaths('')
-      void queryClient.invalidateQueries({ queryKey: ['pilot-forge-status'] })
-      void queryClient.invalidateQueries({ queryKey: ['pilot-forge-metrics'] })
+      await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-forge-status') })
+      await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-forge-jobs') })
     },
-    onError: () => toast('Forge job submission failed', 'danger'),
   })
-
-  const statusCaveats = status.data?.caveats ?? []
-  const metricCaveats = metrics.data?.caveats ?? []
-  const caveats = [...new Set([...statusCaveats, ...metricCaveats])]
-  const jobs = status.data?.status.recent ?? []
-  const job = detail.data?.job
-  const valid = Boolean(csrf && requestId.trim() && title.trim() && task.trim())
-  const canDispatch = Boolean(token && csrf)
-  const dispatchRunning = Boolean(dispatch.data?.running)
-  const dispatchUnavailable = Boolean(dispatch.error)
-  const dispatchDisabled =
-    !canDispatch || dispatchRunning || dispatchUnavailable || runDispatch.isPending
-  const last = dispatch.data?.last ?? null
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!valid || submit.isPending) return
+    if (!effectiveTitle.trim() || !effectiveGoal.trim() || submit.isPending) return
     submit.mutate({
       request_id: requestId.trim(),
-      title: title.trim(),
-      task: task.trim(),
-      language: language.trim() || undefined,
-      acceptance: acceptance
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean),
-      test_paths: testPaths
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean),
+      title: effectiveTitle.trim(),
+      task: effectiveGoal.trim(),
+      acceptance: acceptance.split('\n').map((line) => line.trim()).filter(Boolean),
     })
   }
 
+  const selectJob = (id: string) => {
+    const next = new URLSearchParams(params)
+    next.set('job', id)
+    setParams(next)
+  }
+  const claimed = dispatch.data?.last?.job_id ?? null
+  const job = (detail.data?.job ?? null) as JobExtras | null
+  const stageEvents = job?.trace?.phases ?? []
+  const stageFor = (id: string) =>
+    selectedId === id && stageEvents.length ? stageEvents[stageEvents.length - 1].name : undefined
+
+  const embeddedAttempts: ForgeAttempt[] = (job?.trace?.attempts ?? []).map((attempt) => ({
+    at: attempt.at ?? null,
+    actor: attempt.actor ?? null,
+    outcome: attempt.outcome ?? null,
+    candidate_sha: attempt.sha ?? null,
+    worktree_ref: null,
+    evidence_id: null,
+  }))
+  const attemptRows = attemptRecord.data?.attempts.length ? attemptRecord.data.attempts : embeddedAttempts
+  const attemptReason = attemptRows.length
+    ? null
+    : attemptRecord.error
+      ? failureLabel(attemptRecord.error)
+      : attemptRecord.data
+        ? 'No attempt timeline was recorded for this job.'
+        : FORGE_RECORD_REASONS.attempts
+
+  const embeddedChecks: ForgeCheckRow[] = (job?.trace?.gates ?? []).map((gate) => ({
+    name: gate.name,
+    result: gate.result ?? null,
+    candidate_sha: gate.sha ?? null,
+    at: gate.at ?? null,
+    evidence_id: gate.evidence_id ?? null,
+    explicitly_not_run: gate.explicitly_not_run === true,
+  }))
+  const checkRows = attemptRecord.data?.checks.length ? attemptRecord.data.checks : embeddedChecks
+  const gateReason = checkRows.length
+    ? null
+    : attemptRecord.error
+      ? failureLabel(attemptRecord.error)
+      : attemptRecord.data
+        ? 'No check rows were recorded for inspection, tests, review or holdout.'
+        : FORGE_RECORD_REASONS.attempts
+
+  const embeddedApproval: ForgeApprovalRecord | null = job?.trace?.approval
+    ? {
+        scope: job.trace.approval.scope ?? null,
+        actor: job.trace.approval.actor ?? null,
+        result: job.trace.approval.result ?? null,
+        binding: job.trace.approval.binding ?? null,
+        at: job.trace.approval.at ?? null,
+        evidence_id: null,
+      }
+    : null
+  const approval = approvalReceipt.data ?? embeddedApproval
+  const approvalReason = approval
+    ? null
+    : approvalReceipt.error
+      ? failureLabel(approvalReceipt.error)
+      : FORGE_RECORD_REASONS.approval
+
+  const embeddedDelivery: ForgeDeliveryReceipt | null = job?.trace?.delivery
+    ? {
+        destination: job.trace.delivery.destination ?? null,
+        result: job.trace.delivery.result ?? null,
+        receipt: job.trace.delivery.receipt ?? null,
+        scope: null,
+        actor: null,
+        binding: null,
+        at: job.trace.delivery.at ?? null,
+        evidence_id: null,
+      }
+    : null
+  const delivery = deliveryReceipt.data ?? embeddedDelivery
+  const deliveryReason = delivery
+    ? null
+    : deliveryReceipt.error
+      ? failureLabel(deliveryReceipt.error)
+      : FORGE_RECORD_REASONS.delivery
+
   return (
     <div className="space-y-4">
-      <Header
+      <PageHeader
         title="Forge"
-        detail="Governed coding jobs: status, metrics, bounded submission and job detail. Owner token required."
+        detail="Forge turns scoped work orders into tested code candidates for review."
       />
-      <Notice tone="warning">{HONESTY_NOTE}</Notice>
 
-      <PilotGate>
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <section className="mc-panel p-5" aria-label="Forge status summary">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
-                <Shield size={14} className="text-text-3" /> Status summary
-              </h3>
-              <div className="flex items-center gap-2">
-                <span className="mc-label">GET /api/pilot/forge/status</span>
-                <button
-                  type="button"
-                  className="mc-icon-btn"
-                  aria-label="Refresh Forge status"
-                  onClick={() => void status.refetch()}
-                  disabled={status.isFetching}
-                >
-                  <RefreshCw size={13} className={status.isFetching ? 'animate-spin' : ''} />
-                </button>
-              </div>
-            </div>
-            {status.isPending ? (
-              <LoadingBlock />
-            ) : status.error ? (
-              <PilotErrorNote error={status.error} />
-            ) : (
-              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                <Metric label="Total jobs" value={String(status.data?.status.total ?? 0)} />
-                <Metric
-                  label="Blocked"
-                  value={String(blockedCount(status.data?.status.blocked ?? 0))}
-                />
-                {Object.entries(status.data?.status.by_state ?? {}).length === 0 ? (
-                  <Metric label="States" value="—" />
-                ) : (
-                  Object.entries(status.data?.status.by_state ?? {})
-                    .sort(([a], [b]) => a.localeCompare(b))
-                    .map(([state, count]) => (
-                      <Metric key={state} label={state} value={String(count)} />
-                    ))
-                )}
-              </dl>
-            )}
-          </section>
+      <div className="mc-panel flex flex-wrap items-center gap-3 px-5 py-3">
+        <button
+          type="button"
+          className="mc-btn mc-btn-primary"
+          data-testid="forge-work-order"
+          onClick={() => document.getElementById('forge-intake')?.scrollIntoView({ block: 'center' })}
+        >
+          New work order
+        </button>
+        <button
+          type="button"
+          className="mc-btn"
+          data-testid="forge-dispatch"
+          disabled={!dispatchAllowed}
+          onClick={() => setConfirmDispatch(true)}
+          aria-busy={runDispatch.isPending}
+        >
+          Dispatch next
+        </button>
+        <span className="mc-caption">
+          {!dispatchCapability.status.includes('Available')
+            ? `Dispatch: ${dispatchCapability.status} — ${dispatchCapability.reason}`
+            : queuedCount === 0
+              ? 'The queue has no eligible queued jobs.'
+              : dispatch.data?.running
+                ? 'A dispatch is already running.'
+                : 'Only the server can claim the next job.'}
+        </span>
+      </div>
+      <ol className="flex flex-wrap items-center gap-2" aria-label="Forge flow">
+        {STAGES.map((stage, index) => (
+          <li key={stage} className="mc-label flex items-center gap-2">
+            {index > 0 ? <span aria-hidden="true">→</span> : null}
+            {stage}
+          </li>
+        ))}
+      </ol>
 
-          <section className="mc-panel p-5" aria-label="Forge metrics">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
-                <ClipboardList size={14} className="text-text-3" /> Operational metrics
-              </h3>
-              <div className="flex items-center gap-2">
-                <span className="mc-label">GET /api/pilot/forge/metrics</span>
-                <button
-                  type="button"
-                  className="mc-icon-btn"
-                  aria-label="Refresh Forge metrics"
-                  onClick={() => void metrics.refetch()}
-                  disabled={metrics.isFetching}
-                >
-                  <RefreshCw size={13} className={metrics.isFetching ? 'animate-spin' : ''} />
-                </button>
-              </div>
+      {runDispatch.error ? (
+        <ErrorBlock title="Dispatch failed" detail={failureLabel(runDispatch.error)} onRetry={() => runDispatch.mutate()} />
+      ) : null}
+      {dispatch.data?.last ? (
+        <div className="mc-notice mc-notice-info" role="status">
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-medium">
+              Dispatch receipt · Claimed job: {claimed ?? 'job ID not reported by the server'}
             </div>
-            {metrics.isPending ? (
-              <LoadingBlock />
-            ) : metrics.error ? (
-              <PilotErrorNote error={metrics.error} />
-            ) : (
-              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                <Metric label="Jobs" value={String(metrics.data?.metrics.total_jobs ?? 0)} />
-                <Metric label="Passed" value={String(metrics.data?.metrics.passed ?? 0)} />
-                <Metric
-                  label="First-pass rate"
-                  value={rate(metrics.data?.metrics.first_pass_rate ?? 0)}
-                />
-                <Metric label="Rework rate" value={rate(metrics.data?.metrics.rework_rate ?? 0)} />
-                <Metric
-                  label="Average attempts"
-                  value={(metrics.data?.metrics.avg_attempts ?? 0).toFixed(2)}
-                />
-                <Metric label="Blocked" value={String(metrics.data?.metrics.blocked ?? 0)} />
-                <div className="col-span-2 sm:col-span-3">
-                  <Metric
-                    label="Verdict mix"
-                    value={
-                      Object.entries(metrics.data?.metrics.verdict_mix ?? {})
-                        .sort(([a], [b]) => a.localeCompare(b))
-                        .map(([verdict, count]) => `${verdict}: ${count}`)
-                        .join(', ') || '—'
-                    }
-                  />
-                </div>
-              </dl>
-            )}
-          </section>
+            <div className="mc-caption mt-0.5">
+              result: {dispatch.data.last.ok ? 'ok' : dispatch.data.last.error ?? 'not ok'} · state:{' '}
+              {dispatch.data.last.state ?? 'not reported'}
+            </div>
+          </div>
         </div>
+      ) : null}
+      {!directChat.status.includes('Available') ? (
+        <p className="mc-caption">Direct chat is {directChat.status.toLowerCase()}; Forge roles are not offered for direct chat here.</p>
+      ) : null}
 
-        <section className="mc-panel px-5 py-4" aria-label="Caveats">
-          <div className="mc-label mb-2">Caveats</div>
-          {caveats.length > 0 ? (
-            <ul className="space-y-1 text-xs text-amber">
-              {caveats.map((caveat) => (
-                <li key={caveat}>{caveat}</li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-xs text-text-3">
-              No caveats reported by the backend. {HONESTY_NOTE}.
-            </p>
-          )}
-        </section>
-
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <section className="mc-panel flex flex-col p-5" aria-label="Forge dispatch">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
-                <Shield size={14} className="text-text-3" /> Forge dispatch
-              </h3>
-              <span className="mc-label">POST /api/pilot/forge/dispatch</span>
+      <section className="mc-panel overflow-hidden" data-testid="forge-queue" aria-label="Forge jobs">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Forge job groups">
+            {TABS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                aria-selected={tab === item.key}
+                className={`mc-btn${tab === item.key ? ' mc-btn-primary' : ''}`}
+                onClick={() => setTab(item.key)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <form
+            className="ml-auto flex items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (inspectId.trim()) selectJob(inspectId.trim())
+            }}
+          >
+            <label htmlFor="forge-inspect" className="sr-only">Inspect job by ID</label>
+            <input id="forge-inspect" className="mc-input w-40" placeholder="Inspect job ID" value={inspectId} onChange={(e) => setInspectId(e.target.value)} />
+            <button type="submit" className="mc-btn"><Search size={13} /> Inspect</button>
+          </form>
+        </div>
+        {status.isPending ? (
+          <LoadingBlock label="Loading Forge jobs…" />
+        ) : status.error ? (
+          <div className="p-4"><ErrorBlock detail={failureLabel(status.error)} onRetry={() => void status.refetch()} /></div>
+        ) : listJobs.length === 0 ? (
+          <EmptyState
+            title={tab === 'history' && historyUnavailable ? 'History unavailable' : `No jobs in ${TABS.find((t) => t.key === tab)?.label}`}
+            detail={
+              tab === 'history'
+                ? `${historyUnavailable ? FORGE_RECORD_REASONS.history : 'No paginated history records have been recorded yet.'} Inspect a specific job by ID.`
+                : 'The queue is empty. New work orders start with a scoped goal, then flow through build, verification and human review. No sample jobs are mixed into production data.'
+            }
+          />
+        ) : (
+          <>
+            {tab === 'history' && historyUnavailable ? (
+              <p className="mc-notice mc-notice-info border-b border-line px-4 py-2 mc-caption">
+                History unavailable — {FORGE_RECORD_REASONS.history} Showing recent jobs below; inspect by ID for exact records.
+              </p>
+            ) : null}
+            {tab === 'history' ? (
+              <p className="border-b border-line px-4 py-2 mc-label">
+                {showRecent ? 'Recent jobs' : history.isPending ? 'Loading paginated history…' : 'History'}
+              </p>
+            ) : null}
+            <div className="mc-table-wrap">
+              <table className="w-full text-left">
+                <caption className="sr-only">Forge jobs in {TABS.find((t) => t.key === tab)?.label}</caption>
+                <thead>
+                  <tr className="border-b border-line">
+                    <th scope="col" className="mc-label px-4 py-2 font-normal">Job</th>
+                    <th scope="col" className="mc-label px-3 py-2 font-normal">Current stage</th>
+                    <th scope="col" className="mc-label px-3 py-2 font-normal">Worker</th>
+                    <th scope="col" className="mc-label px-3 py-2 font-normal">Updated</th>
+                    <th scope="col" className="mc-label px-4 py-2 font-normal">State</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {groups.length ? groups.map((group) => (
+                    <Fragment key={group.label}>
+                      <tr className="border-b border-line bg-ink-1">
+                        <th scope="colgroup" colSpan={5} className="mc-label px-4 py-1.5 font-normal text-text-2">
+                          {group.label} · {group.jobs.length}
+                        </th>
+                      </tr>
+                      {group.jobs.map((item) => (
+                        <JobRow key={item.job_id} job={item} stageName={stageFor(item.job_id)} onSelect={selectJob} />
+                      ))}
+                    </Fragment>
+                  )) : listJobs.map((item) => (
+                    <JobRow key={item.job_id} job={item} stageName={stageFor(item.job_id)} onSelect={selectJob} />
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <p className="mb-3 text-xs leading-relaxed text-text-3">
-              Dispatch the next queued job. Runs an external agent; no ship, merge or release.
-            </p>
-            <div className="mb-3 flex flex-wrap items-center gap-2">
-              {dispatchRunning ? <Chip tone="amber">running</Chip> : null}
-              {dispatchUnavailable ? <Chip tone="amber">unavailable</Chip> : null}
-              {canDispatch ? (
-                <Chip tone="green">owner token ready</Chip>
-              ) : (
-                <Chip tone="amber">CSRF session required</Chip>
-              )}
-            </div>
+          </>
+        )}
+        {tab === 'history' && showRecent && !historyUnavailable ? (
+          <p className="border-t border-line px-4 py-2 mc-caption">
+            {historyLive
+              ? 'Paginated history has no records yet; showing recent jobs. Inspect by ID for exact records.'
+              : `Recent jobs only — ${history.isPending ? 'checking paginated history…' : FORGE_RECORD_REASONS.history}`}
+          </p>
+        ) : null}
+        {tab === 'history' && !showRecent && history.hasNextPage ? (
+          <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-2">
+            <span className="mc-caption">More history records are available by cursor.</span>
             <button
               type="button"
-              className="mc-btn mc-btn-primary"
-              onClick={() => setConfirmOpen(true)}
-              disabled={dispatchDisabled}
-              aria-busy={runDispatch.isPending}
+              className="mc-btn"
+              disabled={history.isFetchingNextPage}
+              aria-busy={history.isFetchingNextPage}
+              onClick={() => void history.fetchNextPage()}
             >
-              <Shield size={13} /> Dispatch next queued job
+              {history.isFetchingNextPage ? 'Loading…' : 'Next cursor →'}
             </button>
-            <p className="mt-2 text-[11px] text-text-3">
-              {!canDispatch
-                ? 'Add the owner token and CSRF session in Settings to dispatch.'
-                : dispatchUnavailable
-                  ? 'Dispatch is unavailable in this runtime; no job was started.'
-                  : dispatchRunning
-                    ? 'A dispatch is already running.'
-                    : HONESTY_NOTE}
-            </p>
-            {runDispatch.error ? (
-              <div className="mt-3" role="alert">
-                <PilotErrorNote error={runDispatch.error} />
-              </div>
-            ) : null}
-          </section>
+          </div>
+        ) : null}
+      </section>
 
-          <section className="mc-panel flex flex-col p-5" aria-label="Last dispatch">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold text-text-1">Last dispatch</h3>
-              <div className="flex items-center gap-2">
-                <span className="mc-label">GET /api/pilot/forge/dispatch</span>
-                <button
-                  type="button"
-                  className="mc-icon-btn"
-                  aria-label="Refresh dispatch status"
-                  title="Refresh dispatch status"
-                  onClick={() => void dispatch.refetch()}
-                  disabled={dispatch.isFetching}
-                >
-                  <RefreshCw
-                    size={13}
-                    className={dispatch.isFetching ? 'animate-spin' : ''}
-                    aria-hidden="true"
-                  />
-                </button>
-              </div>
-            </div>
-            {dispatchUnavailable ? (
-              <p className="text-xs leading-relaxed text-text-3">
-                Dispatch status is unavailable in this runtime. Nothing was started.
+      {selectedId ? (
+        <section className="mc-panel p-5" aria-label="Selected Forge job">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="mc-card-title">Selected job · {selectedId.slice(0, 12)}</h3>
+            <button type="button" className="mc-btn" onClick={() => {
+              const next = new URLSearchParams(params)
+              next.delete('job')
+              setParams(next)
+            }}>
+              Close job
+            </button>
+          </div>
+          {detail.isPending ? (
+            <LoadingBlock label="Loading job…" />
+          ) : detail.error ? (
+            <ErrorBlock title="Job unavailable" detail={failureLabel(detail.error)} onRetry={() => void detail.refetch()} />
+          ) : !job ? (
+            <EmptyState title="No job returned" detail="Inspect a different job ID." />
+          ) : (
+            <>
+              <p className="mc-caption">
+                State: {stateLabel(job.state)} · stage:{' '}
+                {stageEvents.length ? stageEvents[stageEvents.length - 1].name : `Stage unavailable (known state ${job.state})`}
               </p>
-            ) : last ? (
-              <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2" aria-live="polite">
-                <Row label="Result">
-                  {last.ok ? <Chip tone="green">ok</Chip> : <Chip tone="red">failed</Chip>}
-                </Row>
-                <Row label="Job" value={last.job_id ?? '—'} />
-                <Row label="State" value={last.state ?? '—'} />
-                <Row label="Error" value={last.error ?? '—'} />
-              </dl>
-            ) : (
-              <p className="text-xs leading-relaxed text-text-3">
-                No dispatch has been recorded by this runtime.
-              </p>
-            )}
-            {lastResult ? (
-              <div className="mt-3 border-t border-line pt-3 text-[11px] text-text-3" aria-live="polite">
-                Accepted here: started {String(lastResult.started)} · replayed{' '}
-                {String(lastResult.replayed)} ·{' '}
-                {lastResult.caveats.join(', ') || 'no caveats'}
-              </div>
-            ) : null}
-          </section>
-        </div>
-
-        <ConfirmDialog
-          open={confirmOpen}
-          title="Dispatch next queued job?"
-          body="This runs an external agent on the next queued Forge job. No ship, merge or release is performed."
-          confirmLabel="Confirm dispatch"
-          busy={runDispatch.isPending}
-          onConfirm={() => runDispatch.mutate()}
-          onCancel={() => setConfirmOpen(false)}
-        />
-
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <section className="mc-panel overflow-hidden" aria-label="Recent Forge jobs">
-            <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
-              <h3 className="text-sm font-semibold text-text-1">Recent jobs</h3>
-              <button
-                type="button"
-                className="mc-btn"
-                onClick={() => void status.refetch()}
-                disabled={status.isFetching}
-              >
-                <RefreshCw size={13} className={status.isFetching ? 'animate-spin' : ''} />
-                Refresh jobs
-              </button>
-            </div>
-            {status.isPending ? (
-              <LoadingBlock />
-            ) : status.error ? (
-              <div className="p-4">
-                <PilotErrorNote error={status.error} />
-              </div>
-            ) : jobs.length === 0 ? (
-              <EmptyState
-                title="No jobs yet"
-                detail="Queue a bounded job with the form, then use Forge dispatch when it is available."
-              />
-            ) : (
-              <ul className="divide-y divide-line">
-                {jobs.map((item) => (
-                  <li key={item.job_id} className="px-5 py-3">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        className="mc-btn flex-none"
-                        aria-pressed={selectedJobId === item.job_id}
-                        onClick={() =>
-                          setSelectedJobId((current) =>
-                            current === item.job_id ? null : item.job_id,
-                          )
-                        }
-                      >
-                        {shortId(item.job_id)}
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm text-text-1">{item.title}</div>
-                        <div className="mc-value text-[11px] text-text-3">
-                          {`${item.attempts} attempts · ${item.updated_at || '—'}`}
-                        </div>
-                      </div>
-                      <StateChip state={item.state} />
-                    </div>
-                    {item.failure_detail ? (
-                      <p className="mt-2 text-[11px] text-amber">
-                        {bound(item.failure_detail)}
-                      </p>
-                    ) : null}
-                  </li>
+              <div className="mt-3 flex flex-wrap gap-1" role="tablist" aria-label="Job detail sections">
+                {JOB_TABS.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={jobTab === item.key}
+                    className={`mc-btn${jobTab === item.key ? ' mc-btn-primary' : ''}`}
+                    onClick={() => setJobTab(item.key)}
+                  >
+                    {item.label}
+                  </button>
                 ))}
-              </ul>
-            )}
-          </section>
-
-          <section className="mc-panel flex flex-col p-5" aria-label="Forge job detail">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold text-text-1">Job detail</h3>
-              <div className="flex items-center gap-2">
-                <span className="mc-label">GET /api/pilot/forge/jobs/:id</span>
-                <button
-                  type="button"
-                  className="mc-icon-btn"
-                  aria-label="Refresh job detail"
-                  onClick={() => void detail.refetch()}
-                  disabled={!selectedJobId || detail.isFetching}
-                >
-                  <RefreshCw size={13} className={detail.isFetching ? 'animate-spin' : ''} />
-                </button>
               </div>
-            </div>
-            {!selectedJobId ? (
-              <p className="text-xs leading-relaxed text-text-3">
-                Select a job to read its acceptance criteria, test paths and evidence or report
-                references.
-              </p>
-            ) : detail.isPending ? (
-              <LoadingBlock />
-            ) : detail.error ? (
-              <PilotErrorNote error={detail.error} />
-            ) : job ? (
-              <div className="space-y-4" aria-live="polite">
-                <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
-                  <Row label="Job" value={job.job_id} stacked />
-                  <Row label="State">
-                    <StateChip state={job.state} />
-                  </Row>
-                  <Row label="Attempts" value={String(job.attempts)} />
-                  <Row label="Updated">{job.updated_at || '—'}</Row>
-                  <Row label="Gate">
-                    {job.gate ? <Chip tone="muted">{job.gate}</Chip> : '—'}
-                  </Row>
-                  <Row label="Acceptance" value={listOrDash(job.acceptance)} stacked />
-                  <Row label="Test paths" value={listOrDash(job.test_paths)} stacked />
-                  <Row label="Changed paths" value={listOrDash(job.changed_paths)} stacked />
-                  <EvidenceRefs job={job} />
-                </dl>
-                {job.failure_detail ? (
-                  <div>
-                    <div className="mc-label mb-1">Failure detail</div>
-                    <div className="whitespace-pre-wrap rounded-control border border-line bg-ink-1 px-3 py-2 text-xs text-amber">
-                      {bound(job.failure_detail)}
+              <div className="mt-4" role="tabpanel">
+                {jobTab === 'work_order' ? (
+                  <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                    <Row label="Goal" value={job.task || '—'} stacked />
+                    <Row label="Authorized scope" value={job.scope ?? 'not reported'} />
+                    <Row label="Acceptance" value={job.acceptance.join(', ') || '—'} stacked />
+                    <Row label="Approved contract" value={job.contract_sha256 || 'not reported'} />
+                    <Row label="Repository / base" value={job.repo || 'not disclosed by this surface'} />
+                    <Row label="Worker" value={job.trace?.worker ?? job.role ?? 'Unknown'} />
+                    <Row label="Worktree ref" value={job.trace?.worktree_ref ?? 'Not publishable / not reported'} />
+                    <Row label="Candidate SHA" value={attemptRecord.data?.candidate_sha ?? job.trace?.candidate_sha ?? job.artifact_sha256 ?? '—'} />
+                    <Row label="Forge gate" value={job.gate || 'No gate reported'} />
+                  </dl>
+                ) : null}
+                {jobTab === 'attempts' ? (
+                  attemptRows.length ? (
+                    <ol className="divide-y divide-line">
+                      {attemptRows.map((attempt, index) => (
+                        <li key={`${attempt.at ?? 'attempt'}-${index}`} className="grid grid-cols-1 gap-1 py-2.5 text-xs sm:grid-cols-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="mc-value text-text-3">Attempt #{index + 1}</span>
+                            <span className="text-text-1">{attempt.actor || 'Worker not reported'}</span>
+                            {attempt.outcome ? (
+                              <Badge tone={resultTone(attempt.outcome)}>{attempt.outcome}</Badge>
+                            ) : (
+                              <span className="mc-caption">Outcome not reported</span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mc-value text-[11px] text-text-3">
+                            <span>Candidate SHA: {dash(attempt.candidate_sha)}</span>
+                            {attempt.worktree_ref ? <span>Worktree ref: {attempt.worktree_ref}</span> : null}
+                            <span>{dash(attempt.at)}</span>
+                            {attempt.evidence_id ? <EvidenceLink id={attempt.evidence_id} /> : null}
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <div>
+                      <p className="mc-caption">
+                        Attempt history unavailable — {attemptReason} A later attempt appears as a separate row when the server reports it.
+                      </p>
+                      {attemptRecord.isPending ? <p className="mc-caption mt-1">Loading exact-attempt record…</p> : null}
+                    </div>
+                  )
+                ) : null}
+                {jobTab === 'gates' ? (
+                  <>
+                    {checkRows.length ? (
+                      <div className="mc-table-wrap">
+                        <table className="w-full text-left">
+                          <caption className="sr-only">Verification check rows for this job</caption>
+                          <thead>
+                            <tr className="border-b border-line">
+                              <th scope="col" className="mc-label px-2 py-2 font-normal">Check</th>
+                              <th scope="col" className="mc-label px-2 py-2 font-normal">Result</th>
+                              <th scope="col" className="mc-label px-2 py-2 font-normal">Candidate SHA</th>
+                              <th scope="col" className="mc-label px-2 py-2 font-normal">Time</th>
+                              <th scope="col" className="mc-label px-2 py-2 font-normal">Evidence</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-line">
+                            {checkRows.map((check, index) => (
+                              <tr key={`${check.name}-${index}`}>
+                                <td className="px-2 py-2 text-xs text-text-1">{check.name}</td>
+                                <td className="px-2 py-2 text-xs">
+                                  {check.explicitly_not_run ? (
+                                    <Badge tone="muted">Not run</Badge>
+                                  ) : check.result ? (
+                                    <Badge tone={resultTone(check.result)}>{check.result}</Badge>
+                                  ) : (
+                                    <span className="mc-caption">Result not reported</span>
+                                  )}
+                                </td>
+                                <td className="px-2 py-2 mc-value text-[11px] text-text-2">{dash(check.candidate_sha)}</td>
+                                <td className="px-2 py-2 mc-value text-[11px] text-text-3">{dash(check.at)}</td>
+                                <td className="px-2 py-2">
+                                  {check.evidence_id ? (
+                                    <EvidenceLink id={check.evidence_id} />
+                                  ) : (
+                                    <span className="mc-caption">No evidence available</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="mc-caption">No evidence available — {gateReason ?? 'no check rows were recorded'}. </p>
+                    )}
+                    <p className="mc-caption mt-2">
+                      Forge gate: {job.gate || 'not reported'}. This is the Forge verification gate only;
+                      approval and delivery remain separate records.
+                    </p>
+                  </>
+                ) : null}
+                {jobTab === 'delivery' ? (
+                  <div className="space-y-3">
+                    <p className="mc-caption">
+                      Forge gate: {job.gate || 'not reported'}. A Forge gate pass is not approval. Approval
+                      and ship actions are unavailable here: {authority.reason}. Use the owner-approved
+                      authority route; this console does not expose a sanctioned approval or delivery action.
+                    </p>
+                    <div className="mc-panel p-3">
+                      <div className="mc-label mb-1">Human review</div>
+                      {approval ? (
+                        <>
+                          <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <Row label="Scope" value={dash(approval.scope)} />
+                            <Row label="Actor" value={dash(approval.actor)} />
+                            <Row label="Result" value={dash(approval.result)} />
+                            <Row label="Binding" value={dash(approval.binding)} />
+                            <Row label="Time" value={dash(approval.at)} />
+                          </dl>
+                          {approval.evidence_id ? <div className="mt-2"><EvidenceLink id={approval.evidence_id} /></div> : null}
+                        </>
+                      ) : (
+                        <p className="mc-caption">Approval unavailable — {approvalReason}</p>
+                      )}
+                    </div>
+                    <div className="mc-panel p-3">
+                      <div className="mc-label mb-1">Delivery</div>
+                      {delivery ? (
+                        <>
+                          <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <Row label="Destination" value={dash(delivery.destination)} />
+                            <Row label="Result" value={dash(delivery.result)} />
+                            <Row label="Receipt" value={dash(delivery.receipt)} />
+                            <Row label="Scope" value={dash(delivery.scope)} />
+                            <Row label="Actor" value={dash(delivery.actor)} />
+                            <Row label="Binding" value={dash(delivery.binding)} />
+                            <Row label="Time" value={dash(delivery.at)} />
+                          </dl>
+                          {delivery.evidence_id ? <div className="mt-2"><EvidenceLink id={delivery.evidence_id} /></div> : null}
+                        </>
+                      ) : (
+                        <p className="mc-caption">Delivery unavailable — {deliveryReason}</p>
+                      )}
+                      <p className="mc-caption mt-2">Nothing is shipped by this UI; a gate pass never creates a delivery receipt.</p>
                     </div>
                   </div>
                 ) : null}
               </div>
-            ) : null}
-          </section>
-        </div>
-
-        <section className="mc-panel flex flex-col p-5" aria-label="Submit Forge job">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold text-text-1">Queue a bounded job</h3>
-            <span className="mc-label">POST /api/pilot/forge/jobs</span>
-          </div>
-          <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
-            <div>
-              <label htmlFor="forge-request" className="mc-label mb-1 block">
-                Request ID
-              </label>
-              <input
-                id="forge-request"
-                className="mc-input"
-                value={requestId}
-                onChange={(event) => setRequestId(event.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </div>
-            <div>
-              <label htmlFor="forge-language" className="mc-label mb-1 block">
-                Language (optional)
-              </label>
-              <input
-                id="forge-language"
-                className="mc-input"
-                value={language}
-                onChange={(event) => setLanguage(event.target.value)}
-                placeholder="python"
-                autoComplete="off"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label htmlFor="forge-title" className="mc-label mb-1 block">
-                Title
-              </label>
-              <input
-                id="forge-title"
-                className="mc-input"
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                autoComplete="off"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label htmlFor="forge-task" className="mc-label mb-1 block">
-                Task
-              </label>
-              <textarea
-                id="forge-task"
-                className="mc-textarea"
-                value={task}
-                onChange={(event) => setTask(event.target.value)}
-                rows={3}
-                placeholder="Describe the bounded change"
-              />
-            </div>
-            <div>
-              <label htmlFor="forge-acceptance" className="mc-label mb-1 block">
-                Acceptance (comma-separated, optional)
-              </label>
-              <input
-                id="forge-acceptance"
-                className="mc-input"
-                value={acceptance}
-                onChange={(event) => setAcceptance(event.target.value)}
-                autoComplete="off"
-              />
-            </div>
-            <div>
-              <label htmlFor="forge-test-paths" className="mc-label mb-1 block">
-                Test paths (comma-separated, optional)
-              </label>
-              <input
-                id="forge-test-paths"
-                className="mc-input"
-                value={testPaths}
-                onChange={(event) => setTestPaths(event.target.value)}
-                autoComplete="off"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <button
-                type="submit"
-                className="mc-btn mc-btn-primary w-full justify-center"
-                disabled={!valid || submit.isPending}
-                aria-busy={submit.isPending}
-              >
-                <Shield size={13} /> Queue Forge job
-              </button>
-              <p className="mt-2 text-[11px] text-text-3">{HONESTY_NOTE}</p>
-            </div>
-          </form>
-          {submit.error ? (
-            <div className="mt-3" role="alert">
-              <PilotErrorNote error={submit.error} />
-            </div>
-          ) : null}
+            </>
+          )}
         </section>
-      </PilotGate>
+      ) : null}
+
+      <section id="forge-intake" className="mc-panel p-5" aria-label="New work order">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="mc-card-title">New work order</h3>
+            <p className="mc-caption mt-1">
+              Clear goal and acceptance criteria only. Code-scope jobs require an approved contract
+              reference before dispatch; this pilot intake cannot supply arbitrary repository or
+              command text.
+            </p>
+          </div>
+          <button type="button" className="mc-icon-btn" aria-label="Refresh Forge status" onClick={() => void status.refetch()}>
+            <RefreshCw size={13} className={status.isFetching ? 'animate-spin' : ''} />
+          </button>
+        </div>
+        <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
+          <div>
+            <label htmlFor="work-request" className="mc-label mb-1 block">Request ID</label>
+            <input id="work-request" className="mc-input" value={requestId} onChange={(e) => setRequestId(e.target.value)} />
+          </div>
+          <div>
+            <label htmlFor="work-title" className="mc-label mb-1 block">Title</label>
+            <input id="work-title" className="mc-input" value={effectiveTitle} onChange={(e) => setTitle(e.target.value)} />
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="work-goal" className="mc-label mb-1 block">Task</label>
+            <textarea id="work-goal" aria-label="Task" className="mc-textarea" value={effectiveGoal} onChange={(e) => setGoal(e.target.value)} placeholder="Describe the bounded change" />
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="work-acceptance" className="mc-label mb-1 block">Acceptance criteria (one per line)</label>
+            <textarea id="work-acceptance" className="mc-textarea" value={acceptance} onChange={(e) => setAcceptance(e.target.value)} />
+          </div>
+          <div className="sm:col-span-2">
+            <button type="submit" className="mc-btn mc-btn-primary" disabled={!effectiveTitle.trim() || !effectiveGoal.trim() || submit.isPending}>
+              Submit work order
+            </button>
+          </div>
+        </form>
+        {submit.error ? <div className="mt-3"><ErrorBlock detail={failureLabel(submit.error)} /></div> : null}
+        <details className="mt-4 border-t border-line pt-3">
+          <summary className="mc-label cursor-pointer">Metrics and API diagnostics</summary>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-control border border-line bg-ink-1 px-3 py-2">
+              <div className="mc-label">Total jobs</div>
+              <div className="mc-value mt-1 text-sm text-text-1">{metrics.data?.metrics.total_jobs ?? '—'}</div>
+            </div>
+            <div className="rounded-control border border-line bg-ink-1 px-3 py-2">
+              <div className="mc-label">Passed gates</div>
+              <div className="mc-value mt-1 text-sm text-text-1">{metrics.data?.metrics.passed ?? '—'}</div>
+            </div>
+            <div className="rounded-control border border-line bg-ink-1 px-3 py-2">
+              <div className="mc-label">Blocked</div>
+              <div className="mc-value mt-1 text-sm text-text-1">{metrics.data?.metrics.blocked ?? '—'}</div>
+            </div>
+            <div className="rounded-control border border-line bg-ink-1 px-3 py-2">
+              <div className="mc-label">Verdict mix</div>
+              <div className="mc-value mt-1 text-xs text-text-1">
+                {Object.entries(metrics.data?.metrics.verdict_mix ?? {}).map(([k, v]) => `${k}:${v}`).join(', ') || '—'}
+              </div>
+            </div>
+          </div>
+          <p className="mc-caption mt-2">Caveats: {[...(status.data?.caveats ?? []), ...(metrics.data?.caveats ?? [])].join(', ') || 'none reported'}</p>
+        </details>
+      </section>
+
+      <ConfirmDialog
+        open={confirmDispatch}
+        title="Dispatch the next eligible job?"
+        body="The server claims the next queued job under Blacksmith policy. The receipt names the job actually claimed. No ship, merge or release is performed."
+        confirmLabel="Confirm dispatch"
+        busy={runDispatch.isPending}
+        onConfirm={() => runDispatch.mutate()}
+        onCancel={() => setConfirmDispatch(false)}
+      />
     </div>
   )
 }

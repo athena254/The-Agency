@@ -33,6 +33,7 @@ import {
   type ToolsView,
 } from '../api/observe'
 import { useCsrf } from '../api/pilot'
+import { scopeKey, useScope } from '../components/Butler/queries'
 import { useAuth } from '../stores/auth'
 import { Chip, LoadingBlock, PanelRow, PilotErrorNote, PilotGate, StateChip } from './PilotShared'
 import { stateTone, type Tone } from '../components/tones'
@@ -460,6 +461,7 @@ function ToolsBody({ view }: { view: ToolsView }) {
 }
 
 export function ObservabilityPage() {
+  const scope = useScope()
   const token = useAuth((s) => s.ownerToken)
   const csrf = useCsrf()
   const enabled = Boolean(token)
@@ -467,40 +469,40 @@ export function ObservabilityPage() {
   const [auditLimit, setAuditLimit] = useState(50)
 
   const directTasks = useQuery({
-    queryKey: ['observe-tasks-direct', token, taskLimit],
+    queryKey: scopeKey(scope, 'observe-tasks-direct', String(taskLimit)),
     queryFn: () => fetchObserveTasks(csrf, taskLimit),
     enabled,
   })
   const directAudit = useQuery({
-    queryKey: ['observe-audit-direct', token, auditLimit],
+    queryKey: scopeKey(scope, 'observe-audit-direct', String(auditLimit)),
     queryFn: () => fetchObserveAudit(csrf, auditLimit),
     enabled,
   })
   const directOwner = useQuery({
-    queryKey: ['observe-owner-direct', token],
+    queryKey: scopeKey(scope, 'observe-owner-direct'),
     queryFn: () => fetchObserveOwner(csrf),
     enabled,
   })
   const directRuntime = useQuery({
-    queryKey: ['observe-runtime-direct', token],
+    queryKey: scopeKey(scope, 'observe-runtime-direct'),
     queryFn: () => fetchObserveRuntime(csrf),
     enabled,
   })
 
   const overview = useQuery({
-    queryKey: ['observe-overview', token],
+    queryKey: scopeKey(scope, 'observe-overview'),
     queryFn: () => fetchObserveOverview(csrf),
     enabled,
     refetchInterval: 15_000,
   })
   const skills = useQuery({
-    queryKey: ['observe-skills', token],
+    queryKey: scopeKey(scope, 'observe-skills'),
     queryFn: () => fetchObserveSkills(csrf),
     enabled,
     refetchInterval: 30_000,
   })
   const tools = useQuery({
-    queryKey: ['observe-tools', token],
+    queryKey: scopeKey(scope, 'observe-tools'),
     queryFn: () => fetchObserveTools(csrf),
     enabled,
     refetchInterval: 30_000,

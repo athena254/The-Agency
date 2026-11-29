@@ -27,6 +27,12 @@ export class ApiError extends Error {
   }
 }
 
+/** Non-secret UI scope, matching the Butler `['mc', session, workspace, ...]` keys. */
+export function currentCacheScope(): string {
+  const { sessionId, workspaceId } = useAuth.getState()
+  return `${sessionId}|${workspaceId ?? 'personal'}`
+}
+
 function authHeaders(): Record<string, string> {
   const { ownerToken } = useAuth.getState()
   return ownerToken ? { Authorization: `Bearer ${ownerToken}` } : {}

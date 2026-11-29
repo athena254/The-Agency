@@ -1,451 +1,1272 @@
-import { useCallback, useState } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Calculator, FolderKanban, RefreshCw, ShieldCheck } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Check, Plus, RefreshCw } from 'lucide-react'
 import {
   cancelTask,
+  fetchCapabilities,
   fetchTasks,
   fetchThreads,
   fetchVerification,
   isPilotAuthFailure,
   pilotErrorMessage,
-  submitCalculatorTask,
   useCsrf,
-  type OwnerTaskView,
-  type VerificationView,
 } from '../api/pilot'
-import { useTaskSettle } from '../api/useTaskSettle'
-import { useAuth } from '../stores/auth'
-import { ConfirmDialog, EmptyState } from '../components/ui'
+import { fetchObserveTasks, type TaskView as ObserveTask } from '../api/observe'
+import {
+  createPlanningItem,
+  executionGroup,
+  failureLabel,
+  fetchPlanningItem,
+  fetchPlanningItems,
+  planningCard,
+  plainExcerpt,
+  updatePlanningItem,
+  type BoardCard,
+  type OwnerCapabilities,
+  type PlanningItem,
+} from '../api/planning'
+import {
+  decideIncoming,
+  decisionSummary,
+  fetchIncoming,
+  primaryDestination,
+  type IncomingDecision,
+  type IncomingItem,
+} from '../api/intake'
+import { useAuth, pilotRequest } from '../stores/auth'
+import { scopeKey, useScope } from '../components/Butler/queries'
 import { useToast } from '../components/toast'
-import { stateTone } from '../components/tones'
-import { Chip, LoadingBlock, PanelRow, PilotErrorNote, PilotGate, StateChip } from './PilotShared'
+import { Badge, ConfirmDialog, EmptyState, ErrorBlock, LoadingBlock, Notice } from '../components/ui'
+import { formatDateTime } from '../lib/format'
 
+/*
+  Tasks: one URL-controlled board/list over two honest sources. Execution comes
+  from owner pilot tasks (plus observe status when available); planning comes
+  from durable owner-scoped planning records. Moving a planning item never
+  dispatches work, and dragging execution cards is not offered.
+*/
+
+type Scope = 'execution' | 'planning' | 'incoming'
+type Layout = 'board' | 'list'
+
+interface Attribution {
+  requestedBy: string | null
+  routedTo: string | null
+  executedBy: string | null
+  reviewedBy: string | null
+  requestId: string | null
+}
+
+interface StaleDecision {
+  id: string
+  action: IncomingDecision
+  reason: string
+  item: IncomingItem | null
+}
+
+interface Group {
+  key: string
+  label: string
+  tone: 'muted' | 'signal' | 'amber' | 'green' | 'red'
+}
+
+const EXECUTION_GROUPS: Group[] = [
+  { key: 'queued', label: 'Queued', tone: 'signal' },
+  { key: 'running', label: 'Running', tone: 'signal' },
+  { key: 'attention', label: 'Needs attention', tone: 'amber' },
+  { key: 'stop', label: 'Stop requested', tone: 'amber' },
+  { key: 'completed', label: 'Completed', tone: 'green' },
+  { key: 'closed', label: 'Closed', tone: 'muted' },
+  { key: 'other', label: 'Other', tone: 'muted' },
+]
+const PLANNING_GROUPS: Group[] = [
+  { key: 'backlog', label: 'Backlog', tone: 'muted' },
+  { key: 'ready', label: 'Ready', tone: 'signal' },
+  { key: 'in_progress', label: 'In progress', tone: 'signal' },
+  { key: 'done', label: 'Done', tone: 'green' },
+  { key: 'other', label: 'Other', tone: 'muted' },
+]
 export function TasksPage() {
+  const mcScope = useScope()
   const token = useAuth((s) => s.ownerToken)
   const setOwnerToken = useAuth((s) => s.setOwnerToken)
   const setAuthNotice = useAuth((s) => s.setAuthNotice)
   const csrf = useCsrf()
   const toast = useToast()
+  const [params, setParams] = useSearchParams()
+  const selectedWorkspace = useAuth((state) => state.workspaceId)
+  const setSelectedWorkspace = useAuth((state) => state.setWorkspaceId)
 
-  const [verifyTaskId, setVerifyTaskId] = useState<string | null>(null)
-  const [selectedThread, setSelectedThread] = useState('')
-  const [calcRequestId, setCalcRequestId] = useState(() => `ui-${Date.now()}`)
-  const [expression, setExpression] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [calcError, setCalcError] = useState<string | null>(null)
-  const [cancelTarget, setCancelTarget] = useState<OwnerTaskView | null>(null)
-  const [cancelBusy, setCancelBusy] = useState(false)
+  const rawScope = params.get('scope')
+  const scope: Scope = rawScope === 'planning' || rawScope === 'incoming' ? rawScope : 'execution'
+  const mobileDefault =
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+  const viewParam = params.get('view')
+  const layout: Layout =
+    viewParam === 'board' || viewParam === 'list' ? viewParam : mobileDefault ? 'list' : 'board'
+  const selectedId = params.get('task')
+  const search = params.get('q') ?? ''
+  const statusFilter = params.get('status') ?? ''
+  const agentFilter = params.get('agent') ?? ''
+  const typeFilter = params.get('type') ?? ''
+  const workspace = selectedWorkspace ?? params.get('workspace') ?? ''
+  const incomingStatus = params.get('incoming_status') ?? ''
+  const requesterKind = params.get('requester_kind') ?? ''
+  const connectionFilter = params.get('connection') ?? ''
+  const selectedIncomingId = params.get('request')
 
-  const tasks = useQuery({
-    queryKey: ['pilot-tasks', token],
-    queryFn: () => fetchTasks(csrf),
+  const [cursor, setCursor] = useState<string | null>(null)
+  const [newOpen, setNewOpen] = useState(false)
+  const [newMode, setNewMode] = useState<'plan' | 'run' | null>(null)
+  const [planTitle, setPlanTitle] = useState('')
+  const [planDescription, setPlanDescription] = useState('')
+  const [planDue, setPlanDue] = useState('')
+  const [planPriority, setPlanPriority] = useState('')
+  const [draftThread, setDraftThread] = useState('')
+  const [draftMessage, setDraftMessage] = useState('')
+  const [draftReviewed, setDraftReviewed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [cancelTarget, setCancelTarget] = useState<BoardCard | null>(null)
+  const [pendingMove, setPendingMove] = useState<{ id: string; status: string; label: string } | null>(null)
+  const [moveError, setMoveError] = useState<string | null>(null)
+  const [decisionDraft, setDecisionDraft] = useState<{
+    item: IncomingItem
+    decision: IncomingDecision
+  } | null>(null)
+  const [decisionReason, setDecisionReason] = useState('')
+  const [decisionError, setDecisionError] = useState<string | null>(null)
+  const [staleDecision, setStaleDecision] = useState<StaleDecision | null>(null)
+
+  const boardRef = useRef<HTMLDivElement>(null)
+  const scrollPosition = useRef(0)
+  const cardRefs = useRef(new Map<string, HTMLButtonElement>())
+
+  const setParam = (key: string, value: string | null) => {
+    const next = new URLSearchParams(params)
+    if (value === null || value === '') next.delete(key)
+    else next.set(key, value)
+    setParams(next)
+  }
+
+  const handleAuthFailure = (error: unknown) => {
+    if (isPilotAuthFailure(error)) {
+      setAuthNotice(pilotErrorMessage(error))
+      setOwnerToken(null)
+    }
+  }
+
+  const execution = useQuery({
+    queryKey: scopeKey(mcScope, 'pilot-tasks'),
+    queryFn: () => fetchTasks(csrf, 100),
     enabled: Boolean(token),
     refetchInterval: 10_000,
   })
-
-  const threads = useQuery({
-    queryKey: ['pilot-threads', token],
-    queryFn: () => fetchThreads(csrf),
-    enabled: Boolean(token),
+  const observed = useQuery({
+    queryKey: scopeKey(mcScope, 'observe-tasks'),
+    queryFn: () => fetchObserveTasks(csrf, 100),
+    enabled: Boolean(token && csrf),
     refetchInterval: 15_000,
   })
-
+  const planning = useQuery({
+    queryKey: [...scopeKey(mcScope, 'planning-items'), cursor],
+    queryFn: () => fetchPlanningItems(csrf, { limit: 100, cursor }),
+    enabled: Boolean(token && csrf),
+    placeholderData: (previous) => previous,
+  })
+  const incoming = useQuery({
+    queryKey: [...scopeKey(mcScope, 'incoming'), workspace, incomingStatus, requesterKind, connectionFilter],
+    queryFn: () =>
+      fetchIncoming(csrf, {
+        workspace: workspace || undefined,
+        status: incomingStatus || undefined,
+        kind: requesterKind || undefined,
+        connection: connectionFilter || undefined,
+      }),
+    enabled: Boolean(token && csrf),
+    refetchInterval: 15_000,
+    placeholderData: (previous) => previous,
+  })
+  const incomingAttribution = useQuery({
+    queryKey: [...scopeKey(mcScope, 'incoming-attribution'), workspace],
+    queryFn: () => fetchIncoming(csrf, { workspace: workspace || undefined }),
+    enabled: Boolean(token && csrf),
+    staleTime: 30_000,
+  })
+  const threads = useQuery({
+    queryKey: scopeKey(mcScope, 'pilot-threads'),
+    queryFn: () => fetchThreads(csrf),
+    enabled: Boolean(token && newMode === 'run'),
+  })
+  const capabilities = useQuery({
+    queryKey: scopeKey(mcScope, 'pilot-capabilities'),
+    queryFn: () => fetchCapabilities(csrf) as Promise<OwnerCapabilities>,
+    enabled: Boolean(token && csrf),
+    staleTime: 60_000,
+  })
   const verification = useQuery({
-    queryKey: ['pilot-verification', verifyTaskId, token],
-    queryFn: () => fetchVerification(csrf, verifyTaskId as string),
-    enabled: Boolean(token) && Boolean(verifyTaskId),
+    queryKey: scopeKey(mcScope, 'pilot-verification', selectedId),
+    queryFn: () => fetchVerification(csrf, selectedId as string),
+    enabled: Boolean(token && csrf && selectedId),
   })
 
-  const handleAuthFailure = useCallback(
-    (message: string) => {
-      setAuthNotice(message)
-      setOwnerToken(null)
-    },
-    [setAuthNotice, setOwnerToken],
-  )
+  const observedById = useMemo(() => {
+    const map = new Map<string, ObserveTask>()
+    for (const task of observed.data?.tasks ?? []) map.set(task.task_id, task)
+    return map
+  }, [observed.data])
+  const planningById = useMemo(() => {
+    const map = new Map<string, PlanningItem>()
+    for (const item of planning.data?.items ?? []) map.set(item.id, item)
+    return map
+  }, [planning.data])
 
-  const settleVerification = useCallback(
-    (taskId: string) => fetchVerification(csrf, taskId),
-    [csrf],
-  )
-
-  const [calcTaskId, setCalcTaskId] = useState<string | null>(null)
-  const calcState = useTaskSettle<VerificationView>({
-    csrf,
-    taskId: calcTaskId,
-    settle: settleVerification,
-    onAuthFailure: handleAuthFailure,
-  })
-
-  const confirmCancel = useCallback(async () => {
-    if (!cancelTarget) return
-    setCancelBusy(true)
-    try {
-      await cancelTask(csrf, cancelTarget.task_id, `ui-${Date.now()}`)
-      toast(`Cancellation requested for ${cancelTarget.task_id}`, 'success')
-      setCancelTarget(null)
-      void tasks.refetch()
-    } catch (err) {
-      if (isPilotAuthFailure(err)) {
-        handleAuthFailure(pilotErrorMessage(err))
-      }
-      toast(`Cancellation failed: ${pilotErrorMessage(err)}`, 'danger')
-    } finally {
-      setCancelBusy(false)
+  const cards = useMemo<BoardCard[]>(() => {
+    const list: BoardCard[] = []
+    if (execution.data) {
+      for (const task of execution.data.tasks) list.push(executionGroup(task, observedById.get(task.task_id)))
     }
-  }, [cancelTarget, csrf, handleAuthFailure, tasks, toast])
+    if (planning.data) for (const item of planning.data.items) list.push(planningCard(item))
+    return list
+  }, [execution.data, observedById, planning.data])
 
-  const submitCalc = useCallback(async () => {
-    const requestId = calcRequestId.trim()
-    const expr = expression.trim()
-    if (!requestId || !selectedThread || !expr || submitting) return
-    setSubmitting(true)
-    setCalcError(null)
+  const selected = cards.find((card) => card.id === selectedId) ?? null
+  const groups = scope === 'execution' ? EXECUTION_GROUPS : PLANNING_GROUPS
+  const limited = Boolean(
+    planning.data?.limited ||
+      planning.data?.next_cursor ||
+      (execution.data?.tasks.length ?? 0) >= 100,
+  )
+  const visible = cards.filter((card) => {
+    if (card.source !== scope) return false
+    if (statusFilter && card.group !== statusFilter) return false
+    if (typeFilter && card.type !== typeFilter) return false
+    if (agentFilter) {
+      const id = card.actualAgent?.id ?? card.plannedAgent
+      if (id !== agentFilter) return false
+    }
+    const needle = search.trim().toLowerCase()
+    return !needle || [card.title, card.excerpt ?? '', card.id].some((v) => v.toLowerCase().includes(needle))
+  })
+  const grouped = groups.map((group) => ({
+    ...group,
+    items: visible.filter((card) => card.group === group.key),
+  }))
+  const availableAgents = [...new Set(cards.map((card) => card.actualAgent?.id ?? card.plannedAgent).filter(Boolean))] as string[]
+  const runsAvailable = (capabilities.data?.collaboration_runs as { status?: string } | undefined)?.status === 'Available'
+
+  const attributionById = useMemo(() => {
+    const map = new Map<string, Attribution>()
+    for (const item of incomingAttribution.data?.items ?? []) {
+      const attribution: Attribution = {
+        requestedBy: item.requested_by,
+        routedTo: item.routed_to,
+        executedBy: item.executed_by,
+        reviewedBy: item.reviewed_by,
+        requestId: item.id,
+      }
+      for (const target of [item.primary_task_id, item.primary_work_order_id, item.result_ref].filter(
+        (value): value is string => Boolean(value),
+      )) {
+        map.set(target, attribution)
+      }
+    }
+    return map
+  }, [incomingAttribution.data])
+  const allIncoming = incoming.data?.items ?? []
+  const selectedIncoming = allIncoming.find((item) => item.id === selectedIncomingId) ?? null
+  const canDecideIncoming = Boolean(
+    selectedIncoming &&
+      (selectedIncoming.available_actions.length === 0 ||
+        selectedIncoming.available_actions.some((action) =>
+          /decid|review|accept|clarif|declin/i.test(action),
+        )),
+  )
+  const attributionItems = incomingAttribution.data?.items ?? []
+  const incomingStatuses = [...new Set(attributionItems.map((item) => item.status))].sort()
+  const incomingConnections = [...new Set(attributionItems.map((item) => item.connector_id).filter(
+    (value): value is string => Boolean(value),
+  ))].sort()
+  const visibleIncoming = allIncoming
+
+  const selectCard = (card: BoardCard) => {
+    scrollPosition.current = boardRef.current?.scrollTop ?? 0
+    setParam('task', card.id)
+  }
+  const closeDetail = () => {
+    setParam('task', null)
+    const id = selectedId
+    window.requestAnimationFrame(() => {
+      if (boardRef.current) boardRef.current.scrollTop = scrollPosition.current
+      if (id) cardRefs.current.get(id)?.focus()
+    })
+  }
+
+  // Current scope preselection: the first thread available to this owner.
+  const effectiveThread = draftThread || threads.data?.threads[0]?.id || ''
+
+  const applyMove = async (id: string, status: string, version: number, label: string) => {
+    setMoveError(null)
+    setPendingMove({ id, status, label })
     try {
-      const view = await submitCalculatorTask(csrf, {
-        request_id: requestId,
-        thread_id: selectedThread,
-        expression: expr,
+      await updatePlanningItem(csrf, id, {
+        status: status as 'backlog' | 'ready' | 'in_progress' | 'done',
+        version,
       })
-      setCalcTaskId(view.task_id)
-      setCalcRequestId(`ui-${Date.now()}`)
-      setExpression('')
-      toast('Calculator task submitted', 'success')
-    } catch (err) {
-      if (isPilotAuthFailure(err)) {
-        handleAuthFailure(pilotErrorMessage(err))
+      setPendingMove(null)
+      void planning.refetch()
+      toast(`Moved to ${label}. No execution was started.`, 'success')
+    } catch (error) {
+      handleAuthFailure(error)
+      if (error && typeof error === 'object' && 'status' in error && error.status === 409) {
+        setMoveError('This item changed on the server. Refresh and reapply the move.')
+      } else {
+        setMoveError(failureLabel(error))
       }
-      setCalcError(pilotErrorMessage(err))
-    } finally {
-      setSubmitting(false)
     }
-  }, [
-    calcRequestId,
-    csrf,
-    expression,
-    handleAuthFailure,
-    selectedThread,
-    submitting,
-    toast,
-  ])
+  }
 
-  const list = tasks.data?.tasks ?? []
-  const threadList = threads.data?.threads ?? []
-  const calcView = calcState.view
-  const calcReceipt = calcState.settled
-  const calcPollError = calcState.error
+  const reapplyMove = async () => {
+    if (!pendingMove) return
+    try {
+      const fresh = await fetchPlanningItem(csrf, pendingMove.id)
+      await updatePlanningItem(csrf, pendingMove.id, {
+        status: pendingMove.status as 'backlog' | 'ready' | 'in_progress' | 'done',
+        version: fresh.version,
+      })
+      setPendingMove(null)
+      setMoveError(null)
+      void planning.refetch()
+      toast(`Moved to ${pendingMove.label}.`, 'success')
+    } catch (error) {
+      handleAuthFailure(error)
+      setMoveError(failureLabel(error))
+    }
+  }
+
+  const createPlan = async () => {
+    if (!planTitle.trim()) return
+    setBusy(true)
+    setFormError(null)
+    try {
+      await createPlanningItem(csrf, {
+        request_id: crypto.randomUUID(),
+        title: planTitle.trim(),
+        description: planDescription.trim() || undefined,
+        due_date: planDue || undefined,
+        priority: planPriority === '' ? undefined : (planPriority as 'low' | 'medium' | 'high'),
+      })
+      setPlanTitle('')
+      setPlanDescription('')
+      setPlanDue('')
+      setPlanPriority('')
+      setNewOpen(false)
+      setNewMode(null)
+      void planning.refetch()
+      toast('Planning item saved. It was not dispatched.', 'success')
+    } catch (error) {
+      handleAuthFailure(error)
+      setFormError(failureLabel(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const sendDraft = async () => {
+    if (!effectiveThread || !draftMessage.trim() || busy) return
+    setBusy(true)
+    setFormError(null)
+    try {
+      const receipt = await pilotRequest<{ state: string; task_id: string | null }>(
+        '/api/pilot/tasks',
+        {
+          method: 'POST',
+          body: {
+            request_id: crypto.randomUUID(),
+            thread_id: effectiveThread,
+            message: draftMessage.trim(),
+          },
+          csrf,
+        },
+      )
+      setDraftReviewed(false)
+      setDraftMessage('')
+      setNewOpen(false)
+      setNewMode(null)
+      void execution.refetch()
+      toast(
+        `Request accepted (${receipt.state}). Execution result is not implied by acceptance.`,
+        'success',
+      )
+    } catch (error) {
+      handleAuthFailure(error)
+      setFormError(failureLabel(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const confirmCancel = async () => {
+    if (!cancelTarget) return
+    setBusy(true)
+    try {
+      await cancelTask(csrf, cancelTarget.id, crypto.randomUUID())
+      setCancelTarget(null)
+      void execution.refetch()
+      toast('Cancellation requested. Waiting for the server to confirm settlement.', 'success')
+    } catch (error) {
+      handleAuthFailure(error)
+      toast(failureLabel(error), 'danger')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const closeIncoming = () => {
+    setParam('request', null)
+    setDecisionDraft(null)
+    setDecisionError(null)
+    setStaleDecision(null)
+  }
+
+  const applyDecision = async (
+    target: { id: string; version: number },
+    decision: IncomingDecision,
+    reason: string,
+  ) => {
+    if (busy) return
+    setBusy(true)
+    setDecisionError(null)
+    try {
+      const result = await decideIncoming(csrf, target.id, {
+        version: target.version,
+        decision,
+        reason: reason.trim(),
+      })
+      if (!result.ok) {
+        setStaleDecision({ id: target.id, action: decision, reason, item: result.item })
+        return
+      }
+      setStaleDecision(null)
+      setDecisionDraft(null)
+      setDecisionReason('')
+      closeIncoming()
+      void incoming.refetch()
+      void incomingAttribution.refetch()
+      void execution.refetch()
+      toast(
+        `${decision.replace(/_/g, ' ')} recorded. Acceptance does not imply execution or release.`,
+        'success',
+      )
+    } catch (error) {
+      handleAuthFailure(error)
+      setDecisionError(failureLabel(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reapplyDecision = async () => {
+    if (!staleDecision) return
+    if (staleDecision.item?.decision) {
+      setDecisionError('A decision is already recorded on the refreshed request. No reapply was sent.')
+      return
+    }
+    if (!staleDecision.item) {
+      setDecisionError('409 — the refreshed record was not returned. Reload and review before reapplying.')
+      void incoming.refetch()
+      return
+    }
+    await applyDecision(
+      { id: staleDecision.id, version: staleDecision.item.version },
+      staleDecision.action,
+      staleDecision.reason,
+    )
+  }
+
+  const sourceError =
+    scope === 'incoming'
+      ? incoming.error
+      : ((scope === 'execution' ? execution.error : planning.error) ?? observed.error)
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-sm font-semibold text-text-1">Owner pilot tasks</h2>
-          <p className="mt-0.5 text-xs text-text-3">
-            Durable single-owner tasks. Cancellation is task-scoped and audited.
-          </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="mc-section-title mr-auto">Tasks</h2>
+        {scope === 'incoming' ? null : <div className="relative">
+          <button
+            type="button"
+            className="mc-btn mc-btn-primary"
+            aria-expanded={newOpen}
+            onClick={() => setNewOpen((open) => !open)}
+          >
+            <Plus size={13} /> New task
+          </button>
+          {newOpen ? (
+            <div className="mc-panel-raised absolute right-0 z-30 mt-1 w-56 p-1 shadow-[var(--mc-shadow-overlay)]">
+              <button type="button" className="mc-nav-item w-full" onClick={() => { setNewMode('plan'); setFormError(null) }}>
+                Plan work
+              </button>
+              <button type="button" className="mc-nav-item w-full" onClick={() => { setNewMode('run'); setFormError(null) }}>
+                Run with Butler
+              </button>
+              <Link
+                className="mc-nav-item w-full"
+                to={`/forge?work_order=${encodeURIComponent(planTitle.trim() || 'New scoped work order')}`}
+                onClick={() => setNewOpen(false)}
+              >
+                Forge work
+              </Link>
+            </div>
+          ) : null}
+         </div>}
+       </div>
+
+       <div className="flex flex-wrap items-center gap-2">
+         <div className="flex gap-1" role="group" aria-label="Task scope">
+          {(['execution', 'planning', 'incoming'] as Scope[]).map((item) => (
+            <button
+              key={item}
+              type="button"
+              data-testid={item === 'incoming' ? 'incoming-tab' : undefined}
+              className={`mc-btn${scope === item ? ' mc-btn-primary' : ''}`}
+              aria-pressed={scope === item}
+              onClick={() => {
+                const next = new URLSearchParams(params)
+                if (item === 'execution') next.delete('scope')
+                else next.set('scope', item)
+                if (item === 'incoming') {
+                  next.delete('task')
+                  setNewMode(null)
+                  setMoveError(null)
+                } else next.delete('request')
+                setParams(next)
+              }}
+            >
+              {item === 'execution' ? 'Execution' : item === 'planning' ? 'Planning' : 'Incoming'}
+            </button>
+          ))}
         </div>
+        {scope === 'incoming' ? null : <div className="flex gap-1" role="group" aria-label="Task layout">
+          {(['board', 'list'] as Layout[]).map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={`mc-btn${layout === item ? ' mc-btn-primary' : ''}`}
+              aria-pressed={layout === item}
+              onClick={() => setParam('view', item === (mobileDefault ? 'list' : 'board') ? null : item)}
+            >
+              {item === 'board' ? 'Board' : 'List'}
+            </button>
+          ))}
+        </div>}
         <button
           type="button"
-          className="mc-btn"
-          onClick={() => tasks.refetch()}
-          disabled={tasks.isFetching}
+          className="mc-icon-btn"
           aria-label="Refresh tasks"
+          onClick={() => {
+            void execution.refetch()
+            void observed.refetch()
+            void planning.refetch()
+            void incoming.refetch()
+            void incomingAttribution.refetch()
+          }}
+          disabled={execution.isFetching || planning.isFetching}
         >
-          <RefreshCw size={13} className={tasks.isFetching ? 'animate-spin' : ''} />
-          Refresh
+          <RefreshCw size={13} className={execution.isFetching ? 'animate-spin' : ''} />
         </button>
       </div>
 
-      <PilotGate>
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          {/* Task list */}
-          <section className="mc-panel overflow-hidden">
-            {tasks.isLoading ? (
-              <LoadingBlock />
-            ) : tasks.error ? (
-              <div className="p-4">
-                <PilotErrorNote error={tasks.error} />
+      {scope === 'incoming' ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="incoming-requester" className="sr-only">Filter incoming requests by requester</label>
+          <select id="incoming-requester" className="mc-select w-auto" value={requesterKind} onChange={(event) => setParam('requester_kind', event.target.value)}>
+            <option value="">All requesters</option>
+            <option value="human">Human</option>
+            <option value="external_agent">External agent</option>
+          </select>
+          <label htmlFor="incoming-connection" className="sr-only">Filter incoming requests by connector instance</label>
+          <select id="incoming-connection" className="mc-select w-auto" value={connectionFilter} onChange={(event) => setParam('connection', event.target.value)}>
+            <option value="">All connector instances</option>
+            {incomingConnections.map((id) => <option key={id} value={id}>{id}</option>)}
+          </select>
+          <label htmlFor="incoming-status" className="sr-only">Filter incoming requests by status</label>
+          <select id="incoming-status" className="mc-select w-auto" value={incomingStatus} onChange={(event) => setParam('incoming_status', event.target.value)}>
+            <option value="">All statuses</option>
+            {incomingStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
+          </select>
+          <label htmlFor="incoming-workspace" className="sr-only">Workspace for incoming requests</label>
+          <input
+            id="incoming-workspace"
+            className="mc-input max-w-[14rem]"
+            placeholder="Workspace ID (optional)"
+            value={workspace}
+            onChange={(event) => {
+              const value = event.target.value.trim()
+              setSelectedWorkspace(value || null)
+              setParam('workspace', value || null)
+            }}
+          />
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="task-search" className="sr-only">Search tasks</label>
+          <input
+            id="task-search"
+            className="mc-input max-w-xs"
+            placeholder="Search title, excerpt or ID"
+            value={search}
+            onChange={(event) => setParam('q', event.target.value)}
+          />
+          <label htmlFor="task-status" className="sr-only">Filter by status</label>
+          <select id="task-status" className="mc-select w-auto" value={statusFilter} onChange={(event) => setParam('status', event.target.value)}>
+            <option value="">All statuses</option>
+            {groups.map((group) => <option key={group.key} value={group.key}>{group.label}</option>)}
+          </select>
+          <label htmlFor="task-agent" className="sr-only">Filter by agent</label>
+          <select id="task-agent" className="mc-select w-auto" value={agentFilter} onChange={(event) => setParam('agent', event.target.value)}>
+            <option value="">All agents</option>
+            {availableAgents.map((id) => <option key={id} value={id}>{id}</option>)}
+          </select>
+          <label htmlFor="task-type" className="sr-only">Filter by item type</label>
+          <select id="task-type" className="mc-select w-auto" value={typeFilter} onChange={(event) => setParam('type', event.target.value)}>
+            <option value="">All types</option>
+            <option value="execution">Execution</option>
+            <option value="run">Run</option>
+            <option value="planning">Planning</option>
+          </select>
+        </div>
+      )}
+
+      {newMode ? (
+        <section className="mc-panel p-5" aria-label={newMode === 'plan' ? 'Plan work' : 'Run with Butler'}>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h3 className="mc-card-title">{newMode === 'plan' ? 'Plan work' : 'Run with Butler'}</h3>
+            <button type="button" className="mc-btn" onClick={() => { setNewMode(null); setDraftReviewed(false) }}>
+              Close
+            </button>
+          </div>
+          {newMode === 'plan' ? (
+            <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void createPlan() }}>
+              <div className="sm:col-span-2">
+                <label htmlFor="plan-title" className="mc-label mb-1 block">Title</label>
+                <input id="plan-title" className="mc-input" value={planTitle} onChange={(e) => setPlanTitle(e.target.value)} />
               </div>
-            ) : list.length === 0 ? (
-              <EmptyState
-                title="No tasks yet"
-                detail="Submit a task through the owner pilot API and it will appear here."
-              />
-            ) : (
-              <ul className="divide-y divide-line">
-                {list.map((task) => (
-                  <li
-                    key={task.task_id}
-                    className={`flex items-center gap-3 px-5 py-3${verifyTaskId === task.task_id ? ' bg-ink-1' : ''}`}
-                  >
-                    <FolderKanban size={15} className="flex-none text-text-3" />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm text-text-1">{task.request_id}</div>
-                      <div className="mc-value text-[11px] text-text-3">{task.task_id}</div>
-                    </div>
-                    <StateChip state={task.state} />
-                    <button
-                      type="button"
-                      className="mc-btn flex-none"
-                      onClick={() =>
-                        setVerifyTaskId((current) =>
-                          current === task.task_id ? null : task.task_id,
-                        )
-                      }
-                      aria-pressed={verifyTaskId === task.task_id}
-                    >
-                      {verifyTaskId === task.task_id ? 'Hide receipt' : 'Verify'}
-                    </button>
-                    {task.state === 'RUNNING' || task.state === 'ADMITTED' ? (
-                      <button
-                        type="button"
-                        className="mc-btn mc-btn-danger flex-none"
-                        onClick={() => setCancelTarget(task)}
-                      >
-                        Cancel
-                      </button>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* Verification + calculator */}
-          <div className="space-y-4">
-            <section className="mc-panel flex flex-col p-5">
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
-                  <ShieldCheck size={14} className="text-text-3" /> Task verification
-                </h3>
-                <div className="flex items-center gap-2">
-                  <span className="mc-label">GET /api/pilot/tasks/:id/verification</span>
-                  <button
-                    type="button"
-                    className="mc-icon-btn"
-                    aria-label="Refresh verification"
-                    onClick={() => verification.refetch()}
-                    disabled={!verifyTaskId || verification.isFetching}
-                  >
-                    <RefreshCw
-                      size={13}
-                      className={verification.isFetching ? 'animate-spin' : ''}
-                    />
-                  </button>
-                </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="plan-description" className="mc-label mb-1 block">Description</label>
+                <textarea id="plan-description" className="mc-textarea" value={planDescription} onChange={(e) => setPlanDescription(e.target.value)} />
               </div>
-
-              {!verifyTaskId ? (
-                <p className="text-xs leading-relaxed text-text-3">
-                  Choose Verify on a task to read its independent calculator receipt.
-                </p>
-              ) : verification.isLoading ? (
-                <LoadingBlock />
-              ) : verification.error ? (
-                <PilotErrorNote error={verification.error} />
-              ) : verification.data ? (
-                <VerificationBody data={verification.data} />
-              ) : null}
-            </section>
-
-            <section className="mc-panel flex flex-col p-5">
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
-                  <Calculator size={14} className="text-text-3" /> Calculator task
-                </h3>
-                <span className="mc-label">POST /api/pilot/calculator-tasks</span>
+              <div>
+                <label htmlFor="plan-due" className="mc-label mb-1 block">Due date (saved explicitly)</label>
+                <input id="plan-due" type="date" className="mc-input" value={planDue} onChange={(e) => setPlanDue(e.target.value)} />
               </div>
-
-              <form
-                className="space-y-3"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  void submitCalc()
-                }}
-              >
-                <div>
-                  <label htmlFor="calc-request" className="mc-label mb-1 block">
-                    Request ID
-                  </label>
-                  <input
-                    id="calc-request"
-                    className="mc-input"
-                    value={calcRequestId}
-                    onChange={(e) => setCalcRequestId(e.target.value)}
-                    autoComplete="off"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="calc-thread" className="mc-label mb-1 block">
-                    Thread
-                  </label>
-                  <select
-                    id="calc-thread"
-                    className="mc-input"
-                    value={selectedThread}
-                    onChange={(e) => setSelectedThread(e.target.value)}
-                  >
-                    <option value="">— select thread —</option>
-                    {threadList.map((thread) => (
-                      <option key={thread.id} value={thread.id}>
-                        {thread.title}
-                      </option>
-                    ))}
-                  </select>
-                  {threadList.length === 0 ? (
-                    <p className="mt-1 text-[11px] text-amber">
-                      No threads yet — create one on the Threads page.
-                    </p>
-                  ) : null}
-                </div>
-                <div>
-                  <label htmlFor="calc-expression" className="mc-label mb-1 block">
-                    Expression
-                  </label>
-                  <input
-                    id="calc-expression"
-                    className="mc-input"
-                    value={expression}
-                    onChange={(e) => setExpression(e.target.value)}
-                    placeholder="2 + 3 * 4"
-                    autoComplete="off"
-                  />
-                  <p className="mt-1 text-[11px] text-text-3">
-                    Bounded integer arithmetic: + - * and parentheses.
-                  </p>
-                </div>
-                <button
-                  type="submit"
-                  className="mc-btn mc-btn-primary w-full justify-center"
-                  aria-busy={submitting}
-                  disabled={
-                    submitting ||
-                    !csrf ||
-                    !selectedThread ||
-                    !expression.trim() ||
-                    !calcRequestId.trim()
-                  }
-                >
-                  <Calculator size={13} /> Submit calculator task
+              <div>
+                <label htmlFor="plan-priority" className="mc-label mb-1 block">Priority (saved explicitly)</label>
+                <select id="plan-priority" className="mc-select" value={planPriority} onChange={(e) => setPlanPriority(e.target.value)}>
+                  <option value="">Not saved</option>
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <p className="mc-caption mb-2">Scope: owner planning board · saving does not dispatch.</p>
+                <button type="submit" className="mc-btn mc-btn-primary" disabled={busy || !planTitle.trim()}>
+                  Save planning item
                 </button>
-              </form>
-
-              {calcError || calcPollError ? (
-                <div className="mt-3" role="alert">
-                  <PilotErrorNote error={calcError ?? calcPollError} />
+              </div>
+            </form>
+          ) : (
+            <div className="space-y-3">
+              <p className="mc-caption">Review the draft before sending. Nothing is dispatched by saving or moving a planning item.</p>
+              <label htmlFor="draft-thread" className="mc-label block">Thread</label>
+              <select id="draft-thread" className="mc-select" value={effectiveThread} onChange={(e) => setDraftThread(e.target.value)}>
+                <option value="">— select thread —</option>
+                {(threads.data?.threads ?? []).map((thread) => <option key={thread.id} value={thread.id}>{thread.title}</option>)}
+              </select>
+              <label htmlFor="draft-message" className="mc-label block">Message</label>
+              <textarea id="draft-message" className="mc-textarea" value={draftMessage} onChange={(e) => setDraftMessage(e.target.value)} />
+              {!draftReviewed ? (
+                <button type="button" className="mc-btn mc-btn-primary" disabled={!effectiveThread || !draftMessage.trim()} onClick={() => setDraftReviewed(true)}>
+                  Review draft
+                </button>
+              ) : (
+                <div className="mc-panel-raised p-3">
+                  <div className="mc-label mb-1">Reviewable draft</div>
+                  <p className="whitespace-pre-wrap text-xs text-text-1">{draftMessage}</p>
+                  <div className="mt-3 flex gap-2">
+                    <button type="button" className="mc-btn mc-btn-primary" disabled={busy} onClick={() => void sendDraft()}>
+                      <Check size={13} /> Send to Butler
+                    </button>
+                    <button type="button" className="mc-btn" onClick={() => setDraftReviewed(false)}>Edit</button>
+                  </div>
                 </div>
-              ) : null}
+              )}
+            </div>
+          )}
+          {formError ? <div className="mt-3"><ErrorBlock detail={formError} onRetry={() => setFormError(null)} /></div> : null}
+        </section>
+      ) : null}
 
-              {calcView ? (
-                <div className="mt-4 border-t border-line pt-4" aria-live="polite">
-                  <div className="mc-label mb-2">Task result</div>
-                  <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
-                    <PanelRow label="Task">{calcView.task_id}</PanelRow>
-                    <PanelRow label="State">
-                      <StateChip state={calcView.state} />
-                    </PanelRow>
-                    <PanelRow label="Replayed">{calcView.replayed ? 'yes' : 'no'}</PanelRow>
-                    <PanelRow label="Uncertain">{calcView.uncertain ? 'yes' : 'no'}</PanelRow>
-                    <PanelRow label="Error code">{calcView.error_code ?? '—'}</PanelRow>
-                    <PanelRow label="Usage">
-                      {`${calcView.usage.model_attempts} model / ${calcView.usage.tool_attempts} tool`}
-                    </PanelRow>
-                  </dl>
-                  {calcView.response ? (
-                    <div className="mt-3">
-                      <div className="mc-label mb-1">Response</div>
-                      <div className="whitespace-pre-wrap rounded-control border border-line bg-ink-1 px-3 py-2 text-sm text-text-1">
-                        {calcView.response}
+      {moveError ? (
+        <Notice tone="warning">
+          {moveError}{' '}
+          {pendingMove ? (
+            <button type="button" className="mc-btn ml-2" onClick={() => void reapplyMove()}>
+              Refresh and reapply
+            </button>
+          ) : null}
+        </Notice>
+      ) : null}
+
+      {scope === 'execution' && !runsAvailable ? (
+        <p className="mc-caption">
+          Collaboration runs: unavailable — reported capability does not include collaboration_runs.
+          Execution cards below are owner tasks only.
+        </p>
+      ) : null}
+
+      {scope === 'incoming' ? (
+        <div className="space-y-3">
+          <p className="mc-caption">
+            Requester kind is filtered by the server. This endpoint does not report a per-row requester type.
+          </p>
+          {!token ? (
+            <Notice tone="info">Sign in to open incoming requests.</Notice>
+          ) : incoming.isPending ? (
+            <LoadingBlock label="Loading incoming requests…" />
+          ) : incoming.error ? (
+            <ErrorBlock
+              title="Incoming requests unavailable"
+              detail={failureLabel(incoming.error)}
+              onRetry={() => void incoming.refetch()}
+            />
+          ) : visibleIncoming.length === 0 ? (
+            <EmptyState
+              title="No incoming requests"
+              detail={
+                (incomingAttribution.data?.items.length ?? 0) === 0
+                  ? 'Requests from authorized humans and external agents will appear here. No sample data is shown.'
+                  : 'No requests match the selected requester, connector or status filters.'
+              }
+            />
+          ) : (
+            <div className="mc-panel mc-table-wrap">
+              <table data-testid="incoming-table" className="w-full text-left">
+                <caption className="sr-only">Incoming work requests awaiting review</caption>
+                <thead>
+                  <tr className="border-b border-line">
+                    <th scope="col" className="mc-label px-2 py-2 font-normal">Requested by</th>
+                    <th scope="col" className="mc-label px-2 py-2 font-normal">Source</th>
+                    <th scope="col" className="mc-label px-2 py-2 font-normal">Task class</th>
+                    <th scope="col" className="mc-label px-2 py-2 font-normal">Goal</th>
+                    <th scope="col" className="mc-label px-2 py-2 font-normal">Proposed destination</th>
+                    <th scope="col" className="mc-label px-2 py-2 font-normal">Scope</th>
+                    <th scope="col" className="mc-label px-2 py-2 font-normal">Submitted</th>
+                    <th scope="col" className="mc-label px-2 py-2 font-normal">Decision</th>
+                    <th scope="col" className="mc-label px-2 py-2 font-normal"><span className="sr-only">Review</span></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {visibleIncoming.map((item) => (
+                    <tr key={item.id}>
+                      <td className="px-2 py-2 text-xs text-text-1">
+                        {item.requested_by ?? 'Not reported'}
+                        <div className="mc-caption">{item.requester_kind ?? 'Requester type not reported'}</div>
+                      </td>
+                      <td className="px-2 py-2 text-xs text-text-2">{item.source ?? '—'}</td>
+                      <td className="px-2 py-2 text-xs text-text-2">{item.work_type ?? 'Not reported'}</td>
+                      <td className="max-w-[18rem] px-2 py-2 text-xs text-text-1">
+                        <span className="block truncate" title={item.goal ?? undefined}>{item.goal ?? 'No goal reported'}</span>
+                      </td>
+                      <td className="px-2 py-2 text-xs text-text-2">{item.proposed_destination ?? 'Not reported'}</td>
+                      <td className="max-w-[16rem] px-2 py-2 text-xs text-text-2">
+                        <span className="block truncate" title={item.scope ?? undefined}>{item.scope ?? 'Not reported'}</span>
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2 mc-value text-xs text-text-2">
+                        {item.submitted_at ? formatDateTime(item.submitted_at, true) : 'Not reported'}
+                      </td>
+                      <td className="px-2 py-2 text-xs text-text-2">
+                        <span>{decisionSummary(item)}</span>
+                        <div className="mc-caption">Status: {item.status}</div>
+                      </td>
+                      <td className="px-2 py-2">
+                        <button
+                          type="button"
+                          className="mc-btn min-h-11"
+                          aria-label={`Review incoming request ${item.id}`}
+                          onClick={() => {
+                            setParam('task', null)
+                            setParam('request', item.id)
+                            setDecisionDraft(null)
+                            setDecisionError(null)
+                            setStaleDecision(null)
+                          }}
+                        >
+                          Review
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {incoming.data?.next_cursor || incoming.data?.limited ? (
+            <p className="mc-caption">Loaded window — additional requests may exist on the server.</p>
+          ) : null}
+        </div>
+      ) : (
+        <>
+      {sourceError ? (
+        <ErrorBlock
+          title={`${scope === 'execution' ? 'Execution' : 'Planning'} source unavailable`}
+          detail={failureLabel(sourceError)}
+          onRetry={() => {
+            if (scope === 'execution') void execution.refetch()
+            else void planning.refetch()
+          }}
+        />
+      ) : null}
+
+      {(scope === 'execution' ? execution.isPending : planning.isPending) ? (
+        <LoadingBlock label="Loading tasks…" />
+      ) : grouped.every((group) => group.items.length === 0) && !sourceError ? (
+        <EmptyState
+          title={scope === 'execution' ? 'No execution items' : 'No planning items'}
+          detail={
+            scope === 'execution'
+              ? 'Submitted owner tasks will appear here. A source outage hides only the affected type.'
+              : 'Plan work from New task. Saving a planning item never starts execution.'
+          }
+        />
+      ) : (
+        <div
+          ref={boardRef}
+          data-testid={layout === 'board' ? 'tasks-board' : 'tasks-list'}
+          className={layout === 'board' ? 'grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3' : 'space-y-3'}
+        >
+          {grouped.map((group) => (
+            <section key={group.key} className="mc-panel overflow-hidden" aria-label={group.label}>
+              <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+                <h3 className="mc-card-title">{group.label}</h3>
+                <span className="mc-label">
+                  {limited ? 'Loaded' : ''} {group.items.length}
+                </span>
+              </div>
+              {group.items.length === 0 ? (
+                <p className="px-3 py-4 text-xs text-text-3">No items in this group.</p>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {group.items.map((card) => (
+                    <li key={card.id} className="px-3 py-2.5">
+                      <button
+                        ref={(node) => {
+                          if (node) cardRefs.current.set(card.id, node)
+                          else cardRefs.current.delete(card.id)
+                        }}
+                        type="button"
+                        data-testid="task-card"
+                        className="w-full rounded-control px-1 py-1 text-left hover:bg-ink-1"
+                        aria-expanded={selectedId === card.id}
+                        onClick={() => selectCard(card)}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="min-w-0 flex-1 truncate text-sm text-text-1">{card.title}</span>
+                          <Badge tone={group.tone}>{card.status}</Badge>
+                        </div>
+                        {card.excerpt ? (
+                          <p className="mt-1 line-clamp-2 text-xs text-text-2">{plainExcerpt(card.excerpt)}</p>
+                        ) : null}
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 mc-caption">
+                          <Badge tone="muted">{card.type}</Badge>
+                          {card.actualAgent ? (
+                            <span>Actual: {card.actualAgent.label}</span>
+                          ) : card.plannedAgent ? (
+                            <span>Planned: {card.plannedAgent}</span>
+                          ) : (
+                            <span>Assignee unknown</span>
+                          )}
+                          {card.dueDate ? <span>Due {card.dueDate}</span> : null}
+                          {card.priority ? <span>Priority {card.priority}</span> : null}
+                          {card.stopRequested ? <Badge tone="amber">Stop requested</Badge> : null}
+                        </div>
+                        {card.reason || card.outcome ? (
+                          <p className="mt-1 text-[11px] text-amber">
+                            {card.reason ?? card.outcome}
+                          </p>
+                        ) : null}
+                        {attributionById.get(card.id) ? (
+                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 mc-caption">
+                            {attributionById.get(card.id)?.requestedBy ? (
+                              <span>Requested by: {attributionById.get(card.id)?.requestedBy}</span>
+                            ) : null}
+                            {attributionById.get(card.id)?.routedTo ? (
+                              <span>Routed to: {attributionById.get(card.id)?.routedTo}</span>
+                            ) : null}
+                            {attributionById.get(card.id)?.executedBy ? (
+                              <span>Executed by: {attributionById.get(card.id)?.executedBy}</span>
+                            ) : null}
+                            {attributionById.get(card.id)?.reviewedBy ? (
+                              <span>Reviewed by: {attributionById.get(card.id)?.reviewedBy}</span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ))}
+        </div>
+      )}
+        </>
+      )}
+
+      {scope !== 'incoming' && planning.data?.next_cursor ? (
+        <button
+          type="button"
+          className="mc-btn"
+          onClick={() => setCursor(planning.data?.next_cursor ?? null)}
+        >
+          Load next page of planning items
+        </button>
+      ) : null}
+
+      {selected ? (
+        <aside
+          data-testid="task-detail"
+          aria-label={`Details for ${selected.title}`}
+          className="fixed inset-0 z-40 overflow-y-auto bg-ink-1 p-5 md:inset-y-0 md:left-auto md:right-0 md:w-[min(480px,50vw)] md:border-l md:border-line md:p-4"
+        >
+          <div className="mc-panel p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="mc-section-title break-words">{selected.title}</h3>
+                <p className="mc-caption mt-1">{selected.id} · {selected.type}</p>
+              </div>
+              <button type="button" className="mc-btn" onClick={closeDetail}>Close details</button>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Badge tone="signal">Status: {selected.status}</Badge>
+              <Badge tone="muted">Type: {selected.type}</Badge>
+              {selected.stopRequested ? <Badge tone="amber">Stop requested</Badge> : null}
+            </div>
+
+            {selected.source === 'planning' ? (
+              <div className="mt-4">
+                <label htmlFor="task-move-to" className="mc-label mb-1 block">Move to</label>
+                <select
+                  id="task-move-to"
+                  data-testid="task-move-to"
+                  className="mc-select"
+                  value={selected.group}
+                  disabled={Boolean(pendingMove)}
+                  onChange={(event) => {
+                    const next = PLANNING_GROUPS.find((g) => g.key === event.target.value)
+                    if (next && selected.version !== undefined && next.key !== selected.group) {
+                      void applyMove(selected.id, next.key, selected.version, next.label)
+                    }
+                  }}
+                >
+                  {PLANNING_GROUPS.filter((g) => g.key !== 'other').map((g) => (
+                    <option key={g.key} value={g.key}>{g.label}</option>
+                  ))}
+                </select>
+                <p className="mc-caption mt-1">Keyboard and touch use the same update and failure handling. No execution is started.</p>
+              </div>
+            ) : null}
+
+            <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+              <Detail label="Actual agent" value={selected.actualAgent?.label ?? 'Not reported'} />
+              <Detail label="Requested by" value={attributionById.get(selected.id)?.requestedBy ?? 'Not reported'} />
+              <Detail label="Routed to" value={attributionById.get(selected.id)?.routedTo ?? 'Not reported'} />
+              <Detail label="Executed by" value={attributionById.get(selected.id)?.executedBy ?? selected.actualAgent?.label ?? 'Not reported'} />
+              <Detail label="Reviewed by" value={attributionById.get(selected.id)?.reviewedBy ?? 'Not reported'} />
+              <Detail label="Planned assignee" value={selected.plannedAgent ?? 'None saved'} />
+              <Detail label="Due date" value={selected.dueDate ?? 'Not saved'} />
+              <Detail label="Priority" value={selected.priority ?? 'Not saved'} />
+              <Detail label="Updated" value={selected.updatedAt ? formatDateTime(selected.updatedAt, true) : '—'} />
+              <Detail label="Raw status" value={selected.status} />
+            </dl>
+
+            <div className="mt-4 border-t border-line pt-4">
+              <div className="mc-label mb-1">{selected.source === 'planning' ? 'Owner notes' : 'Execution output'}</div>
+              <div className="whitespace-pre-wrap rounded-control border border-line bg-ink-1 px-3 py-2 text-xs text-text-1">
+                {selected.excerpt ?? 'No notes or output reported.'}
+              </div>
+            </div>
+
+            <div className="mt-4 border-t border-line pt-4">
+              <div className="mc-label mb-1">Timeline</div>
+              <p className="mc-caption">
+                {planningById.get(selected.id)?.timeline?.length
+                  ? planningById.get(selected.id)?.timeline?.map((event) => `${event.at} ${event.summary}`).join(' · ')
+                  : 'Timeline unavailable — the server did not return events for this item.'}
+              </p>
+            </div>
+
+            <div className="mt-4 border-t border-line pt-4">
+              <div className="mc-label mb-1">Verification (separate from execution)</div>
+              {selected.source === 'execution' ? (
+                verification.isPending ? (
+                  <LoadingBlock label="Loading verification…" />
+                ) : verification.error ? (
+                  <ErrorBlock detail={failureLabel(verification.error)} onRetry={() => void verification.refetch()} />
+                ) : verification.data ? (
+                  <div className="text-xs text-text-1">
+                    <p>Verdict: {verification.data.receipt?.status ?? verification.data.reason}</p>
+                    <p className="mc-caption mt-1">
+                      {verification.data.receipt
+                        ? `Evidence: ${verification.data.receipt.output_sha256} · criteria ${verification.data.receipt.criteria_sha256}`
+                        : 'Verification unavailable — no receipt is bound to this task.'}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="mc-caption">Verification unavailable.</p>
+                )
+              ) : (
+                <p className="mc-caption">Verification unavailable for a planning record. Link a related execution to inspect its verdict.</p>
+              )}
+            </div>
+
+            <div className="mt-4 border-t border-line pt-4">
+              <div className="mc-label mb-2">Links</div>
+              <ul className="flex flex-wrap gap-3 text-xs">
+                {selected.threadId ? <li><Link className="mc-link" to={`/threads?thread=${encodeURIComponent(selected.threadId)}`}>Thread</Link></li> : null}
+                {selected.actualAgent ? <li><Link className="mc-link" to={`/agents?agent=${encodeURIComponent(selected.actualAgent.id)}`}>Agent</Link></li> : null}
+                {selected.jobId ? <li><Link className="mc-link" to={`/forge?job=${encodeURIComponent(selected.jobId)}`}>Forge job</Link></li> : null}
+                {selected.dueDate ? <li><Link className="mc-link" to={`/calendar?view=agenda&date=${encodeURIComponent(selected.dueDate)}`}>Calendar</Link></li> : null}
+                {selected.evidenceId ? <li><Link className="mc-link" to="/evidence">Evidence</Link></li> : null}
+                {attributionById.get(selected.id)?.requestId ? (
+                  <li>
+                    <Link
+                      className="mc-link"
+                      to={`/tasks?scope=incoming&request=${encodeURIComponent(attributionById.get(selected.id)?.requestId ?? '')}`}
+                    >
+                      Incoming request
+                    </Link>
+                  </li>
+                ) : null}
+                {!selected.threadId && !selected.actualAgent && !selected.jobId && !selected.dueDate && !selected.evidenceId && !attributionById.get(selected.id)?.requestId ? (
+                  <li className="mc-caption">No linked records reported.</li>
+                ) : null}
+              </ul>
+            </div>
+
+            {selected.source === 'execution' && ['RUNNING', 'ADMITTED'].includes(selected.status.toUpperCase()) ? (
+              <div className="mt-4 border-t border-line pt-4">
+                <button
+                  type="button"
+                  className="mc-btn mc-btn-danger"
+                  onClick={() => setCancelTarget(selected)}
+                >
+                  Cancel task
+                </button>
+                <p className="mc-caption mt-1">Requests cancellation explicitly; authoritative state changes only when the server settles it.</p>
+              </div>
+            ) : null}
+          </div>
+        </aside>
+      ) : null}
+
+      {selectedIncoming ? (
+        <aside
+          data-testid="incoming-detail"
+          aria-label={`Incoming request ${selectedIncoming.id}`}
+          className="fixed inset-0 z-40 overflow-y-auto bg-ink-1 p-5 md:inset-y-0 md:left-auto md:right-0 md:w-[min(480px,50vw)] md:border-l md:border-line md:p-4"
+        >
+          <div className="mc-panel p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="mc-section-title break-words">{selectedIncoming.goal ?? 'Incoming request'}</h3>
+                <p className="mc-caption mt-1">
+                  {selectedIncoming.id} · {selectedIncoming.work_type ?? 'Task class not reported'}
+                </p>
+              </div>
+              <button type="button" className="mc-btn min-h-11" onClick={closeIncoming}>Close details</button>
+            </div>
+
+            <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+              <Detail label="Requested by" value={selectedIncoming.requested_by ?? 'Not reported'} />
+              <Detail label="Requester type" value={selectedIncoming.requester_kind ?? 'Not reported'} />
+              <Detail label="Source" value={selectedIncoming.source ?? 'Not reported'} />
+              <Detail label="Connector instance" value={selectedIncoming.connector_id ?? 'Not reported'} />
+              <Detail label="Requested task class" value={selectedIncoming.work_type ?? 'Not reported'} />
+              <Detail label="Proposed destination" value={selectedIncoming.proposed_destination ?? 'Not reported'} />
+              <Detail label="Submitted" value={selectedIncoming.submitted_at ? formatDateTime(selectedIncoming.submitted_at, true) : 'Not reported'} />
+              <Detail label="Status" value={selectedIncoming.status} />
+              <Detail label="Decision" value={decisionSummary(selectedIncoming)} />
+              <Detail label="Decision reason" value={selectedIncoming.decision_reason ?? 'Not reported'} />
+              <Detail label="Decided at" value={selectedIncoming.decided_at ? formatDateTime(selectedIncoming.decided_at, true) : 'Not reported'} />
+              <Detail label="Routed to" value={selectedIncoming.routed_to ?? 'Not reported'} />
+              <Detail label="Executed by" value={selectedIncoming.executed_by ?? 'Not reported'} />
+              <Detail label="Reviewed by" value={selectedIncoming.reviewed_by ?? 'Not reported'} />
+            </dl>
+
+            <div className="mt-4 border-t border-line pt-4">
+              <div className="mc-label mb-1">Goal</div>
+              <p className="whitespace-pre-wrap text-xs text-text-1">{selectedIncoming.goal ?? 'No goal reported.'}</p>
+              <div className="mc-label mb-1 mt-3">Scope</div>
+              <p className="whitespace-pre-wrap text-xs text-text-1">{selectedIncoming.scope ?? 'No scope reported.'}</p>
+            </div>
+
+            <div className="mt-4 border-t border-line pt-4">
+              <div className="mc-label mb-2">Primary linked work</div>
+              {primaryDestination(selectedIncoming) ? (
+                <ul className="flex flex-wrap gap-3 text-xs">
+                  <li>
+                    <Link
+                      className="mc-link"
+                      to={
+                        primaryDestination(selectedIncoming)?.kind === 'forge'
+                          ? `/forge?job=${encodeURIComponent(primaryDestination(selectedIncoming)?.id ?? '')}`
+                          : `/tasks?task=${encodeURIComponent(primaryDestination(selectedIncoming)?.id ?? '')}`
+                      }
+                    >
+                      {primaryDestination(selectedIncoming)?.kind === 'forge' ? 'Primary work order' : 'Primary task'}
+                    </Link>
+                  </li>
+                </ul>
+              ) : (
+                <p className="mc-caption">No primary task or work order reported by the server.</p>
+              )}
+            </div>
+
+            {!selectedIncoming.decision ? (
+              <div className="mt-4 border-t border-line pt-4">
+                <div className="mc-label mb-2">Decision</div>
+                {canDecideIncoming ? (
+                  decisionDraft ? (
+                    <div className="mc-panel-raised p-3">
+                      <label htmlFor="incoming-reason" className="mc-label mb-1 block">
+                        Reason {decisionDraft.decision === 'accept' ? '(optional)' : '(required)'}
+                      </label>
+                      <textarea
+                        id="incoming-reason"
+                        className="mc-textarea"
+                        value={decisionReason}
+                        onChange={(event) => setDecisionReason(event.target.value)}
+                      />
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          className="mc-btn mc-btn-primary min-h-11"
+                          disabled={
+                            busy ||
+                            (decisionDraft.decision !== 'accept' && !decisionReason.trim())
+                          }
+                          onClick={() =>
+                            void applyDecision(
+                              { id: decisionDraft.item.id, version: decisionDraft.item.version },
+                              decisionDraft.decision,
+                              decisionReason,
+                            )
+                          }
+                        >
+                          {busy ? 'Recording…' : `Confirm ${decisionDraft.decision.replace(/_/g, ' ')}`}
+                        </button>
+                        <button type="button" className="mc-btn min-h-11" onClick={() => setDecisionDraft(null)}>
+                          Cancel
+                        </button>
                       </div>
                     </div>
-                  ) : null}
-                  {calcView.assessment ? (
-                    <div className="mt-3">
-                      <div className="mc-label mb-1">Assessment</div>
-                      <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
-                        <PanelRow label="Execution">
-                          {calcView.assessment.execution_status}
-                        </PanelRow>
-                        <PanelRow label="Verification">
-                          {calcView.assessment.verification}
-                        </PanelRow>
-                        <PanelRow label="Risk">{calcView.assessment.risk_status}</PanelRow>
-                        <PanelRow label="Independent">
-                          {calcView.assessment.independently_verified ? 'yes' : 'no'}
-                        </PanelRow>
-                      </dl>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="mc-btn mc-btn-primary min-h-11"
+                        onClick={() => { setDecisionDraft({ item: selectedIncoming, decision: 'accept' }); setDecisionReason('') }}
+                      >
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        className="mc-btn min-h-11"
+                        onClick={() => { setDecisionDraft({ item: selectedIncoming, decision: 'request_clarification' }); setDecisionReason('') }}
+                      >
+                        Request clarification
+                      </button>
+                      <button
+                        type="button"
+                        className="mc-btn min-h-11"
+                        onClick={() => { setDecisionDraft({ item: selectedIncoming, decision: 'decline' }); setDecisionReason('') }}
+                      >
+                        Decline
+                      </button>
                     </div>
-                  ) : null}
-                </div>
-              ) : null}
+                  )
+                ) : (
+                  <p className="mc-caption">Requires authority — the server did not grant decision actions on this request.</p>
+                )}
+              </div>
+            ) : null}
 
-              {calcReceipt ? (
-                <div className="mt-4 border-t border-line pt-4">
-                  <div className="mc-label mb-2">Verification receipt</div>
-                  <VerificationBody data={calcReceipt} />
-                </div>
-              ) : null}
-            </section>
+            {staleDecision ? (
+              <div className="mt-4">
+                <Notice tone="warning">
+                  409 — this request changed on the server. Review the refreshed version and reapply; no decision was sent twice.
+                  {staleDecision.item?.decision ? null : staleDecision.item ? (
+                    <button type="button" className="mc-btn ml-2 min-h-11" disabled={busy} onClick={() => void reapplyDecision()}>
+                      Reapply decision
+                    </button>
+                  ) : (
+                    <button type="button" className="mc-btn ml-2 min-h-11" onClick={() => void incoming.refetch()}>
+                      Refresh request
+                    </button>
+                  )}
+                </Notice>
+                {staleDecision.item ? (
+                  <p className="mc-caption mt-1">
+                    Refreshed status: {staleDecision.item.status} · {decisionSummary(staleDecision.item)} · version {staleDecision.item.version}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {decisionError ? (
+              <div className="mt-4">
+                <ErrorBlock
+                  detail={decisionError}
+                  onRetry={() => {
+                    if (decisionDraft) {
+                      void applyDecision(
+                        { id: decisionDraft.item.id, version: decisionDraft.item.version },
+                        decisionDraft.decision,
+                        decisionReason,
+                      )
+                    } else {
+                      setDecisionError(null)
+                    }
+                  }}
+                />
+              </div>
+            ) : null}
           </div>
-        </div>
+        </aside>
+      ) : null}
 
-        <ConfirmDialog
-          open={cancelTarget !== null}
-          title="Cancel this task?"
-          body={`Request cancellation of task ${cancelTarget?.task_id ?? ''}. Cancellation is task-scoped and recorded in the audit log; it may not take effect instantly.`}
-          confirmLabel="Request cancellation"
-          busy={cancelBusy}
-          onConfirm={() => void confirmCancel()}
-          onCancel={() => setCancelTarget(null)}
-        />
-      </PilotGate>
+      <ConfirmDialog
+        open={cancelTarget !== null}
+        title="Cancel this task?"
+        body={`Request cancellation of ${cancelTarget?.id ?? ''}. The UI will show Stop requested until the server confirms settlement.`}
+        confirmLabel="Request cancellation"
+        busy={busy}
+        onConfirm={() => void confirmCancel()}
+        onCancel={() => setCancelTarget(null)}
+      />
     </div>
   )
 }
 
-function VerificationBody({ data }: { data: VerificationView }) {
+function Detail({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="space-y-4">
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
-        <PanelRow label="Task">{data.task_id}</PanelRow>
-        <PanelRow label="Execution">{data.execution_state}</PanelRow>
-        <PanelRow label="Request">{data.request_id}</PanelRow>
-        <PanelRow label="Thread">{data.thread_id}</PanelRow>
-        <PanelRow label="Reason">
-          <Chip tone={stateTone(data.reason === 'available' ? 'passed' : 'uncertain')}>
-            {data.reason}
-          </Chip>
-        </PanelRow>
-      </dl>
-
-      {data.receipt ? (
-        <div className="border-t border-line pt-4">
-          <div className="mc-label mb-2">Calculator receipt</div>
-          <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
-            <PanelRow label="Status">
-              <Chip tone={stateTone(data.receipt.status)}>{data.receipt.status}</Chip>
-            </PanelRow>
-            <PanelRow label="Reason">{data.receipt.reason}</PanelRow>
-            <PanelRow label="Expression">
-              <span className="mc-value text-[11.5px] text-text-1">
-                {data.receipt.expression}
-              </span>
-            </PanelRow>
-            <PanelRow label="Expected">{data.receipt.expected}</PanelRow>
-            <PanelRow label="Observed">{data.receipt.observed ?? '—'}</PanelRow>
-            <PanelRow label="Method">{data.receipt.method}</PanelRow>
-          </dl>
-          <div className="mt-3 space-y-1 text-[10.5px] text-text-3">
-            <div className="mc-value">criteria {data.receipt.criteria_sha256}</div>
-            <div className="mc-value">output {data.receipt.output_sha256}</div>
-          </div>
-        </div>
-      ) : (
-        <p className="border-t border-line pt-4 text-xs leading-relaxed text-text-3">
-          No receipt is bound to this task (reason: {data.reason}). A receipt is only issued
-          for admitted calculator expressions on completed tasks.
-        </p>
-      )}
+    <div>
+      <dt className="mc-label">{label}</dt>
+      <dd className="mt-0.5 break-words text-xs text-text-1">{value}</dd>
     </div>
   )
 }

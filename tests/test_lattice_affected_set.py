@@ -13,7 +13,7 @@ from agency.lattice.models import (
     Relationship,
     RelationshipKind,
 )
-from agency.memory.sms.scope import PrincipalScope
+from agency.memory.service.scope import PrincipalScope
 from agency.peers.identities import consumer_id_from_ingress, derive_peer_id_from_raw
 
 RESOURCE = "mem-1"

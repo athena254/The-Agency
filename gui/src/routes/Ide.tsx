@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Send } from 'lucide-react'
-import { type ChatResponse } from '../api/client'
+import { currentCacheScope, type ChatResponse } from '../api/client'
 import { useCsrf } from '../api/pilot'
+import { useScope } from '../components/Butler/queries'
 import { Row } from '../components/ui'
 
 interface Message {
@@ -30,14 +31,24 @@ function chatErrorText(status: number): string {
 }
 
 export function IdePage() {
+  const scope = useScope()
+  const scopeId = `${scope.session}|${scope.workspace}`
+  const [renderedScope, setRenderedScope] = useState(scopeId)
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const csrf = useCsrf()
   const queryClient = useQueryClient()
-  const sessionIdRef = useRef(crypto.randomUUID())
   const endRef = useRef<HTMLDivElement | null>(null)
+
+  if (renderedScope !== scopeId) {
+    setRenderedScope(scopeId)
+    setMessages([])
+    setInput('')
+    setBusy(false)
+    setError(null)
+  }
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -46,6 +57,7 @@ export function IdePage() {
   const send = useCallback(async () => {
     const text = input.trim()
     if (!text || busy) return
+    const scopeAtSend = scopeId
     setInput('')
     setError(null)
     const userMessage: Message = { id: nextId(), role: 'user', content: text }
@@ -60,7 +72,7 @@ export function IdePage() {
           'Content-Type': 'application/json',
           ...(csrf ? { 'X-Prototype-CSRF': csrf } : {}),
         },
-        body: JSON.stringify({ message: text, session_id: sessionIdRef.current }),
+        body: JSON.stringify({ message: text, session_id: scopeId }),
       })
       if (!result.ok) {
         if (result.status === 403) {
@@ -70,6 +82,7 @@ export function IdePage() {
         throw new Error(chatErrorText(result.status))
       }
       const data = (await result.json()) as ChatResponse
+      if (currentCacheScope() !== scopeAtSend) return
       setMessages((prev) =>
         prev.map((m) =>
           m.id === pending.id
@@ -78,13 +91,14 @@ export function IdePage() {
         ),
       )
     } catch (err) {
+      if (currentCacheScope() !== scopeAtSend) return
       const message = err instanceof Error ? err.message : String(err)
       setError(message)
       setMessages((prev) => prev.filter((m) => m.id !== pending.id))
     } finally {
       setBusy(false)
     }
-  }, [busy, input, csrf, queryClient])
+  }, [busy, input, csrf, queryClient, scopeId])
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 lg:flex-row">

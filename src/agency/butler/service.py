@@ -45,9 +45,9 @@ from agency.kernel.audit import AuditEntry, AuditLog
 from agency.kernel.identity import Agent
 from agency.kernel.tasks import TaskStatus
 from agency.llm.metered import MeteredDenied, MeteredError
-from agency.memory.sms.models import MemoryItem, MemoryTier
-from agency.memory.sms.retrieval import RetrievalEngine
-from agency.memory.sms.store import MemoryStore
+from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.retrieval import RetrievalEngine
+from agency.memory.service.types import MemoryItem, MemoryTier
 from agency.orchestrator import AgencyOrchestrator
 from agency.tools.base import BetaPrincipal
 
@@ -496,9 +496,7 @@ class ButlerService:
         execution = asyncio.create_task(
             self._execute_result(agent, text, merged, task_holder=task_holder)
         )
-        execution.add_done_callback(
-            lambda task: task.exception() if not task.cancelled() else None
-        )
+        execution.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
         try:
             response, task_id = await asyncio.wait_for(
                 asyncio.shield(execution), timeout=self._config.timeout

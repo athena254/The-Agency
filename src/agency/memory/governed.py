@@ -18,16 +18,16 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Any
 
-from agency.memory.sms.interfaces import MemoryBackend
-from agency.memory.sms.models import MemoryItem, MemoryTier
-from agency.memory.sms.retrieval import build_fts_match, tokenize
-from agency.memory.sms.scope import (
+from agency.memory.service.interfaces import MemoryBackend
+from agency.memory.service.retrieval import build_fts_match, tokenize
+from agency.memory.service.scope import (
     _MAX_CONTENT_CHARS,
     _MAX_QUERY_CHARS,
     _MAX_TITLE_CHARS,
     PrincipalScope,
     _bound_limit,
 )
+from agency.memory.service.types import MemoryItem, MemoryTier
 
 _MAX_TTL_SECONDS = 86400
 _DECISION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")

@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
     from agency.admission.models import OwnerExecutionGrant
-    from agency.memory.sms.scope import PrincipalMemoryScope
+    from agency.memory.service.scope import PrincipalMemoryScope
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 

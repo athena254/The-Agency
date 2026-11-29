@@ -9,8 +9,8 @@ import pytest_asyncio
 
 from agency.butler.context import ThreadContextEngine
 from agency.butler.threads import ThreadStore
-from agency.memory.sms.models import MemoryItem
-from agency.memory.sms.store import MemoryStore
+from agency.memory.service.types import MemoryItem
+from agency.memory.service.item_store import MemoryStore
 
 
 @pytest_asyncio.fixture

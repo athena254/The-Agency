@@ -6,8 +6,8 @@ from collections.abc import AsyncGenerator
 
 import pytest_asyncio
 
-from agency.memory.sms.models import MemoryItem
-from agency.memory.sms.store import MemoryStore
+from agency.memory.service.types import MemoryItem
+from agency.memory.service.item_store import MemoryStore
 from agency.tools.base import ToolContext
 from agency.tools.builtin.memory import MemoryQueryTool, MemoryWriteTool
 
