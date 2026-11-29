@@ -135,26 +135,141 @@ async function probeRepositoryMap(
   return (await response.json()) as RepositoryMapProbe
 }
 
+async function seededMapState(
+  page: Page,
+  jobId: string,
+  attempt: number,
+): Promise<RepositoryMapProbe> {
+  const state = await probeRepositoryMap(page, jobId, attempt)
+  expect(state, 'the seeded repository-map read endpoint must be served').not.toBeNull()
+  expect(state!.status, `map reason: ${state!.reason ?? 'none'}`).toBe('ready')
+  expect(state!.results.length).toBeGreaterThan(0)
+  return state!
+}
+
+interface ForgeStatusRow {
+  job_id: string
+  title: string
+  state: string
+  attempts: number
+  lease_gen: number
+}
+
+interface SeededForgeMap {
+  jobId: string
+  attempt: number
+  leaseGeneration: number
+}
+
+const SEED_TITLE_PREFIX = 'E2E repo map seed '
+
+async function forgeStatusRows(page: Page): Promise<ForgeStatusRow[]> {
+  const response = await page.request.get('/api/pilot/forge/status', { headers: authHeaders() })
+  expect(response.ok()).toBeTruthy()
+  const body = (await response.json()) as { status: { recent: ForgeStatusRow[] } }
+  return body.status.recent
+}
+
+/**
+ * Real-job fixture for the graph journey: submit through the pilot API, let
+ * the real dispatcher claim it, read the fence from status/dispatch, then
+ * publish a valid synthetic snapshot through the E2E-only seed route. Fails
+ * loudly — never skips — when any step does not work.
+ */
+async function ensureSeededForgeMap(page: Page): Promise<SeededForgeMap> {
+  test.setTimeout(180_000)
+  let job = (await forgeStatusRows(page)).find(
+    (row) => row.title.startsWith(SEED_TITLE_PREFIX) && row.attempts >= 1,
+  )
+  if (!job) {
+    const title = `${SEED_TITLE_PREFIX}${uniqueId()}`
+    const csrf = await csrfToken(page)
+    const headers = { ...authHeaders(), 'X-Prototype-CSRF': csrf }
+    const created = await page.request.post('/api/pilot/forge/jobs', {
+      headers,
+      data: {
+        request_id: uniqueId(),
+        title,
+        task: 'Inspect the bounded echo fixture.',
+        acceptance: ['map'],
+      },
+    })
+    expect([200, 201, 202]).toContain(created.status())
+    await expect
+      .poll(async () => (await forgeStatusRows(page)).find((row) => row.title === title)?.job_id ?? '', {
+        timeout: 20_000,
+      })
+      .toMatch(/^[0-9a-f-]{16,}$/)
+    const jobId = (await forgeStatusRows(page)).find((row) => row.title === title)!.job_id
+    // Another queued job may be claimed first; re-dispatch until this real
+    // job carries an attempt and its own lease generation.
+    for (let round = 0; round < 4 && !job; round += 1) {
+      const dispatch = await page.request.post('/api/pilot/forge/dispatch', {
+        headers,
+        data: {},
+      })
+      expect([200, 202]).toContain(dispatch.status())
+      let claimed = ''
+      await expect
+        .poll(async () => {
+          const response = await page.request.get('/api/pilot/forge/dispatch', {
+            headers: authHeaders(),
+          })
+          const body = (await response.json()) as { last?: { job_id?: string } | null }
+          claimed = body.last?.job_id ?? ''
+          return claimed
+        }, { timeout: 90_000 })
+        .toBeTruthy()
+      job = (await forgeStatusRows(page)).find(
+        (row) => row.job_id === jobId && row.attempts >= 1,
+      )
+    }
+    expect(job, `the real dispatcher must claim the seeded job ${jobId}`).toBeTruthy()
+  }
+
+  for (const view of ['base', 'candidate'] as const) {
+    const response = await page.request.post('/api/e2e/seed-repository-map', {
+      headers: authHeaders(),
+      data: {
+        job_id: job!.job_id,
+        attempt: job!.attempts,
+        lease_generation: job!.lease_gen,
+        view,
+      },
+    })
+    expect(response.ok(), `seed ${view}: ${response.status()} ${await response.text()}`).toBeTruthy()
+  }
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(
+        `/api/pilot/forge/jobs/${encodeURIComponent(job!.job_id)}/attempts/${job!.attempts}/repository-map?view=base`,
+        { headers: authHeaders() },
+      )
+      if (!response.ok()) return `http-${response.status()}`
+      return ((await response.json()) as RepositoryMapProbe).status
+    }, { timeout: 20_000 })
+    .toBe('ready')
+  return { jobId: job!.job_id, attempt: job!.attempts, leaseGeneration: job!.lease_gen }
+}
+
 async function openForgeMap(page: Page): Promise<{
   jobId: string
   attempt: number
   panel: Locator
 }> {
   await signIn(page, 'Forge', /\/forge/)
-  const response = await page.request.get('/api/pilot/forge/status', { headers: authHeaders() })
-  expect(response.ok()).toBeTruthy()
-  const body = (await response.json()) as { status: { recent: { job_id: string }[] } }
-  const jobId = body.status.recent[0]?.job_id
-  test.skip(!jobId, 'no real Forge job exists to inspect')
-  await page.getByLabel('Inspect job by ID').fill(jobId!)
+  const seeded = await ensureSeededForgeMap(page)
+  await page.getByLabel('Inspect job by ID').fill(seeded.jobId)
   await page.getByRole('button', { name: 'Inspect', exact: true }).click()
   const detail = page.getByRole('region', { name: 'Selected Forge job' })
   await expect(detail).toBeVisible()
   await detail.getByRole('tab', { name: 'Repository Map' }).click()
   const panel = page.locator(T.forgeRepoMap)
   await expect(panel).toBeVisible()
-  const attempt = Number(new URL(page.url()).searchParams.get('attempt'))
-  return { jobId: jobId!, attempt, panel }
+  await expect
+    .poll(() => Number(new URL(page.url()).searchParams.get('attempt')))
+    .toBe(seeded.attempt)
+  return { jobId: seeded.jobId, attempt: seeded.attempt, panel }
 }
 
 function seriousAxeViolations(violations: { impact?: string | null; id: string }[]): string[] {
@@ -856,3 +971,218 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 320, height: 720 
     expect(seriousAxeViolations(axe.violations), `${viewport.width}px: repository map axe`).toEqual([])
   })
 }
+
+/* Repository Map — interactive neighborhood graph (List stays the default). */
+
+const GRAPH = '[data-testid="forgeRepoMapGraph"]'
+
+function graphNodeButton(graph: Locator, label: string): Locator {
+  // Graph nodes expose an aria-label beginning with their (possibly
+  // truncated) label, followed by kind and degree counts.
+  const prefix = label.trim().slice(0, 18).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return graph.getByRole('button', { name: new RegExp(`^${prefix}`) }).first()
+}
+
+function graphTransform(graph: Locator): Promise<string> {
+  return graph.evaluate((root) =>
+    Array.from(root.querySelectorAll('[transform], [style*="transform"]'))
+      .map((node) => {
+        const styled = node as {
+          getAttribute(name: string): string | null
+          style?: { transform?: string }
+        }
+        return styled.getAttribute('transform') ?? styled.style?.transform ?? ''
+      })
+      .join('|'),
+  )
+}
+
+function neighborhoodRequest(page: Page, expectedNode?: string): Promise<unknown> {
+  return page.waitForRequest((request) => {
+    const url = new URL(request.url())
+    if (!url.pathname.includes('/repository-map')) return false
+    if (url.searchParams.get('depth') !== '2') return false
+    const selected = url.searchParams.get('node')
+    return Boolean(selected) && (!expectedNode || selected === expectedNode)
+  })
+}
+
+test('Repository Map switches between List and Graph without clearing filters or the deep link', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { jobId, attempt, panel } = await openForgeMap(page)
+  const state = await seededMapState(page, jobId, attempt)
+
+  const graph = panel.locator(GRAPH)
+  const listButton = panel.getByRole('button', { name: 'List', exact: true })
+  const graphButton = panel.getByRole('button', { name: 'Graph', exact: true })
+  await expect(listButton).toHaveAttribute('aria-pressed', 'true')
+  await expect(graph).toHaveCount(0)
+  await expect(panel.locator(T.repoMapResults)).toBeVisible()
+
+  const term = state!.results[0].label.slice(0, 6)
+  const search = panel.getByLabel('Search symbols or files')
+  await search.fill(term)
+  await graphButton.click()
+  await expect(graphButton).toHaveAttribute('aria-pressed', 'true')
+  await expect(graph).toBeVisible()
+  await expect(panel.locator(T.repoMapResults)).toHaveCount(0)
+  const params = () => new URL(page.url()).searchParams
+  expect(params().get('job')).toBe(jobId)
+  expect(params().get('attempt')).toBe(String(attempt))
+  await expect(search).toHaveValue(term)
+
+  await listButton.click()
+  await expect(graph).toHaveCount(0)
+  await expect(panel.locator(T.repoMapResults)).toBeVisible()
+  await expect(search).toHaveValue(term)
+})
+
+test('Repository Map clicking a graph node changes the deep link and expands the neighborhood', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { jobId, attempt, panel } = await openForgeMap(page)
+  const state = await seededMapState(page, jobId, attempt)
+
+  await panel.getByRole('button', { name: 'Graph', exact: true }).click()
+  const graph = panel.locator(GRAPH)
+  await expect(graph).toBeVisible()
+  const node = graphNodeButton(graph, state!.results[0].label)
+  await expect.poll(async () => node.count()).toBeGreaterThan(0)
+
+  const neighborhood = neighborhoodRequest(page)
+  await node.click()
+  await neighborhood
+  const selected = new URL(page.url()).searchParams.get('node')
+  expect(state!.results.some((result) => result.id === selected)).toBeTruthy()
+  await expect(graph).toBeVisible()
+  await expect(panel.getByTestId('repo-map-detail-title')).not.toHaveText('Select a symbol or file')
+})
+
+test('Repository Map keyboard Enter on a graph node selects the same neighborhood', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { jobId, attempt, panel } = await openForgeMap(page)
+  const state = await seededMapState(page, jobId, attempt)
+
+  await panel.getByRole('button', { name: 'Graph', exact: true }).click()
+  const graph = panel.locator(GRAPH)
+  await expect(graph).toBeVisible()
+  const node = graphNodeButton(graph, state!.results[0].label)
+  await expect.poll(async () => node.count()).toBeGreaterThan(0)
+  await node.focus()
+  await expect(node).toBeFocused()
+
+  const neighborhood = neighborhoodRequest(page, state!.results[0].id)
+  await page.keyboard.press('Enter')
+  await neighborhood
+  expect(new URL(page.url()).searchParams.get('node')).toBe(state!.results[0].id)
+  await expect(panel.getByTestId('repo-map-detail-title')).toHaveText(state!.results[0].label)
+})
+
+test('Repository Map graph labels an inferred edge from the recorded neighborhood', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { jobId, attempt, panel } = await openForgeMap(page)
+  const state = await seededMapState(page, jobId, attempt)
+  const inferred = state.edges.find((edge) => edge.confidence === 'inferred')
+  expect(inferred, 'the seeded graph must include an INFERRED edge').toBeTruthy()
+  const endpoint = [inferred!.source, inferred!.target]
+    .map((id) => state.results.find((result) => result.id === id))
+    .find((result): result is NonNullable<typeof result> => Boolean(result))
+  expect(endpoint, 'inferred edge endpoints must be in the recorded results').toBeTruthy()
+
+  await panel.getByRole('button', { name: 'Graph', exact: true }).click()
+  const graph = panel.locator(GRAPH)
+  const node = graphNodeButton(graph, endpoint!.label)
+  await expect.poll(async () => node.count()).toBeGreaterThan(0)
+  await node.click()
+  await expect(graph).toContainText(endpoint!.label.slice(0, 8))
+  await expect(graph).toContainText(/Inferred/i)
+})
+
+test('Repository Map graph pan and zoom controls are keyboard reachable and change the transform', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { jobId, attempt, panel } = await openForgeMap(page)
+  await seededMapState(page, jobId, attempt)
+
+  await panel.getByRole('button', { name: 'Graph', exact: true }).click()
+  const graph = panel.locator(GRAPH)
+  await expect(graph).toBeVisible()
+  const controls = graph.getByRole('button', { name: /zoom|pan|reset|fit|cent(er|re)/i })
+  await expect.poll(async () => controls.count()).toBeGreaterThan(0)
+  const before = await graphTransform(graph)
+  expect(before.length, 'the graph must expose a transform').toBeGreaterThan(0)
+
+  const control = controls.first()
+  await control.focus()
+  await expect(control).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => graphTransform(graph)).not.toBe(before)
+})
+
+test('Repository Map graph fits 320px and passes WCAG 2.1/2.2 axe tags', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 })
+  const { jobId, attempt, panel } = await openForgeMap(page)
+  const state = await seededMapState(page, jobId, attempt)
+
+  await panel.getByRole('button', { name: 'Graph', exact: true }).click()
+  const graph = panel.locator(GRAPH)
+  await expect(graph).toBeVisible()
+  const node = graphNodeButton(graph, state!.results[0].label)
+  await expect.poll(async () => node.count()).toBeGreaterThan(0)
+  await node.click()
+  const detail = panel.getByTestId('repo-map-detail')
+  await expect(detail).toBeVisible()
+  await expect(graph).toBeVisible()
+  const graphBox = await graph.boundingBox()
+  const detailBox = await detail.boundingBox()
+  expect(graphBox, 'graph box').not.toBeNull()
+  expect(detailBox, 'detail box').not.toBeNull()
+  expect(graphBox!.y, 'graph must be shown before detail at 320px').toBeLessThan(detailBox!.y)
+  await expect(panel.getByRole('button', { name: 'Back to results' })).toBeVisible()
+
+  const overflow = await page.evaluate(() => {
+    const scope = globalThis as unknown as {
+      document: { documentElement: { scrollWidth: number }; defaultView: { innerWidth: number } }
+    }
+    return scope.document.documentElement.scrollWidth - scope.document.defaultView.innerWidth
+  })
+  expect(overflow, '320px graph must not overflow horizontally').toBeLessThanOrEqual(2)
+
+  const axe = await new AxeBuilder({ page })
+    .include(GRAPH)
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze()
+  expect(seriousAxeViolations(axe.violations), 'graph: axe').toEqual([])
+})
+
+test('Repository Map graph drops a stale node on attempt change and survives refresh', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { jobId, attempt, panel } = await openForgeMap(page)
+  const state = await seededMapState(page, jobId, attempt)
+
+  await panel.getByRole('button', { name: 'Graph', exact: true }).click()
+  const graph = panel.locator(GRAPH)
+  const node = graphNodeButton(graph, state!.results[0].label)
+  await expect.poll(async () => node.count()).toBeGreaterThan(0)
+  await node.click()
+  await expect.poll(() => new URL(page.url()).searchParams.has('node')).toBe(true)
+
+  const expected = new URL(page.url())
+  await page.reload()
+  expect(new URL(page.url()).searchParams.toString()).toBe(expected.searchParams.toString())
+  await reSignInInPlace(page)
+  await expect(panel).toBeVisible()
+  await expect(panel.getByTestId('repo-map-detail-title')).not.toHaveText('Select a symbol or file')
+
+  // A stale graph node must never survive a different attempt's snapshot.
+  const attemptSelect = page.getByLabel('Attempt', { exact: true })
+  const options = await attemptSelect.locator('option').count()
+  if (options > 1) {
+    const next = Number(await attemptSelect.inputValue()) === 1 ? 2 : 1
+    await attemptSelect.selectOption(String(next))
+    expect(new URL(page.url()).searchParams.get('attempt')).toBe(String(next))
+    expect(new URL(page.url()).searchParams.has('node')).toBe(false)
+    await expect(panel.getByTestId('repo-map-detail-title')).toHaveText('Select a symbol or file')
+  }
+
+  await page.goBack()
+  await expect.poll(() => new URL(page.url()).searchParams.has('node')).toBe(false)
+})

@@ -112,6 +112,7 @@ Enabling without an explicit executable falls back to an absolute `graphify` on 
 * Initial scope is Python and TypeScript, code-only local analysis.
 * One extraction at a time; 30-second timeout; 8 MiB graph cap.
 * Browser responses are capped at 40 nodes and 96 edges (query <=120 chars, neighborhood depth <=3); work-order context summaries are capped at 800 characters. Static relationships are clues, not verified impact — existing gates keep their authority.
+* Mission Control offers an optional interactive graph view. It uses pinned `d3-force@3.0.1` (ISC) for layout only; Agency renders its own SVG. The list/detail view remains the keyboard and screen-reader path, and the graph is available on mobile.
 
 ### Egress and isolation
 

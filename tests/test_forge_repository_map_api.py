@@ -595,10 +595,11 @@ async def test_duplicate_and_malformed_query_parameters_are_bounded(api: Harness
         assert set(body) == ERROR_KEYS or set(body) == {"detail"}
         _assert_no_leak(response.text, api.repo)
 
-    for attempt in ("x", "0", "999"):
-        response = await api.client.get(api.url(job_id, 0).replace("/0", f"/{attempt}?view=base"))
-        assert response.status_code == 404, (attempt, response.text)
-        assert set(response.json()) == ERROR_KEYS
+        for attempt in ("x", "0", "999"):
+            url = api.url(job_id, 0).replace("/0", f"/{attempt}")
+            response = await api.client.get(url, params={"view": "base"})
+            assert response.status_code == 404, (attempt, response.text)
+            assert set(response.json()) == ERROR_KEYS
 
 
 # --------------------------------------------------------------------------- #

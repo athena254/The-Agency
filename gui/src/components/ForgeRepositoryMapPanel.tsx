@@ -12,11 +12,13 @@ import {
 import { failureLabel } from '../api/planning'
 import { scopeKey, useScope } from '../components/Butler/queries'
 import { Badge, ErrorBlock, LoadingBlock, Notice, Row, type Tone } from '../components/ui'
+import { ForgeRepositoryMapGraph } from './ForgeRepositoryMapGraph'
 
 /*
-  Repository Map, first slice: list → detail. No graph visualisation, iframe
-  or upstream script. Every value comes from the Forge-owned read projection;
-  raw extractor paths and URLs never reach this component.
+  Repository Map: list → detail is the authoritative keyboard/screen-reader
+  path; Graph mode renders the same Forge-owned projection as a neighborhood
+  view. No iframe or upstream script. Every value comes from the Forge-owned
+  read projection; raw extractor paths and URLs never reach this component.
 */
 
 const STATUS_TONE: Record<ForgeRepositoryMap['status'], Tone> = {
@@ -90,8 +92,10 @@ export function ForgeRepositoryMapPanel({
   const [input, setInput] = useState('')
   const [query, setQuery] = useState('')
   const [changedOnly, setChangedOnly] = useState(false)
+  const [mode, setMode] = useState<'list' | 'graph'>('list')
   const detailHeading = useRef<HTMLHeadingElement>(null)
   const resultsPane = useRef<HTMLDivElement>(null)
+  const graphPane = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(input), 250)
@@ -99,10 +103,24 @@ export function ForgeRepositoryMapPanel({
   }, [input])
 
   const otherView: ForgeRepositoryMapView = view === 'base' ? 'candidate' : 'base'
+  // Depth 1 is the default list read. Only a graph selection asks the
+  // Forge-owned projection for the bounded neighborhood around that node;
+  // node/depth are part of the key so a stale neighborhood never leaks into
+  // another attempt, view or search term.
+  const graphNode = mode === 'graph' ? node : null
+  const depth = graphNode ? 2 : 1
   const primary = useQuery({
-    queryKey: [...scopeKey(scope, 'pilot-forge-repository-map'), jobId, String(attempt), view, query],
+    queryKey: [
+      ...scopeKey(scope, 'pilot-forge-repository-map'),
+      jobId,
+      String(attempt),
+      view,
+      query,
+      String(depth),
+      graphNode ?? '',
+    ],
     queryFn: ({ signal }) =>
-      fetchForgeRepositoryMap(csrf, { jobId, attempt, view, query, depth: 1, signal }),
+      fetchForgeRepositoryMap(csrf, { jobId, attempt, view, query, node: graphNode, depth, signal }),
     enabled: Boolean(csrf && jobId),
     retry: false,
   })
@@ -150,7 +168,14 @@ export function ForgeRepositoryMapPanel({
   const goBack = () => {
     onNodeChange(null)
     window.setTimeout(() => {
-      resultsPane.current?.querySelector<HTMLButtonElement>('button[data-result-id]')?.focus()
+      if (mode === 'graph') {
+        const focusTarget =
+          graphPane.current?.querySelector<HTMLButtonElement>(`button[data-node-id="${node ?? ''}"]`) ??
+          graphPane.current?.querySelector<HTMLButtonElement>('button')
+        focusTarget?.focus()
+      } else {
+        resultsPane.current?.querySelector<HTMLButtonElement>('button[data-result-id]')?.focus()
+      }
     }, 0)
   }
 
@@ -214,6 +239,19 @@ export function ForgeRepositoryMapPanel({
               onClick={() => onViewChange(option)}
             >
               {option === 'base' ? 'Base' : 'Candidate'}
+            </button>
+          ))}
+        </div>
+        <div role="group" aria-label="Repository map display" className="flex flex-wrap gap-1">
+          {(['list', 'graph'] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              className={`mc-btn${mode === option ? ' mc-btn-primary' : ''}`}
+              aria-pressed={mode === option}
+              onClick={() => setMode(option)}
+            >
+              {option === 'list' ? 'List' : 'Graph'}
             </button>
           ))}
         </div>
@@ -290,6 +328,7 @@ export function ForgeRepositoryMapPanel({
       </div>
 
       <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+        {mode === 'list' ? (
         <div ref={resultsPane} className={node ? 'hidden min-w-0 md:block' : 'min-w-0'}>
           <div className="mc-label mb-1">Results</div>
           {visibleResults.length ? (
@@ -318,6 +357,23 @@ export function ForgeRepositoryMapPanel({
             </p>
           )}
         </div>
+        ) : (
+        <div ref={graphPane} className="min-w-0">
+          <div className="mc-label mb-1">Graph</div>
+          <ForgeRepositoryMapGraph
+            results={results}
+            edges={edges}
+            selectedNode={selectedNodeId}
+            view={view}
+            attempt={attempt}
+            onSelect={onNodeChange}
+          />
+          <p className="mc-caption mt-1">
+            Select a node to expand its bounded neighborhood. The List view remains the keyboard and
+            screen-reader path to every result.
+          </p>
+        </div>
+        )}
 
         <div className={node ? 'min-w-0' : 'hidden min-w-0 md:block'} data-testid="repo-map-detail">
           <div className="flex items-center gap-2">
