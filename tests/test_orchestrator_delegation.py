@@ -3,14 +3,25 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from agency.consensus.fencing import FencingStateStore
 from agency.consensus.fencing_commit import GrantFencingCommit
-from agency.kernel.identity import IdentitySource, Role, TaskBinding, utcnow
-from agency.kernel.tasks import TaskStatus
+from agency.kernel.identity import Agent, IdentitySource, Role, TaskBinding, utcnow
+from agency.kernel.task_store import TaskStore
+from agency.kernel.tasks import TaskManager, TaskStatus
 from agency.orchestrator import AgencyOrchestrator
+from agency.skills.executor import OperationRegistry
+from agency.skills.registry import SkillStatus
+from tests.test_orchestrator_skills import (
+    _capture_skill_call,
+    _governed_agent,
+    _pin,
+    _publish_governed_skill,
+)
 
 
 def _orchestrator() -> AgencyOrchestrator:
@@ -413,3 +424,192 @@ async def test_grant_replay_produces_one_terminal_outcome() -> None:
     finally:
         await orch.stop()
         await fencer.close()
+
+
+# --------------------------------------------------------------------------- #
+# Task 3: the approved manifest is resolved at assignment and enforced anew.
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_missing_required_pin_blocks_fresh_assignment(tmp_path) -> None:
+    """An unavailable required pin creates no child and starts no operation."""
+    orch = AgencyOrchestrator(
+        config={"max_delegation_depth": 1},
+        memory_db_path=":memory:",
+        skill_db_path=str(tmp_path / "skills.db"),
+    )
+    await orch.start()
+    await orch.start_dispatcher()
+    try:
+        digest = _publish_governed_skill(orch)
+        agent = _governed_agent(
+            orch,
+            [
+                _pin("text-count", "1.2.3", digest),
+                _pin("missing-skill", "1.0.0", "sha256:" + "0" * 64),
+            ],
+        )
+        parent = await orch._task_manager.create_task(
+            title="parent", created_by=agent.id, input={"description": "work"}
+        )
+        before = len(await orch._task_manager.list_tasks())
+
+        with pytest.raises(ValueError, match="missing_required_pin"):
+            await orch.delegate_task(parent.task_id, agent.id, description="bounded scope")
+
+        assert len(await orch._task_manager.list_tasks()) == before
+    finally:
+        await orch.stop()
+        if orch._skill_registry is not None:
+            orch._skill_registry.close()
+
+
+@pytest.mark.asyncio
+async def test_optional_unavailable_pin_has_bounded_reason(tmp_path, monkeypatch) -> None:
+    """An optional unavailable pin is reported explicitly; available work still runs."""
+    calls: list[dict[str, object]] = []
+    operations = OperationRegistry()
+    operations.register("text.count", lambda payload: calls.append(payload) or {"count": 5})
+    orch = AgencyOrchestrator(
+        config={"max_delegation_depth": 1, "skill_authorizer": lambda _a, _p: True},
+        memory_db_path=":memory:",
+        skill_db_path=str(tmp_path / "skills.db"),
+        skill_operations=operations,
+    )
+    await orch.start()
+    await orch.start_dispatcher()
+    try:
+        digest = _publish_governed_skill(orch)
+        optional_id = "optional-skill"
+        optional_digest = _publish_governed_skill(
+            orch, skill_id=optional_id, version="2.0.0", implementation="text.count"
+        )
+        agent = _governed_agent(
+            orch,
+            [
+                _pin("text-count", "1.2.3", digest),
+                _pin(optional_id, "2.0.0", optional_digest, required=False),
+            ],
+        )
+        parent = await orch._task_manager.create_task(
+            title="parent", created_by=agent.id, input={"description": "work"}
+        )
+        args = {"skill_id": "text-count", "version": "1.2.3", "inputs": {"text": "hello"}}
+        results: list[object] = []
+        invoke_once = _capture_skill_call(orch, args, results=results)
+
+        async def run_tool(*, task, system_prompt, ctx, **kwargs):
+            if ctx.task_id == parent.task_id:
+                return SimpleNamespace(
+                    status="completed", steps=[], final_answer="parent", llm_calls=0
+                )
+            return await invoke_once(task=task, system_prompt=system_prompt, ctx=ctx, **kwargs)
+
+        monkeypatch.setattr(orch._tool_driver, "run", AsyncMock(side_effect=run_tool))
+        assert orch.skill_registry is not None
+        orch.skill_registry.transition(optional_id, "2.0.0", SkillStatus.DEPRECATED)
+        orch.skill_registry.transition(optional_id, "2.0.0", SkillStatus.RETIRED)
+
+        child = await orch.delegate_task(parent.task_id, agent.id, description="bounded scope")
+        assignment = child.input["_capability_assignment"]
+
+        assert calls == [{"text": "hello"}]
+        assert results and results[0].ok is True  # type: ignore[union-attr]
+        assert any(
+            item["skill_id"] == optional_id and item["reason"] == "skill_retired"
+            for item in assignment["unavailable"]
+        )
+        assert [pin["skill_id"] for pin in assignment["pins"]] == ["text-count"]
+    finally:
+        await orch.stop()
+        if orch._skill_registry is not None:
+            orch._skill_registry.close()
+
+
+@pytest.mark.asyncio
+async def test_direct_targeting_of_expired_subagent_refused(tmp_path) -> None:
+    """A direct submission cannot bypass the Subagent lease check."""
+    orch = _orchestrator()
+    await orch.start()
+    try:
+        await _typed_agent(orch, "research-domain", Role.DOMAIN, blueprint="dom-research")
+        spec = await _typed_agent(
+            orch, "frontend", Role.SPECIALIZED, parent="dom-research", blueprint="spec-frontend"
+        )
+        parent = await orch._task_manager.create_task(title="bound assignment", created_by=spec.id)
+        leaf = await _typed_agent(
+            orch, "leaf", Role.SUBAGENT, parent="spec-frontend", binding=_binding(parent.task_id)
+        )
+        leaf.task_binding = leaf.task_binding.model_copy(  # type: ignore[union-attr]
+            update={"deadline": utcnow() - timedelta(seconds=1)}
+        )
+        before = len(await orch._task_manager.list_tasks())
+
+        with pytest.raises(ValueError, match="lease expired"):
+            await orch.submit_task("direct", "expired leaf", leaf.id)
+
+        assert len(await orch._task_manager.list_tasks()) == before
+    finally:
+        await orch.stop()
+
+
+@pytest.mark.asyncio
+async def test_delegation_replay_after_restart_yields_one_child(tmp_path) -> None:
+    """The task store, not process memory, is the durable replay authority."""
+    db_path = str(tmp_path / "tasks.db")
+    store1 = TaskStore(db_path, owner_id="orch-1", lease_seconds=60)
+    manager1 = TaskManager(store=store1)
+    orch1 = AgencyOrchestrator(
+        config={"max_delegation_depth": 1},
+        task_manager=manager1,
+        memory_db_path=":memory:",
+        skill_db_path=":memory:",
+    )
+    await orch1.start()
+    await orch1.start_dispatcher()
+    try:
+        agent = await orch1.register_agent("worker", "research", ["inspect"])
+        parent = await orch1._task_manager.create_task(
+            title="parent", created_by=agent.id, input={"description": "work"}
+        )
+        first = await orch1.delegate_task(
+            parent.task_id, agent.id, title="child", description="one bounded scope"
+        )
+    finally:
+        await orch1.stop()
+        await store1.close()
+
+    store2 = TaskStore(db_path, owner_id="orch-2", lease_seconds=60)
+    manager2 = TaskManager(store=store2)
+    orch2 = AgencyOrchestrator(
+        config={"max_delegation_depth": 1},
+        task_manager=manager2,
+        memory_db_path=":memory:",
+        skill_db_path=":memory:",
+    )
+    await orch2.start()
+    await orch2.start_dispatcher()
+    try:
+        orch2._identity_registry.register(
+            Agent(
+                id=agent.id,
+                name="worker",
+                domain="research",
+                metadata={"blueprint_id": "worker"},
+            )
+        )
+        second = await orch2.delegate_task(
+            parent.task_id, agent.id, title="child", description="one bounded scope"
+        )
+        children = [
+            task for task in await manager2.list_tasks() if task.parent_id == parent.task_id
+        ]
+
+        assert len(children) == 1
+        assert second.task_id == first.task_id
+        assert second.status is TaskStatus.COMPLETED
+        assert "replay_key" in second.input["_delegation"]
+    finally:
+        await orch2.stop()
+        await store2.close()

@@ -13,7 +13,7 @@ import asyncio
 import json
 import os
 import re
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -40,6 +40,7 @@ from agency.agents.registry import AgentRegistry as RuntimeAgentRegistry
 from agency.agents.verifier import AgentVerifier
 from agency.bridges.coordinator import ExternalCoordinator
 from agency.capability.adapters import SkillCapabilityAdapter
+from agency.capability.contract import CapabilityManifest, canonical_sha256, verify_manifest_digest
 from agency.consensus.fencing import FencingStoreError, FinalityReceipt
 from agency.consensus.fencing_commit import (
     EXECUTED_OUTCOME_COMPLETED,
@@ -54,7 +55,11 @@ from agency.evidence.store.models import (
 )
 from agency.evidence.store.store import EvidenceStore
 from agency.factory.requested_agent import RequestedAgentService, _derived_gaps
-from agency.factory.skill_profile import evaluate_skill_call
+from agency.factory.skill_profile import (
+    ProfileRegistry,
+    ProfileResolutionError,
+    evaluate_skill_call,
+)
 from agency.forge.orchestration import BlacksmithOps, JobState
 from agency.kernel.audit import AuditEntry, AuditLog, BetaAuditLog
 from agency.kernel.delegation_policy import (
@@ -78,7 +83,7 @@ from agency.kernel.identity import (
 from agency.kernel.identity_admission import APPROVED_DOMAIN_ROSTER, require_admissible
 from agency.kernel.policies import ActionClass, Permission, PolicyEngine
 from agency.kernel.registry import AgentRegistry
-from agency.kernel.tasks import Task, TaskManager, TaskStatus
+from agency.kernel.tasks import Task, TaskManager, TaskMessage, TaskStatus
 from agency.lattice import LatticeLease, acquire_lattice
 from agency.lattice.api import Lattice
 from agency.llm.adapter import LLMAdapter
@@ -92,7 +97,12 @@ from agency.security.sandbox.config import SandboxBackend, SandboxConfig
 from agency.security.sandbox.manager import SandboxManager
 from agency.selfimprove.distiller import TaskTrace
 from agency.selfimprove.loop import SelfImprovementLoop
-from agency.skills.executor import OperationRegistry, SkillExecutor, SkillRunResult
+from agency.skills.executor import (
+    OperationRegistry,
+    SkillExecutor,
+    SkillRunResult,
+    render_skill_context,
+)
 from agency.skills.registry import SkillRegistry
 from agency.skills.tool import SkillInvokeTool
 from agency.tools.base import BetaPrincipal, ToolContext
@@ -122,6 +132,11 @@ _TOOL_ALWAYS_ON = frozenset(
 # delegation. Factory allowlists include them, otherwise a pinned skill
 # could never execute — the requested-agent loop depends on agency_skill.
 _TOOL_ORCHESTRATOR_SEAMS = frozenset({"agency_skill", "delegate_task"})
+
+# Server-built assignment facts persisted on the task record (Task.input). The
+# same digest-bound selection is resolved at assignment, checked at dispatch
+# and enforced again at every agency_skill call. Never populated from args.
+_CAPABILITY_ASSIGNMENT_KEY = "_capability_assignment"
 
 _DEFAULT_MEMORY_DB = "data/memory.db"
 
@@ -395,14 +410,12 @@ class AgencyOrchestrator:
         )
         self._dispatcher: TaskDispatcher | None = None
         self._task_locks: dict[str, asyncio.Lock] = {}
-        # Phase 3 delegation governance: the replay key maps one admitted
-        # (parent, target, scope) to exactly one child task; the set enforces
-        # a single Subagent leaf per parent assignment. Both are held under
-        # ``_delegation_lock`` across check-and-create so two concurrent
-        # admissions yield one outcome.
+        # Phase 3 delegation governance: replay and the single Subagent leaf
+        # are resolved from the task store (task IDs + parent messages), never
+        # process memory, so a restarted or second dispatcher sees the same
+        # admission outcome. The lock only serializes local check-and-create;
+        # the store's primary key settles cross-process duplicates.
         self._delegation_lock = asyncio.Lock()
-        self._delegation_receipts: dict[str, str] = {}
-        self._delegated_subagent_parents: set[str] = set()
 
         # Agents
         self._runtime_registry = RuntimeAgentRegistry()
@@ -632,6 +645,150 @@ class AgencyOrchestrator:
             )
         return await dispatcher.wait(task_id, timeout=timeout)
 
+    @staticmethod
+    def _task_grants(task: Task | None) -> dict[str, bool]:
+        """Server-stamped task grants (never tool arguments or chat context)."""
+        raw = task.input.get("grants") if task is not None else None
+        if not isinstance(raw, Mapping):
+            return {}
+        return {
+            name: True
+            for name in list(raw)[:64]
+            if isinstance(name, str) and name and len(name) <= 128
+        }
+
+    @staticmethod
+    def _check_assignment_lease(agent: Agent) -> None:
+        """A Subagent leaf needs a live, bounded lease on every hop."""
+        if agent.role is not Role.SUBAGENT:
+            return
+        binding = agent.task_binding
+        if binding is None or not binding.parent_task_id or binding.deadline is None:
+            raise ValueError("subagent requires a bound parent task and lease")
+        if binding.deadline <= utcnow():
+            raise ValueError("subagent lease expired; fresh work refused")
+
+    def _live_skill_digest(self, skill_id: str, version: str) -> str:
+        """Read the current native content digest; raise when unavailable."""
+        if self._skill_registry is None:
+            raise ValueError("skill registry unavailable")
+        return SkillCapabilityAdapter(self._skill_registry).get(skill_id, version).content_digest
+
+    def _live_skill_status(self, skill_id: str, version: str) -> str:
+        if self._skill_registry is None:
+            raise ValueError("skill registry unavailable")
+        spec = self._skill_registry.get(skill_id, version)
+        return str(getattr(spec.status, "value", spec.status)).upper()
+
+    def _resolve_assignment(
+        self,
+        agent: Agent,
+        *,
+        scope: str,
+        parent_task: Task | None = None,
+        parent_task_id: str = "",
+    ) -> dict[str, Any] | None:
+        """Resolve and bind the active approved manifest for one assignment.
+
+        Legacy identities without a manifest keep the pre-Task-3 behavior.
+        A governed identity yields a digest-bound selection persisted on the
+        task: exact pins, bounded unavailable reasons, actual executor, role,
+        lease facts and the task-side grants it was admitted under.
+        """
+        manifest = agent.metadata.get("capability_manifest")
+        if not isinstance(manifest, Mapping) or not str(manifest.get("digest") or ""):
+            return None
+        manifest_digest = str(manifest["digest"])
+        if "schema_version" in manifest:
+            try:
+                verify_manifest_digest(CapabilityManifest.from_dict(dict(manifest)))
+            except (TypeError, ValueError, KeyError) as exc:
+                raise ValueError(f"capability manifest digest mismatch: {exc}") from exc
+
+        binding = agent.task_binding
+        lease: dict[str, Any] = {}
+        if binding is not None:
+            lease = {
+                "parent_task_id": binding.parent_task_id or "",
+                "deadline": binding.deadline.isoformat() if binding.deadline else "",
+                "budget": binding.budget,
+                "scope": binding.scope,
+            }
+        self._check_assignment_lease(agent)
+
+        raw_pins = agent.metadata.get("skills")
+        pins = raw_pins if isinstance(raw_pins, list) else []
+        available, unavailable = ProfileRegistry.resolve_assigned_pins(
+            pins,
+            current_digest=self._live_skill_digest,
+            skill_status=self._live_skill_status,
+            role=agent.role,
+            task_scope=f"{scope}\n{lease.get('scope', '')}",
+        )
+        profile_ref = str(manifest.get("profile_ref") or "")
+        facts: dict[str, Any] = {
+            "profile_ref": profile_ref,
+            "manifest_digest": manifest_digest,
+            "evidence_ref": f"{profile_ref}#{manifest_digest[:24]}",
+            "pins": available,
+            "unavailable": unavailable,
+            "executor_id": agent.id,
+            "role": agent.role.value,
+            "lease": lease,
+            "grants": sorted(self._task_grants(parent_task)),
+            "parent_task_id": parent_task_id,
+        }
+        facts["digest"] = canonical_sha256(facts)
+        return facts
+
+    async def _validate_assignment_at_dispatch(self, task: Task) -> str | None:
+        """Re-check the persisted selection against live state before work starts."""
+        raw = task.input.get(_CAPABILITY_ASSIGNMENT_KEY)
+        if not isinstance(raw, Mapping):
+            return None
+        facts = dict(raw)
+        recorded = facts.pop("digest", None)
+        if not isinstance(recorded, str) or recorded != canonical_sha256(facts):
+            return "assignment evidence digest mismatch"
+        agent = self._identity_registry.get(str(raw.get("executor_id") or ""))
+        if agent is None or agent.revoked:
+            return "assignment executor unavailable"
+        if self._resolve_execution_agent(task) != agent.id:
+            return "actual executor differs from admitted executor"
+        if agent.role.value != raw.get("role"):
+            return "role_not_eligible"
+        live_manifest = agent.metadata.get("capability_manifest")
+        if not isinstance(live_manifest, Mapping) or live_manifest.get("digest") != raw.get(
+            "manifest_digest"
+        ):
+            return "digest_mismatch"
+        lease = raw.get("lease") if isinstance(raw.get("lease"), Mapping) else {}
+        if agent.role is Role.SUBAGENT:
+            try:
+                deadline = datetime.fromisoformat(str(lease.get("deadline") or ""))
+            except ValueError:
+                return "subagent lease expired"
+            if deadline <= utcnow():
+                return "subagent lease expired"
+        parent_task_id = str(raw.get("parent_task_id") or "")
+        if parent_task_id:
+            parent = await self._task_manager.get_task(parent_task_id)
+            if parent is None:
+                return "parent assignment unavailable"
+            if sorted(self._task_grants(parent)) != sorted(raw.get("grants") or ()):
+                return "permission_denied"
+        try:
+            ProfileRegistry.resolve_assigned_pins(
+                tuple(raw.get("pins") or ()),
+                current_digest=self._live_skill_digest,
+                skill_status=self._live_skill_status,
+                role=agent.role,
+                task_scope=str(lease.get("scope") or ""),
+            )
+        except ProfileResolutionError as exc:
+            return f"assigned pin unavailable: {exc.reason}"
+        return None
+
     async def delegate_task(
         self,
         parent_task_id: str,
@@ -653,6 +810,7 @@ class AgencyOrchestrator:
         target = self._identity_registry.get(target_agent_id)
         if target is None or target.revoked:
             raise ValueError(f"unknown or revoked target agent {target_agent_id!r}")
+        self._check_assignment_lease(target)
         parent = await self._task_manager.get_task(parent_task_id)
         if parent is None:
             raise ValueError(f"unknown parent task {parent_task_id!r}")
@@ -685,43 +843,75 @@ class AgencyOrchestrator:
 
         scope = f"{title.strip()}\n{description.strip()}"[:2000]
         replay_key = delegation_replay_key(parent_task_id, target.id, scope)
+        assignment = self._resolve_assignment(
+            target, scope=scope, parent_task=parent, parent_task_id=parent_task_id
+        )
+        # One admission maps to one durable child id. The task store's primary
+        # key settles concurrent and post-restart replays; parent messages
+        # record the receipt and the single Subagent leaf for this assignment.
+        child_id = f"delegation-{replay_key[:32]}"
         async with self._delegation_lock:
-            replayed_id = self._delegation_receipts.get(replay_key)
-            if replayed_id is None:
-                if (
-                    target.role is Role.SUBAGENT
-                    and parent_task_id in self._delegated_subagent_parents
+            child = await self._task_manager.get_task(child_id)
+            replayed = child is not None
+            if not replayed:
+                parent_row = await self._task_manager.get_task(parent_task_id)
+                receipts = parent_row.messages if parent_row is not None else ()
+                if target.role is Role.SUBAGENT and any(
+                    isinstance(message.content, dict)
+                    and message.type == "delegation_receipt"
+                    and message.content.get("subagent") is True
+                    for message in receipts
                 ):
                     raise ValueError("only one subagent per parent assignment is allowed")
-                child = await self._task_manager.create_task(
-                    title=(title or f"Delegated: {parent.title}")[:200],
-                    created_by=target.id,
-                    input={
-                        "description": description,
-                        "_delegation": {
-                            "parent_agent_id": executor.id,
-                            "target_agent_id": target.id,
-                            "parent_task_id": parent_task_id,
-                            "scope": scope,
-                            "replay_key": replay_key,
-                            "typed": typed_admission,
-                        },
+                child_input: dict[str, Any] = {
+                    "description": description,
+                    "_delegation": {
+                        "parent_agent_id": executor.id,
+                        "target_agent_id": target.id,
+                        "parent_task_id": parent_task_id,
+                        "scope": scope,
+                        "replay_key": replay_key,
+                        "typed": typed_admission,
                     },
-                    parent_id=parent_task_id,
-                    priority=priority,
-                )
-                child_id = child.task_id
-                self._delegation_receipts[replay_key] = child_id
-                if target.role is Role.SUBAGENT:
-                    self._delegated_subagent_parents.add(parent_task_id)
-            else:
-                child_id = replayed_id
+                }
+                if assignment is not None:
+                    child_input[_CAPABILITY_ASSIGNMENT_KEY] = assignment
+                try:
+                    child = await self._task_manager.create_task(
+                        title=(title or f"Delegated: {parent.title}")[:200],
+                        created_by=target.id,
+                        input=child_input,
+                        parent_id=parent_task_id,
+                        priority=priority,
+                        task_id=child_id,
+                    )
+                except ValueError as exc:
+                    if "already exists" not in str(exc):
+                        raise
+                    child = await self._task_manager.get_task(child_id)
+                    replayed = True
+                else:
+                    await self._task_manager.add_message(
+                        parent_task_id,
+                        TaskMessage(
+                            task_id=parent_task_id,
+                            type="delegation_receipt",
+                            content={
+                                "replay_key": replay_key,
+                                "child_task_id": child_id,
+                                "subagent": target.role is Role.SUBAGENT,
+                                "assignment_digest": assignment["digest"] if assignment else "",
+                            },
+                            created_by="orchestrator",
+                        ),
+                    )
+        assert child is not None
         self._log.info(
             "task_delegated",
             parent_task_id=parent_task_id,
             child_task_id=child_id,
             target_agent_id=target.id,
-            replayed=child_id == replayed_id,
+            replayed=replayed,
         )
         try:
             result = await self.wait_task_result(child_id, timeout=timeout)
@@ -795,6 +985,7 @@ class AgencyOrchestrator:
         *,
         beta_principal: BetaPrincipal | None = None,
         allowed_tools: frozenset[str] | None = None,
+        assignment: Mapping[str, Any] | None = None,
     ) -> ToolContext:
         """Build per-task context; never infer authority from caller context."""
         if beta_principal is not None and not isinstance(beta_principal, BetaPrincipal):
@@ -804,6 +995,8 @@ class AgencyOrchestrator:
         metadata: dict[str, Any] = {}
         if allowed_tools is not None:
             metadata["allowed_tools"] = frozenset(allowed_tools)
+        if isinstance(assignment, Mapping):
+            metadata[_CAPABILITY_ASSIGNMENT_KEY] = dict(assignment)
         return ToolContext(
             agent_id=agent_id,
             task_id=task_id,
@@ -1138,6 +1331,13 @@ class AgencyOrchestrator:
         task_input: dict[str, Any] = {"description": description}
         if context is not None:
             task_input["context"] = context
+        if agent_id:
+            submitting = self._identity_registry.get(agent_id)
+            if submitting is not None and not submitting.revoked:
+                self._check_assignment_lease(submitting)
+                assignment = self._resolve_assignment(submitting, scope=description)
+                if assignment is not None:
+                    task_input[_CAPABILITY_ASSIGNMENT_KEY] = assignment
         task = await self._task_manager.create_task(
             title=title,
             created_by=agent_id or "system",
@@ -1500,6 +1700,16 @@ class AgencyOrchestrator:
         refusal = await self._validate_delegation_at_dispatch(task)
         if refusal is not None:
             return await self._refuse_fenced(task, "delegation dispatch refused: " + refusal)
+        refusal = await self._validate_assignment_at_dispatch(task)
+        if refusal is not None:
+            return await self._refuse_fenced(task, "capability assignment refused: " + refusal)
+        executor_id = self._resolve_execution_agent(task)
+        live_executor = self._identity_registry.get(executor_id) if executor_id else None
+        if live_executor is not None:
+            try:
+                self._check_assignment_lease(live_executor)
+            except ValueError as exc:
+                return await self._refuse_fenced(task, "capability assignment refused: " + str(exc))
 
         fencer = self._grant_fencing
         digest = task.input.get("grant_digest") if isinstance(task.input, dict) else None
@@ -1802,7 +2012,21 @@ class AgencyOrchestrator:
                         "To invoke one, use agency_skill with its exact ID, version, and inputs."
                     )
 
-            tool_ctx = self._tool_context(execution_agent_id, task_id)
+            # Task-scoped skill context: instruction-only pins are reference
+            # data, and only approved executable pins are offered as calls.
+            # This is context, never permission; enforcement stays at the seam.
+            assignment = task.input.get(_CAPABILITY_ASSIGNMENT_KEY)
+            skill_context = render_skill_context(
+                assignment if isinstance(assignment, Mapping) else None
+            )
+            if skill_context:
+                system_prompt = f"{system_prompt}\n\n{skill_context}"
+
+            tool_ctx = self._tool_context(
+                execution_agent_id,
+                task_id,
+                assignment=assignment if isinstance(assignment, Mapping) else None,
+            )
             loop_result = await tool_driver.run(
                 task=description,
                 system_prompt=system_prompt,
@@ -2247,12 +2471,16 @@ class AgencyOrchestrator:
         skill_id: str,
         version: str,
         inputs: dict[str, Any] | None = None,
+        *,
+        task_id: str = "",
+        assignment: Mapping[str, Any] | None = None,
     ) -> SkillRunResult:
-        """Execute one exact, blueprint-pinned published skill.
+        """Execute one exact, approved, live-authorized published skill.
 
-        This explicit host-facing seam is not exposed to model-generated text.
-        Required permissions are checked by the trusted ``skill_authorizer``
-        configured by the host; absent authorization denies permissioned skills.
+        This host-facing seam is not exposed to model-generated text. Tool
+        calls forward only server-built ToolContext facts (task id and the
+        assignment persisted on that task); agent arguments may name an exact
+        pin and provide inputs but never a profile, grant or permission.
         """
 
         def failed(error: str) -> SkillRunResult:
@@ -2279,26 +2507,57 @@ class AgencyOrchestrator:
         if status in {"DEPRECATED", "RETIRED"}:
             return failed("skill_retired")
 
-        pins = agent.metadata.get("skills")
-        pin: dict[str, Any] | None = None
-        if isinstance(pins, list):
-            pin = next(
-                (
-                    item
-                    for item in pins
-                    if isinstance(item, dict)
-                    and item.get("skill_id") == skill_id
-                    and item.get("version") == version
-                ),
-                None,
+        task_grants: Mapping[str, Any] | None = None
+        if assignment is not None:
+            if not task_id or str(assignment.get("executor_id") or "") != agent_id:
+                return failed("assignment task or executor mismatch")
+            live_manifest = agent.metadata.get("capability_manifest")
+            if not isinstance(live_manifest, Mapping) or live_manifest.get(
+                "digest"
+            ) != assignment.get("manifest_digest"):
+                return failed("digest_mismatch")
+            assigned = assignment.get("pins")
+            pin = (
+                next(
+                    (
+                        dict(item)
+                        for item in assigned
+                        if isinstance(item, Mapping)
+                        and item.get("skill_id") == skill_id
+                        and item.get("version") == version
+                    ),
+                    None,
+                )
+                if isinstance(assigned, list)
+                else None
+            )
+            if pin is None:
+                return failed("skill is not pinned to this assignment")
+            raw_grants = assignment.get("grants")
+            task_grants = (
+                {name: True for name in raw_grants if isinstance(name, str)}
+                if isinstance(raw_grants, list)
+                else {}
+            )
+        else:
+            pins = agent.metadata.get("skills")
+            pin = (
+                next(
+                    (
+                        item
+                        for item in pins
+                        if isinstance(item, dict)
+                        and item.get("skill_id") == skill_id
+                        and item.get("version") == version
+                    ),
+                    None,
+                )
+                if isinstance(pins, list)
+                else None
             )
         if pin is not None:
             try:
-                current_digest = (
-                    SkillCapabilityAdapter(self._skill_registry)
-                    .get(skill_id, version)
-                    .content_digest
-                )
+                current_digest = self._live_skill_digest(skill_id, version)
             except Exception:  # noqa: BLE001 - fail closed if digest unavailable
                 return failed("digest_unavailable")
             reason = evaluate_skill_call(
@@ -2307,6 +2566,7 @@ class AgencyOrchestrator:
                 current_digest=current_digest,
                 skill_status=status,
                 authorizer=self._skill_authorizer,
+                task_grants=task_grants,
             )
             if reason is not None:
                 return failed(reason)

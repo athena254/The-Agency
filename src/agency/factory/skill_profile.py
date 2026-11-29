@@ -21,7 +21,7 @@ from agency.capability.contract import (
     CapabilityType,
     canonical_sha256,
 )
-from agency.capability.resolver import CapabilityResolver
+from agency.capability.resolver import CapabilityResolver, ResolverError
 from agency.kernel.identity import Agent, Role, parse_role
 
 MAX_PINS = 32
@@ -55,7 +55,7 @@ def _nonblank(value: object, label: str, maximum: int = 128) -> str:
 
 def _roles(value: Iterable[Any]) -> tuple[str, ...]:
     if isinstance(value, (str, bytes)) or not isinstance(value, Iterable):
-        raise TypeError("eligible_roles must be a sequence of canonical roles")
+        raise ValueError("eligible_roles must be a sequence of canonical roles")
     out: list[str] = []
     for item in value:
         role = parse_role(item).value
@@ -228,7 +228,9 @@ class ProfileResolution:
 
     @property
     def attached_skills(self) -> tuple[tuple[str, str], ...]:
-        return tuple((pin.skill_id, pin.version) for pin in self.pins if pin.available)
+        return tuple(
+            (pin.skill_id, pin.version) for pin in self.pins if pin.available
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -298,7 +300,7 @@ class ProfileRegistry:
             raise ProfileError("no profile authorizer configured (fail closed)")
         try:
             allowed = self._authorizer(approver, "agent.approve")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - fail closed
             raise ProfileError(f"profile authorizer failed closed: {exc}") from exc
         if allowed is not True:
             raise ProfileError(f"approver {approver!r} denied for agent.approve")
@@ -366,41 +368,40 @@ class ProfileRegistry:
 
         resolved: list[ResolvedSkillPin] = []
         for pin in profile.pins:
-            if (
-                pin.eligible_roles
-                and role is not None
-                and parse_role(role).value not in pin.eligible_roles
-            ):
+            if pin.eligible_roles and role is not None and parse_role(role).value not in pin.eligible_roles:
                 reason = "role_not_eligible"
                 if pin.required:
                     raise ProfileResolutionError(reason, f"{profile.ref}: {pin.skill_id}")
-                resolved.append(self._unavailable_pin(pin, profile, reason, task_scope))
+                resolved.append(
+                    self._unavailable_pin(pin, profile, reason, task_scope)
+                )
                 continue
             if pin.min_scope and pin.min_scope not in (task_scope or ""):
                 reason = "scope_exceeded"
                 if pin.required:
                     raise ProfileResolutionError(reason, f"{profile.ref}: {pin.skill_id}")
-                resolved.append(self._unavailable_pin(pin, profile, reason, task_scope))
+                resolved.append(
+                    self._unavailable_pin(pin, profile, reason, task_scope)
+                )
                 continue
-            ref = CapabilityRef(CapabilityType.SKILL, pin.skill_id, pin.version, digest=pin.digest)
+            ref = CapabilityRef(
+                CapabilityType.SKILL, pin.skill_id, pin.version, digest=pin.digest
+            )
             try:
                 graph = resolver.resolve(ref, purpose="governed_composition")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - resolver already fails closed
                 reason = _classify_resolution_error(exc)
                 if pin.required:
-                    raise ProfileResolutionError(
-                        reason, f"{profile.ref}: {pin.skill_id}: {exc}"
-                    ) from exc
+                    raise ProfileResolutionError(reason, f"{profile.ref}: {pin.skill_id}: {exc}") from exc
                 resolved.append(self._unavailable_pin(pin, profile, reason, task_scope))
-                self._event(
-                    "pin.unavailable", profile.approver, f"{profile.ref}:{pin.skill_id}={reason}"
-                )
+                self._event("pin.unavailable", profile.approver, f"{profile.ref}:{pin.skill_id}={reason}")
                 continue
             native = next(
                 (
                     node.native_state
                     for node in graph.nodes
-                    if node.ref.capability_id == pin.skill_id and node.ref.version == pin.version
+                    if node.ref.capability_id == pin.skill_id
+                    and node.ref.version == pin.version
                 ),
                 "",
             )
@@ -409,16 +410,14 @@ class ProfileRegistry:
                 if pin.required:
                     raise ProfileResolutionError(reason, f"{profile.ref}: {pin.skill_id}")
                 resolved.append(self._unavailable_pin(pin, profile, reason, task_scope))
-                self._event(
-                    "pin.unavailable", profile.approver, f"{profile.ref}:{pin.skill_id}={reason}"
-                )
+                self._event("pin.unavailable", profile.approver, f"{profile.ref}:{pin.skill_id}={reason}")
                 continue
             permissions = ()
             if skill_registry is not None:
                 try:
                     spec = skill_registry.get(pin.skill_id, pin.version)
                     permissions = tuple(getattr(spec, "permissions", ()) or ())
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - resolver already checked existence
                     if pin.required:
                         raise ProfileResolutionError(
                             _classify_resolution_error(exc), f"{profile.ref}: {pin.skill_id}"
@@ -447,9 +446,7 @@ class ProfileRegistry:
                     provenance=profile.provenance,
                 )
             )
-            self._event(
-                "pin.resolved", profile.approver, f"{profile.ref}:{pin.skill_id}@{pin.version}"
-            )
+            self._event("pin.resolved", profile.approver, f"{profile.ref}:{pin.skill_id}@{pin.version}")
 
         suggestion_list = tuple(dict.fromkeys(suggestions))
         ignored = tuple(
@@ -469,6 +466,76 @@ class ProfileRegistry:
             suggestions=suggestion_list,
             ignored_suggestions=ignored,
         )
+
+    @staticmethod
+    def resolve_assigned_pins(
+        pins: Iterable[Mapping[str, Any]],
+        *,
+        current_digest: Callable[[str, str], str],
+        skill_status: Callable[[str, str], str],
+        role: Any = None,
+        task_scope: str = "",
+    ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+        """Re-resolve already-approved pins against live native state.
+
+        Assignment and dispatch both call this with the pins selected by an
+        approved manifest. It reuses the resolver's reason vocabulary: an
+        unavailable required pin blocks fresh work, an unavailable optional
+        pin is returned as a bounded, reportable reason.
+        """
+        available: list[dict[str, Any]] = []
+        unavailable: list[dict[str, str]] = []
+        role_value = getattr(role, "value", role)
+        for raw in pins:
+            if not isinstance(raw, Mapping):
+                continue
+            pin = dict(raw)
+            skill_id = str(pin.get("skill_id") or "")
+            version = str(pin.get("version") or "")
+            reason = ""
+            eligible = tuple(pin.get("eligible_roles") or ())
+            if eligible and role_value not in eligible:
+                reason = "role_not_eligible"
+            else:
+                min_scope = str(pin.get("min_scope") or "")
+                if min_scope and min_scope not in task_scope:
+                    reason = "scope_exceeded"
+            if not reason:
+                try:
+                    if str(skill_status(skill_id, version)).upper() in _RETIRED_STATES:
+                        reason = "skill_retired"
+                except Exception:  # noqa: BLE001 - native state unavailable fails closed
+                    reason = "missing_required_pin"
+            if not reason:
+                try:
+                    live_digest = current_digest(skill_id, version)
+                except Exception:  # noqa: BLE001 - unknown native pin
+                    live_digest = ""
+                    reason = "missing_required_pin"
+                if not reason:
+                    stored_digest = pin.get("digest")
+                    if (
+                        not isinstance(live_digest, str)
+                        or not _DIGEST_RE.fullmatch(live_digest)
+                        or not isinstance(stored_digest, str)
+                        or not _DIGEST_RE.fullmatch(stored_digest)
+                    ):
+                        reason = "digest_unavailable"
+                    elif live_digest != stored_digest:
+                        reason = "digest_mismatch"
+            if reason:
+                if pin.get("required") is True:
+                    raise ProfileResolutionError(reason, f"{skill_id}@{version}")
+                unavailable.append(
+                    {
+                        "skill_id": skill_id,
+                        "version": version,
+                        "reason": reason[:64],
+                    }
+                )
+                continue
+            available.append(pin)
+        return available, unavailable
 
     @staticmethod
     def _unavailable_pin(
@@ -497,6 +564,7 @@ def evaluate_skill_call(
     current_digest: str,
     skill_status: str,
     authorizer: Callable[[str, str], bool] | None,
+    task_grants: Mapping[str, Any] | None = None,
 ) -> str | None:
     """Return a distinguishable denial reason, or ``None`` when callable.
 
@@ -534,6 +602,10 @@ def evaluate_skill_call(
             return "permission_denied"
         if grants is not None and permission not in grants:
             return "permission_denied"
+        # Task-side grants come from the server-built assignment, never from
+        # model/tool arguments. An identity grant alone is insufficient.
+        if task_grants is not None and permission not in task_grants:
+            return "permission_denied"
         if not callable(authorizer):
             return "permission_denied"
         try:
@@ -545,8 +617,8 @@ def evaluate_skill_call(
 
 
 __all__ = [
-    "MAX_PINS",
     "AgentSkillProfile",
+    "MAX_PINS",
     "ProfileError",
     "ProfileRegistry",
     "ProfileResolution",

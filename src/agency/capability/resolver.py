@@ -9,6 +9,7 @@ from agency.capability.adapters import CapabilityAdapter
 from agency.capability.contract import (
     CapabilityContract,
     CapabilityError,
+    CapabilityManifest,
     CapabilityRef,
     CapabilityType,
     DependencyEdge,
@@ -151,6 +152,28 @@ def compute_graph_digest(
         ),
     )
     return canonical_sha256({"root": root.to_dict(), "nodes": node_refs, "edges": edge_payloads})
+
+
+def build_capability_manifest(
+    graphs: Iterable[ResolvedCapabilityGraph],
+    *,
+    profile_ref: str = "",
+    role: str = "",
+    domain: str = "",
+    requested_permissions: Iterable[str] = (),
+) -> CapabilityManifest:
+    """Build one canonically ordered manifest from resolved graphs."""
+    graph_list = tuple(graphs)
+    return CapabilityManifest(
+        1,
+        profile_ref,
+        role,
+        domain,
+        tuple(graph.root for graph in graph_list),
+        tuple(node.ref for graph in graph_list for node in graph.nodes),
+        tuple(graph.graph_digest for graph in graph_list),
+        tuple(requested_permissions),
+    )
 
 
 def validate_graph(graph: ResolvedCapabilityGraph) -> CompatibilityReport:
@@ -349,6 +372,7 @@ __all__ = [
     "ResolvedCapabilityGraph",
     "ResolvedNode",
     "ResolverError",
+    "build_capability_manifest",
     "compute_graph_digest",
     "validate_graph",
 ]
