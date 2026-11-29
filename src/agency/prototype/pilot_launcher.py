@@ -10,10 +10,11 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Never, cast
@@ -615,9 +616,22 @@ def build_server_config(app: Any, settings: Settings) -> Any:
     )
 
 
+def _required_stores_ready(data_dir: Path) -> bool:
+    for name in ("pilot.db", "quota.db", "audit.db"):
+        try:
+            with closing(
+                sqlite3.connect(f"{(data_dir / name).as_uri()}?mode=ro", uri=True, timeout=1)
+            ) as connection:
+                connection.execute("PRAGMA schema_version").fetchone()
+        except (OSError, sqlite3.Error):
+            return False
+    return True
+
+
 async def serve(settings: Settings) -> None:
     """Own fresh concrete resources and the Uvicorn app in this loop/thread."""
     import uvicorn
+    from fastapi.responses import JSONResponse
 
     from agency.admission.auth import OwnerAuthenticator
     from agency.admission.budget import OwnerBudgetAdapter
@@ -629,7 +643,7 @@ async def serve(settings: Settings) -> None:
     from agency.kernel.audit import BetaAuditLog
     from agency.llm.adapter import LLMAdapter
     from agency.orchestrator import AgencyOrchestrator
-    from agency.prototype.app import create_app
+    from agency.prototype.app import STATIC_DIR, create_app
     from agency.telegram.budget_store import BetaBudgetStore
 
     current = validate(
@@ -757,6 +771,30 @@ async def serve(settings: Settings) -> None:
         )
         app.state.memory_db_path = str(settings.data_dir / "memory.db")
         app.state.memory_markdown_root = str(settings.data_dir.parent / "memory" / "markdown")
+
+        @app.get("/healthz", include_in_schema=False)
+        async def liveness() -> dict[str, str]:
+            return {"status": "ok"}
+
+        @app.get("/readyz", include_in_schema=False)
+        async def readiness() -> JSONResponse:
+            console = (STATIC_DIR / "mission-control" / "index.html").is_file()
+            stores = bool(app.state.pilot_started) and await asyncio.to_thread(
+                _required_stores_ready, settings.data_dir
+            )
+            provider = settings.provider_config.api_key
+            provider_configured = bool(provider and provider.get_secret_value())
+            ready = console and stores and provider_configured
+            return JSONResponse(
+                {
+                    "ready": ready,
+                    "console": console,
+                    "stores": stores,
+                    "provider_configured": provider_configured,
+                },
+                status_code=200 if ready else 503,
+            )
+
         server = uvicorn.Server(build_server_config(app, settings))
         print(f"Owner token file: {settings.data_dir / 'owner.token'}")
         scheme = "https" if settings.tls_certfile is not None else "http"
