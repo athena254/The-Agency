@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import hashlib
 import json
 import os
 import re
@@ -20,10 +21,19 @@ from pydantic import SecretStr
 
 from agency.admission.auth import OwnerAuthenticator
 from agency.admission.budget import OwnerBudgetAdapter
+from agency.admission.models import PilotError
 from agency.admission.service import OwnerPilotService
 from agency.admission.store import OwnerPilotStore
 from agency.butler.service import ButlerService
 from agency.butler.threads import ThreadStore
+from agency.forge.repository_map import normalize_graph
+from agency.forge.repository_map_jobs import map_scope_for, store_paths
+from agency.forge.repository_map_store import (
+    MAX_GRAPH_BYTES,
+    RepositoryMapSnapshot,
+    RepositoryMapStore,
+    RepositoryMapStoreError,
+)
 from agency.kernel.audit import BetaAuditLog
 from agency.kernel.identity import Agent, Capability, TrustLevel
 from agency.kernel.policies import ActionClass
@@ -31,6 +41,7 @@ from agency.llm.adapter import LLMAdapter
 from agency.llm.config import LLMConfig, ProviderKind
 from agency.orchestrator import AgencyOrchestrator
 from agency.prototype.app import create_app
+from agency.prototype.owner_guard import guard_owner_request
 from agency.telegram.budget_store import BetaBudgetStore
 
 if TYPE_CHECKING:
@@ -53,6 +64,30 @@ def _e2e_echo(self: LLMAdapter, prompt: str) -> str:
 
 
 _ENV_KEYS = ("AGENCY_LLM_API_KEY", "AGENCY_LLM_BASE_URL", "NVIDIA_API_KEY")
+
+# Small, valid Graphify-shaped snapshot for the Repository Map E2E journey.
+# It is deliberately synthetic: no repository bytes or upstream paths leave
+# this module. Every value passes the production normalize_graph contract.
+_E2E_GRAPH: dict[str, Any] = {
+    "graph": {"schema_version": 1, "graphify_version": "0.9.123"},
+    "nodes": [
+        {"id": "n1", "label": "AlphaSymbol", "file_type": "symbol", "source_file": "src/agency/forge/alpha.py", "source_location": "L12"},
+        {"id": "n2", "label": "BetaModule", "file_type": "module", "source_file": "src/agency/forge/beta.py", "source_location": "L24"},
+        {"id": "n3", "label": "GammaRoute", "file_type": "symbol", "source_file": "src/agency/prototype/gamma.py", "source_location": "L36"},
+        {"id": "n4", "label": "DeltaStore", "file_type": "module", "source_file": "src/agency/forge/delta.py", "source_location": "L48"},
+        {"id": "n5", "label": "EpsilonGate", "file_type": "symbol", "source_file": "src/agency/kernel/epsilon.py", "source_location": "L60"},
+    ],
+    "links": [
+        {"source": "n1", "target": "n2", "relation": "calls", "confidence": "EXTRACTED"},
+        {"source": "n2", "target": "n3", "relation": "imports", "confidence": "EXTRACTED"},
+        {"source": "n2", "target": "n4", "relation": "reads", "confidence": "INFERRED"},
+        {"source": "n3", "target": "n5", "relation": "gates", "confidence": "INFERRED"},
+        {"source": "n4", "target": "n5", "relation": "calls", "confidence": "EXTRACTED"},
+    ],
+}
+_JOB_ID_RE = re.compile(
+    r"\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z"
+)
 
 
 @asynccontextmanager
@@ -177,6 +212,112 @@ def create_e2e_app() -> FastAPI:
         forge_db=directory / "forge_jobs.db",
         forge_repo=repository,
     )
+    # Test-only: the production factory decides this from extractor config;
+    # here we flip the read flag and publish a fixture through the production
+    # store so graph assertions exercise the real read path.
+    app.state.forge_repository_map_enabled = True
+
+    @app.post("/api/e2e/seed-repository-map")
+    async def seed_repository_map(request: Request) -> JSONResponse:
+        await guard_owner_request(
+            request, getattr(app.state, "owner_authenticator", None), csrf_token=None
+        )
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001 - malformed body must fail closed.
+            raise PilotError("invalid_request") from None
+        if not isinstance(body, dict) or set(body) != {
+            "job_id",
+            "attempt",
+            "lease_generation",
+            "view",
+        }:
+            raise PilotError("invalid_request")
+        job_id, attempt = body["job_id"], body["attempt"]
+        lease_generation, kind = body["lease_generation"], body["view"]
+        if (
+            not isinstance(job_id, str)
+            or _JOB_ID_RE.fullmatch(job_id) is None
+            or type(attempt) is not int
+            or not 1 <= attempt <= 99
+            or type(lease_generation) is not int
+            or not 0 <= lease_generation <= 1_000_000
+            or kind not in ("base", "candidate")
+        ):
+            raise PilotError("invalid_request")
+
+        raw = json.dumps(_E2E_GRAPH, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        normalized = normalize_graph(_E2E_GRAPH)
+        workspace_id, repo_id = map_scope_for(repository)
+        source_digest = hashlib.sha256(
+            f"e2e-map:{job_id}:{attempt}:{kind}".encode("utf-8")
+        ).hexdigest()
+        policy_hash = hashlib.sha256(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "max_graph_bytes": MAX_GRAPH_BYTES,
+                    "timeout_s": 30,
+                    "max_workers": 1,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        version = "0.9.123"
+        snapshot_id = hashlib.sha256(
+            "|".join(
+                (
+                    workspace_id,
+                    repo_id,
+                    job_id,
+                    str(attempt),
+                    str(lease_generation),
+                    kind,
+                    source_digest,
+                    str(normalized["digest"]),
+                    version,
+                    policy_hash,
+                )
+            ).encode("utf-8")
+        ).hexdigest()[:32]
+        snapshot = RepositoryMapSnapshot(
+            snapshot_id=snapshot_id,
+            workspace_id=workspace_id,
+            repo_id=repo_id,
+            job_id=job_id,
+            attempt=attempt,
+            lease_generation=lease_generation,
+            kind=kind,
+            source_digest=source_digest,
+            extractor_version=version,
+            schema_version=1,
+            include_policy_hash=policy_hash,
+            node_count=len(normalized["nodes"]),
+            edge_count=len(normalized["edges"]),
+            # Deterministic so repeated seeding of the same attempt is
+            # idempotent under the production store's fingerprint check.
+            created_at="2026-01-01T00:00:00+00:00",
+            provenance=("forge:repository-map", "e2e-synthetic"),
+            status="building",
+        )
+        store = RepositoryMapStore(*store_paths(directory / "forge_jobs.db"))
+        try:
+            published = store.publish(snapshot, normalized, raw, max_graph_bytes=MAX_GRAPH_BYTES)
+        except RepositoryMapStoreError:
+            raise PilotError("conflict") from None
+        finally:
+            store.close()
+        return JSONResponse(
+            content={
+                "status": published.status,
+                "snapshot_id": published.snapshot_id,
+                "view": kind,
+                "nodes": published.node_count,
+                "edges": published.edge_count,
+            }
+        )
+
     original_lifespan = app.router.lifespan_context
 
     @asynccontextmanager
