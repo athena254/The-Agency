@@ -7,6 +7,7 @@ directory so argv/env and byte handling can be asserted without the real pin.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -160,21 +161,101 @@ def snapshot(tmp_path: Path) -> Path:
 # ------------------------------------------------------------------ #
 
 
-def test_default_config_is_disabled_and_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+def _stub_which(monkeypatch: pytest.MonkeyPatch, result: str | None) -> list[str]:
+    """Replace executable discovery with a deterministic, host-independent result."""
+    calls: list[str] = []
+
+    def which(name: str) -> str | None:
+        calls.append(name)
+        return result
+
+    monkeypatch.setattr(shutil, "which", which)
+    return calls
+
+
+def test_default_config_is_enabled_with_a_resolvable_executable(
+    monkeypatch: pytest.MonkeyPatch, fake_exe: Path
+) -> None:
     monkeypatch.delenv(ENABLED, raising=False)
     monkeypatch.delenv(EXECUTABLE, raising=False)
+    calls = _stub_which(monkeypatch, str(fake_exe))
 
-    from_env = load_config()
-    from_mapping = load_config({})
-    default = RepositoryMapConfig()
-
-    for config in (from_env, from_mapping, default):
-        assert config.enabled is False
-        assert config.executable == ""
+    for config in (load_config(), load_config({})):
+        assert config.enabled is True
+        assert config.executable == str(fake_exe)
         assert config.schema_version == 1
         assert config.max_graph_bytes == MAX_GRAPH_BYTES
         assert config.timeout_s == 30
         assert config.max_workers == 1
+    assert calls == ["graphify", "graphify"]
+
+    explicit = RepositoryMapConfig(enabled=True, executable=str(fake_exe))
+    assert explicit.enabled is True
+
+
+def test_default_config_fails_closed_without_a_resolvable_executable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(ENABLED, raising=False)
+    monkeypatch.delenv(EXECUTABLE, raising=False)
+    _stub_which(monkeypatch, None)
+
+    with pytest.raises(RepositoryMapConfigError):
+        load_config()
+    with pytest.raises(ValidationError):
+        RepositoryMapConfig()
+
+
+def test_discovered_relative_executable_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(ENABLED, raising=False)
+    monkeypatch.delenv(EXECUTABLE, raising=False)
+    _stub_which(monkeypatch, "tools/graphify")
+
+    with pytest.raises(RepositoryMapConfigError):
+        load_config()
+
+
+@pytest.mark.parametrize("raw", ["", "   "])
+def test_empty_enabled_value_means_on(
+    monkeypatch: pytest.MonkeyPatch, fake_exe: Path, raw: str
+) -> None:
+    monkeypatch.delenv(EXECUTABLE, raising=False)
+    _stub_which(monkeypatch, str(fake_exe))
+
+    assert load_config({ENABLED: raw}).enabled is True
+
+
+@pytest.mark.parametrize("raw", ["1", "true", "yes", "on", "TRUE", " On "])
+def test_truthy_values_enable_with_a_supplied_executable(fake_exe: Path, raw: str) -> None:
+    config = load_config({ENABLED: raw, EXECUTABLE: str(fake_exe)})
+    assert config.enabled is True
+    assert config.executable == str(fake_exe)
+
+
+@pytest.mark.parametrize("raw", ["0", "false", "no", "off", "OFF"])
+def test_explicit_falsy_values_disable_the_map(
+    monkeypatch: pytest.MonkeyPatch, fake_exe: Path, raw: str
+) -> None:
+    monkeypatch.delenv(EXECUTABLE, raising=False)
+    calls = _stub_which(monkeypatch, str(fake_exe))
+
+    config = load_config({ENABLED: raw})
+    assert config.enabled is False
+    assert config.executable == ""
+    assert calls == []
+    assert load_config({ENABLED: raw, EXECUTABLE: str(fake_exe)}).enabled is False
+
+
+def test_unknown_enabled_value_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, fake_exe: Path
+) -> None:
+    calls = _stub_which(monkeypatch, str(fake_exe))
+
+    assert load_config({ENABLED: "perhaps"}).enabled is False
+    assert load_config({ENABLED: "perhaps", EXECUTABLE: str(fake_exe)}).enabled is False
+    assert calls == []
 
 
 def test_enabled_requires_absolute_executable() -> None:
@@ -283,16 +364,17 @@ def test_stage_digest_is_deterministic_and_content_sensitive(repo: Path, tmp_pat
 
 
 def test_disabled_config_never_calls_runner(snapshot: Path, tmp_path: Path) -> None:
+    disabled = RepositoryMapConfig(enabled=False)
     scratch = tmp_path / "scratch-disabled"
     runner = FakeRunner()
     with pytest.raises(RepositoryMapUnavailable, match="disabled"):
-        extract_raw(RepositoryMapConfig(), snapshot, scratch, runner=runner)
+        extract_raw(disabled, snapshot, scratch, runner=runner)
     assert runner.calls == []
     assert not scratch.exists()
 
     # The default runner (real subprocess) must not be reached either.
     with pytest.raises(RepositoryMapUnavailable, match="disabled"):
-        extract_raw(RepositoryMapConfig(), snapshot, tmp_path / "scratch-disabled-2")
+        extract_raw(disabled, snapshot, tmp_path / "scratch-disabled-2")
 
 
 def test_enabled_calls_runner_with_fixed_argv_and_scrubbed_env(

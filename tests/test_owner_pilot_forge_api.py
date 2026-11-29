@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import threading
 import time
 from datetime import UTC, datetime
@@ -169,6 +170,21 @@ async def test_forge_routes_are_minimal():
     }
     for forbidden in ("ship", "merge", "release", "cancel", "resurrect", "ingest", "build_tool"):
         assert all(forbidden not in path for path, _methods in routes)
+
+
+def test_repository_map_app_state_follows_default_and_explicit_opt_out(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    executable = tmp_path / "graphify.exe"
+    executable.write_text("stub", encoding="utf-8")
+    monkeypatch.delenv("FORGE_REPO_MAP_ENABLED", raising=False)
+    monkeypatch.delenv("FORGE_REPO_MAP_EXECUTABLE", raising=False)
+    monkeypatch.setattr(shutil, "which", lambda _name: str(executable))
+
+    assert create_app().state.forge_repository_map_enabled is True
+
+    monkeypatch.setenv("FORGE_REPO_MAP_ENABLED", "0")
+    assert create_app().state.forge_repository_map_enabled is False
 
 
 def _mounted_paths() -> set[str]:

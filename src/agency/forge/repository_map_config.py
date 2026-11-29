@@ -1,13 +1,15 @@
-"""Fail-closed configuration for the optional Forge repository-map extractor.
+"""Fail-closed configuration for the Forge repository-map extractor.
 
-An enabled config requires an absolute, existing executable. Disabled is the
-default and never authorizes a process launch. Errors are generic: configuration
-values (local paths in particular) are never echoed back to callers.
+An enabled config requires an absolute, existing executable. The map is on by
+default and an unusable executable fails closed without authorizing a process
+launch. Errors are generic: configuration values (local paths in particular)
+are never echoed back to callers.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -37,11 +39,11 @@ class RepositoryMapConfigError(ValueError):
 
 
 class RepositoryMapConfig(BaseModel):
-    """Validated, immutable extractor settings. Disabled unless explicitly opted in."""
+    """Validated, immutable extractor settings. Enabled unless explicitly switched off."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    enabled: bool = False
+    enabled: bool = True
     executable: str = ""
     schema_version: int = 1
     max_graph_bytes: int = MAX_GRAPH_BYTES
@@ -83,12 +85,21 @@ def _as_int(raw: str, name: str) -> int:
 
 
 def load_config(env: Mapping[str, str] | None = None) -> RepositoryMapConfig:
-    """Build a config from an explicit mapping, or ``os.environ`` when omitted."""
+    """Build a config from an explicit mapping, or ``os.environ`` when omitted.
+
+    Unset/empty means enabled; explicit falsy values switch the map off. Any
+    other (unknown) value fails closed as well, so a typo cannot enable an
+    extractor.
+    """
     source: Mapping[str, str] = os.environ if env is None else env
-    fields: dict[str, Any] = {
-        "enabled": str(source.get(ENABLED_ENV, "")).strip().lower() in _TRUE_VALUES,
-        "executable": str(source.get(EXECUTABLE_ENV, "")),
-    }
+    raw_enabled = str(source.get(ENABLED_ENV, "")).strip().lower()
+    enabled = raw_enabled in _TRUE_VALUES or raw_enabled == ""
+    executable = str(source.get(EXECUTABLE_ENV, ""))
+    if enabled and not executable:
+        discovered = shutil.which("graphify") or ""
+        if Path(discovered).is_absolute():
+            executable = discovered
+    fields: dict[str, Any] = {"enabled": enabled, "executable": executable}
     for env_name, field_name in _INT_FIELDS:
         raw = source.get(env_name)
         if raw not in (None, ""):
