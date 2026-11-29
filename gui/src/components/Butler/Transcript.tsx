@@ -13,7 +13,7 @@ import { useCsrf } from '../../api/pilot'
 import { useAuth } from '../../stores/auth'
 import { formatDateTime } from '../../lib/format'
 import { EmptyState } from '../ui'
-import { authorOf, handoffLabel } from './labels'
+import { authorOf, executorLabel, handoffLabel } from './labels'
 import { activeRun, cancelRun, scopeKey, useRuns, useScope } from './queries'
 
 function RunStrip({ threadId, poll }: { threadId: string; poll: boolean }) {
@@ -221,6 +221,7 @@ export function Transcript({
                     {targetNames ? (
                       <p className="mc-caption mt-1">To: {targetNames}</p>
                     ) : null}
+                    <p className="mc-caption mt-1">Handled by: {executorLabel(message, agents, participants)}</p>
                     <p className="mt-1 whitespace-pre-wrap break-words text-sm text-text-1">
                       {message.content}
                     </p>
