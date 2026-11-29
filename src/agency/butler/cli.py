@@ -151,7 +151,9 @@ def start(
         log.info("butler.start.daemon", host=host, port=port, tls=bool(tls))
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         PID_FILE.write_text(str(proc.pid), encoding="utf-8")
-        console.print(f"[green]Butler starting[/green] (pid {proc.pid}) on {scheme}://{host}:{port}")
+        console.print(
+            f"[green]Butler starting[/green] (pid {proc.pid}) on {scheme}://{host}:{port}"
+        )
         return
 
     scheme = "https" if tls else "http"

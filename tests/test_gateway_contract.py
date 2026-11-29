@@ -74,15 +74,24 @@ def test_group_member_cannot_read_owner_thread(store: GatewayStore) -> None:
     # The group member is admitted to exactly one shared thread.
     store.grant_thread_access("owner-1", "thread-1", "999")
     store.allow_destination("owner-1", "thread-1", "telegram", "999", audience="shared")
-    assert store.authorize_thread(
-        owner_id="owner-1", thread_id="thread-1", principal_id="999",
-        platform="telegram", destination_id="999",
-    ) == "shared"
+    assert (
+        store.authorize_thread(
+            owner_id="owner-1",
+            thread_id="thread-1",
+            principal_id="999",
+            platform="telegram",
+            destination_id="999",
+        )
+        == "shared"
+    )
     # The owner's private thread is not reachable from the group destination.
     with pytest.raises(AuthorizationError) as denied:
         store.authorize_thread(
-            owner_id="owner-1", thread_id="thread-secret", principal_id="999",
-            platform="telegram", destination_id="999",
+            owner_id="owner-1",
+            thread_id="thread-secret",
+            principal_id="999",
+            platform="telegram",
+            destination_id="999",
         )
     assert denied.value.code == "thread_not_allowed"
 
@@ -112,17 +121,18 @@ def test_admission_is_replay_safe_and_fingerprint_bound(store: GatewayStore) -> 
 
 def test_events_are_sequenced_resumable_and_publish_gated(store: GatewayStore) -> None:
     store.admit_request(
-        request_id="req-1", fingerprint="fp", owner_id="owner-1", platform="local",
-        sender_id="owner-1", conversation_id="local", thread_id="thread-1",
+        request_id="req-1",
+        fingerprint="fp",
+        owner_id="owner-1",
+        platform="local",
+        sender_id="owner-1",
+        conversation_id="local",
+        thread_id="thread-1",
         destination_id="local",
     )
     ack = store.append_event("req-1", kind=EventKind.ACKNOWLEDGED, text="accepted")
-    draft = store.append_event(
-        "req-1", kind=EventKind.DECISION_NEEDED, text="draft details"
-    )
-    done = store.append_event(
-        "req-1", kind=EventKind.RESULT, text="completed", published=True
-    )
+    draft = store.append_event("req-1", kind=EventKind.DECISION_NEEDED, text="draft details")
+    done = store.append_event("req-1", kind=EventKind.RESULT, text="completed", published=True)
     assert (ack.sequence, draft.sequence, done.sequence) == (1, 2, 3)
     assert [event.sequence for event in store.events_since("req-1", 1)] == [2, 3]
     assert [event.sequence for event in store.events_since("req-1", shared=True)] == [3]
@@ -137,14 +147,17 @@ def test_events_are_sequenced_resumable_and_publish_gated(store: GatewayStore) -
 
 def test_render_events_is_bounded_and_has_no_hidden_trace(store: GatewayStore) -> None:
     store.admit_request(
-        request_id="req-1", fingerprint="fp", owner_id="owner-1", platform="local",
-        sender_id="owner-1", conversation_id="local", thread_id="thread-1",
+        request_id="req-1",
+        fingerprint="fp",
+        owner_id="owner-1",
+        platform="local",
+        sender_id="owner-1",
+        conversation_id="local",
+        thread_id="thread-1",
         destination_id="local",
     )
     for index in range(30):
-        store.append_event(
-            "req-1", kind=EventKind.PROGRESS, text=f"step {index}: " + "x" * 300
-        )
+        store.append_event("req-1", kind=EventKind.PROGRESS, text=f"step {index}: " + "x" * 300)
     events = store.events_since("req-1")
     rendered = render_events(events, limit=5, max_chars=2000)
     assert rendered.count("[") == 5
@@ -157,23 +170,33 @@ def test_render_events_is_bounded_and_has_no_hidden_trace(store: GatewayStore) -
 
 def test_status_is_factual_and_keeps_structured_evidence(store: GatewayStore) -> None:
     store.admit_request(
-        request_id="req-1", fingerprint="fp", owner_id="owner-1", platform="local",
-        sender_id="owner-1", conversation_id="local", thread_id="thread-1",
-        destination_id="local", project_id="project-1",
+        request_id="req-1",
+        fingerprint="fp",
+        owner_id="owner-1",
+        platform="local",
+        sender_id="owner-1",
+        conversation_id="local",
+        thread_id="thread-1",
+        destination_id="local",
+        project_id="project-1",
     )
     store.append_event("req-1", kind=EventKind.ACKNOWLEDGED, text="accepted", published=True)
     store.append_event(
         "req-1", kind=EventKind.DECISION_NEEDED, text="approve scope", evidence_ids=("ev-1",)
     )
+    store.append_event("req-1", kind=EventKind.BLOCKED, text="tests failed", evidence_ids=("ev-2",))
     store.append_event(
-        "req-1", kind=EventKind.BLOCKED, text="tests failed", evidence_ids=("ev-2",)
+        "req-1",
+        kind=EventKind.RELEASE_RECEIPT,
+        text="release r1",
+        evidence_ids=("ev-3",),
+        published=True,
     )
     store.append_event(
-        "req-1", kind=EventKind.RELEASE_RECEIPT, text="release r1",
-        evidence_ids=("ev-3",), published=True,
-    )
-    store.append_event(
-        "req-1", kind=EventKind.RESULT, text="done", published=True,
+        "req-1",
+        kind=EventKind.RESULT,
+        text="done",
+        published=True,
         evidence_ids=("ev-1", "ev-4"),
     )
     store.record_turn_metrics(

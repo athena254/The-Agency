@@ -125,11 +125,11 @@ class AcceptanceVerifier:
             )
         results: list[CriterionResult] = []
         for path in item.acceptance:
-            report = run_tests(
-                root, [path], timeout_s=self._test_timeout_s, overlay_root=fixtures
-            )
+            report = run_tests(root, [path], timeout_s=self._test_timeout_s, overlay_root=fixtures)
             if report.gate in ("PASS", "SKIP"):
-                results.append(CriterionResult(name=path, gate="PASS", detail=f"gate={report.gate}"))
+                results.append(
+                    CriterionResult(name=path, gate="PASS", detail=f"gate={report.gate}")
+                )
             else:
                 results.append(
                     CriterionResult(

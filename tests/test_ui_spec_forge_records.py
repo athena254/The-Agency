@@ -107,9 +107,7 @@ async def api(tmp_path: Path) -> AsyncIterator[tuple[AsyncClient, FastAPI, Forge
     app.state.forge_gateway = gateway
     app.include_router(router)
     app.add_exception_handler(PilotError, lambda _request, exc: pilot_error_response(exc))
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://127.0.0.1"
-    ) as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client:
         client.headers.update(
             {
                 "Authorization": f"Bearer {TOKEN}",
@@ -132,9 +130,7 @@ async def _seed(
         acceptance=["tests pass"],
         test_paths=["tests/test_login.py"],
     )
-    view, _ = gateway.submit(
-        request_id=request_id, fingerprint=f"f{request_id}", payload=payload
-    )
+    view, _ = gateway.submit(request_id=request_id, fingerprint=f"f{request_id}", payload=payload)
     job_id = str(view["job_id"])
     stored = ForgeJob.model_validate(gateway.get(job_id))
     claimed = gateway._ops._claim_job(stored)
@@ -221,9 +217,7 @@ async def test_real_job_attempt_checks_and_scoped_evidence(
         (report.report_id, "agent_run"),
         (report.report_id, "capture"),
     ):
-        resolved = await client.get(
-            f"/api/pilot/forge/evidence/{evidence_id}?job_id={job_id}"
-        )
+        resolved = await client.get(f"/api/pilot/forge/evidence/{evidence_id}?job_id={job_id}")
         assert resolved.status_code == 200, resolved.text
         body = resolved.json()
         assert body["evidence"]["kind"] in (expected_kind, "capture")
@@ -453,6 +447,4 @@ def test_legacy_surface_and_no_write_actions_are_preserved() -> None:
     safe = legacy._safe_status(status)
     assert safe["recent"][0]["job_id"] == "j"
     assert "repo" not in safe["recent"][0]
-    assert all(
-        "POST" not in getattr(route, "methods", ()) for route in router.routes
-    )
+    assert all("POST" not in getattr(route, "methods", ()) for route in router.routes)

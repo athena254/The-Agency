@@ -42,9 +42,7 @@ class RecordingDispatcher(IntakeDispatcher):
     result_state: str = "queued"
     cancel_settles: bool = False
 
-    async def route(
-        self, request: Any, principal: Any, row: dict[str, Any]
-    ) -> dict[str, Any]:
+    async def route(self, request: Any, principal: Any, row: dict[str, Any]) -> dict[str, Any]:
         self.routes.append(
             {
                 "id": row["id"],
@@ -148,15 +146,11 @@ async def submit(
         "work_type": work_type,
         **extra,
     }
-    return await h.client.post(
-        f"{BASE}/{workspace}/requests", headers=machine(token), json=body
-    )
+    return await h.client.post(f"{BASE}/{workspace}/requests", headers=machine(token), json=body)
 
 
 async def read(h: Harness, token: str | None, receipt_id: str, workspace: str = WS_A) -> Any:
-    return await h.client.get(
-        f"{BASE}/{workspace}/requests/{receipt_id}", headers=machine(token)
-    )
+    return await h.client.get(f"{BASE}/{workspace}/requests/{receipt_id}", headers=machine(token))
 
 
 async def incoming(h: Harness, **params: str) -> Any:
@@ -280,9 +274,7 @@ async def test_cross_workspace_reference_and_scope(api: Any) -> None:
     h: Harness = api
     _a, token_a = await provision(h, workspace=WS_A, refs=[{"kind": "repository", "id": "repo-a"}])
     _b, token_b = await provision(h, workspace=WS_B, refs=[{"kind": "repository", "id": "repo-b"}])
-    foreign = await submit(
-        h, token_a, resource_refs=[{"kind": "repository", "id": "repo-b"}]
-    )
+    foreign = await submit(h, token_a, resource_refs=[{"kind": "repository", "id": "repo-b"}])
     assert foreign.status_code == 422 and foreign.json()["code"] == "invalid_request"
     assert rows(h, "requests") == []
     good = await submit(h, token_a, resource_refs=[{"kind": "repository", "id": "repo-a"}])
@@ -371,7 +363,9 @@ async def test_clarification_reason_and_result_are_scoped(api: Any) -> None:
     _a, token_a = await provision(h, name="Research client")
     _b, token_b = await provision(h, name="Other client")
     receipt_id = str((await submit(h, token_a)).json()["receipt"]["id"])
-    clarification = await decide(h, receipt_id, 1, "request_clarification", "Need acceptance criteria")
+    clarification = await decide(
+        h, receipt_id, 1, "request_clarification", "Need acceptance criteria"
+    )
     assert clarification.status_code == 200
     receipt = (await read(h, token_a, receipt_id)).json()
     assert receipt["state"] == "needs_clarification"
@@ -472,7 +466,9 @@ async def test_owner_authority_and_cross_owner_isolation(api: Any, monkeypatch: 
         headers={"X-Prototype-CSRF": "wrong"},
     )
     assert bad_csrf.status_code == 403
-    foreign_origin = await h.client.get(f"{PILOT}/incoming", headers={"Origin": "http://evil.invalid"})
+    foreign_origin = await h.client.get(
+        f"{PILOT}/incoming", headers={"Origin": "http://evil.invalid"}
+    )
     assert foreign_origin.status_code == 403
 
     other = await h.client.get(f"{PILOT}/incoming", headers=machine(OTHER_TOKEN))
@@ -499,10 +495,14 @@ async def test_owner_authority_and_cross_owner_isolation(api: Any, monkeypatch: 
     assert (await h.client.get(f"{PILOT}/incoming", headers=machine(OTHER_TOKEN))).json()[
         "items"
     ] == []
-    visible = (await h.client.get(f"{PILOT}/agent-connections", headers=machine(OTHER_TOKEN))).json()
+    visible = (
+        await h.client.get(f"{PILOT}/agent-connections", headers=machine(OTHER_TOKEN))
+    ).json()
     assert [row["id"] for row in visible["items"]] == [other_connection.json()["connection"]["id"]]
     monkeypatch.setattr(h.app.state, "owner_authenticator", None)
-    unavailable = await h.client.get(f"{PILOT}/incoming", headers={"Authorization": f"Bearer {OWNER_TOKEN}"})
+    unavailable = await h.client.get(
+        f"{PILOT}/incoming", headers={"Authorization": f"Bearer {OWNER_TOKEN}"}
+    )
     assert unavailable.status_code == 503 and unavailable.json()["code"] == "disabled"
     assert "reason" in unavailable.json()
 

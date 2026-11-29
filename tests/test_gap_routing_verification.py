@@ -68,7 +68,9 @@ def test_route_job_docs_only_stays_trivial() -> None:
 
 
 def test_resolve_route_named_classes_are_authoritative() -> None:
-    assert resolve_route("trivial", "harden auth permissions", ["src/auth.py"]).job_class == "trivial"
+    assert (
+        resolve_route("trivial", "harden auth permissions", ["src/auth.py"]).job_class == "trivial"
+    )
     assert resolve_route("risky", "fix typo").job_class == "risky"
     assert resolve_route("standard", "fix typo").job_class == "standard"
 

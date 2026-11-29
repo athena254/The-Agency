@@ -87,7 +87,11 @@ async def sign_in(client: AsyncClient, human_id: str, secret: str) -> Any:
 
 
 async def test_human_sessions_are_distinct_revocable_and_secret_free(harness: Harness) -> None:
-    async with harness.client() as alice_one, harness.client() as alice_two, harness.client() as anon:
+    async with (
+        harness.client() as alice_one,
+        harness.client() as alice_two,
+        harness.client() as anon,
+    ):
         bad = await anon.post(
             "/api/workspaces/session", json={"human_id": "alice", "secret": "wrong-secret"}
         )
@@ -114,12 +118,12 @@ async def test_human_sessions_are_distinct_revocable_and_secret_free(harness: Ha
         )
         assert bearer_only.status_code == 401 and OWNER_BEARER not in bearer_only.text
 
-        assert [row["id"] for row in (await alice_one.get("/api/workspaces")).json()["workspaces"]] == [
-            "ws-alpha"
-        ]
-        assert [row["id"] for row in (await alice_two.get("/api/workspaces")).json()["workspaces"]] == [
-            "ws-alpha"
-        ]
+        assert [
+            row["id"] for row in (await alice_one.get("/api/workspaces")).json()["workspaces"]
+        ] == ["ws-alpha"]
+        assert [
+            row["id"] for row in (await alice_two.get("/api/workspaces")).json()["workspaces"]
+        ] == ["ws-alpha"]
 
         signed_out = await alice_one.request("DELETE", "/api/workspaces/session")
         assert signed_out.status_code == 200
@@ -181,9 +185,7 @@ async def test_roles_members_context_and_explicit_approvals(harness: Harness) ->
             "/api/workspaces/ws-alpha/members", json={"human_id": "bob", "role": "Administrator"}
         )
         assert forbidden.status_code == 403 and forbidden.json()["code"] == "forbidden"
-        assert (
-            await outsider.get("/api/workspaces/ws-alpha/members")
-        ).status_code == 404
+        assert (await outsider.get("/api/workspaces/ws-alpha/members")).status_code == 404
         assert (
             await outsider.post(
                 "/api/workspaces/ws-alpha/members",
@@ -209,7 +211,9 @@ async def test_roles_members_context_and_explicit_approvals(harness: Harness) ->
         assert (await dave.get("/api/workspaces")).json()["workspaces"] == []
 
         harness.store.grant("alice", "ws-alpha", FORGE_SHIP, "*")
-        granted = set((await alice.get("/api/workspaces/ws-alpha/context")).json()["available_actions"])
+        granted = set(
+            (await alice.get("/api/workspaces/ws-alpha/context")).json()["available_actions"]
+        )
         assert FORGE_SHIP in granted and PEER_GOVERNANCE not in granted
         assert AGENT_INTAKE not in granted
 
@@ -305,9 +309,7 @@ async def test_visibility_lists_counts_cursors_and_link_rechecks(harness: Harnes
         assert dave_list["count"] == 1
         assert ids["task"] not in str(dave_list) and "Shared task" not in str(dave_list)
 
-        assert (
-            await outsider.get("/api/workspaces/ws-alpha/resources")
-        ).status_code == 404
+        assert (await outsider.get("/api/workspaces/ws-alpha/resources")).status_code == 404
         assert (
             await outsider.get(f"/api/workspaces/ws-alpha/resources/thread/{ids['thread']}")
         ).status_code == 404
@@ -323,40 +325,30 @@ async def test_visibility_lists_counts_cursors_and_link_rechecks(harness: Harnes
         assert {row["id"] for row in page_one["resources"]} & {
             row["id"] for row in page_two["resources"]
         } == set()
-        assert (await alice.get("/api/workspaces/ws-alpha/resources?cursor=forged")).status_code == 422
+        assert (
+            await alice.get("/api/workspaces/ws-alpha/resources?cursor=forged")
+        ).status_code == 422
 
         bob_page = (await bob.get("/api/workspaces/ws-alpha/resources?limit=1")).json()
         assert isinstance(bob_page["next_cursor"], str)
         assert (
-            await alice.get(
-                f"/api/workspaces/ws-alpha/resources?cursor={bob_page['next_cursor']}"
-            )
+            await alice.get(f"/api/workspaces/ws-alpha/resources?cursor={bob_page['next_cursor']}")
         ).status_code == 422
         assert (
-            await alice.get(
-                f"/api/workspaces/ws-beta/resources?cursor={page_one['next_cursor']}"
-            )
+            await alice.get(f"/api/workspaces/ws-beta/resources?cursor={page_one['next_cursor']}")
         ).status_code == 404
 
         assert (
-            await alice.get(
-                f"/api/workspaces/ws-alpha/resources/thread/{ids['beta']}"
-            )
+            await alice.get(f"/api/workspaces/ws-alpha/resources/thread/{ids['beta']}")
         ).status_code == 404
         assert (
-            await alice.get(
-                f"/api/workspaces/ws-beta/resources/thread/{ids['thread']}"
-            )
+            await alice.get(f"/api/workspaces/ws-beta/resources/thread/{ids['thread']}")
         ).status_code == 404
         assert (
-            await alice.get(
-                f"/api/workspaces/ws-alpha/resources/memory/{ids['thread']}"
-            )
+            await alice.get(f"/api/workspaces/ws-alpha/resources/memory/{ids['thread']}")
         ).status_code == 404
 
-        bob_task = (
-            await bob.get(f"/api/workspaces/ws-alpha/resources/task/{ids['task']}")
-        ).json()
+        bob_task = (await bob.get(f"/api/workspaces/ws-alpha/resources/task/{ids['task']}")).json()
         assert [link["id"] for link in bob_task["links"]] == [ids["thread"]]
         assert ids["memory"] not in str(bob_task) and ids["artifact"] not in str(bob_task)
         assert ids["beta"] not in str(bob_task) and "Beta private" not in str(bob_task)
@@ -429,7 +421,9 @@ async def test_shares_require_reason_attribution_and_recheck(harness: Harness) -
             "created_at",
         }
         assert record["shared_by"] == "bob" and record["reason"] == "joint review"
-        assert (await dave.get(f"/api/workspaces/ws-alpha/resources/thread/{ids['thread']}")).status_code == 200
+        assert (
+            await dave.get(f"/api/workspaces/ws-alpha/resources/thread/{ids['thread']}")
+        ).status_code == 200
 
         for body, expected in (
             (
@@ -500,9 +494,7 @@ async def test_private_pilot_records_and_no_bearer_in_responses(harness: Harness
         session = await sign_in(alice, "alice", ALICE_SECRET)
         listed = (await alice.get("/api/workspaces/ws-alpha/resources")).text
         assert ids["pilot"] not in listed and "Migrated owner thread" not in listed
-        opened = await alice.get(
-            f"/api/workspaces/ws-alpha/resources/pilot_record/{ids['pilot']}"
-        )
+        opened = await alice.get(f"/api/workspaces/ws-alpha/resources/pilot_record/{ids['pilot']}")
         assert opened.status_code == 404
         assert "Migrated owner thread" not in opened.text
 

@@ -46,8 +46,22 @@ _TRIVIAL = ("docs", "typo", "readme", "rename", "comment", "formatting")
 # "rename". Docs-only changes stay trivial.
 _PUBLIC_API_HINTS = ("api", "public", "interface", "export", "symbol", "contract")
 _CODE_SUFFIXES = (
-    ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".kt", ".cs",
-    ".rb", ".php", ".c", ".h", ".cpp", ".swift",
+    ".py",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".go",
+    ".rs",
+    ".java",
+    ".kt",
+    ".cs",
+    ".rb",
+    ".php",
+    ".c",
+    ".h",
+    ".cpp",
+    ".swift",
 )
 _DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
 _DOC_PARTS = ("docs", "doc", "readme")
@@ -86,9 +100,7 @@ def route_job(
     """
     text = f"{title} {task} {risk_hint}".lower()
     paths = tuple(str(p).replace("\\", "/").lower() for p in changed_paths)
-    if any(word in text for word in _RISKY) or any(
-        word in p for p in paths for word in _RISKY
-    ):
+    if any(word in text for word in _RISKY) or any(word in p for p in paths for word in _RISKY):
         return _ROUTES["risky"]
     docs_only = bool(paths) and all(_is_doc_path(p) for p in paths)
     api_or_code = (

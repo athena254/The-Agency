@@ -276,7 +276,9 @@ def test_release_correct_bindings_keep_dry_run_and_approver_gate(
 
 
 def test_release_rechecks_binding_inside_execute(
-    gh_repo: Path, fake_remote: tuple[list[list[str]], dict[str, int]], monkeypatch: pytest.MonkeyPatch
+    gh_repo: Path,
+    fake_remote: tuple[list[list[str]], dict[str, int]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls, _state = fake_remote
     head = _git(gh_repo, "rev-parse", "HEAD")

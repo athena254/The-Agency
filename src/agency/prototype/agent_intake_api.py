@@ -464,7 +464,9 @@ class IntakeStore:
             "software_build": "forge_work_order",
         }[work_type]
 
-    def get_request(self, workspace_id: str, client_id: str, receipt_id: str) -> dict[str, Any] | None:
+    def get_request(
+        self, workspace_id: str, client_id: str, receipt_id: str
+    ) -> dict[str, Any] | None:
         return self._one(
             "SELECT * FROM requests WHERE workspace_id=? AND client_id=? AND id=?",
             (workspace_id, client_id, receipt_id),
@@ -607,7 +609,9 @@ class IntakeStore:
                 }
             )
             self._update(
-                conn, "requests", updated,
+                conn,
+                "requests",
+                updated,
                 ["state", "output_summary", "result_ref", "version", "updated_at"],
             )
         return updated
@@ -631,7 +635,9 @@ class IntakeStore:
             if current["stop_requested"]:
                 return current, True
             updated = dict(current)
-            updated.update({"stop_requested": 1, "version": current["version"] + 1, "updated_at": now_iso()})
+            updated.update(
+                {"stop_requested": 1, "version": current["version"] + 1, "updated_at": now_iso()}
+            )
             self._update(conn, "requests", updated, ["stop_requested", "version", "updated_at"])
         return updated, False
 
@@ -642,6 +648,7 @@ class IntakeStore:
                 "('completed', 'failed', 'declined', 'cancelled', 'uncertain')",
                 (now_iso(), receipt_id),
             )
+
 
 def connection_view(row: dict[str, Any]) -> dict[str, Any]:
     return {
@@ -774,7 +781,9 @@ async def _machine_body(request: Request) -> dict[str, Any]:
     media = _header(request, b"content-type")
     if (
         media is None
-        or re.fullmatch(r"application/json(?: *; *charset *= *(?:utf-8|\"utf-8\"))? *", media, re.IGNORECASE)
+        or re.fullmatch(
+            r"application/json(?: *; *charset *= *(?:utf-8|\"utf-8\"))? *", media, re.IGNORECASE
+        )
         is None
     ):
         raise PilotError("media")
@@ -782,9 +791,7 @@ async def _machine_body(request: Request) -> dict[str, Any]:
     if encoding is not None and encoding.lower() != "identity":
         raise PilotError("media")
     length = _header(request, b"content-length")
-    if length is not None and (
-        re.fullmatch(r"[0-9]+", length) is None or int(length) > _MAX_BODY
-    ):
+    if length is not None and (re.fullmatch(r"[0-9]+", length) is None or int(length) > _MAX_BODY):
         raise PilotError("too_large")
     body = bytearray()
     try:
@@ -831,9 +838,9 @@ async def _machine(
     return store, connection, body
 
 
-async def _owner(request: Request, *, write: bool = False) -> tuple[
-    IntakeStore, OwnerPrincipal, dict[str, Any] | None
-]:
+async def _owner(
+    request: Request, *, write: bool = False
+) -> tuple[IntakeStore, OwnerPrincipal, dict[str, Any] | None]:
     principal, body = await guard_owner_request(
         request,
         getattr(request.app.state, "owner_authenticator", None),
@@ -843,9 +850,7 @@ async def _owner(request: Request, *, write: bool = False) -> tuple[
     return store_for(request), principal, body
 
 
-def _resolve_refs(
-    payload: NewIntakeRequest, connection: dict[str, Any]
-) -> list[dict[str, str]]:
+def _resolve_refs(payload: NewIntakeRequest, connection: dict[str, Any]) -> list[dict[str, str]]:
     allowed = {
         (str(ref["kind"]), str(ref["id"]))
         for ref in json.loads(connection["allowed_resource_refs"])
@@ -886,7 +891,9 @@ class IntakeDispatcher:
                 request_id=bound,
                 title=str(row["title"])[:200],
                 task=str(row["goal"])[:8000],
-                acceptance=[str(item)[:1000] for item in json.loads(row["acceptance_criteria"])][:16],
+                acceptance=[str(item)[:1000] for item in json.loads(row["acceptance_criteria"])][
+                    :16
+                ],
                 test_paths=[],
                 language="",
             )
@@ -901,14 +908,14 @@ class IntakeDispatcher:
         _receipt, thread = await pilot.create_thread(
             principal, f"intake-thread-{row['id']}", str(row["title"])[:120]
         )
-        message = str(row["goal"])[:7000] + "\nAcceptance: " + ", ".join(
-            str(item)[:200] for item in json.loads(row["acceptance_criteria"])
-        )[:900]
+        message = (
+            str(row["goal"])[:7000]
+            + "\nAcceptance: "
+            + ", ".join(str(item)[:200] for item in json.loads(row["acceptance_criteria"]))[:900]
+        )
         view = await pilot.submit(
             principal,
-            OwnerTaskRequest(
-                request_id=task_bound, thread_id=thread.id, message=message[:8000]
-            ),
+            OwnerTaskRequest(request_id=task_bound, thread_id=thread.id, message=message[:8000]),
         )
         return {"id": view.task_id, "state": "queued", "output_summary": "task admitted"}
 
@@ -967,8 +974,10 @@ async def cancel_request(request: Request, workspace_id: str, receipt_id: str) -
     )
     if row is None:
         raise PilotError("not_found")
-    if not replayed and row["state"] not in _TERMINAL and await dispatcher_for(request).cancel(
-        request, row
+    if (
+        not replayed
+        and row["state"] not in _TERMINAL
+        and await dispatcher_for(request).cancel(request, row)
     ):
         store.settle_cancel(receipt_id)
         row = store.get_request(workspace_id, str(connection["id"]), receipt_id) or row
