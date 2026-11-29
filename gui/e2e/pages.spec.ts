@@ -28,7 +28,8 @@ test('read-only registry surfaces declare their gates', async ({ page }) => {
   await expect(page.getByText(/Risk scoring is the legacy heuristic engine/)).toBeVisible()
 
   await gotoMC(page, '/memories')
-  await expect(page.getByText(/Read-only listing of what is stored/)).toBeVisible()
+  await expect(page.getByText(/Workspace-scoped recall, proposals and real Markdown files/)).toBeVisible()
+  await expect(page.getByText(/Read-only listing of what is stored/)).toHaveCount(0)
 })
 
 test('Lattice shows real ballot governance; Forge is an owner workspace', async ({ page }) => {

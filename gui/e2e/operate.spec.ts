@@ -410,6 +410,8 @@ test('a task deadline is linked from Calendar and keeps its date across a displa
   expect(response.ok(), `planning endpoint must be real: ${response.status()}`).toBeTruthy()
   const itemId = ((await response.json()) as { item: { id: string } }).item.id
   await signIn(page, 'Calendar', /\/calendar/)
+  const agendaButton = page.getByRole('button', { name: 'Agenda' })
+  if (await agendaButton.count()) await agendaButton.first().click()
 
   const deadline = page.locator(T.calendarEvent).filter({ hasText: title })
   await expect(deadline).toBeVisible()
@@ -590,7 +592,7 @@ test('Forge fixture submits and dispatches a named job without conflating verify
     .toMatch(/^(DISPATCHED|PASSED)$/)
 
   await page.locator(T.forgeQueue).getByRole('tab', { name: 'History' }).click()
-  await page.locator(T.forgeQueue).getByText(submitted!.job_id.slice(0, 12), { exact: false }).first().click()
+  await page.locator(T.forgeQueue).getByRole('button', { name: submitted!.title, exact: true }).click()
   const detail = page.getByRole('region', { name: 'Selected Forge job' })
   await expect(detail).toContainText(/DISPATCHED|PASSED/)
   await detail.getByRole('tab', { name: 'Gates & evidence' }).click()
