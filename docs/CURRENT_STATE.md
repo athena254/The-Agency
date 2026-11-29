@@ -2,6 +2,17 @@
 
 Updated November 22, 2026. **Pre-production prototype; not daily-driver-qualified or a production-ready decentralized runtime.** The target remains `SOURCE_CONSOLIDATED_BRIEF.md`. The approved policy inputs are recorded in `OWNER_DECISIONS_D01_D05.md`; the gated engineering plan is `PRODUCTION_READINESS_PLAN.md`. Older status/resume/audit files (including `archive/STATUS_AND_RESUME_20261018.md` and `archive/research-evidence/status-audit-20261018.json`) are historical and are not current acceptance. Dated handoffs, research, qualification and review records now live under `archive/`; see `archive/README.md`.
 
+## November 29, 2026 — first capability release slice (build branch)
+
+Tasks 1–4 of `plans/2026-11-29-unified-agency-capability-layer.md` shipped as one slice on
+`feat/unified-capability-layer` (commits `ab8c20f` → `f7254e8`, normalization `9f8b844`).
+The governed owner journey Butler → Coding → Frontend → time-limited Subagent passed with
+saved evidence that survived reload and an expired Subagent that received no further work.
+Release-gate follow-ups are `c1e8b5d` (governed legacy classification), `df5db0c` (legacy
+forge manifest → canonical `blacksmith`) and `c4a1093` (Lattice roster reconciliation).
+Full details, exact commands, digests, counts and honest limits:
+[FIRST_RELEASE_EVIDENCE.md](FIRST_RELEASE_EVIDENCE.md). Task 5 had not started at this checkpoint.
+
 ## November 22, 2026 build session (source-backed additions on `main`)
 
 All items below are committed linearly on `main` (tip `5d328fa`), each verified with focused
