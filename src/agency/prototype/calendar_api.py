@@ -435,6 +435,7 @@ async def _create_or_replay(request: Request) -> JSONResponse:
             }
             bucket.events[record["id"]] = record
             bind_request(bucket, payload.request_id, "calendar_create", digest, record["id"])
+            store.persist(principal.owner_id)
             snapshot = copy.deepcopy(record)
     if replayed:
         if snapshot is None:
@@ -505,6 +506,7 @@ async def patch_event(request: Request, event_id: str) -> JSONResponse:
                 record["related_resource"] = related
             record["version"] += 1
             record["updated_at"] = now_iso()
+            store.persist(principal.owner_id)
             fresh = event_view(record)
             latest_related = copy.deepcopy(record["related_resource"])
     fresh["related_resource"] = await related_view(request, pilot, principal, latest_related)
@@ -546,5 +548,6 @@ async def delete_event(request: Request, event_id: str) -> JSONResponse:
             response = conflict_response("event", event_view(record))
         else:
             del bucket.events[event_id]
+            store.persist(principal.owner_id)
             response = JSONResponse(content={"deleted": True, "id": event_id})
     return response
