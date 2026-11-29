@@ -167,6 +167,148 @@ class CapabilityRef:
         return f"{self.capability_type.value}:{self.capability_id}@{self.version}"
 
 
+_MANIFEST_KEYS = frozenset(
+    {
+        "schema_version",
+        "profile_ref",
+        "role",
+        "domain",
+        "direct_refs",
+        "resolved_refs",
+        "graph_digests",
+        "requested_permissions",
+        "digest",
+    }
+)
+
+
+def _manifest_ref_key(ref: CapabilityRef) -> tuple[str, str, str, str]:
+    return (ref.capability_type.value, ref.capability_id, ref.version, ref.digest or "")
+
+
+def _manifest_ref_list(value: object, label: str) -> tuple[CapabilityRef, ...]:
+    if not isinstance(value, (list, tuple)):
+        raise TypeError(f"invalid {label}: {value!r}")
+    refs = tuple(value)
+    for ref in refs:
+        if not isinstance(ref, CapabilityRef):
+            raise TypeError(f"invalid {label} entry: {ref!r}")
+    return tuple(sorted(refs, key=_manifest_ref_key))
+
+
+def _ref_from_dict(value: object) -> CapabilityRef:
+    if not isinstance(value, dict):
+        raise TypeError(f"invalid capability ref: {value!r}")
+    return CapabilityRef(
+        CapabilityType.from_value(value.get("capability_type")),
+        str(value.get("capability_id", "")),
+        str(value.get("version", "")),
+        digest=value.get("digest"),
+    )
+
+
+@dataclass(frozen=True)
+class CapabilityManifest:
+    """Immutable, canonically digest-bound capability manifest for a profile."""
+
+    schema_version: int
+    profile_ref: str
+    role: str
+    domain: str
+    direct_refs: tuple[CapabilityRef, ...]
+    resolved_refs: tuple[CapabilityRef, ...]
+    graph_digests: tuple[str, ...]
+    requested_permissions: tuple[str, ...]
+    digest: str = ""
+
+    def __post_init__(self) -> None:
+        if type(self.schema_version) is not int or self.schema_version != 1:
+            raise ValueError(f"invalid schema_version: {self.schema_version!r}")
+        for field_name in ("profile_ref", "role", "domain"):
+            value: object = getattr(self, field_name)
+            if not isinstance(value, str) or len(value) > 128:
+                raise ValueError(f"invalid {field_name}: {value!r}")
+        object.__setattr__(self, "direct_refs", _manifest_ref_list(self.direct_refs, "direct_refs"))
+        object.__setattr__(
+            self, "resolved_refs", _manifest_ref_list(self.resolved_refs, "resolved_refs")
+        )
+        digests = tuple(self.graph_digests) if self.graph_digests else ()
+        for digest in digests:
+            if _validate_digest(digest) is None:
+                raise ValueError(f"invalid graph digest: {digest!r}")
+        object.__setattr__(self, "graph_digests", tuple(sorted(set(digests))))
+        permissions = tuple(self.requested_permissions) if self.requested_permissions else ()
+        for permission in permissions:
+            if not isinstance(permission, str) or not permission.strip() or len(permission) > 128:
+                raise ValueError(f"invalid requested permission: {permission!r}")
+        object.__setattr__(self, "requested_permissions", tuple(sorted(set(permissions))))
+        if not isinstance(self.digest, str):
+            raise TypeError(f"invalid manifest digest: {self.digest!r}")
+        computed = compute_manifest_digest(self)
+        if self.digest and self.digest != computed:
+            raise DigestMismatchError("INTEGRITY_FAILURE: manifest digest mismatch")
+        object.__setattr__(self, "digest", computed)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "profile_ref": self.profile_ref,
+            "role": self.role,
+            "domain": self.domain,
+            "direct_refs": [ref.to_dict() for ref in self.direct_refs],
+            "resolved_refs": [ref.to_dict() for ref in self.resolved_refs],
+            "graph_digests": list(self.graph_digests),
+            "requested_permissions": list(self.requested_permissions),
+            "digest": self.digest,
+        }
+
+    @classmethod
+    def from_dict(cls, value: object) -> CapabilityManifest:
+        if not isinstance(value, dict) or set(value) != _MANIFEST_KEYS:
+            raise ValueError("invalid capability manifest keys")
+        raw_refs = value["direct_refs"]
+        resolved_refs = value["resolved_refs"]
+        if not isinstance(raw_refs, list) or not isinstance(resolved_refs, list):
+            raise TypeError("capability manifest refs must be lists")
+        if not isinstance(value["graph_digests"], list):
+            raise TypeError("capability manifest graph_digests must be a list")
+        if not isinstance(value["requested_permissions"], list):
+            raise TypeError("capability manifest requested_permissions must be a list")
+        return cls(
+            schema_version=value["schema_version"],
+            profile_ref=value["profile_ref"],
+            role=value["role"],
+            domain=value["domain"],
+            direct_refs=tuple(_ref_from_dict(item) for item in raw_refs),
+            resolved_refs=tuple(_ref_from_dict(item) for item in resolved_refs),
+            graph_digests=tuple(value["graph_digests"]),
+            requested_permissions=tuple(value["requested_permissions"]),
+            digest=str(value["digest"]),
+        )
+
+
+def _manifest_projection(manifest: CapabilityManifest) -> dict[str, object]:
+    return {
+        "schema_version": manifest.schema_version,
+        "profile_ref": manifest.profile_ref,
+        "role": manifest.role,
+        "domain": manifest.domain,
+        "direct_refs": [_ref_dict(ref) for ref in manifest.direct_refs],
+        "resolved_refs": [_ref_dict(ref) for ref in manifest.resolved_refs],
+        "graph_digests": list(manifest.graph_digests),
+        "requested_permissions": list(manifest.requested_permissions),
+    }
+
+
+def compute_manifest_digest(manifest: CapabilityManifest) -> str:
+    return canonical_sha256(_manifest_projection(manifest))
+
+
+def verify_manifest_digest(manifest: CapabilityManifest) -> None:
+    if compute_manifest_digest(manifest) != manifest.digest:
+        raise DigestMismatchError("INTEGRITY_FAILURE: manifest digest mismatch")
+
+
 @dataclass(frozen=True)
 class DependencyEdge:
     relation: DependencyRelation
@@ -388,6 +530,7 @@ __all__ = [
     "CapabilityContract",
     "CapabilityError",
     "CapabilityLifecycleState",
+    "CapabilityManifest",
     "CapabilityNotFoundError",
     "CapabilityRef",
     "CapabilityType",
@@ -400,6 +543,8 @@ __all__ = [
     "UnsupportedCapabilityTypeError",
     "canonical_sha256",
     "compute_content_digest",
+    "compute_manifest_digest",
     "content_digest",
     "verify_digest",
+    "verify_manifest_digest",
 ]

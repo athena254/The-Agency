@@ -61,6 +61,22 @@ class AgentRegistry:
         with self._lock:
             if instance.id in self._agents:
                 raise ValueError(f"agent {instance.id!r} is already registered")
+            blueprint_id = instance.metadata.get("blueprint_id")
+            if blueprint_id:
+                collision = next(
+                    (
+                        candidate
+                        for candidate in self._agents.values()
+                        if candidate.metadata.get("blueprint_id") == blueprint_id
+                        and candidate.owner_id != instance.owner_id
+                    ),
+                    None,
+                )
+                if collision is not None:
+                    raise ValueError(
+                        f"blueprint {blueprint_id!r} is bound to owner "
+                        f"{collision.owner_id!r} (cross-owner collision)."
+                    )
             if instance.role is not Role.UNCLASSIFIED:
                 parent = next(
                     (

@@ -1099,11 +1099,128 @@ def test_kernel_registry_rejects_typed_role_mismatch() -> None:
         registry.register(
             Agent(
                 name="cross-owner",
-                role=Role.SPECIALIZED,
+                role=Role.DOMAIN,
                 owner_id="owner-b",
                 identity_source=IdentitySource.FACTORY_BLUEPRINT,
-                parent_id="coding-domain",
+                metadata={"blueprint_id": "coding-domain"},
             )
         )
     assert len(registry) == 1
     assert agent.role is Role.DOMAIN
+
+
+def test_legacy_blueprint_requires_explicit_manifest_adoption(tmp_path) -> None:
+    import json
+
+    from agency.capability.contract import CapabilityManifest
+    from agency.capability.resolver import build_capability_manifest
+
+    db = str(tmp_path / "legacy-manifest.db")
+    now = datetime.now(UTC).isoformat()
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE blueprints (blueprint_id TEXT NOT NULL, version TEXT NOT NULL, "
+        "name TEXT NOT NULL, domain TEXT NOT NULL, capabilities_json TEXT NOT NULL, "
+        "capability_ceilings_json TEXT NOT NULL DEFAULT '[]', tools_json TEXT NOT NULL DEFAULT '[]', "
+        "skills_json TEXT NOT NULL, workflows_json TEXT NOT NULL, prompts_json TEXT NOT NULL DEFAULT '[]', "
+        "prompt_params_json TEXT NOT NULL DEFAULT '{}', prompt_override TEXT NOT NULL DEFAULT '', "
+        "creator TEXT NOT NULL, status TEXT NOT NULL, approver TEXT, evidence TEXT NOT NULL, "
+        "runtime_agent_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+        "PRIMARY KEY (blueprint_id, version))"
+    )
+    for bid in ("legacy-plain", "legacy-adopt"):
+        conn.execute(
+            "INSERT INTO blueprints (blueprint_id, version, name, domain, capabilities_json,"
+            " capability_ceilings_json, tools_json, skills_json, workflows_json, prompts_json,"
+            " prompt_params_json, prompt_override, creator, status, approver, evidence,"
+            " runtime_agent_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+            " ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                bid,
+                "1.0.0",
+                bid,
+                "general",
+                "[]",
+                "[]",
+                "[]",
+                "[]",
+                "[]",
+                "[]",
+                "{}",
+                "",
+                "creator",
+                "DRAFT",
+                None,
+                "",
+                None,
+                now,
+                now,
+            ),
+        )
+    conn.commit()
+    conn.close()
+
+    fac = AgentFactory(
+        db,
+        authorizer=_allow,
+        is_skill_published=lambda sid, ver: True,
+        allowed_capabilities={"inspect"},
+    )
+    try:
+        for bid in ("legacy-plain", "legacy-adopt"):
+            bp = fac.get(bid, "1.0.0")
+            assert bp.capability_manifest_json == ""
+            assert bp.to_dict()["capability_manifest_json"] == ""
+            assert fac.list_versions(bid)[0].capability_manifest_json == ""
+        approved = fac.approve("legacy-plain", "1.0.0", approver="approver", evidence="legacy")
+        assert approved.capability_manifest_json == ""
+
+        manifest = build_capability_manifest(
+            (), profile_ref="legacy-adopt@1.0.0", role="domain", domain="general"
+        )
+        adopted = fac.approve(
+            "legacy-adopt",
+            "1.0.0",
+            approver="approver",
+            evidence="explicit manifest adoption",
+            capability_manifest=manifest,
+        )
+        loaded = CapabilityManifest.from_dict(json.loads(adopted.capability_manifest_json))
+        assert loaded.digest == manifest.digest
+    finally:
+        fac.close()
+
+
+def test_capability_manifest_payload_bounds_and_digest(tmp_path) -> None:
+    from agency.factory.service import MAX_JSON_BYTES
+
+    fac, _, _ = _factory(tmp_path)
+    try:
+        with pytest.raises(ValueError, match="capability manifest exceeds 64KB"):
+            fac.create(
+                "oversized",
+                "1.0.0",
+                "Oversized",
+                creator="creator",
+                capability_manifest={"blob": "x" * (MAX_JSON_BYTES + 1)},
+            )
+        with pytest.raises(ValueError, match="digest"):
+            fac.create(
+                "tampered",
+                "1.0.0",
+                "Tampered",
+                creator="creator",
+                capability_manifest={
+                    "schema_version": 1,
+                    "profile_ref": "tampered@1.0.0",
+                    "role": "domain",
+                    "domain": "general",
+                    "direct_refs": [],
+                    "resolved_refs": [],
+                    "graph_digests": [],
+                    "requested_permissions": [],
+                    "digest": "sha256:" + "0" * 64,
+                },
+            )
+    finally:
+        fac.close()
