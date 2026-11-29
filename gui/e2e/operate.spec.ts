@@ -1,5 +1,5 @@
 import { AxeBuilder } from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { gotoMC } from './helpers.js'
 
 const OWNER_TOKEN = process.env.AGENCY_OWNER_TOKEN ?? 'e2e-owner-token'
@@ -19,6 +19,9 @@ const T = {
   forgeQueue: '[data-testid="forge-queue"]',
   forgeDispatch: '[data-testid="forge-dispatch"]',
   forgeWorkOrder: '[data-testid="forge-work-order"]',
+  forgeRepoMap: '[data-testid="forge-repo-map"]',
+  repoMapResults: '[data-testid="repo-map-results"]',
+  repoMapDetail: '[data-testid="repo-map-detail"]',
   capabilitiesTable: '[data-testid="capabilities-table"]',
   needsAttention: '[data-testid="needs-attention"]',
   launcher: '[data-testid="butler-launcher"]',
@@ -62,6 +65,18 @@ async function reSignInAfterReload(page: Page, expectedUrl: URL): Promise<void> 
   await expect(page).toHaveURL(new RegExp(`${expectedUrl.pathname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*`))
 }
 
+/** Re-enter the in-memory bearer through a client-side Settings visit so a
+ *  browser Back returns to the same document (and keeps the deep link). */
+async function reSignInInPlace(page: Page): Promise<void> {
+  await openNavIfNeeded(page)
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await expect(page).toHaveURL(/\/settings/)
+  await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Token set for this session')).toBeVisible()
+  await page.goBack()
+}
+
 async function csrfToken(page: Page): Promise<string> {
   const response = await page.request.get('/api/session')
   expect(response.ok()).toBeTruthy()
@@ -93,6 +108,59 @@ async function skipIfServerUnavailable(page: Page, key: string, feature: string)
     (Array.isArray(body.disabled) && body.disabled.includes(key))
   const reason = typeof entry === 'object' && entry ? (entry.reason ?? 'no reason given') : 'explicit server flag'
   test.skip(explicitlyFalse, `${feature} is explicitly unavailable in the server capability response (${key}: ${reason})`)
+}
+
+interface RepositoryMapProbe {
+  job_id: string
+  attempt: number
+  view: string
+  status: 'unavailable' | 'building' | 'ready' | 'failed'
+  reason: string | null
+  results: { id: string; label: string; path: string | null; line: number | null }[]
+  edges: { source: string; target: string; relation: string; confidence: string }[]
+  truncated: boolean
+}
+
+/** Probe the real read endpoint; 404/405/501 means the feature is not served. */
+async function probeRepositoryMap(
+  page: Page,
+  jobId: string,
+  attempt: number,
+  view: 'base' | 'candidate' = 'base',
+): Promise<RepositoryMapProbe | null> {
+  const url = `/api/pilot/forge/jobs/${encodeURIComponent(jobId)}/attempts/${attempt}/repository-map?view=${view}`
+  const response = await page.request.get(url, { headers: authHeaders() })
+  if ([404, 405, 501].includes(response.status())) return null
+  expect(response.ok(), `repository-map probe must be real: ${response.status()}`).toBeTruthy()
+  return (await response.json()) as RepositoryMapProbe
+}
+
+async function openForgeMap(page: Page): Promise<{
+  jobId: string
+  attempt: number
+  panel: Locator
+}> {
+  await signIn(page, 'Forge', /\/forge/)
+  const response = await page.request.get('/api/pilot/forge/status', { headers: authHeaders() })
+  expect(response.ok()).toBeTruthy()
+  const body = (await response.json()) as { status: { recent: { job_id: string }[] } }
+  const jobId = body.status.recent[0]?.job_id
+  test.skip(!jobId, 'no real Forge job exists to inspect')
+  await page.getByLabel('Inspect job by ID').fill(jobId!)
+  await page.getByRole('button', { name: 'Inspect', exact: true }).click()
+  const detail = page.getByRole('region', { name: 'Selected Forge job' })
+  await expect(detail).toBeVisible()
+  await detail.getByRole('tab', { name: 'Repository Map' }).click()
+  const panel = page.locator(T.forgeRepoMap)
+  await expect(panel).toBeVisible()
+  const attempt = Number(new URL(page.url()).searchParams.get('attempt'))
+  return { jobId: jobId!, attempt, panel }
+}
+
+function seriousAxeViolations(violations: { impact?: string | null; id: string }[]): string[] {
+  return violations
+    .filter((violation) => violation.impact === 'critical' || violation.impact === 'serious')
+    .map((violation) => violation.id)
 }
 
 function normalizeCards(values: string[]): string[] {
@@ -592,3 +660,199 @@ test('touch targets are at least 44px and status is carried by text, not colour 
     expect(text.length).toBeGreaterThan(0)
   }
 })
+
+/* ------------------------------------------------------------------ */
+/* Repository Map (Phase 5 §5.2, list/detail slice)                    */
+/* ------------------------------------------------------------------ */
+
+test('Repository Map shows an honest graph state and keeps job, attempt and view in the URL', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { jobId, attempt, panel } = await openForgeMap(page)
+  const state = await probeRepositoryMap(page, jobId, attempt)
+  test.skip(state === null, 'the Forge repository-map read endpoint is not served by this server')
+
+  const params = () => new URL(page.url()).searchParams
+  expect(params().get('job')).toBe(jobId)
+  expect(params().get('attempt')).toBe(String(attempt))
+  expect(params().get('view')).toBe('base')
+
+  if (state!.status === 'ready') {
+    await expect(panel).toContainText('Ready')
+    await expect(panel.locator(T.repoMapResults)).toBeVisible()
+  } else {
+    await expect(panel).toContainText(/Unavailable|Building|Failed/)
+    const expectedReason = state!.reason ?? 'No repository graph is published'
+    await expect(panel).toContainText(expectedReason.slice(0, 40))
+  }
+
+  await panel.getByRole('button', { name: 'Candidate' }).click()
+  await expect.poll(() => params().get('view')).toBe('candidate')
+  await expect(panel.getByRole('button', { name: 'Candidate' })).toHaveAttribute('aria-pressed', 'true')
+  await panel.getByRole('button', { name: 'Base' }).click()
+  await expect.poll(() => params().get('view')).toBe('base')
+
+  const results = await new AxeBuilder({ page })
+    .include(T.forgeRepoMap)
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze()
+  expect(seriousAxeViolations(results.violations), 'repository map: axe').toEqual([])
+})
+
+test('Repository Map search filters results and detail labels inferred edges and source references', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { jobId, attempt, panel } = await openForgeMap(page)
+  const state = await probeRepositoryMap(page, jobId, attempt)
+  test.skip(
+    !state || state.status !== 'ready' || state.results.length === 0,
+    'no ready repository map or result is recorded for this job',
+  )
+
+  const first = state!.results[0]
+  const before = await panel.locator('button[data-result-id]').count()
+  const search = panel.getByLabel('Search symbols or files')
+  await search.fill(first.label.slice(0, 10))
+  await expect.poll(async () => panel.locator('button[data-result-id]').count()).toBeLessThanOrEqual(before)
+  await expect(panel.locator(T.repoMapResults)).toContainText(first.label.slice(0, 10))
+
+  const result = panel.locator(`button[data-result-id="${first.id}"]`)
+  await expect(result).toBeVisible()
+  await result.click()
+  expect(new URL(page.url()).searchParams.get('node')).toBe(first.id)
+  const detail = panel.locator(T.repoMapDetail)
+  await expect(detail.getByTestId('repo-map-detail-title')).toHaveText(first.label)
+  if (first.path) await expect(detail).toContainText(first.path)
+
+  const sourceLink = detail.getByRole('link', { name: 'Open source record' })
+  if (await sourceLink.count()) {
+    const href = await sourceLink.getAttribute('href')
+    expect(href, 'source link must stay on a safe in-app record path').toMatch(/^\/(?:evidence\?evidence=|api\/pilot\/forge\/)/)
+  } else {
+    await expect(detail).toContainText('Source reference')
+  }
+
+  await search.fill('')
+  await expect.poll(async () => panel.locator('button[data-result-id]').count()).toBe(before)
+  const inferred = state!.edges.find((edge) => edge.confidence === 'inferred')
+  test.skip(!inferred, 'the recorded fixture has no inferred edge to label')
+  const endpoint = [inferred!.source, inferred!.target].find((id) =>
+    state!.results.some((item) => item.id === id),
+  )
+  test.skip(!endpoint, 'inferred edge endpoints are not in the recorded results')
+  await panel.locator(`button[data-result-id="${endpoint}"]`).click()
+  await expect(detail).toContainText('Inferred')
+})
+
+test('Repository Map deep link survives refresh and back, and switching scope drops a stale node', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { attempt, panel } = await openForgeMap(page)
+  const attemptSelect = page.getByLabel('Attempt', { exact: true })
+  const options = await attemptSelect.locator('option').count()
+
+  const state = await probeRepositoryMap(page, new URL(page.url()).searchParams.get('job')!, attempt)
+  if (state?.status === 'ready' && state.results.length) {
+    await panel.locator('button[data-result-id]').first().click()
+    expect(new URL(page.url()).searchParams.get('node')).toBeTruthy()
+  }
+
+  // A full reload keeps the deep link. The bearer is in-memory only, so it is
+  // re-supplied in place before checking that the panel itself restores.
+  const hadNode = new URL(page.url()).searchParams.has('node')
+  const expected = new URL(page.url())
+  await page.reload()
+  expect(new URL(page.url()).searchParams.toString()).toBe(expected.searchParams.toString())
+  await reSignInInPlace(page)
+  await expect(panel).toBeVisible()
+  expect(new URL(page.url()).searchParams.toString()).toBe(expected.searchParams.toString())
+  if (hadNode) {
+    await expect(panel.getByTestId('repo-map-detail-title')).not.toHaveText('Select a symbol or file')
+  }
+
+  // Back returns to the same job and view without the selected node.
+  await page.goBack()
+  await expect.poll(() => new URL(page.url()).searchParams.has('node')).toBe(false)
+  await expect(panel).toBeVisible()
+  await expect(panel.getByTestId('repo-map-detail-title')).toHaveText('Select a symbol or file')
+
+  const selectResult = async () => {
+    const results = panel.locator('button[data-result-id]')
+    if (await results.count()) await results.first().click()
+  }
+  await selectResult()
+  if (options > 1) {
+    const next = Number(await attemptSelect.inputValue()) === 1 ? 2 : 1
+    await attemptSelect.selectOption(String(next))
+    expect(new URL(page.url()).searchParams.get('attempt')).toBe(String(next))
+    expect(new URL(page.url()).searchParams.has('node')).toBe(false)
+  }
+  await selectResult()
+  await panel.getByRole('button', { name: 'Candidate' }).click()
+  expect(new URL(page.url()).searchParams.has('node')).toBe(false)
+})
+
+test('Repository Map reports an unauthorized read without showing graph data', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { jobId, attempt, panel } = await openForgeMap(page)
+  const state = await probeRepositoryMap(page, jobId, attempt)
+  test.skip(state === null, 'the Forge repository-map read endpoint is not served by this server')
+
+  // Inject only the 403 status for this one read: no graph data is fabricated,
+  // all other endpoints stay on the real prototype server.
+  await page.route('**/repository-map*', (route) =>
+    route.fulfill({ status: 403, contentType: 'application/json', body: '{"detail":"forbidden"}' }),
+  )
+  await panel.getByRole('button', { name: 'Candidate' }).click()
+  await expect(panel.getByRole('alert')).toContainText(/403|Not authorized/i)
+  expect(await panel.locator('button[data-result-id]').count()).toBe(0)
+  await page.unroute('**/repository-map*')
+})
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 320, height: 720 }]) {
+  test(`Repository Map keyboard access and ${viewport.width}px reflow`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    const { jobId, attempt, panel } = await openForgeMap(page)
+    const state = await probeRepositoryMap(page, jobId, attempt)
+
+    const candidate = panel.getByRole('button', { name: 'Candidate' })
+    await candidate.focus()
+    await expect(candidate).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect.poll(() => new URL(page.url()).searchParams.get('view')).toBe('candidate')
+
+    const search = panel.getByLabel('Search symbols or files')
+    await search.focus()
+    await page.keyboard.type('a')
+    await expect(search).toHaveValue('a')
+    await search.fill('')
+
+    if (state?.status === 'ready' && state.results.length) {
+      const result = panel.locator('button[data-result-id]').first()
+      await expect.poll(async () => result.count()).toBeGreaterThan(0)
+      await result.focus()
+      await expect(result).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect.poll(() => new URL(page.url()).searchParams.has('node')).toBe(true)
+      if (viewport.width <= 480) {
+        await expect(panel.locator(T.repoMapResults)).toBeHidden()
+        const back = panel.getByRole('button', { name: 'Back to results' })
+        await expect(back).toBeVisible()
+        await back.focus()
+        await page.keyboard.press('Enter')
+        await expect.poll(() => new URL(page.url()).searchParams.has('node')).toBe(false)
+        await expect(panel.locator(T.repoMapResults)).toBeVisible()
+      }
+    }
+
+    const overflow = await page.evaluate(() => {
+      const scope = globalThis as unknown as {
+        document: { documentElement: { scrollWidth: number }; defaultView: { innerWidth: number } }
+      }
+      return scope.document.documentElement.scrollWidth - scope.document.defaultView.innerWidth
+    })
+    expect(overflow, `${viewport.width}px must not overflow horizontally`).toBeLessThanOrEqual(2)
+    const axe = await new AxeBuilder({ page })
+      .include(T.forgeRepoMap)
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+      .analyze()
+    expect(seriousAxeViolations(axe.violations), `${viewport.width}px: repository map axe`).toEqual([])
+  })
+}

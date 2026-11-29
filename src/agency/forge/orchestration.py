@@ -32,6 +32,18 @@ from agency.forge.evidence import EvidenceReport, EvidenceStore
 from agency.forge.external_agent import ExternalAgentReport, run_external_agent
 from agency.forge.merge_queue import MergeQueueReport, MergeQueueStore, evaluate_merge
 from agency.forge.observability import JobTrace, make_trace
+from agency.forge.repository_map_config import load_config
+from agency.forge.repository_map_jobs import (
+    FORGE_WORKSPACE_ID,
+    RepositoryMapJobs,
+    RepositoryMapResult,
+    map_evidence_report_id,
+    repo_id_for,
+    scratch_root_for,
+    store_paths,
+    tracked_paths_for,
+)
+from agency.forge.repository_map_store import RepositoryMapStore
 from agency.forge.reviewer import ReviewReport
 from agency.forge.work_order import WorkOrder, render_work_order
 
@@ -487,9 +499,7 @@ class BlacksmithOps:
         acc = tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE]
         tests = tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS]
         ids = tuple(
-            str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS]
-            for x in acceptance_ids
-            if str(x).strip()
+            str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS] for x in acceptance_ids if str(x).strip()
         )[:MAX_ACCEPTANCE_IDS]
         contract = str(contract_sha256 or "").strip()[:MAX_CONTRACT_CHARS]
         now = _now()
@@ -589,8 +599,14 @@ class BlacksmithOps:
             self._conn.execute(
                 "INSERT INTO forge_jobs (job_id, state, attempts, document, created_at, updated_at)"
                 " VALUES (?, ?, ?, ?, ?, ?)",
-                (job.job_id, job.state.value, job.attempts, job.model_dump_json(),
-                 job.created_at, job.updated_at),
+                (
+                    job.job_id,
+                    job.state.value,
+                    job.attempts,
+                    job.model_dump_json(),
+                    job.created_at,
+                    job.updated_at,
+                ),
             )
             self._conn.execute(
                 "INSERT INTO forge_request_keys (request_key, job_id, fingerprint)"
@@ -726,6 +742,115 @@ class BlacksmithOps:
         )
         return claimed
 
+    def _prepare_repository_map(
+        self,
+        job: ForgeJob,
+        kind: Literal["base", "candidate"],
+        *,
+        repo_root: str | Path,
+        tracked_paths: tuple[str, ...] | list[str] | None = None,
+    ) -> tuple[RepositoryMapResult, str]:
+        """Attach a bounded map context without changing any gate or verdict.
+
+        The feature is a no-op unless explicitly enabled. Every failure returns
+        an empty context and an honest status; it never enters the job lifecycle.
+        """
+        disabled = RepositoryMapResult(kind=kind, status="unavailable", reason="disabled")
+        try:
+            config = load_config()
+            if not config.enabled:
+                return disabled, ""
+            workspace_id = FORGE_WORKSPACE_ID
+            repo_id = repo_id_for(job.repo)
+            paths = (
+                tuple(tracked_paths) if tracked_paths is not None else tracked_paths_for(repo_root)
+            )
+            with RepositoryMapStore(*store_paths(self._db_path)) as store:
+                service = RepositoryMapJobs(store)
+                if kind == "base":
+                    result = service.request_base(
+                        job.job_id,
+                        job.attempts,
+                        job.lease_gen,
+                        workspace_id,
+                        repo_id,
+                        repo_root,
+                        paths,
+                        config,
+                        scratch_root_for(self._db_path),
+                    )
+                else:
+                    result = service.request_candidate(
+                        job.job_id,
+                        job.attempts,
+                        job.lease_gen,
+                        workspace_id,
+                        repo_id,
+                        repo_root,
+                        paths,
+                        config,
+                        scratch_root_for(self._db_path),
+                    )
+                context = (
+                    service.summary(
+                        workspace_id,
+                        repo_id,
+                        job.job_id,
+                        job.attempts,
+                        job.lease_gen,
+                        kind=kind,
+                        config=config,
+                    )
+                    if result.status == "ready"
+                    else ""
+                )
+                if result.status == "ready":
+                    reference = (
+                        f"repository-map:{kind}:{result.snapshot_id}:{result.graph_digest[:16]}"
+                    )
+                    # Existing evidence path, explicitly not a gate result.
+                    self.evidence.save(
+                        EvidenceReport(
+                            report_id=map_evidence_report_id(job.job_id, job.attempts, kind),
+                            created_at=datetime.now(UTC),
+                            root="repository-map",
+                            gate="PASS",
+                            note=(
+                                "Repository map preparation only; not a test, security, review,"
+                                " or release gate result."
+                            ),
+                            caveats=(
+                                "repository_map_preparation",
+                                "not_a_gate_result",
+                                reference,
+                            ),
+                        )
+                    )
+                if not context:
+                    detail = f"{kind}: status={result.status}"
+                    self._event(
+                        job,
+                        "repository_map_context_absent",
+                        job.state.value,
+                        job.state.value,
+                        detail,
+                    )
+                    self._notify(
+                        job,
+                        "repository_map_context_absent",
+                        job.state.value,
+                        job.state.value,
+                        detail,
+                    )
+                return result, context
+        except Exception as exc:  # noqa: BLE001 - map preparation never blocks dispatch
+            logger.warning(
+                "blacksmith.repository_map_hook_failed",
+                kind=kind,
+                error=type(exc).__name__,
+            )
+            return disabled, ""
+
     def dispatch_next(self) -> ForgeJob | None:
         job = self._peek_next()
         if job is None:
@@ -753,9 +878,7 @@ class BlacksmithOps:
                 return self._transition(job, JobState.BLOCKED, "spec_gate_blocked", detail)
             scenarios = holdout_scenarios(bundle, repo=Path(job.repo))
             holdout_report = run_holdout(Path(job.repo), scenarios)
-            holdout_detail = (
-                f"gate {holdout_report.gate}; report {holdout_report.report_id}"
-            )
+            holdout_detail = f"gate {holdout_report.gate}; report {holdout_report.report_id}"
             self._notify(job, "spec_holdout", job.state.value, job.state.value, holdout_detail)
             if holdout_report.gate != "PASS":
                 detail = f"spec gate holdout {holdout_detail}"[:MAX_DETAIL_CHARS]
@@ -769,6 +892,8 @@ class BlacksmithOps:
         if claimed is None:
             return None
         job = claimed
+        # Base map hook: after the claim, before any work order is rendered.
+        map_context = self._prepare_repository_map(job, "base", repo_root=job.repo)[1]
         # The striker receives a rendered work order, not a bare task string:
         # boundaries, work rules, acceptance criteria, the test command, and —
         # on retries — the previous attempt's bounded failure tail.
@@ -834,7 +959,7 @@ class BlacksmithOps:
                 report = self._runner(
                     job.repo,
                     list(self._command),
-                    render_work_order(order),
+                    render_work_order(order, map_context=map_context),
                     branch=f"blacksmith-{job.job_id[:8]}-a{job.attempts}",
                     worktree_root=self._worktree_root,
                     run_tests_flag=bool(job.test_paths),
@@ -852,6 +977,14 @@ class BlacksmithOps:
             if failed is None:
                 return None
             return self._maybe_block(failed)
+        # Candidate map hook: the report froze the candidate; index exactly that
+        # file set while the worktree still exists. Never changes the verdict.
+        self._prepare_repository_map(
+            job,
+            "candidate",
+            repo_root=report.worktree_path,
+            tracked_paths=report.changed_paths,
+        )
         # Dispatch ledger: one entry per attempt. External CLI agents expose no
         # token metering, so cost stays 0.0 — an honest "not metered", never a
         # fabricated bill. The label names the runner that actually produced
@@ -863,8 +996,7 @@ class BlacksmithOps:
             model=runner_label[:128],
         )
         return self.record_verdict(
-            job.job_id, report, lease_gen=job.lease_gen, attempt=job.attempts,
-            owner=job.lease_owner
+            job.job_id, report, lease_gen=job.lease_gen, attempt=job.attempts, owner=job.lease_owner
         )
 
     def record_verdict(
@@ -1155,7 +1287,14 @@ class BlacksmithOps:
                     "INSERT INTO forge_job_events"
                     " (job_id, event, from_state, to_state, at, detail)"
                     " VALUES (?, ?, ?, ?, ?, ?)",
-                    (job.job_id, event, from_state, to_state.value, _now(), detail[:MAX_DETAIL_CHARS]),
+                    (
+                        job.job_id,
+                        event,
+                        from_state,
+                        to_state.value,
+                        _now(),
+                        detail[:MAX_DETAIL_CHARS],
+                    ),
                 )
         if stored is not None:
             self._fenced(

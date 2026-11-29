@@ -159,6 +159,10 @@ async def test_forge_routes_are_minimal():
         ("/api/pilot/forge/jobs", ("POST",)),
         ("/api/pilot/forge/jobs/{job_id}", ("GET",)),
         ("/api/pilot/forge/jobs/{job_id}/attempts/{attempt}", ("GET",)),
+        (
+            "/api/pilot/forge/jobs/{job_id}/attempts/{attempt}/repository-map",
+            ("GET",),
+        ),
         ("/api/pilot/forge/jobs/{job_id}/approval", ("GET",)),
         ("/api/pilot/forge/jobs/{job_id}/delivery", ("GET",)),
         ("/api/pilot/forge/evidence/{evidence_id}", ("GET",)),

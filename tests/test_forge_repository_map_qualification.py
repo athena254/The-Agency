@@ -17,10 +17,14 @@ from typing import Any
 import pytest
 
 from agency.forge.repository_map import (
+    MAX_GRAPH_BYTES,
     GraphValidationError,
     normalize_edge_confidence,
     normalize_graph,
 )
+from agency.forge.repository_map_adapter import extract_raw
+from agency.forge.repository_map_config import load_config
+from agency.forge.repository_map_stage import stage_snapshot
 
 AGENCY_ROOT = Path(__file__).resolve().parents[1]
 EXTRACTOR = Path(
@@ -29,7 +33,6 @@ EXTRACTOR = Path(
 )
 QUALIFY_FLAG = "FORGE_REPO_MAP_QUALIFY"
 PINNED_VERSION = "0.9.123"
-MAX_BYTES = 8 * 1024 * 1024
 
 PY_CALLEE = "pkg/a.py"
 PY_CALLER = "pkg/b.py"
@@ -192,6 +195,48 @@ def test_unknown_schema_version_rejected(synthetic_payload: dict[str, Any]) -> N
         normalize_graph(bad)
 
 
+def test_boolean_schema_version_rejected(synthetic_payload: dict[str, Any]) -> None:
+    bad = json.loads(json.dumps(synthetic_payload))
+    bad["graph"]["schema_version"] = True
+    with pytest.raises(GraphValidationError, match="schema"):
+        normalize_graph(bad)
+
+
+def test_pinned_producer_version_enforced(synthetic_payload: dict[str, Any]) -> None:
+    graph = normalize_graph(synthetic_payload, pinned_version=PINNED_VERSION)
+    assert graph["graphify_version"] == PINNED_VERSION
+
+    bad = json.loads(json.dumps(synthetic_payload))
+    bad["graph"]["graphify_version"] = "9.9.9"
+    with pytest.raises(GraphValidationError, match="pinned version"):
+        normalize_graph(bad, pinned_version=PINNED_VERSION)
+
+
+def test_digest_includes_schema_and_producer_versions(
+    synthetic_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    baseline = normalize_graph(synthetic_payload)["digest"]
+
+    changed_producer = json.loads(json.dumps(synthetic_payload))
+    changed_producer["graph"]["graphify_version"] = "0.9.124"
+    assert normalize_graph(changed_producer)["digest"] != baseline
+
+    monkeypatch.setattr("agency.forge.repository_map.SUPPORTED_SCHEMA_VERSION", 2)
+    changed_schema = json.loads(json.dumps(synthetic_payload))
+    changed_schema["graph"]["schema_version"] = 2
+    assert normalize_graph(changed_schema)["digest"] != baseline
+
+
+def test_inner_dot_segments_are_canonicalized(synthetic_payload: dict[str, Any]) -> None:
+    dotted = json.loads(json.dumps(synthetic_payload))
+    dotted["nodes"][0]["source_file"] = "pkg/./a.py"
+
+    graph = normalize_graph(dotted)
+    alpha = next(node for node in graph["nodes"] if node["label"] == "alpha")
+    assert alpha["path"] == PY_CALLEE
+    assert graph["digest"] == normalize_graph(synthetic_payload)["digest"]
+
+
 def test_oversized_output_rejected(synthetic_payload: dict[str, Any]) -> None:
     with pytest.raises(GraphValidationError, match="size"):
         normalize_graph(synthetic_payload, max_bytes=64)
@@ -337,19 +382,6 @@ def test_fixture_builder_creates_isolated_repo(repo_fixture: Path) -> None:
 # ------------------------------------------------------------------ #
 
 
-def _staging_snapshot(repo: Path, dest: Path) -> Path:
-    """Copy only approved tracked regular files; skip links and untracked data."""
-    dest.mkdir(parents=True)
-    for rel in (r for r in _git(repo, "ls-files", "-z").stdout.split("\0") if r):
-        source = repo / rel
-        if source.is_symlink():
-            continue
-        target = dest / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(source.read_bytes())
-    return dest
-
-
 def _fingerprint(repo: Path) -> dict[str, str]:
     return {
         rel: hashlib.sha256((repo / rel).read_bytes()).hexdigest()
@@ -358,81 +390,41 @@ def _fingerprint(repo: Path) -> dict[str, str]:
     }
 
 
-def _extract_env(scratch: Path) -> dict[str, str]:
-    """Temp HOME/cache, no provider credentials, bounded output, no backend."""
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if "API_KEY" not in key.upper()
-        and "TOKEN" not in key.upper()
-        and not key.upper().startswith("GRAPHIFY_")
-    }
-    home = scratch / "home"
-    tmp = scratch / "tmp"
-    cache = scratch / "cache"
-    for directory in (home, tmp, cache):
-        directory.mkdir(parents=True, exist_ok=True)
-    env.update(
-        {
-            "GRAPHIFY_BACKEND": "none",
-            "GRAPHIFY_VIZ_NODE_LIMIT": "0",
-            "GRAPHIFY_MAX_GRAPH_BYTES": str(MAX_BYTES),
-            "HOME": str(home),
-            "USERPROFILE": str(home),
-            "TMPDIR": str(tmp),
-            "TEMP": str(tmp),
-            "TMP": str(tmp),
-            "XDG_CACHE_HOME": str(cache),
-        }
-    )
-    return env
-
-
-def _run_extract(snapshot: Path, scratch: Path) -> dict[str, Any]:
-    argv = [
-        str(EXTRACTOR),
-        "extract",
-        str(snapshot),
-        "--code-only",
-        "--max-workers",
-        "1",
-        "--no-cluster",
-        "--out",
-        str(scratch),
-    ]
-    try:
-        result = subprocess.run(
-            argv,
-            env=_extract_env(scratch),
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        assert result.returncode == 0, result.stderr[-2000:]
-        graph_path = scratch / "graphify-out" / "graph.json"
-        assert graph_path.is_file()
-        assert not list(scratch.rglob("*.html"))
-        payload = json.loads(graph_path.read_text(encoding="utf-8"))
-        return normalize_graph(payload, max_bytes=MAX_BYTES)
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-
-
 @pytest.mark.skipif(
     os.environ.get(QUALIFY_FLAG) != "1",
     reason=f"set {QUALIFY_FLAG}=1 after host egress denial is active",
 )
 def test_real_extractor_qualification(repo_fixture: Path, tmp_path: Path) -> None:
-    if not EXTRACTOR.is_file():
+    executable = os.environ.get("FORGE_REPO_MAP_EXECUTABLE", str(EXTRACTOR))
+    if not Path(executable).is_file():
         pytest.skip("pinned extractor is not installed on this host")
+    config = load_config(
+        {
+            "FORGE_REPO_MAP_ENABLED": "1",
+            "FORGE_REPO_MAP_EXECUTABLE": executable,
+            "FORGE_REPO_MAP_MAX_GRAPH_BYTES": str(MAX_GRAPH_BYTES),
+        }
+    )
+    assert config.max_graph_bytes == MAX_GRAPH_BYTES
 
+    tracked = [rel for rel in _git(repo_fixture, "ls-files", "-z").stdout.split("\0") if rel]
     before = _fingerprint(repo_fixture)
-    snapshot = _staging_snapshot(repo_fixture, tmp_path / "snapshot")
-    first = _run_extract(snapshot, tmp_path / "scratch-a")
-    second = _run_extract(snapshot, tmp_path / "scratch-b")
+    snapshot_a = tmp_path / "snapshot-a"
+    snapshot_b = tmp_path / "snapshot-b"
+    stage_snapshot(repo_fixture, snapshot_a, tracked)
+    stage_snapshot(repo_fixture, snapshot_b, tracked)
+    first_raw = extract_raw(config, snapshot_a, tmp_path / "scratch-a")
+    second_raw = extract_raw(config, snapshot_b, tmp_path / "scratch-b")
+    first = normalize_graph(
+        json.loads(first_raw), max_bytes=config.max_graph_bytes, pinned_version=PINNED_VERSION
+    )
+    second = normalize_graph(
+        json.loads(second_raw), max_bytes=config.max_graph_bytes, pinned_version=PINNED_VERSION
+    )
 
     assert first == second
+    assert first["schema_version"] == config.schema_version
+    assert config.executable == executable
     assert not (tmp_path / "scratch-a").exists()
     assert not (tmp_path / "scratch-b").exists()
     assert _fingerprint(repo_fixture) == before

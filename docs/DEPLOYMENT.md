@@ -75,6 +75,56 @@ The gate set is: `ruff check`, `ruff format --check`, strict `mypy src/`, the he
 
 To certify an arbitrary revision, run `CD` via `workflow_dispatch` with the full SHA in the `revision` input. A tag push certifies the tagged commit automatically.
 
+## Optional Forge repository map (opt-in)
+
+An optional, fail-closed repository map can give Blacksmith, workers and reviewers a source-linked view of the Python/TypeScript code around a work order, from a pinned local extractor. It is **OFF by default**: with `FORGE_REPO_MAP_ENABLED` unset there is no staging, no subprocess and no store access, and Forge runs on its original work orders. Do not enable it on a real repository until the comparative value below has been measured.
+
+### Opt-in configuration
+
+| Variable | Default | Notes |
+|---|---|---|
+| `FORGE_REPO_MAP_ENABLED` | off (`False`) | Opt-in only; truthy values `1`, `true`, `yes`, `on`. Unset or any other value stays disabled. |
+| `FORGE_REPO_MAP_EXECUTABLE` | empty | Required when enabled: absolute path to an existing extractor executable. |
+| `FORGE_REPO_MAP_SCHEMA_VERSION` | `1` | Supported graph schema version; positive integer. |
+| `FORGE_REPO_MAP_MAX_GRAPH_BYTES` | `8388608` (8 MiB) | Graph byte cap; positive integer. |
+| `FORGE_REPO_MAP_TIMEOUT_S` | `30` | Per-extraction wall timeout in seconds; positive integer. |
+| `FORGE_REPO_MAP_MAX_WORKERS` | `1` | Worker count; positive integer. One extraction at a time. |
+
+Enabling with an empty, relative or missing executable is rejected; configuration errors are generic and never echo local paths back to callers.
+
+### Pin evidence (qualified artifact)
+
+* `graphifyy` `0.9.123`; wheel SHA-256 `91d8602f7f6a9d17f53cabd928c5ebf37e334071d542466283684584b5b70b9d`.
+* Extracted with Python `3.12.15`; graph schema version `1`.
+* License: wheel expression `Apache-2.0`, with `LICENSE`, `LICENSE-MIT` and `NOTICE` in the wheel; `Requires-Python` `>=3.11.5,<3.15`. The extractor's Python floor is higher than Agency's main floor, hence the separate extractor environment.
+* Gate B passed on this pin (27 qualification assertions across two real extractions).
+
+### Verified extractor command facts
+
+* argv: `graphify extract <snapshot> --code-only --max-workers 1 --out <scratch>`, writing `<scratch>/graphify-out/graph.json`; only `graph.json` is read.
+* env: `GRAPHIFY_BACKEND=none`, `GRAPHIFY_VIZ_NODE_LIMIT=0`, `GRAPHIFY_MAX_GRAPH_BYTES=8388608`.
+* `--backend none` is **not** accepted by the pinned CLI (choices: `gemini|kimi|claude|openai|deepseek|ollama`) — use the env var plus `--code-only`.
+* `--exclude` does not exist in the pinned extract help; exclusions come from staged tracked files and `.graphifyignore`.
+* `--no-cluster` omits provenance metadata (`graph.schema_version` / `graphify_version`) and is not used; normal extraction with `GRAPHIFY_VIZ_NODE_LIMIT=0` supplies metadata and generates no HTML.
+
+### Scope and limits
+
+* Initial scope is Python and TypeScript, code-only local analysis.
+* One extraction at a time; 30-second timeout; 8 MiB graph cap.
+* Browser responses are capped at 40 nodes and 96 edges (query <=120 chars, neighborhood depth <=3); work-order context summaries are capped at 800 characters. Static relationships are clues, not verified impact — existing gates keep their authority.
+
+### Egress and isolation
+
+The extractor runs on a staged, approved tracked-file snapshot with credentials stripped and non-loopback sockets blocked. On the qualification host, operator-created Windows Firewall deny-egress rules were **ineffective** (an outbound probe still succeeded); the verifiable denial came from a `sitecustomize.py` socket guard in the disposable extractor venv (connects to `1.1.1.1:443` and `8.8.8.8:53` raise `OSError`; loopback stays available for multiprocessing). **Never run the extractor without a verified egress control.**
+
+### Rollback
+
+Unset `FORGE_REPO_MAP_ENABLED` or set it to `0`. Forge continues with its original work orders and reports honest `unavailable` / `disabled` reasons where a map would appear. Existing evidence references remain valid; no stored evidence is rewritten.
+
+### Value qualification — not yet measured
+
+Comparative value has **not** been measured. Before enabling on a real repository, run several identical work orders with and without map context and record files found, source lookups needed, index/query time, footprint and omissions. A graph can miss runtime wiring and language-specific behavior; verify with source inspection and real tests.
+
 ## Verified in this pass
 
 * `bash -n` passes on both scripts.

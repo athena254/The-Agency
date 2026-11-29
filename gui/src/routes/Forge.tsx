@@ -19,12 +19,15 @@ import {
   fetchForgeAttemptRecord,
   fetchForgeDeliveryReceipt,
   fetchForgeJobHistory,
+  FORGE_MAP_NODE_PATTERN,
   FORGE_RECORD_REASONS,
   type ForgeApprovalRecord,
   type ForgeAttempt,
   type ForgeCheckRow,
   type ForgeDeliveryReceipt,
+  type ForgeRepositoryMapView,
 } from '../api/forgeRecords'
+import { ForgeRepositoryMapPanel } from '../components/ForgeRepositoryMapPanel'
 import { capabilityState, failureLabel, subsystemState, type OwnerCapabilities, type SubsystemAvailability } from '../api/planning'
 import { useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
@@ -46,7 +49,7 @@ import { formatDateTime } from '../lib/format'
 */
 
 type ForgeTab = 'queue' | 'review' | 'attention' | 'history'
-type JobTab = 'work_order' | 'attempts' | 'gates' | 'delivery'
+type JobTab = 'work_order' | 'attempts' | 'gates' | 'repository_map' | 'delivery'
 
 interface GateRow {
   name: string
@@ -87,6 +90,7 @@ const JOB_TABS: { key: JobTab; label: string }[] = [
   { key: 'work_order', label: 'Work order' },
   { key: 'attempts', label: 'Attempts' },
   { key: 'gates', label: 'Gates & evidence' },
+  { key: 'repository_map', label: 'Repository Map' },
   { key: 'delivery', label: 'Approval & delivery' },
 ]
 
@@ -191,7 +195,14 @@ export function ForgePage() {
   const [params, setParams] = useSearchParams()
   const selectedId = params.get('job')
   const [tab, setTab] = useState<ForgeTab>('queue')
-  const [jobTab, setJobTab] = useState<JobTab>('work_order')
+  // The selected job section is part of the deep link: refresh/back must
+  // restore the Repository Map panel, not silently fall back to Work order.
+  const [jobTab, setJobTab] = useState<JobTab>(() => {
+    const requested = params.get('tab')
+    return requested && JOB_TABS.some((item) => item.key === requested)
+      ? (requested as JobTab)
+      : 'work_order'
+  })
   const [confirmDispatch, setConfirmDispatch] = useState(false)
   const [inspectId, setInspectId] = useState('')
   const [requestId, setRequestId] = useState<string>(() => crypto.randomUUID())
@@ -354,6 +365,51 @@ export function ForgePage() {
     evidence_id: null,
   }))
   const attemptRows = attemptRecord.data?.attempts.length ? attemptRecord.data.attempts : embeddedAttempts
+
+  // Repository Map deep-link state lives in the URL with the selected job, so
+  // refresh/back restore the same attempt, view and opaque node. Invalid or
+  // stale values degrade to a safe default instead of selecting other data.
+  const attemptParam = Number(params.get('attempt'))
+  const selectedAttempt =
+    Number.isInteger(attemptParam) && attemptParam >= 1 && attemptParam <= 99
+      ? attemptParam
+      : Math.max(1, attemptRows.length)
+  const mapView: ForgeRepositoryMapView = params.get('view') === 'candidate' ? 'candidate' : 'base'
+  const rawNode = params.get('node')
+  const mapNode = rawNode && FORGE_MAP_NODE_PATTERN.test(rawNode) ? rawNode : null
+
+  const withParams = (change: (next: URLSearchParams) => void) => {
+    const next = new URLSearchParams(params)
+    change(next)
+    setParams(next)
+  }
+  const selectMapAttempt = (attempt: number) =>
+    withParams((next) => {
+      next.set('attempt', String(attempt))
+      next.delete('node')
+    })
+  const selectMapView = (view: ForgeRepositoryMapView) =>
+    withParams((next) => {
+      next.set('view', view)
+      next.delete('node')
+    })
+  const selectMapNode = (node: string | null) =>
+    withParams((next) => {
+      if (node) next.set('node', node)
+      else next.delete('node')
+    })
+  const selectJobTab = (key: JobTab) => {
+    setJobTab(key)
+    withParams((next) => {
+      if (key === 'work_order') next.delete('tab')
+      else next.set('tab', key)
+      if (key === 'repository_map') {
+        if (!next.has('attempt')) next.set('attempt', String(Math.max(1, attemptRows.length)))
+        if (!next.has('view')) next.set('view', 'base')
+      }
+    })
+  }
+
   const attemptReason = attemptRows.length
     ? null
     : attemptRecord.error
@@ -594,7 +650,7 @@ export function ForgePage() {
             <h3 className="mc-card-title">Selected job · {selectedId.slice(0, 12)}</h3>
             <button type="button" className="mc-btn" onClick={() => {
               const next = new URLSearchParams(params)
-              next.delete('job')
+              for (const key of ['job', 'tab', 'attempt', 'view', 'node']) next.delete(key)
               setParams(next)
             }}>
               Close job
@@ -620,7 +676,7 @@ export function ForgePage() {
                     role="tab"
                     aria-selected={jobTab === item.key}
                     className={`mc-btn${jobTab === item.key ? ' mc-btn-primary' : ''}`}
-                    onClick={() => setJobTab(item.key)}
+                    onClick={() => selectJobTab(item.key)}
                   >
                     {item.label}
                   </button>
@@ -721,9 +777,22 @@ export function ForgePage() {
                       Forge gate: {job.gate || 'not reported'}. This is the Forge verification gate only;
                       approval and delivery remain separate records.
                     </p>
-                  </>
-                ) : null}
-                {jobTab === 'delivery' ? (
+                   </>
+                 ) : null}
+                 {jobTab === 'repository_map' ? (
+                   <ForgeRepositoryMapPanel
+                     csrf={csrf}
+                     jobId={selectedId as string}
+                     attempt={selectedAttempt}
+                     attemptCount={attemptRows.length}
+                     view={mapView}
+                     node={mapNode}
+                     onAttemptChange={selectMapAttempt}
+                     onViewChange={selectMapView}
+                     onNodeChange={selectMapNode}
+                   />
+                 ) : null}
+                 {jobTab === 'delivery' ? (
                   <div className="space-y-3">
                     <p className="mc-caption">
                       Forge gate: {job.gate || 'not reported'}. A Forge gate pass is not approval. Approval

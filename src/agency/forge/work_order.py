@@ -27,6 +27,7 @@ from agency.forge.handoff import make_handoff, validate_handoff
 from agency.forge.protected_paths import protected_paths
 
 MAX_TASK_CHARS = 8000
+MAX_MAP_CONTEXT_CHARS = 800
 
 _WORK_RULES = (
     "WORK RULES (Agency global rules — binding):\n"
@@ -76,8 +77,12 @@ class WorkOrder(BaseModel):
         return value
 
 
-def render_work_order(order: WorkOrder) -> str:
-    """Render the work order document for one striker dispatch."""
+def render_work_order(order: WorkOrder, *, map_context: str = "") -> str:
+    """Render the work order document for one striker dispatch.
+
+    ``map_context`` is an optional, already-bounded summary from Forge's private
+    repository map. Empty (the default) keeps every legacy rendering unchanged.
+    """
     lines: list[str] = [
         "# STRIKER WORK ORDER",
         "",
@@ -89,6 +94,11 @@ def render_work_order(order: WorkOrder) -> str:
         "- You work only inside the isolated worktree the dispatcher gives you.",
         "",
     ]
+    if map_context:
+        block = map_context.strip()[:MAX_MAP_CONTEXT_CHARS]
+        lines += ["REPOSITORY MAP (preparation context; not a gate result):"]
+        lines += [f"- {line}" for line in block.splitlines() if line.strip()]
+        lines.append("")
     if order.spec_ref:
         lines += [
             "SPEC (hard):",
@@ -217,4 +227,4 @@ def render_work_order(order: WorkOrder) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["MAX_TASK_CHARS", "WorkOrder", "render_work_order"]
+__all__ = ["MAX_MAP_CONTEXT_CHARS", "MAX_TASK_CHARS", "WorkOrder", "render_work_order"]

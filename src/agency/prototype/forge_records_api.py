@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import threading
@@ -25,6 +26,9 @@ from agency.admission.models import OwnerPrincipal, PilotError
 from agency.forge.external_agent import ExternalAgentReport
 from agency.forge.human_gates import required_human_gates
 from agency.forge.orchestration import ForgeJob
+from agency.forge.repository_map import normalize_graph
+from agency.forge.repository_map_jobs import FORGE_WORKSPACE_ID, map_scope_for
+from agency.prototype import repository_map_view as map_view
 from agency.prototype.forge_api import ForgeGateway, _call
 from agency.prototype.owner_guard import guard_owner_request
 
@@ -54,6 +58,12 @@ _REF_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._/-]{0,127}\Z")
 _ACTOR_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}\Z")
 _ATTEMPT_RE = re.compile(r"\battempt\s+([0-9]{1,3})\b")
 _CURSOR_SCOPE = "forge_jobs"
+_MAP_REASONS = {
+    "unavailable": "map_not_ready",
+    "building": "map_building",
+    "failed": "map_failed",
+}
+_MAP_QUERY_NAMES = ("view", "query", "node", "depth")
 _SECRET_LOCK = threading.Lock()
 
 
@@ -179,8 +189,7 @@ def _checks(job: ForgeJob, report: ExternalAgentReport | None) -> list[dict[str,
     sha = job.artifact_sha256 or None
     if report is None:
         return [
-            _check(job.job_id, kind, "NO_EVIDENCE_AVAILABLE", None, None, None)
-            for kind in _CHECKS
+            _check(job.job_id, kind, "NO_EVIDENCE_AVAILABLE", None, None, None) for kind in _CHECKS
         ]
     tests = report.tests
     review = report.review
@@ -251,9 +260,7 @@ def _timeline(window: list[dict[str, Any]], attempt: int) -> list[dict[str, Any]
     rows: list[dict[str, Any]] = []
     for event in window:
         match = (
-            _ATTEMPT_RE.search(str(event["detail"]))
-            if event["event"] == "job_dispatched"
-            else None
+            _ATTEMPT_RE.search(str(event["detail"])) if event["event"] == "job_dispatched" else None
         )
         rows.append(
             {
@@ -281,12 +288,120 @@ def _outcome(window: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
-def _attempt_bundle(gateway: ForgeGateway, job: ForgeJob, attempt: int) -> dict[str, Any]:
+def _map_enabled(request: Request) -> bool:
+    """The map is opt-in; legacy attempts keep their exact shape when it is off."""
+    return getattr(request.app.state, "forge_repository_map_enabled", False) is True
+
+
+def _map_summary(gateway: ForgeGateway, job: ForgeJob, attempt: int) -> dict[str, dict[str, Any]]:
+    workspace_id, repo_id = map_scope_for(job.repo)
+    summary: dict[str, dict[str, Any]] = {}
+    for kind in ("base", "candidate"):
+        try:
+            status = gateway.repository_map().status(
+                workspace_id,
+                repo_id,
+                job.job_id,
+                attempt,
+                kind,
+                lease_generation=job.lease_gen,
+            )
+            reason = None if status == "ready" else _MAP_REASONS.get(status, "map_not_ready")
+        except Exception:  # noqa: BLE001 - an unavailable map store is data, not a traceback.
+            status, reason = "unavailable", "map_service_unavailable"
+        summary[kind] = {"status": status, "reason": reason}
+    return summary
+
+
+def _map_response(
+    gateway: ForgeGateway,
+    job: ForgeJob,
+    attempt: int,
+    kind: str,
+    query: str | None,
+    node: str | None,
+    depth: int,
+    *,
+    enabled: bool,
+) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "job_id": job.job_id,
+        "attempt": attempt,
+        "view": kind,
+        "status": "unavailable",
+        "reason": "map_not_enabled",
+        "snapshot": None,
+        "results": [],
+        "edges": [],
+        "truncated": False,
+    }
+    if not enabled:
+        return base
+    workspace_id, repo_id = map_scope_for(job.repo)
+    try:
+        store = gateway.repository_map()
+        status = store.status(
+            workspace_id,
+            repo_id,
+            job.job_id,
+            attempt,
+            kind,
+            lease_generation=job.lease_gen,
+        )
+    except Exception:  # noqa: BLE001 - never echo an unavailable store's error text.
+        return {**base, "reason": "map_service_unavailable"}
+    if status != "ready":
+        return {
+            **base,
+            "status": status,
+            "reason": _MAP_REASONS.get(status, "map_not_ready"),
+        }
+    pair = store.get(
+        workspace_id,
+        repo_id,
+        job.job_id,
+        attempt,
+        kind,
+        lease_generation=job.lease_gen,
+    )
+    if pair is None:
+        return {**base, "reason": "map_not_ready"}
+    snapshot, data = pair
+    # Access control lives at the owner-gated route and the job lookup above;
+    # this check only rejects a snapshot forged under a different store scope.
+    if snapshot.workspace_id != FORGE_WORKSPACE_ID:
+        raise PilotError("forbidden")
+    if (
+        snapshot.repo_id != repo_id
+        or snapshot.job_id != job.job_id
+        or snapshot.attempt != attempt
+        or snapshot.kind != kind
+    ):
+        raise PilotError("not_found")
+    try:
+        # The producer persists raw extractor bytes and raw-decodes them; a
+        # strict json.loads would reject the legitimate trailing upstream bytes.
+        payload, _ = json.JSONDecoder().raw_decode(data.decode("utf-8", "replace").lstrip())
+        normalized = normalize_graph(payload, pinned_version=snapshot.extractor_version)
+        projected = map_view.project(normalized, query=query, node=node, depth=depth)
+        identity = map_view.snapshot_view(snapshot.model_dump())
+    except Exception:  # noqa: BLE001 - malformed stored data is an honest failure.
+        return {**base, "status": "failed", "reason": "map_data_unreadable"}
+    return {**base, "status": "ready", "reason": None, "snapshot": identity, **projected}
+
+
+def _attempt_bundle(
+    gateway: ForgeGateway,
+    job: ForgeJob,
+    attempt: int,
+    *,
+    request: Request | None = None,
+) -> dict[str, Any]:
     report_id = job.report_id
     report = gateway.external_report(report_id) if report_id else None
     window = _attempt_window(gateway.events(job.job_id), attempt, job)
     evidence_id = _safe_id(report_id)
-    return {
+    body = {
         "job_id": job.job_id,
         "attempt": attempt,
         "state": job.state.value,
@@ -302,6 +417,9 @@ def _attempt_bundle(gateway: ForgeGateway, job: ForgeJob, attempt: int) -> dict[
         "checks": _checks(job, report),
         "caveats": ["stage_events_unavailable", "no_release_authorization"],
     }
+    if request is not None and _map_enabled(request):
+        body["repository_map"] = _map_summary(gateway, job, attempt)
+    return body
 
 
 def _actor(detail: object) -> str | None:
@@ -470,9 +588,7 @@ async def list_forge_jobs(request: Request) -> JSONResponse:
     anchor = _anchor(secret, principal.owner_id, cursor) if cursor is not None else None
     page, more = _call(request, lambda gateway: gateway.list_jobs(anchor, limit))
     jobs = [_job_view(job) for job, _rowid in page]
-    next_cursor = (
-        _cursor(secret, principal.owner_id, page[-1][1]) if more and page else None
-    )
+    next_cursor = _cursor(secret, principal.owner_id, page[-1][1]) if more and page else None
     return JSONResponse(content={"jobs": jobs, "next_cursor": next_cursor})
 
 
@@ -486,7 +602,46 @@ async def forge_attempt(request: Request, job_id: str, attempt: str) -> JSONResp
     job = _call(request, lambda gateway: gateway.raw_job(job_id))
     if number > job.attempts:
         raise PilotError("not_found")
-    body = _call(request, lambda gateway: _attempt_bundle(gateway, job, number))
+    body = _call(
+        request,
+        lambda gateway: _attempt_bundle(gateway, job, number, request=request),
+    )
+    return JSONResponse(content=body)
+
+
+@router.get("/jobs/{job_id}/attempts/{attempt}/repository-map")
+async def forge_repository_map(request: Request, job_id: str, attempt: str) -> JSONResponse:
+    await _owner(request)
+    _resource_id(job_id)
+    for name in _MAP_QUERY_NAMES:
+        if len(request.query_params.getlist(name)) > 1:
+            raise PilotError("invalid_request")
+    try:
+        kind = map_view.parse_view(request.query_params.get("view"))
+        query = map_view.parse_query(request.query_params.get("query"))
+        node = map_view.parse_node(request.query_params.get("node"))
+        depth = map_view.parse_depth(request.query_params.get("depth"))
+    except map_view.MapProjectionError:
+        raise PilotError("invalid_request") from None
+    if re.fullmatch(r"[0-9]{1,3}", attempt) is None or int(attempt) < 1:
+        raise PilotError("not_found")
+    number = int(attempt)
+    job = _call(request, lambda gateway: gateway.raw_job(job_id))
+    if number > job.attempts:
+        raise PilotError("not_found")
+    body = _call(
+        request,
+        lambda gateway: _map_response(
+            gateway,
+            job,
+            number,
+            kind,
+            query,
+            node,
+            depth,
+            enabled=_map_enabled(request),
+        ),
+    )
     return JSONResponse(content=body)
 
 

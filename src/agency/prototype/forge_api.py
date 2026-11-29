@@ -19,6 +19,8 @@ from agency.admission.models import PilotError
 from agency.forge.external_agent import ExternalAgentReport, ExternalAgentStore
 from agency.forge.metrics import compute_metrics
 from agency.forge.orchestration import BlacksmithOps, BlacksmithStatus, ForgeJob
+from agency.forge.repository_map_jobs import store_paths
+from agency.forge.repository_map_store import RepositoryMapStore
 from agency.prototype.pilot import _boundary
 
 router = APIRouter(prefix="/api/pilot/forge", tags=["owner-forge"])
@@ -91,6 +93,7 @@ class ForgeGateway:
         self._ops = BlacksmithOps(str(db))
         self._observe_claims(self._ops)
         self._reports = ExternalAgentStore(db)
+        self._map_store: RepositoryMapStore | None = None
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -109,9 +112,7 @@ class ForgeGateway:
         with self._lock:
             return self._ops.get(job_id)
 
-    def list_jobs(
-        self, anchor: int | None, limit: int
-    ) -> tuple[list[tuple[ForgeJob, int]], bool]:
+    def list_jobs(self, anchor: int | None, limit: int) -> tuple[list[tuple[ForgeJob, int]], bool]:
         """Keyset page of real jobs, newest first, with a rowid cursor anchor."""
         sql = "SELECT rowid, document FROM forge_jobs"
         params: tuple[object, ...] = ()
@@ -121,9 +122,7 @@ class ForgeGateway:
         sql += " ORDER BY rowid DESC LIMIT ?"
         with self._lock:
             rows = self._ops._conn.execute(sql, (*params, limit + 1)).fetchall()
-        page = [
-            (ForgeJob.model_validate_json(row[1]), int(row[0])) for row in rows[:limit]
-        ]
+        page = [(ForgeJob.model_validate_json(row[1]), int(row[0])) for row in rows[:limit]]
         return page, len(rows) > limit
 
     def events(self, job_id: str) -> list[dict[str, Any]]:
@@ -147,6 +146,13 @@ class ForgeGateway:
     def merge_report(self, report_id: str) -> Any:
         with self._lock:
             return self._ops.merge_queue.load(report_id)
+
+    def repository_map(self) -> RepositoryMapStore:
+        """The Forge-owned map store for this gateway's DB and private graph dir."""
+        with self._lock:
+            if self._map_store is None:
+                self._map_store = RepositoryMapStore(*store_paths(self._db))
+            return self._map_store
 
     def submit(
         self, *, request_id: str, fingerprint: str, payload: ForgeJobRequest
@@ -263,6 +269,8 @@ class ForgeGateway:
             self._closed = True
             self._ops.close()
             self._reports.close()
+            if self._map_store is not None:
+                self._map_store.close()
 
     def shutdown(self) -> None:
         with self._dispatch_lock:

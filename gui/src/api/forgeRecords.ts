@@ -58,6 +58,8 @@ export const FORGE_RECORD_REASONS = {
   attempts: 'Exact-attempt records are not exposed by this owner Forge API yet.',
   approval: 'No approval receipt projection is exposed by this owner Forge API yet.',
   delivery: 'No delivery receipt projection is exposed by this owner Forge API yet.',
+  repository_map:
+    'No repository graph is published for this job attempt. Older jobs were recorded without a source snapshot, so there is no map to show.',
 }
 
 function objectOf(value: unknown): Record<string, unknown> | null {
@@ -73,11 +75,11 @@ function first(...values: unknown[]): string | null {
   return null
 }
 
-async function firstRecord<T>(paths: string[], csrf: string | null): Promise<T | null> {
+async function firstRecord<T>(paths: string[], csrf: string | null, signal?: AbortSignal): Promise<T | null> {
   let lastError: unknown
   for (const path of paths) {
     try {
-      return await pilotRequest<T>(path, { csrf })
+      return await pilotRequest<T>(path, { csrf, signal })
     } catch (error) {
       if (error instanceof PilotError && (error.status === 401 || error.status === 403)) throw error
       lastError = error
@@ -205,4 +207,218 @@ export async function fetchForgeDeliveryReceipt(
     at: first(raw.at, raw.recorded_at, raw.time),
     evidence_id: first(raw.evidence_id, raw.evidence_ref),
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Repository map (Forge-owned read projection)                        */
+/* ------------------------------------------------------------------ */
+
+export type ForgeRepositoryMapView = 'base' | 'candidate'
+export type ForgeRepositoryMapStatus = 'unavailable' | 'building' | 'ready' | 'failed'
+export type ForgeEdgeConfidence = 'extracted' | 'inferred' | 'unknown'
+
+export interface ForgeRepositoryMapNode {
+  id: string
+  label: string
+  kind: string
+  path: string | null
+  line: number | null
+  /** Only a validated, same-origin record link is ever accepted. */
+  source_link: string | null
+}
+
+export interface ForgeRepositoryMapEdge {
+  source: string
+  target: string
+  relation: string
+  confidence: ForgeEdgeConfidence
+}
+
+export interface ForgeRepositoryMapSnapshot {
+  snapshot_id: string
+  kind: string
+  git_commit: string | null
+  source_digest: string | null
+  extractor_version: string | null
+  schema_version: string | null
+  node_count: number | null
+  edge_count: number | null
+  created_at: string | null
+}
+
+export interface ForgeRepositoryMap {
+  job_id: string
+  attempt: number
+  view: ForgeRepositoryMapView
+  status: ForgeRepositoryMapStatus
+  reason: string | null
+  snapshot: ForgeRepositoryMapSnapshot | null
+  results: ForgeRepositoryMapNode[]
+  edges: ForgeRepositoryMapEdge[]
+  truncated: boolean
+}
+
+export interface ForgeRepositoryMapQuery {
+  jobId: string
+  attempt: number
+  view: ForgeRepositoryMapView
+  query?: string
+  node?: string | null
+  depth?: number
+  signal?: AbortSignal
+}
+
+/** Opaque node IDs are URL-safe tokens; anything else is treated as absent. */
+export const FORGE_MAP_NODE_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
+
+function boundedText(value: unknown, max = 200): string | null {
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  return text ? text.slice(0, max) : null
+}
+
+function boundedNumber(value: unknown, max = 1_000_000): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return Math.min(max, Math.max(0, Math.floor(value)))
+}
+
+function countOf(value: unknown, max = 1_000_000): number | null {
+  if (typeof value === 'number') return boundedNumber(value, max)
+  if (typeof value === 'string' && /^\d{1,9}$/.test(value.trim())) {
+    return boundedNumber(Number(value.trim()), max)
+  }
+  return null
+}
+
+function textOrNumber(value: unknown, max = 200): string | null {
+  const text = boundedText(value, max)
+  if (text) return text
+  const number = countOf(value, max)
+  return number === null ? null : String(number)
+}
+
+function mapStatus(value: unknown): ForgeRepositoryMapStatus {
+  const text = boundedText(value, 32)?.toLowerCase()
+  if (text === 'ready' || text === 'building' || text === 'failed' || text === 'unavailable') return text
+  return 'unavailable'
+}
+
+function edgeConfidence(value: unknown): ForgeEdgeConfidence {
+  const text = boundedText(value, 32)?.toLowerCase()
+  if (text === 'extracted' || text === 'inferred') return text
+  return 'unknown'
+}
+
+/**
+ * A source link is only ever a same-origin, app-owned record path. Raw
+ * upstream URLs and arbitrary hrefs are dropped and replaced by scoped
+ * path + line text in the panel.
+ */
+function safeRecordLink(row: Record<string, unknown>): string | null {
+  const evidence = boundedText(row.evidence_id ?? row.evidence_ref, 128)
+  if (evidence && FORGE_MAP_NODE_PATTERN.test(evidence)) {
+    return `/evidence?evidence=${encodeURIComponent(evidence)}`
+  }
+  const link = boundedText(row.link, 240)
+  if (link && /^\/(?:evidence\?evidence=|api\/pilot\/forge\/)[A-Za-z0-9._?&=:/%-]+$/.test(link)) {
+    return link
+  }
+  return null
+}
+
+function normalizeMapNode(value: unknown): ForgeRepositoryMapNode | null {
+  const row = objectOf(value) ?? {}
+  const id = first(row.id, row.node_id)
+  if (!id || !FORGE_MAP_NODE_PATTERN.test(id)) return null
+  const line = boundedNumber(row.line, 1_000_000)
+  return {
+    id,
+    label: boundedText(first(row.label, row.name, row.symbol), 160) ?? id,
+    kind: boundedText(first(row.kind, row.type), 40) ?? 'node',
+    path: boundedText(first(row.path, row.file, row.file_path), 240),
+    line: line && line > 0 ? line : null,
+    source_link: safeRecordLink(row),
+  }
+}
+
+function normalizeMapEdge(value: unknown): ForgeRepositoryMapEdge | null {
+  const row = objectOf(value) ?? {}
+  const source = first(row.source, row.source_id, row.from)
+  const target = first(row.target, row.target_id, row.to)
+  if (!source || !target || !FORGE_MAP_NODE_PATTERN.test(source) || !FORGE_MAP_NODE_PATTERN.test(target)) {
+    return null
+  }
+  return {
+    source,
+    target,
+    relation: boundedText(first(row.relation, row.kind, row.type), 80) ?? 'related to',
+    confidence: edgeConfidence(row.confidence ?? row.provenance),
+  }
+}
+
+function normalizeMapSnapshot(value: unknown): ForgeRepositoryMapSnapshot | null {
+  const row = objectOf(value)
+  if (!row) return null
+  const snapshotId = boundedText(first(row.snapshot_id, row.id), 128)
+  if (!snapshotId) return null
+  return {
+    snapshot_id: snapshotId,
+    kind: boundedText(first(row.kind, row.type), 40) ?? 'unknown',
+    git_commit: boundedText(first(row.git_commit, row.commit), 80),
+    source_digest: boundedText(first(row.source_digest, row.digest), 128),
+    extractor_version: boundedText(row.extractor_version, 64),
+    schema_version: textOrNumber(row.schema_version, 64),
+    node_count: countOf(row.node_count ?? row.nodes),
+    edge_count: countOf(row.edge_count ?? row.edges),
+    created_at: boundedText(first(row.created_at, row.at), 64),
+  }
+}
+
+function normalizeRepositoryMap(value: unknown): ForgeRepositoryMap {
+  const row = objectOf(value) ?? {}
+  const results = Array.isArray(row.results)
+    ? row.results.map(normalizeMapNode).filter((node): node is ForgeRepositoryMapNode => node !== null)
+    : []
+  const edges = Array.isArray(row.edges)
+    ? row.edges.map(normalizeMapEdge).filter((edge): edge is ForgeRepositoryMapEdge => edge !== null)
+    : []
+  const attempt = boundedNumber(row.attempt, 99) ?? 1
+  const view = boundedText(row.view, 16) === 'candidate' ? 'candidate' : 'base'
+  return {
+    job_id: boundedText(first(row.job_id, row.jobId), 128) ?? '',
+    attempt: attempt > 0 ? attempt : 1,
+    view,
+    status: mapStatus(row.status),
+    reason: boundedText(row.reason, 200),
+    snapshot: normalizeMapSnapshot(row.snapshot),
+    results,
+    edges,
+    truncated: row.truncated === true,
+  }
+}
+
+/**
+ * Read-only map projection. 401/403 propagate immediately (a stale or
+ * unauthorized bearer must never look like an empty graph); 404/405/501
+ * return null so the panel can show an honest unavailable reason.
+ */
+export async function fetchForgeRepositoryMap(
+  csrf: string | null,
+  options: ForgeRepositoryMapQuery,
+): Promise<ForgeRepositoryMap | null> {
+  const { jobId, attempt, view, query, node, depth, signal } = options
+  const params = new URLSearchParams({ view })
+  const term = boundedText(query, 200)
+  if (term) params.set('query', term)
+  if (node && FORGE_MAP_NODE_PATTERN.test(node)) params.set('node', node)
+  const cappedDepth = Math.min(3, Math.max(1, Math.floor(depth ?? 1)))
+  params.set('depth', String(cappedDepth))
+  const path =
+    `/api/pilot/forge/jobs/${encodeURIComponent(jobId)}/attempts/${encodeURIComponent(String(attempt))}/repository-map?${params}`
+  const raw = await firstRecord<Record<string, unknown>>(
+    [path],
+    csrf,
+    signal,
+  )
+  return raw ? normalizeRepositoryMap(raw) : null
 }

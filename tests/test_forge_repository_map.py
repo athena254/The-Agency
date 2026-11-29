@@ -7,13 +7,14 @@ directory so argv/env and byte handling can be asserted without the real pin.
 
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
+from agency.forge.repository_map import MAX_GRAPH_BYTES
 from agency.forge.repository_map_adapter import RepositoryMapUnavailable, extract_raw
 from agency.forge.repository_map_config import (
     RepositoryMapConfig,
@@ -86,35 +87,9 @@ def _expected_argv(exe: str, snapshot: Path, scratch: Path, max_workers: int = 1
         "--code-only",
         "--max-workers",
         str(max_workers),
-        "--no-cluster",
         "--out",
         str(scratch),
     ]
-
-
-def _reference_env(scratch: Path) -> dict[str, str]:
-    """The documented scrub contract, restated as an independent test oracle."""
-
-    def blocked(key: str) -> bool:
-        upper = key.upper()
-        return "API_KEY" in upper or "TOKEN" in upper or upper.startswith("GRAPHIFY_")
-
-    env = {key: value for key, value in os.environ.items() if not blocked(key)}
-    home, tmp, cache = scratch / "home", scratch / "tmp", scratch / "cache"
-    env.update(
-        {
-            "GRAPHIFY_BACKEND": "none",
-            "GRAPHIFY_VIZ_NODE_LIMIT": "0",
-            "GRAPHIFY_MAX_GRAPH_BYTES": "8388608",
-            "HOME": str(home),
-            "USERPROFILE": str(home),
-            "TEMP": str(tmp),
-            "TMP": str(tmp),
-            "TMPDIR": str(tmp),
-            "XDG_CACHE_HOME": str(cache),
-        }
-    )
-    return env
 
 
 @pytest.fixture
@@ -137,15 +112,28 @@ def repo(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def repo_with_symlink(repo: Path) -> Path:
+def repo_with_symlink(repo: Path) -> tuple[Path, str]:
+    """Return the repo and the tracked-style path of a link escaping outside it."""
     outside = repo.parent / "outside"
     _write(outside / "leak.py", b"OUTSIDE_SENTINEL\n")
     link = repo / "linked.py"
     try:
         link.symlink_to(outside / "leak.py")
+        return repo, "linked.py"
     except (OSError, NotImplementedError):
-        pytest.skip("symlink creation is unavailable on this host")
-    return repo
+        pass
+    # Windows without symlink privileges still permits directory junctions.
+    junction = repo / "linked"
+    try:
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("symlink/junction creation is unavailable on this host")
+    return repo, "linked/leak.py"
 
 
 @pytest.fixture
@@ -184,7 +172,7 @@ def test_default_config_is_disabled_and_fails_closed(monkeypatch: pytest.MonkeyP
         assert config.enabled is False
         assert config.executable == ""
         assert config.schema_version == 1
-        assert config.max_graph_bytes == 8388608
+        assert config.max_graph_bytes == MAX_GRAPH_BYTES
         assert config.timeout_s == 30
         assert config.max_workers == 1
 
@@ -195,13 +183,11 @@ def test_enabled_requires_absolute_executable() -> None:
 
 
 def test_enabled_accepts_existing_absolute_executable(fake_exe: Path) -> None:
-    config = load_config(
-        {ENABLED: "true", EXECUTABLE: str(fake_exe), MAX_BYTES_KEY: "1024"}
-    )
+    config = load_config({ENABLED: "true", EXECUTABLE: str(fake_exe), MAX_BYTES_KEY: "1024"})
     assert config.enabled is True
     assert config.executable == str(fake_exe)
     assert config.max_graph_bytes == 1024
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         config.enabled = False  # type: ignore[misc]
 
 
@@ -229,15 +215,26 @@ def test_stage_copies_only_approved_tracked_files(repo: Path, tmp_path: Path) ->
     digest = stage_snapshot(repo, dest, tracked)
 
     copied = sorted(
-        str(path.relative_to(dest)).replace("\\", "/")
-        for path in dest.rglob("*")
-        if path.is_file()
+        str(path.relative_to(dest)).replace("\\", "/") for path in dest.rglob("*") if path.is_file()
     )
     assert copied == sorted(APPROVED)
     for absent in ("SENTINEL.txt", "blocked/hidden.py", ".git", "src-worktrees", "data"):
         assert not (dest / absent).exists()
     assert len(digest) == 64
     assert all(char in "0123456789abcdef" for char in digest)
+
+
+def test_stage_rejects_reused_nonempty_destination(repo: Path, tmp_path: Path) -> None:
+    dest = tmp_path / "stage-reused"
+    dest.mkdir()
+    stale = dest / "stale.txt"
+    stale.write_bytes(b"stale sentinel\n")
+
+    with pytest.raises(RepositoryMapStagingError, match="destination must be empty"):
+        stage_snapshot(repo, dest, APPROVED)
+
+    assert stale.read_bytes() == b"stale sentinel\n"
+    assert [path.name for path in dest.iterdir()] == ["stale.txt"]
 
 
 @pytest.mark.parametrize(
@@ -251,10 +248,12 @@ def test_stage_rejects_traversal_and_absolute_entries(
         stage_snapshot(repo, tmp_path / "stage-bad", [bad_path])
 
 
-def test_stage_skips_symlink_entries(repo_with_symlink: Path, tmp_path: Path) -> None:
+def test_stage_skips_symlink_entries(repo_with_symlink: tuple[Path, str], tmp_path: Path) -> None:
+    repo, linked_path = repo_with_symlink
     dest = tmp_path / "stage-symlink"
-    stage_snapshot(repo_with_symlink, dest, [*APPROVED, "linked.py"])
+    stage_snapshot(repo, dest, [*APPROVED, linked_path])
     assert not (dest / "linked.py").exists()
+    assert not (dest / "linked").exists()
     assert not any("leak" in path.name for path in dest.rglob("*"))
 
 
@@ -268,9 +267,7 @@ def test_stage_enforces_byte_cap(repo: Path, tmp_path: Path) -> None:
         stage_snapshot(repo, tmp_path / "stage-byte-cap", APPROVED, max_bytes=8)
 
 
-def test_stage_digest_is_deterministic_and_content_sensitive(
-    repo: Path, tmp_path: Path
-) -> None:
+def test_stage_digest_is_deterministic_and_content_sensitive(repo: Path, tmp_path: Path) -> None:
     first = stage_snapshot(repo, tmp_path / "stage-one", APPROVED)
     second = stage_snapshot(repo, tmp_path / "stage-two", list(reversed(APPROVED)))
     assert first == second
@@ -306,6 +303,9 @@ def test_enabled_calls_runner_with_fixed_argv_and_scrubbed_env(
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "provider-secret-value")
     monkeypatch.setenv("GH_TOKEN", "token-secret-value")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-secret-value")
+    monkeypatch.setenv("PG_PASSWORD", "database-secret-value")
+    monkeypatch.setenv("PYTHONPATH", "C:\\untrusted\\modules")
     monkeypatch.setenv("GRAPHIFY_BACKEND", "llm")
     monkeypatch.setenv("GRAPHIFY_VIZ_NODE_LIMIT", "999")
 
@@ -319,19 +319,57 @@ def test_enabled_calls_runner_with_fixed_argv_and_scrubbed_env(
     assert call["argv"] == _expected_argv(enabled_config.executable, snapshot, scratch)
     assert "--backend" not in call["argv"]
     assert "--exclude" not in call["argv"]
-    assert call["env"] == _reference_env(scratch)
+
+    env = call["env"]
+    assert env["GRAPHIFY_BACKEND"] == "none"
+    assert env["GRAPHIFY_VIZ_NODE_LIMIT"] == "0"
+    assert env["GRAPHIFY_MAX_GRAPH_BYTES"] == str(MAX_GRAPH_BYTES)
+    assert env["HOME"] == str(scratch / "home")
+    assert env["USERPROFILE"] == str(scratch / "home")
+    assert env["TEMP"] == str(scratch / "tmp")
+    assert env["TMP"] == str(scratch / "tmp")
+    assert env["TMPDIR"] == str(scratch / "tmp")
+    assert env["XDG_CACHE_HOME"] == str(scratch / "cache")
+    assert "OPENAI_API_KEY" not in env
+    assert "GH_TOKEN" not in env
+    assert "AWS_SECRET_ACCESS_KEY" not in env
+    assert not any("PASSWORD" in key.upper() for key in env)
+    assert "PYTHONPATH" not in env
+    assert not any(
+        key.upper().startswith("GRAPHIFY_")
+        for key in env
+        if key
+        not in {
+            "GRAPHIFY_BACKEND",
+            "GRAPHIFY_VIZ_NODE_LIMIT",
+            "GRAPHIFY_MAX_GRAPH_BYTES",
+        }
+    )
+
     assert call["capture_output"] is True
     assert call["text"] is True
     assert call["timeout"] == 30
     assert call["check"] is False
-    assert (scratch / "home").is_dir()
-    assert (scratch / "tmp").is_dir()
-    assert (scratch / "cache").is_dir()
+    assert not scratch.exists()
 
 
-def test_oversized_output_rejected(
-    fake_exe: Path, snapshot: Path, tmp_path: Path
+def test_rejects_reused_nonempty_scratch_without_spawning(
+    enabled_config: RepositoryMapConfig, snapshot: Path, tmp_path: Path
 ) -> None:
+    scratch = tmp_path / "scratch-reused"
+    scratch.mkdir()
+    stale = scratch / "stale.txt"
+    stale.write_bytes(b"keep me\n")
+    runner = FakeRunner()
+
+    with pytest.raises(RepositoryMapUnavailable, match="scratch"):
+        extract_raw(enabled_config, snapshot, scratch, runner=runner)
+
+    assert runner.calls == []
+    assert stale.read_bytes() == b"keep me\n"
+
+
+def test_oversized_output_rejected(fake_exe: Path, snapshot: Path, tmp_path: Path) -> None:
     config = RepositoryMapConfig(enabled=True, executable=str(fake_exe), max_graph_bytes=16)
     scratch = tmp_path / "scratch-oversized"
     with pytest.raises(RepositoryMapUnavailable, match="size cap"):
@@ -344,9 +382,7 @@ def test_missing_graph_json_rejected(
 ) -> None:
     scratch = tmp_path / "scratch-missing"
     with pytest.raises(RepositoryMapUnavailable, match="output"):
-        extract_raw(
-            enabled_config, snapshot, scratch, runner=FakeRunner(payload=None)
-        )
+        extract_raw(enabled_config, snapshot, scratch, runner=FakeRunner(payload=None))
     assert not scratch.exists()
 
 
@@ -359,9 +395,7 @@ def test_failure_message_hides_paths_argv_and_provider_values(
     monkeypatch.setenv("OPENAI_API_KEY", "sk-super-secret-value")
     scratch = tmp_path / "scratch-secret"
     with pytest.raises(RepositoryMapUnavailable) as exc:
-        extract_raw(
-            enabled_config, snapshot, scratch, runner=FakeRunner(returncode=2)
-        )
+        extract_raw(enabled_config, snapshot, scratch, runner=FakeRunner(returncode=2))
     message = str(exc.value)
     assert "sk-super-secret-value" not in message
     assert str(snapshot) not in message
@@ -378,7 +412,5 @@ def test_timeout_is_reported_as_unavailable(
     scratch = tmp_path / "scratch-timeout"
     timeout = subprocess.TimeoutExpired(cmd=["graphify", "extract"], timeout=30)
     with pytest.raises(RepositoryMapUnavailable, match="unavailable"):
-        extract_raw(
-            enabled_config, snapshot, scratch, runner=FakeRunner(exc=timeout)
-        )
+        extract_raw(enabled_config, snapshot, scratch, runner=FakeRunner(exc=timeout))
     assert not scratch.exists()

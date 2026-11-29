@@ -55,6 +55,8 @@ from agency.admission.models import PilotError
 from agency.admission.service import OwnerPilotService
 from agency.agents.assessment import ExecutionAssessment, bound_assessment
 from agency.butler.service import ButlerAuditError, ButlerService
+from agency.forge.repository_map_config import RepositoryMapConfigError
+from agency.forge.repository_map_config import load_config as load_repository_map_config
 from agency.orchestrator import AgencyOrchestrator
 from agency.prototype.agent_capabilities_api import router as agent_capabilities_router
 from agency.prototype.agent_intake_api import machine_router, review_router
@@ -404,6 +406,10 @@ def create_app(
         repository if repository.is_absolute() and repository.is_dir() else None
     )
     application.state.forge_gateway = None
+    try:
+        application.state.forge_repository_map_enabled = load_repository_map_config().enabled
+    except RepositoryMapConfigError:
+        application.state.forge_repository_map_enabled = False
     application.include_router(pilot_router)
     application.include_router(agent_capabilities_router)
     application.include_router(machine_router)

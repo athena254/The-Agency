@@ -55,11 +55,16 @@ def _opaque_id(raw_id: str, path: str, label: str, kind: str, line: int | None) 
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
 
 
-def normalize_graph(payload: object, *, max_bytes: int = MAX_GRAPH_BYTES) -> dict[str, Any]:
+def normalize_graph(
+    payload: object,
+    *,
+    max_bytes: int = MAX_GRAPH_BYTES,
+    pinned_version: str | None = None,
+) -> dict[str, Any]:
     """Validate and canonically normalize one extractor payload.
 
-    Raises :class:`GraphValidationError` for malformed, oversized, out-of-root
-    or dangling data. Unknown upstream fields are dropped.
+    Raises :class:`GraphValidationError` for malformed, oversized, out-of-root,
+    dangling or wrong-producer data. Unknown upstream fields are dropped.
     """
     if not isinstance(payload, dict):
         raise GraphValidationError("graph payload must be an object")
@@ -70,13 +75,14 @@ def normalize_graph(payload: object, *, max_bytes: int = MAX_GRAPH_BYTES) -> dic
     metadata = payload.get("graph")
     if not isinstance(metadata, dict):
         raise GraphValidationError("graph metadata object is required")
-    if metadata.get("schema_version") != SUPPORTED_SCHEMA_VERSION:
-        raise GraphValidationError(
-            f"unknown graph schema_version: {metadata.get('schema_version')!r}"
-        )
+    schema_version = metadata.get("schema_version")
+    if type(schema_version) is not int or schema_version != SUPPORTED_SCHEMA_VERSION:
+        raise GraphValidationError(f"unknown graph schema_version: {schema_version!r}")
     graphify_version = metadata.get("graphify_version", "")
     if not isinstance(graphify_version, str):
         raise GraphValidationError("graphify_version must be a string")
+    if pinned_version is not None and graphify_version != pinned_version:
+        raise GraphValidationError("graphify version does not match pinned version")
 
     raw_nodes = payload.get("nodes")
     raw_edges = payload.get("links", payload.get("edges"))
@@ -104,7 +110,9 @@ def normalize_graph(payload: object, *, max_bytes: int = MAX_GRAPH_BYTES) -> dic
             reason = _rejects_for_name(path)
             if reason is not None:
                 raise GraphValidationError(f"invalid node path ({reason})")
-            path = path.replace("\\", "/")
+            path = "/".join(
+                part for part in path.replace("\\", "/").split("/") if part not in ("", ".")
+            )
         line = _parse_line(raw.get("source_location"))
         if line is None:
             line = _parse_line(raw.get("line"))
@@ -133,7 +141,16 @@ def normalize_graph(payload: object, *, max_bytes: int = MAX_GRAPH_BYTES) -> dic
 
     nodes.sort(key=lambda n: (n["path"], n["label"], n["kind"], n["line"] or 0, n["id"]))
     edges.sort(key=lambda e: (e["source"], e["target"], e["relation"], e["confidence"]))
-    canonical = json.dumps({"nodes": nodes, "edges": edges}, sort_keys=True, ensure_ascii=False)
+    canonical = json.dumps(
+        {
+            "schema_version": SUPPORTED_SCHEMA_VERSION,
+            "graphify_version": graphify_version,
+            "nodes": nodes,
+            "edges": edges,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    )
     return {
         "schema_version": SUPPORTED_SCHEMA_VERSION,
         "graphify_version": graphify_version,
