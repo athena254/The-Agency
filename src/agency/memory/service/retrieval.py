@@ -13,11 +13,12 @@ Three modes are exposed:
 from __future__ import annotations
 
 import re
+from typing import Protocol, runtime_checkable
 
 import structlog
 
 from agency.memory.service.embedder import Embedder
-from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.interfaces import MemoryBackend
 from agency.memory.service.types import MemoryItem, utc_now
 
 logger = structlog.get_logger(__name__)
@@ -89,10 +90,20 @@ def build_fts_match(query: str) -> str:
     return " OR ".join(f'"{token}"*' for token in tokens)
 
 
+@runtime_checkable
+class _VectorSearchBackend(Protocol):
+    @property
+    def embedder(self) -> Embedder | None: ...
+
+    async def search_vectors(
+        self, query_vector: list[float], *, agent_id: str | None = None, limit: int = 10
+    ) -> list[MemoryItem]: ...
+
+
 class RetrievalEngine:
     """Search across agent memory using embeddings (free Lattice model), FTS, or both."""
 
-    def __init__(self, store: MemoryStore, embedder: Embedder | None = None) -> None:
+    def __init__(self, store: MemoryBackend, embedder: Embedder | None = None) -> None:
         """Create an engine for ``store``; ``embedder`` overrides the store's own."""
         self._store = store
         self._embedder = embedder
@@ -105,16 +116,17 @@ class RetrievalEngine:
     ) -> list[MemoryItem]:
         """Embedding-similarity search over Agency Memory Service memory, with an FTS fallback."""
         results: list[MemoryItem] = []
-        embedder = self._embedder or self._store.embedder
-        if embedder is not None:
-            try:
-                query_vector = await embedder(query)
-                results = await self._store.search_vectors(
-                    query_vector, agent_id=agent_id, limit=limit
-                )
-            except Exception:  # noqa: BLE001 — embeddings are best-effort; FTS remains available
-                logger.debug("retrieval.vector_search_unavailable", agent_id=agent_id)
-                results = []
+        if isinstance(self._store, _VectorSearchBackend):
+            embedder = self._embedder or self._store.embedder
+            if embedder is not None:
+                try:
+                    query_vector = await embedder(query)
+                    results = await self._store.search_vectors(
+                        query_vector, agent_id=agent_id, limit=limit
+                    )
+                except Exception:  # noqa: BLE001 — embeddings are best-effort; FTS remains available
+                    logger.debug("retrieval.vector_search_unavailable", agent_id=agent_id)
+                    results = []
 
         # Fallback: scoped text search (Honcho-aware) when vectors are unavailable.
         if not results:
