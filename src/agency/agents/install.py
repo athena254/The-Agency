@@ -25,6 +25,7 @@ LEGACY_CANONICAL_IDS: dict[str, str] = {
     "coding": "coding-agent",
     "legacy-coding-agent": "coding-agent",
     "blacksmith-agent": "blacksmith",
+    "auto-71b41d6dd48dc58e": "blacksmith",
 }
 
 _METADATA_KEYS = (
