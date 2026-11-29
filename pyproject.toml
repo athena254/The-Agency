@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "theagency"
-version = "0.3.0"
+version = "0.3.5"
 description = "Security-first autonomous agent system"
 readme = "README.md"
 requires-python = ">=3.11"
