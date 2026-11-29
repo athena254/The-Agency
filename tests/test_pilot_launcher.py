@@ -483,6 +483,7 @@ async def test_real_loopback_http_server_stops_cleanly(
                         "stores": True,
                         "provider_configured": True,
                     }
+                    assert (private_dir / "planning-calendar.db").is_file()
                     assert (await client.get("/api/pilot/capabilities")).status_code == 401
                     monkeypatch.setattr(launcher, "_required_stores_ready", lambda _path: False)
                     degraded = await client.get("/readyz")

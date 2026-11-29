@@ -42,9 +42,11 @@ jobs:
           fetch-depth: 0
       - name: Certify exact revision
         shell: bash
+        env:
+          PINNED_REVISION: ${{ github.event.inputs.revision || github.sha }}
         run: |
           set -euo pipefail
-          pinned='${{ github.event.inputs.revision || github.sha }}'
+          pinned="$PINNED_REVISION"
           actual="$(git rev-parse HEAD)"
           echo "pinned=${pinned}"
           echo "actual=${actual}"
@@ -128,9 +130,11 @@ jobs:
           fetch-depth: 0
       - name: Certify exact revision
         shell: bash
+        env:
+          PINNED_REVISION: ${{ github.event.inputs.revision || github.sha }}
         run: |
           set -euo pipefail
-          pinned='${{ github.event.inputs.revision || github.sha }}'
+          pinned="$PINNED_REVISION"
           actual="$(git rev-parse HEAD)"
           echo "pinned=${pinned}"
           echo "actual=${actual}"
@@ -159,6 +163,8 @@ jobs:
             --wheel "dist/theagency-${version}-py3-none-any.whl" \
             --target "${{ matrix.target }}" \
             --out "dist/theagency-${version}-${{ matrix.target }}.${extension}"
+      - name: Build the native owner launcher
+        run: uv run --frozen --with pyinstaller==6.20.0 python scripts/build_owner_executable.py --out-dir dist/native
       - name: Upload single-host artifact
         uses: actions/upload-artifact@v4
         with:
@@ -166,11 +172,13 @@ jobs:
           path: |
             dist/theagency-${{ steps.version.outputs.value }}-${{ matrix.target }}.tar.gz
             dist/theagency-${{ steps.version.outputs.value }}-${{ matrix.target }}.zip
+            dist/native/theagency-owner*
           if-no-files-found: error
 
   publish-pypi:
     name: Publish to PyPI
-    needs: build
+    if: github.ref_type == 'tag'
+    needs: [build, build-artifacts]
     runs-on: ubuntu-24.04
     environment:
       name: pypi
@@ -194,7 +202,8 @@ jobs:
 
   docker:
     name: Build & Push Docker Image
-    needs: gates
+    if: github.ref_type == 'tag'
+    needs: build-artifacts
     runs-on: ubuntu-24.04
     permissions:
       contents: read

@@ -397,7 +397,7 @@ export function ForgeRepositoryMapGraph(props: ForgeRepositoryMapGraphProps): JS
         <svg
           ref={svgRef}
           className="mc-graph-svg"
-          role="img"
+          role="group"
           aria-label={description}
           viewBox={`${layout.minX} ${layout.minY} ${layout.width} ${layout.height}`}
           preserveAspectRatio="xMidYMid meet"

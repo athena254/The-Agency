@@ -99,9 +99,11 @@ class Settings:
     tls_keyfile: Path | None = None
 
 
+_REQUIRED_STORE_FILES = ("pilot.db", "quota.db", "audit.db", "planning-calendar.db")
+
 _RUNTIME_NAMES = frozenset({"owner.token", "pilot.db.recover.lock", "memory"}) | frozenset(
     name + suffix
-    for name in ("pilot.db", "quota.db", "audit.db", "spend.db", "memory.db", "forge_jobs.db")
+    for name in (*_REQUIRED_STORE_FILES, "spend.db", "memory.db", "forge_jobs.db")
     for suffix in ("", "-wal", "-shm", "-journal")
 )
 _ACL_READ = r"""
@@ -617,7 +619,7 @@ def build_server_config(app: Any, settings: Settings) -> Any:
 
 
 def _required_stores_ready(data_dir: Path) -> bool:
-    for name in ("pilot.db", "quota.db", "audit.db"):
+    for name in _REQUIRED_STORE_FILES:
         try:
             with closing(
                 sqlite3.connect(f"{(data_dir / name).as_uri()}?mode=ro", uri=True, timeout=1)
@@ -644,6 +646,7 @@ async def serve(settings: Settings) -> None:
     from agency.llm.adapter import LLMAdapter
     from agency.orchestrator import AgencyOrchestrator
     from agency.prototype.app import STATIC_DIR, create_app
+    from agency.prototype.planning_api import OwnerDataStore
     from agency.telegram.budget_store import BetaBudgetStore
 
     current = validate(
@@ -768,6 +771,9 @@ async def serve(settings: Settings) -> None:
             authenticator=authenticator,
             forge_db=settings.data_dir / "forge_jobs.db",
             forge_repo=Path(__file__).resolve().parents[2],
+        )
+        app.state.planning_calendar_store = await asyncio.to_thread(
+            OwnerDataStore, settings.data_dir / "planning-calendar.db"
         )
         app.state.memory_db_path = str(settings.data_dir / "memory.db")
         app.state.memory_markdown_root = str(settings.data_dir.parent / "memory" / "markdown")

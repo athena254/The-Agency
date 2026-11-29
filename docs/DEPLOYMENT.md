@@ -154,3 +154,15 @@ Comparative value has **not** been measured. Before enabling on a real repositor
 * `docker build` / `docker compose up` — Docker is not installed on this host.
 * The Simular box scripts and any live container start.
 * The GitHub workflows themselves (no runner available here); action versions were chosen from the versions already used in this repository.
+
+### Native owner launcher and probes
+
+The platform build also provides `theagency-owner` on Linux and
+`theagency-owner.exe` on Windows. Both take the same `--config` and `--data-dir`
+arguments as the Python launcher.
+
+The loopback `/healthz` endpoint reports HTTP liveness. `/readyz` returns 503
+until Mission Control, the required stores, and provider configuration are
+available. The launcher keeps owner planning items and calendar events in
+`planning-calendar.db` inside the private data directory. A separate live task
+verifies provider connectivity.
