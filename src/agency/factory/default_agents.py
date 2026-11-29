@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 from agency.factory.prompts_builtin import ensure_builtin_prompts
 from agency.factory.requested_agent import BASE_PROMPT_REFS
 from agency.factory.service import BlueprintStatus
+from agency.kernel.identity import IdentitySource, Role
 
 if TYPE_CHECKING:
     from agency.factory.prompts import PromptRegistry
@@ -51,6 +52,7 @@ DEFAULT_AGENT_DOMAINS: tuple[str, ...] = (
 DEFAULT_AGENT_PROMPT_VERSION = "1.0.0"
 DEFAULT_AGENT_BLUEPRINT_VERSION = "1.0.0"
 DEFAULT_AGENT_CREATOR = "factory-default-agents"
+DEFAULT_AGENT_OWNER = "owner-default"
 
 
 def default_agent_blueprint_id(domain: str) -> str:
@@ -153,6 +155,9 @@ def _seed_domain(
         domain=domain,
         capabilities=[domain, "respond"],
         prompt_refs=default_agent_prompt_refs(domain),
+        role=Role.DOMAIN,
+        owner_id=DEFAULT_AGENT_OWNER,
+        identity_source=IdentitySource.FACTORY_BLUEPRINT,
         creator=creator,
     )
     factory.approve(
@@ -168,6 +173,7 @@ __all__ = [
     "DEFAULT_AGENT_BLUEPRINT_VERSION",
     "DEFAULT_AGENT_CREATOR",
     "DEFAULT_AGENT_DOMAINS",
+    "DEFAULT_AGENT_OWNER",
     "DEFAULT_AGENT_PROMPT_VERSION",
     "default_agent_blueprint_id",
     "default_agent_prompt_id",

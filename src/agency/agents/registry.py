@@ -17,7 +17,7 @@ from typing import Any
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
-from agency.kernel.identity import Agent
+from agency.kernel.identity import Agent, Role, validate_agent_role
 
 logger = structlog.get_logger(__name__)
 
@@ -92,6 +92,17 @@ class AgentRegistry:
         with self._lock:
             if agent.id in self._records:
                 raise ValueError(f"agent {agent.id!r} is already registered")
+            if agent.role is not Role.UNCLASSIFIED:
+                parent_record = next(
+                    (
+                        candidate
+                        for candidate in self._records.values()
+                        if agent.parent_id
+                        and candidate.agent.metadata.get("blueprint_id") == agent.parent_id
+                    ),
+                    None,
+                )
+                validate_agent_role(agent, parent=parent_record.agent if parent_record else None)
             record = AgentRecord(agent=agent, metadata=dict(metadata or {}))
             self._records[agent.id] = record
         self._log.info("agents.register", agent_id=agent.id, domain=agent.domain)

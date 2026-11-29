@@ -63,6 +63,155 @@ _TRUST_ORDER: dict[TrustLevel, int] = {
 }
 
 
+class IdentitySource(str, Enum):
+    """Trusted authority that issued an agent identity.
+
+    ``UNKNOWN`` is the migration sentinel for identities created before the
+    typed hierarchy contract existed; it is readable for evidence but must
+    not be admitted to live work by the Phase 2 admission gate.
+    """
+
+    UNKNOWN = "unknown"
+    FACTORY_BLUEPRINT = "factory_blueprint"
+    FORGE_CONFIG = "forge_config"
+    APPROVED_PROFILE = "approved_profile"
+    APPROVED_MANIFEST = "approved_manifest"
+    FIXTURE = "fixture"
+
+
+class Role(str, Enum):
+    """Owner-approved agent roles from GLOSSARY.md.
+
+    ``UNCLASSIFIED`` is the additive-migration sentinel for historical
+    records. It remains readable for evidence, but typed roles must be
+    explicitly classified before an identity receives fresh work.
+    """
+
+    UNCLASSIFIED = "unclassified"
+    BUTLER = "butler"
+    DOMAIN = "domain"
+    SPECIALIZED = "specialized"
+    SUBAGENT = "subagent"
+    BLACKSMITH = "blacksmith"
+    STRIKER = "striker"
+    APPRENTICE = "apprentice"
+
+
+_ROLE_ALIASES = {
+    "domain agent": Role.DOMAIN,
+    "specialized agent": Role.SPECIALIZED,
+    "sub agent": Role.SUBAGENT,
+}
+
+
+def parse_role(value: Any) -> Role:
+    """Parse a canonical role; unknown values fail closed."""
+    if isinstance(value, Role):
+        return value
+    if not isinstance(value, str):
+        raise TypeError(f"role must be a string or Role, got {type(value).__name__}.")
+    normalized = value.strip().lower()
+    if normalized in _ROLE_ALIASES:
+        return _ROLE_ALIASES[normalized]
+    try:
+        return Role(normalized)
+    except ValueError:
+        raise ValueError(f"unknown role {value!r}.") from None
+
+
+def parse_identity_source(value: Any) -> IdentitySource:
+    """Parse an identity source; unknown values fail closed."""
+    if isinstance(value, IdentitySource):
+        return value
+    if not isinstance(value, str):
+        raise TypeError("identity source must be a string or IdentitySource.")
+    try:
+        return IdentitySource(value.strip().lower())
+    except ValueError:
+        raise ValueError(f"unknown identity source {value!r}.") from None
+
+
+class TaskBinding(BaseModel):
+    """Bounded assignment attached to a temporary identity.
+
+    Subagents carry a parent task, a deadline and a finite budget. Forge
+    workers additionally carry the attempt they are admitted to.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_id: str = Field(min_length=1)
+    parent_task_id: str | None = None
+    attempt_id: str | None = None
+    deadline: datetime | None = None
+    budget: int | None = Field(default=None, ge=0)
+    scope: str = ""
+
+    @field_validator("task_id", "scope")
+    @classmethod
+    def _nonblank(cls, value: str) -> str:
+        return value.strip()
+
+
+_PARENT_ROLE: dict[Role, Role] = {
+    Role.SPECIALIZED: Role.DOMAIN,
+    Role.SUBAGENT: Role.SPECIALIZED,
+    Role.STRIKER: Role.BLACKSMITH,
+    Role.APPRENTICE: Role.BLACKSMITH,
+}
+_SINGLETON_ROLES = frozenset({Role.BUTLER, Role.DOMAIN, Role.BLACKSMITH})
+
+
+def validate_agent_role(
+    agent: Agent,
+    *,
+    parent: Agent | None = None,
+    now: datetime | None = None,
+) -> None:
+    """Validate the role/parent/owner contract for a typed identity.
+
+    Legacy ``UNCLASSIFIED`` identities are deliberately skipped here: they
+    are readable for evidence, and the active-roster admission gate refuses
+    them until an owner-approved classification is recorded.
+    """
+    if agent.role is Role.UNCLASSIFIED:
+        return
+    if not agent.owner_id.strip():
+        raise ValueError(f"{agent.role.value} requires a nonblank owner_id.")
+    if agent.identity_source is IdentitySource.UNKNOWN:
+        raise ValueError(f"{agent.role.value} requires a trusted identity_source.")
+    expected_parent = _PARENT_ROLE.get(agent.role)
+    if expected_parent is None:
+        if agent.parent_id is not None:
+            raise ValueError(f"{agent.role.value} must not have a parent.")
+        return
+    if agent.parent_id is None or parent is None:
+        raise ValueError(f"{agent.role.value} requires an active parent {expected_parent.value}.")
+    if parent.role is not expected_parent:
+        raise ValueError(
+            f"parent role {parent.role.value!r} is not {expected_parent.value!r} "
+            f"for {agent.role.value}."
+        )
+    if parent.revoked:
+        raise ValueError("parent identity is revoked; child issuance refused.")
+    if parent.owner_id != agent.owner_id:
+        raise ValueError("parent owner differs from child owner (cross-owner attachment).")
+    if agent.role is Role.SPECIALIZED and agent.domain != parent.domain:
+        raise ValueError("specialized agent domain differs from its domain agent.")
+    binding = agent.task_binding
+    if agent.role is Role.SUBAGENT:
+        if binding is None or not binding.parent_task_id or binding.deadline is None:
+            raise ValueError("subagent requires a parent task, deadline and finite budget.")
+        if binding.budget is None:
+            raise ValueError("subagent requires a finite budget.")
+        if binding.deadline <= (now or utcnow()):
+            raise ValueError("subagent lease has expired; fresh work refused.")
+    if agent.role in {Role.STRIKER, Role.APPRENTICE} and (
+        binding is None or not binding.attempt_id or binding.budget is None
+    ):
+        raise ValueError(f"{agent.role.value} requires an attempt binding and finite budget.")
+
+
 class Capability(BaseModel):
     """A named, bounded capability an agent may exercise.
 
@@ -112,6 +261,16 @@ class Agent(BaseModel):
         UTC creation timestamp; set automatically if not provided.
     metadata:
         Arbitrary identity metadata (team, model, owner, ...).
+    role:
+        Canonical hierarchy role. ``UNCLASSIFIED`` is the migration sentinel.
+    owner_id:
+        Owner scope this identity belongs to; required for typed roles.
+    parent_id:
+        Stable blueprint id of the parent identity for durable child roles.
+    identity_source:
+        Trusted authority that issued this identity.
+    task_binding:
+        Bounded assignment for temporary identities (Subagent/Forge worker).
     revoked:
         Set by :meth:`AgentRegistry.revoke`; a revoked identity cannot act.
     """
@@ -129,6 +288,11 @@ class Agent(BaseModel):
     trust_level: TrustLevel = Field(default=TrustLevel.UNKNOWN)
     created_at: datetime = Field(default_factory=utcnow)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    role: Role = Field(default=Role.UNCLASSIFIED)
+    owner_id: str = Field(default="")
+    parent_id: str | None = Field(default=None)
+    identity_source: IdentitySource = Field(default=IdentitySource.UNKNOWN)
+    task_binding: TaskBinding | None = Field(default=None)
     revoked: bool = Field(default=False, description="Identity has been revoked.")
 
     @field_validator("capabilities", mode="before")

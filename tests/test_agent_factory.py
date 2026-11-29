@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from threading import Event, Thread
 
 import pytest
+from pydantic import ValidationError
 
 from agency.agents.registry import AgentRegistry as RuntimeRegistry
 from agency.factory.service import AgentFactory, BlueprintStatus
-from agency.kernel.identity import Capability, TrustLevel
+from agency.kernel.identity import (
+    Capability,
+    IdentitySource,
+    Role,
+    TaskBinding,
+    TrustLevel,
+)
 from agency.kernel.policies import ActionClass, PolicyEngine
 from agency.kernel.registry import AgentRegistry as KernelRegistry
 
@@ -45,6 +53,9 @@ def _draft(fac: AgentFactory, **over):
         "name": "Analyst",
         "domain": "research",
         "capabilities": ["inspect"],
+        "role": Role.DOMAIN,
+        "owner_id": "owner-a",
+        "identity_source": IdentitySource.FACTORY_BLUEPRINT,
         "creator": "creator",
     }
     args.update(over)
@@ -698,3 +709,401 @@ def test_reversion_rolls_back_registration_failure_atomically(tmp_path) -> None:
         assert kernels.get_required(old_agent.id).revoked is False
     finally:
         fac.close()
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 — typed role contract and issuance protection
+# ---------------------------------------------------------------------------
+
+
+def _role_authorizer(actor: str, permission: str) -> bool:
+    return permission in {"agent.approve", "agent.recover", "agent.classify"} and actor in {
+        "approver",
+        "lead",
+        "recovery-operator",
+    }
+
+
+def _typed_factory(tmp_path, **over):
+    kernels = KernelRegistry()
+    runtimes = RuntimeRegistry()
+    params = {
+        "authorizer": _role_authorizer,
+        "is_skill_published": lambda sid, ver: True,
+        "is_workflow_published": lambda wid, ver: True,
+        "allowed_capabilities": {"inspect", "summarize"},
+        "kernel_registry": kernels,
+        "runtime_registry": runtimes,
+    }
+    params.update(over)
+    fac = AgentFactory(str(tmp_path / "typed-factory.db"), **params)
+    return fac, kernels, runtimes
+
+
+def _issue_parent(fac, bid: str, role: Role, *, owner: str = "owner-a", domain: str = "coding"):
+    fac.create(
+        bid,
+        "1.0.0",
+        bid.replace("-", " ").title(),
+        role=role,
+        owner_id=owner,
+        identity_source=IdentitySource.FACTORY_BLUEPRINT,
+        domain=domain,
+        creator="creator",
+    )
+    fac.approve(bid, "1.0.0", approver="approver", evidence="parent approval")
+    return fac.activate(bid, "1.0.0")
+
+
+def _typed_draft(
+    fac,
+    bid: str,
+    role: Role | str,
+    *,
+    parent_id: str | None = None,
+    owner: str = "owner-a",
+    domain: str = "coding",
+    version: str = "1.0.0",
+    task_binding: TaskBinding | None = None,
+    source: IdentitySource = IdentitySource.FACTORY_BLUEPRINT,
+    **over,
+):
+    return fac.create(
+        bid,
+        version,
+        bid.replace("-", " ").title(),
+        role=role,
+        owner_id=owner,
+        parent_id=parent_id,
+        identity_source=source,
+        task_binding=task_binding,
+        domain=domain,
+        creator="creator",
+        **over,
+    )
+
+
+def _approve_activate(fac, bid: str, version: str = "1.0.0"):
+    fac.approve(bid, version, approver="approver", evidence="typed approval")
+    return fac.activate(bid, version)
+
+
+def test_role_matrix_legal_paths_issue_typed_identities(tmp_path) -> None:
+    fac, kernels, runtimes = _typed_factory(tmp_path)
+    try:
+        butler = _approve_activate(
+            fac,
+            _typed_draft(fac, "butler", Role.BUTLER, domain="general").blueprint_id,
+        )
+        domain = _issue_parent(fac, "coding-domain", Role.DOMAIN)
+        specialized = _approve_activate(
+            fac,
+            _typed_draft(fac, "frontend", Role.SPECIALIZED, parent_id="coding-domain").blueprint_id,
+        )
+        sub_binding = TaskBinding(
+            task_id="task-1",
+            parent_task_id="assignment-1",
+            deadline=datetime.now(UTC) + timedelta(minutes=30),
+            budget=3,
+        )
+        subagent = _approve_activate(
+            fac,
+            _typed_draft(
+                fac,
+                "a11y-sub",
+                Role.SUBAGENT,
+                parent_id="frontend",
+                task_binding=sub_binding,
+            ).blueprint_id,
+        )
+        blacksmith = _approve_activate(
+            fac,
+            _typed_draft(fac, "forge-manager", Role.BLACKSMITH, domain="forge").blueprint_id,
+        )
+        forge_binding = TaskBinding(task_id="job-1", attempt_id="attempt-1", budget=5)
+        striker = _approve_activate(
+            fac,
+            _typed_draft(
+                fac,
+                "external-striker",
+                Role.STRIKER,
+                parent_id="forge-manager",
+                domain="forge",
+                task_binding=forge_binding,
+            ).blueprint_id,
+        )
+        apprentice = _approve_activate(
+            fac,
+            _typed_draft(
+                fac,
+                "internal-apprentice",
+                Role.APPRENTICE,
+                parent_id="forge-manager",
+                domain="forge",
+                task_binding=forge_binding,
+            ).blueprint_id,
+        )
+        expected = {
+            butler.id: (Role.BUTLER, None),
+            domain.id: (Role.DOMAIN, None),
+            specialized.id: (Role.SPECIALIZED, "coding-domain"),
+            subagent.id: (Role.SUBAGENT, "frontend"),
+            blacksmith.id: (Role.BLACKSMITH, None),
+            striker.id: (Role.STRIKER, "forge-manager"),
+            apprentice.id: (Role.APPRENTICE, "forge-manager"),
+        }
+        for agent_id, (role, parent_id) in expected.items():
+            agent = kernels.get_required(agent_id)
+            assert agent.role is role
+            assert agent.parent_id == parent_id
+            assert agent.owner_id == "owner-a"
+            assert agent.identity_source is IdentitySource.FACTORY_BLUEPRINT
+            assert agent.metadata["role"] == role.value
+            assert runtimes.get_agent(agent_id).agent is agent
+        assert subagent.task_binding == sub_binding
+        assert striker.task_binding == forge_binding
+        assert apprentice.task_binding == forge_binding
+    finally:
+        fac.close()
+
+
+@pytest.mark.parametrize("role", [Role.SPECIALIZED, Role.SUBAGENT, Role.STRIKER, Role.APPRENTICE])
+def test_child_roles_require_a_parent(tmp_path, role: Role) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        with pytest.raises(ValueError, match="parent"):
+            _typed_draft(fac, "orphan-" + role.value, role)
+    finally:
+        fac.close()
+
+
+def test_unknown_role_rejected_at_create_and_at_identity_level(tmp_path) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        with pytest.raises(ValueError, match="unknown role"):
+            _typed_draft(fac, "wizard", "wizard")
+        with pytest.raises(ValidationError):
+            from agency.kernel.identity import Agent
+
+            Agent(name="bad", role="wizard")  # type: ignore[arg-type]
+    finally:
+        fac.close()
+
+
+@pytest.mark.parametrize(
+    ("parent_role", "child_role", "match"),
+    [
+        (Role.BUTLER, Role.SPECIALIZED, "parent role"),
+        (Role.DOMAIN, Role.SUBAGENT, "parent role"),
+        (Role.DOMAIN, Role.STRIKER, "parent role"),
+    ],
+)
+def test_wrong_parent_role_rejected(tmp_path, parent_role, child_role, match) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        _issue_parent(fac, "parent-" + parent_role.value, parent_role)
+        with pytest.raises(ValueError, match=match):
+            _typed_draft(
+                fac,
+                "child-" + child_role.value,
+                child_role,
+                parent_id="parent-" + parent_role.value,
+            )
+    finally:
+        fac.close()
+
+
+def test_wrong_parent_domain_and_cross_owner_rejected(tmp_path) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        _issue_parent(fac, "research-domain", Role.DOMAIN, domain="research")
+        with pytest.raises(ValueError, match="domain"):
+            _typed_draft(fac, "frontend", Role.SPECIALIZED, parent_id="research-domain")
+        _issue_parent(fac, "other-domain", Role.DOMAIN, owner="owner-b")
+        with pytest.raises(ValueError, match="owner"):
+            _typed_draft(fac, "frontend", Role.SPECIALIZED, parent_id="other-domain")
+    finally:
+        fac.close()
+
+
+def test_revoked_parent_cannot_issue_child(tmp_path) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        _issue_parent(fac, "coding-domain", Role.DOMAIN)
+        fac.revoke("coding-domain", "1.0.0", evidence="incident")
+        with pytest.raises(ValueError, match="revoked"):
+            _typed_draft(fac, "frontend", Role.SPECIALIZED, parent_id="coding-domain")
+    finally:
+        fac.close()
+
+
+def test_caller_supplied_role_metadata_or_grants_rejected(tmp_path) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        with pytest.raises(ValidationError):
+            from agency.kernel.identity import Agent
+
+            Agent(name="x", role=Role.BUTLER, grants={"inspect": "L2"})  # type: ignore[arg-type]
+        with pytest.raises(TypeError):
+            fac.create(
+                "butler",
+                "1.0.0",
+                "Butler",
+                role=Role.BUTLER,
+                creator="creator",
+                grants={"inspect": "L2"},  # type: ignore[arg-type]
+            )
+    finally:
+        fac.close()
+
+
+@pytest.mark.parametrize("role", [Role.BUTLER, Role.BLACKSMITH])
+def test_duplicate_singletons_rejected_for_same_owner(tmp_path, role: Role) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        _approve_activate(
+            fac, _typed_draft(fac, "first-" + role.value, role, domain="general").blueprint_id
+        )
+        _typed_draft(fac, "second-" + role.value, role, domain="general")
+        with pytest.raises(ValueError, match="singleton"):
+            fac.approve("second-" + role.value, "1.0.0", approver="approver", evidence="e")
+    finally:
+        fac.close()
+
+
+def test_role_change_under_historical_id_refused_on_recovery(tmp_path) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        _approve_activate(fac, _typed_draft(fac, "coding-domain", Role.DOMAIN).blueprint_id)
+        assert fac.get("coding-domain", "1.0.0").role is Role.DOMAIN
+        # Tamper with the durable record underneath a live identity.
+        fac._conn.execute(
+            "UPDATE blueprints SET role = ? WHERE blueprint_id = ?",
+            (Role.BUTLER.value, "coding-domain"),
+        )
+        fac._conn.commit()
+        with pytest.raises(ValueError, match="conflicts|role"):
+            fac.recover_active(
+                "coding-domain", "1.0.0", actor="recovery-operator", evidence="tampered"
+            )
+    finally:
+        fac.close()
+
+
+def test_reversion_rejects_role_or_owner_change(tmp_path) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        _approve_activate(fac, _typed_draft(fac, "coding-domain", Role.DOMAIN).blueprint_id)
+        _typed_draft(
+            fac, "coding-domain", Role.SPECIALIZED, version="1.0.1", parent_id="coding-domain"
+        )
+        fac.approve("coding-domain", "1.0.1", approver="approver", evidence="typed approval")
+        with pytest.raises(ValueError, match="role|logical identity"):
+            fac.reversion("coding-domain", "1.0.1", "1.0.0", evidence="superseded")
+    finally:
+        fac.close()
+
+
+def test_legacy_blueprint_rows_stay_readable_but_need_classification(tmp_path) -> None:
+    db = str(tmp_path / "legacy.db")
+    conn = sqlite3.connect(db)
+    now = datetime.now(UTC).isoformat()
+    conn.execute(
+        "CREATE TABLE blueprints (blueprint_id TEXT NOT NULL, version TEXT NOT NULL, "
+        "name TEXT NOT NULL, domain TEXT NOT NULL, capabilities_json TEXT NOT NULL, "
+        "capability_ceilings_json TEXT NOT NULL DEFAULT '[]', tools_json TEXT NOT NULL DEFAULT '[]', "
+        "skills_json TEXT NOT NULL, workflows_json TEXT NOT NULL, prompts_json TEXT NOT NULL DEFAULT '[]', "
+        "prompt_params_json TEXT NOT NULL DEFAULT '{}', prompt_override TEXT NOT NULL DEFAULT '', "
+        "creator TEXT NOT NULL, status TEXT NOT NULL, approver TEXT, evidence TEXT NOT NULL, "
+        "runtime_agent_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+        "PRIMARY KEY (blueprint_id, version))"
+    )
+    conn.execute(
+        "INSERT INTO blueprints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "legacy",
+            "1.0.0",
+            "Legacy",
+            "general",
+            '["inspect"]',
+            "[]",
+            "[]",
+            "[]",
+            "[]",
+            "[]",
+            "{}",
+            "",
+            "creator",
+            "ACTIVE",
+            "approver",
+            "old evidence",
+            "legacy-runtime-id",
+            now,
+            now,
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    fac = AgentFactory(
+        db,
+        authorizer=_role_authorizer,
+        allowed_capabilities={"inspect"},
+        kernel_registry=KernelRegistry(),
+        runtime_registry=RuntimeRegistry(),
+    )
+    try:
+        bp = fac.get("legacy", "1.0.0")
+        assert bp.role is Role.UNCLASSIFIED
+        with pytest.raises(ValueError, match="UNCLASSIFIED|classification"):
+            fac.recover_active("legacy", "1.0.0", actor="recovery-operator", evidence="restart")
+        classified = fac.classify(
+            "legacy",
+            "1.0.0",
+            role=Role.DOMAIN,
+            owner_id="owner-a",
+            actor="lead",
+            evidence="legacy mapping approved",
+        )
+        assert classified.role is Role.DOMAIN
+        agent = fac.recover_active("legacy", "1.0.0", actor="recovery-operator", evidence="restart")
+        assert agent.role is Role.DOMAIN
+    finally:
+        fac.close()
+
+
+def test_kernel_registry_rejects_typed_role_mismatch() -> None:
+    registry = KernelRegistry()
+    from agency.kernel.identity import Agent
+
+    registry.register(
+        agent := Agent(
+            name="domain",
+            role=Role.DOMAIN,
+            owner_id="owner-a",
+            identity_source=IdentitySource.FACTORY_BLUEPRINT,
+            metadata={"blueprint_id": "coding-domain"},
+        )
+    )
+    with pytest.raises(ValueError, match="parent"):
+        registry.register(
+            Agent(
+                name="orphan",
+                role=Role.SPECIALIZED,
+                owner_id="owner-a",
+                identity_source=IdentitySource.FACTORY_BLUEPRINT,
+                parent_id="missing-parent",
+            )
+        )
+    with pytest.raises(ValueError, match="owner"):
+        registry.register(
+            Agent(
+                name="cross-owner",
+                role=Role.SPECIALIZED,
+                owner_id="owner-b",
+                identity_source=IdentitySource.FACTORY_BLUEPRINT,
+                parent_id="coding-domain",
+            )
+        )
+    assert len(registry) == 1
+    assert agent.role is Role.DOMAIN

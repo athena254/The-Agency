@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from agency.capability.contract import CapabilityError, CapabilityRef, CapabilityType
 from agency.capability.resolver import CapabilityResolver, ResolvedCapabilityGraph
+from agency.kernel.identity import IdentitySource, Role, TaskBinding
 
 if TYPE_CHECKING:
     # Annotation-only: keeps capability importable without dragging the factory
@@ -29,6 +30,11 @@ class AgentCompositionRequest:
     workflow_refs: tuple[CapabilityRef, ...] = ()
     prompt_refs: tuple[CapabilityRef, ...] = ()
     capabilities: tuple[str, ...] = ()
+    role: Role = Role.UNCLASSIFIED
+    owner_id: str = ""
+    parent_id: str | None = None
+    identity_source: IdentitySource = IdentitySource.UNKNOWN
+    task_binding: TaskBinding | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +81,11 @@ class CompositionEngine:
             skill_refs=[(r.capability_id, r.version) for r in request.skill_refs],
             workflow_refs=[(r.capability_id, r.version) for r in request.workflow_refs],
             prompt_refs=[(r.capability_id, r.version) for r in request.prompt_refs],
+            role=request.role,
+            owner_id=request.owner_id,
+            parent_id=request.parent_id,
+            identity_source=request.identity_source,
+            task_binding=request.task_binding,
             creator=request.creator,
         )
         return CompositionDraft(
