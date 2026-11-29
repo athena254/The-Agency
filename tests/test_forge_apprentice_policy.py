@@ -9,6 +9,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
 from agency.forge.apprentice_policy import (
     DEFAULT_TOOL_BUDGET_CAP,
     PROMOTION_TASK_THRESHOLD,
@@ -20,7 +23,10 @@ from agency.forge.apprentice_policy import (
     render_apprentice_policy,
     tool_budget,
 )
+from agency.forge.orchestration import BlacksmithOps, JobState
 from agency.forge.work_order import WorkOrder, render_work_order
+from tests._fake_paths import FAKE_REPO
+from tests.test_forge_orchestration import _report
 
 _PROMOTED = PromotionEvidence(
     passed_tasks=PROMOTION_TASK_THRESHOLD, isolation_violations=0, approver="human-lead"
@@ -121,3 +127,125 @@ def test_render_marks_refused_class(tmp_path: Path) -> None:
     )
     text = render_work_order(order)
     assert "risky -> REFUSED" in text
+
+
+# --------------------------------------------------------------------------- #
+# Phase 3: assignment is validated before any worker starts
+# --------------------------------------------------------------------------- #
+
+
+def test_submit_rejects_unknown_role_before_any_job_exists(tmp_path: Path) -> None:
+    ops = BlacksmithOps(str(tmp_path / "jobs.db"))
+    try:
+        with pytest.raises(ValueError, match="unknown forge role"):
+            ops.submit("Bad role", "do work", FAKE_REPO, role="wizard")
+        assert ops.status().total == 0
+    finally:
+        ops.close()
+
+
+def test_work_order_refuses_unknown_role_without_empty_instructions(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="unknown forge role"):
+        WorkOrder(title="Bad", task="do work", repo=str(tmp_path), role="wizard")
+
+
+def test_unavailable_worker_blocks_before_runner_starts(tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    def runner(*_a: object, **_k: object) -> object:
+        calls.append(1)
+        return _report()
+
+    ops = BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=runner,
+        worker_available=lambda _job: (False, "no approved connection"),
+    )
+    try:
+        ops.submit("Build", "do work", FAKE_REPO)
+        done = ops.dispatch_next()
+        assert done is not None
+        assert done.state is JobState.BLOCKED
+        assert "worker_unavailable" in (done.failure_detail or "")
+        assert "no approved connection" in (done.failure_detail or "")
+        assert calls == []
+    finally:
+        ops.close()
+
+
+def test_wrong_runner_and_capability_policy_block_before_launch(tmp_path: Path) -> None:
+    external_calls: list[int] = []
+    internal_calls: list[dict[str, object]] = []
+
+    def external(*_a: object, **_k: object) -> object:
+        external_calls.append(1)
+        return _report()
+
+    def internal(*_a: object, **_k: object) -> object:
+        internal_calls.append(dict(_k))
+        return _report()
+
+    wrong = BlacksmithOps(str(tmp_path / "wrong.db"), runner=external, runner_kind="external")
+    try:
+        wrong.submit("Build", "do work", FAKE_REPO, role="apprentice", job_class="trivial")
+        done = wrong.dispatch_next()
+        assert done is not None and done.state is JobState.BLOCKED
+        assert "wrong_runner" in (done.failure_detail or "")
+        assert external_calls == []
+    finally:
+        wrong.close()
+
+    refused = BlacksmithOps(str(tmp_path / "refused.db"), runner=internal, runner_kind="internal")
+    try:
+        refused.submit("Build", "do work", FAKE_REPO, role="apprentice", job_class="risky")
+        done = refused.dispatch_next()
+        assert done is not None and done.state is JobState.BLOCKED
+        assert "apprentice_policy_refused" in (done.failure_detail or "")
+        assert internal_calls == []
+    finally:
+        refused.close()
+
+    allowed = BlacksmithOps(str(tmp_path / "allowed.db"), runner=internal, runner_kind="internal")
+    try:
+        allowed.submit(
+            "Tidy", "fix docs", FAKE_REPO, role="apprentice", job_class="trivial", tool_budget=99
+        )
+        done = allowed.dispatch_next()
+        assert done is not None and done.state in (JobState.PASSED, JobState.AWAITING_HUMAN)
+        assert len(internal_calls) == 1
+        assert internal_calls[0]["tool_budget"] == DEFAULT_TOOL_BUDGET_CAP
+        assert internal_calls[0]["role"] == "apprentice"
+    finally:
+        allowed.close()
+
+
+def test_role_swap_after_claim_is_refused_before_launch(tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    def runner(*_a: object, **_k: object) -> object:
+        calls.append(1)
+        return _report()
+
+    ops = BlacksmithOps(str(tmp_path / "jobs.db"), runner=runner)
+    try:
+        ops.submit("Build", "do work", FAKE_REPO, role="striker")
+        original = ops._claim_job
+
+        def claim_then_swap(candidate: object) -> object:
+            claimed = original(candidate)
+            if claimed is not None:
+                swapped = claimed.model_copy(update={"role": "apprentice"})
+                with ops._transaction() as conn:
+                    conn.execute(
+                        "UPDATE forge_jobs SET document = ? WHERE job_id = ?",
+                        (swapped.model_dump_json(), claimed.job_id),
+                    )
+            return claimed
+
+        ops._claim_job = claim_then_swap  # type: ignore[method-assign]
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.BLOCKED
+        assert "role_swap" in (done.failure_detail or "")
+        assert calls == []
+    finally:
+        ops.close()

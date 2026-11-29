@@ -61,7 +61,9 @@ __all__ = [
     "Transition",
 ]
 
-STATES: Final = frozenset({"ASSIGNED", "RUNNING", "COMPLETED", "FAILED", "UNCERTAIN", "CANCELLED"})
+STATES: Final = frozenset(
+    {"ASSIGNED", "RUNNING", "COMPLETED", "FAILED", "UNCERTAIN", "CANCELLED", "EXPIRED"}
+)
 
 _SCHEMA_VERSION: Final = 1
 _EVENT_DOMAIN: Final = "assignment-journal-event-v1"
@@ -99,12 +101,13 @@ _ASSIGNMENT_FIELDS: Final = frozenset(
 )
 
 _ALLOWED: Final = {
-    "ASSIGNED": frozenset({"RUNNING", "FAILED", "CANCELLED", "UNCERTAIN"}),
-    "RUNNING": frozenset({"COMPLETED", "FAILED", "UNCERTAIN", "CANCELLED"}),
+    "ASSIGNED": frozenset({"RUNNING", "FAILED", "CANCELLED", "UNCERTAIN", "EXPIRED"}),
+    "RUNNING": frozenset({"COMPLETED", "FAILED", "UNCERTAIN", "CANCELLED", "EXPIRED"}),
     "UNCERTAIN": frozenset({"COMPLETED", "FAILED", "CANCELLED"}),
     "COMPLETED": frozenset(),
     "FAILED": frozenset(),
     "CANCELLED": frozenset(),
+    "EXPIRED": frozenset(),
 }
 
 _SCHEMA: Final = """
@@ -119,7 +122,7 @@ CREATE TABLE IF NOT EXISTS assignments (
     grant_digest TEXT,
     generation INTEGER NOT NULL,
     state TEXT NOT NULL CHECK(state IN
-        ('ASSIGNED','RUNNING','COMPLETED','FAILED','UNCERTAIN','CANCELLED')),
+        ('ASSIGNED','RUNNING','COMPLETED','FAILED','UNCERTAIN','CANCELLED','EXPIRED')),
     result_digest TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,

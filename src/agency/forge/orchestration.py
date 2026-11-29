@@ -26,6 +26,13 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency.core.sqlite_store import open_store
+from agency.forge.apprentice_policy import PromotionEvidence
+from agency.forge.assignment_policy import (
+    RUNNER_EXTERNAL,
+    RUNNER_INTERNAL,
+    normalize_forge_role,
+    validate_forge_assignment,
+)
 from agency.forge.backlog import BacklogStore, slice_prd
 from agency.forge.cost import CostStore, record_cost
 from agency.forge.evidence import EvidenceReport, EvidenceStore
@@ -84,6 +91,10 @@ class ForgeJob(BaseModel):
     state: JobState = JobState.QUEUED
     language: str = Field(default="", max_length=32)
     role: str = Field(default="striker", max_length=32)
+    # Bounded assignment facts: the approved capability class and any recorded
+    # promotion evidence. Defaults keep legacy job documents loadable.
+    job_class: str = Field(default="", max_length=32)
+    promotion_evidence: PromotionEvidence | None = None
     route: str = Field(default="standard", max_length=32)
     feature: str = Field(default="", max_length=64)
     spec_required: bool = False
@@ -297,6 +308,8 @@ class BlacksmithOps:
         shadow_llm: Any = None,
         heartbeat_interval_s: float = DEFAULT_HEARTBEAT_INTERVAL_S,
         lease_ttl_s: float = DEFAULT_LEASE_TTL_S,
+        runner_kind: str = RUNNER_EXTERNAL,
+        worker_available: Callable[[ForgeJob], tuple[bool, str]] | None = None,
     ) -> None:
         if max_retries < 0 or max_retries > 5:
             raise ValueError("max_retries must be in [0, 5].")
@@ -304,6 +317,10 @@ class BlacksmithOps:
             raise ValueError(f"heartbeat_interval_s must be in [0, {MAX_HEARTBEAT_INTERVAL_S}].")
         if not 1 <= lease_ttl_s <= 3600:
             raise ValueError("lease_ttl_s must be in [1, 3600].")
+        if runner_kind not in (RUNNER_EXTERNAL, RUNNER_INTERNAL):
+            raise ValueError(f"runner_kind must be {RUNNER_EXTERNAL!r} or {RUNNER_INTERNAL!r}.")
+        self._runner_kind = runner_kind
+        self._worker_available = worker_available or (lambda _job: (True, ""))
         self._db_path = Path(db_path)
         self._conn = open_store(self._db_path, _SCHEMA)
         # Independent controllers share the file: wait for the write lock
@@ -474,6 +491,8 @@ class BlacksmithOps:
         scope: str = "docs",
         acceptance_ids: tuple[str, ...] | list[str] = (),
         contract_sha256: str = "",
+        job_class: str = "",
+        promotion_evidence: PromotionEvidence | None = None,
     ) -> ForgeJob:
         if not isinstance(repo, str) or not Path(repo).is_absolute():
             raise ValueError(f"repo must be an absolute path, got {repo!r}.")
@@ -484,12 +503,16 @@ class BlacksmithOps:
         scope_text = str(scope or "docs").strip()
         if scope_text not in ("docs", "code"):
             raise ValueError("scope must be 'docs' or 'code'.")
+        # The manager only assigns approved worker roles. Unknown roles are
+        # refused at submission, before a job row or any work can exist.
+        normalized_role = normalize_forge_role(str(role or "striker"))
+        resolved_class = str(job_class).strip().lower() or (
+            "risky" if str(route).strip().lower() == "risky" else "standard"
+        )
         acc = tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE]
         tests = tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS]
         ids = tuple(
-            str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS]
-            for x in acceptance_ids
-            if str(x).strip()
+            str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS] for x in acceptance_ids if str(x).strip()
         )[:MAX_ACCEPTANCE_IDS]
         contract = str(contract_sha256 or "").strip()[:MAX_CONTRACT_CHARS]
         now = _now()
@@ -501,7 +524,9 @@ class BlacksmithOps:
             acceptance=acc,
             test_paths=tests,
             language=str(language or "").strip()[:32],
-            role=str(role or "striker").strip()[:32],
+            role=normalized_role,
+            job_class=resolved_class[:32],
+            promotion_evidence=promotion_evidence,
             route=str(route or "standard").strip()[:32],
             feature=str(feature or "").strip()[:64],
             spec_required=bool(spec_required) if spec_required is not None else bool(feature),
@@ -589,8 +614,14 @@ class BlacksmithOps:
             self._conn.execute(
                 "INSERT INTO forge_jobs (job_id, state, attempts, document, created_at, updated_at)"
                 " VALUES (?, ?, ?, ?, ?, ?)",
-                (job.job_id, job.state.value, job.attempts, job.model_dump_json(),
-                 job.created_at, job.updated_at),
+                (
+                    job.job_id,
+                    job.state.value,
+                    job.attempts,
+                    job.model_dump_json(),
+                    job.created_at,
+                    job.updated_at,
+                ),
             )
             self._conn.execute(
                 "INSERT INTO forge_request_keys (request_key, job_id, fingerprint)"
@@ -753,9 +784,7 @@ class BlacksmithOps:
                 return self._transition(job, JobState.BLOCKED, "spec_gate_blocked", detail)
             scenarios = holdout_scenarios(bundle, repo=Path(job.repo))
             holdout_report = run_holdout(Path(job.repo), scenarios)
-            holdout_detail = (
-                f"gate {holdout_report.gate}; report {holdout_report.report_id}"
-            )
+            holdout_detail = f"gate {holdout_report.gate}; report {holdout_report.report_id}"
             self._notify(job, "spec_holdout", job.state.value, job.state.value, holdout_detail)
             if holdout_report.gate != "PASS":
                 detail = f"spec gate holdout {holdout_detail}"[:MAX_DETAIL_CHARS]
@@ -769,6 +798,46 @@ class BlacksmithOps:
         if claimed is None:
             return None
         job = claimed
+        # Role-swap fence: the claim wrote the approved role into the claimed
+        # document. Re-read it before any work so a post-claim mutation cannot
+        # swap the worker behind the manager's back.
+        stored = self.get(job.job_id)
+        if stored is None or stored.role != job.role or stored.lease_gen != job.lease_gen:
+            detail = (
+                f"role_swap: claimed role={job.role!r} gen={job.lease_gen}, "
+                f"stored role={getattr(stored, 'role', 'MISSING')!r}"
+            )
+            self._fenced(job, "role_swap_refused", detail)
+            blocked = self._transition(
+                (stored or job).model_copy(update={"failure_detail": detail[:MAX_DETAIL_CHARS]}),
+                JobState.BLOCKED,
+                "role_swap_blocked",
+                detail,
+            )
+            return blocked
+        # Validate the worker, its runner binding and its capability policy
+        # BEFORE rendering a work order or launching any runner. Denials are
+        # zero-operation: no worktree, no CLI, no ledger write beyond BLOCKED.
+        available, worker_reason = self._worker_available(job)
+        decision = validate_forge_assignment(
+            role=job.role,
+            runner_kind=self._runner_kind,
+            worker_available=available,
+            worker_reason=worker_reason,
+            job_class=job.job_class,
+            promotion_evidence=job.promotion_evidence,
+            tool_budget=job.tool_budget,
+        )
+        if not decision.admitted:
+            detail = f"{decision.code}: {decision.reason}"[:MAX_DETAIL_CHARS]
+            logger.warning("blacksmith.assignment_refused", job_id=job.job_id, reason=detail)
+            return self._transition(
+                job.model_copy(update={"failure_detail": detail}),
+                JobState.BLOCKED,
+                "assignment_refused",
+                detail,
+            )
+        effective_budget = decision.effective_tool_budget
         # The striker receives a rendered work order, not a bare task string:
         # boundaries, work rules, acceptance criteria, the test command, and —
         # on retries — the previous attempt's bounded failure tail.
@@ -788,6 +857,9 @@ class BlacksmithOps:
             scope=job.scope,
             acceptance_ids=job.acceptance_ids,
             contract_sha256=job.contract_sha256,
+            job_class=job.job_class,
+            tool_budget=effective_budget,
+            promotion_evidence=job.promotion_evidence,
         )
         # Optional kwargs are only forwarded when set so custom runners with
         # fixed signatures keep working.
@@ -800,7 +872,7 @@ class BlacksmithOps:
         runner_kwargs["plan_path"] = "PLAN.md"
         runner_kwargs["route"] = job.route
         runner_kwargs["role"] = job.role
-        runner_kwargs["tool_budget"] = job.tool_budget
+        runner_kwargs["tool_budget"] = effective_budget
         runner_kwargs["parallel_gates_flag"] = job.route in ("standard", "risky")
         runner_kwargs["diff_budget_required"] = True
         runner_kwargs["regression_required"] = "fix" in f"{job.title} {job.task}".lower()
@@ -863,8 +935,7 @@ class BlacksmithOps:
             model=runner_label[:128],
         )
         return self.record_verdict(
-            job.job_id, report, lease_gen=job.lease_gen, attempt=job.attempts,
-            owner=job.lease_owner
+            job.job_id, report, lease_gen=job.lease_gen, attempt=job.attempts, owner=job.lease_owner
         )
 
     def record_verdict(
@@ -1155,7 +1226,14 @@ class BlacksmithOps:
                     "INSERT INTO forge_job_events"
                     " (job_id, event, from_state, to_state, at, detail)"
                     " VALUES (?, ?, ?, ?, ?, ?)",
-                    (job.job_id, event, from_state, to_state.value, _now(), detail[:MAX_DETAIL_CHARS]),
+                    (
+                        job.job_id,
+                        event,
+                        from_state,
+                        to_state.value,
+                        _now(),
+                        detail[:MAX_DETAIL_CHARS],
+                    ),
                 )
         if stored is not None:
             self._fenced(

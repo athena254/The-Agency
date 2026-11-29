@@ -55,6 +55,13 @@ from agency.evidence.store.store import EvidenceStore
 from agency.factory.requested_agent import RequestedAgentService, _derived_gaps
 from agency.forge.orchestration import BlacksmithOps, JobState
 from agency.kernel.audit import AuditEntry, AuditLog, BetaAuditLog
+from agency.kernel.delegation_policy import (
+    DelegationContext,
+    DelegationRefused,
+    classify_delegation_expiry,
+    delegation_replay_key,
+    require_delegation,
+)
 from agency.kernel.identity import (
     Agent,
     Capability,
@@ -64,6 +71,7 @@ from agency.kernel.identity import (
     TrustLevel,
     parse_identity_source,
     parse_role,
+    utcnow,
 )
 from agency.kernel.identity_admission import APPROVED_DOMAIN_ROSTER, require_admissible
 from agency.kernel.policies import ActionClass, Permission, PolicyEngine
@@ -385,6 +393,14 @@ class AgencyOrchestrator:
         )
         self._dispatcher: TaskDispatcher | None = None
         self._task_locks: dict[str, asyncio.Lock] = {}
+        # Phase 3 delegation governance: the replay key maps one admitted
+        # (parent, target, scope) to exactly one child task; the set enforces
+        # a single Subagent leaf per parent assignment. Both are held under
+        # ``_delegation_lock`` across check-and-create so two concurrent
+        # admissions yield one outcome.
+        self._delegation_lock = asyncio.Lock()
+        self._delegation_receipts: dict[str, str] = {}
+        self._delegated_subagent_parents: set[str] = set()
 
         # Agents
         self._runtime_registry = RuntimeAgentRegistry()
@@ -639,30 +655,98 @@ class AgencyOrchestrator:
         depth = await self._delegation_depth(parent)
         if depth >= self._max_delegation_depth:
             raise ValueError(f"delegation depth limit reached ({self._max_delegation_depth})")
-        child = await self._task_manager.create_task(
-            title=(title or f"Delegated: {parent.title}")[:200],
-            created_by=target.id,
-            input={"description": description},
-            parent_id=parent_task_id,
-            priority=priority,
+        # The typed parent executor is the identity recorded on the parent
+        # task, not whatever agent resolution happens to pick at dispatch.
+        executor_id = parent.input.get("agent_id")
+        if not isinstance(executor_id, str) or not executor_id:
+            executor_id = parent.created_by or ""
+        executor = self._identity_registry.get(executor_id) if executor_id else None
+        if executor is None:
+            fallback = self._resolve_execution_agent(parent)
+            executor = self._identity_registry.get(fallback) if fallback else None
+        if executor is None:
+            raise ValueError("parent task has no registered executor identity")
+        parent_ctx = DelegationContext.from_agent(executor)
+        target_ctx = DelegationContext.from_agent(target)
+        # Typed identities must pass the full hierarchy matrix. Legacy callers
+        # without a role are internal plumbing (e.g. the autonomy engine's
+        # root task) that Phase 2 keeps readable but never live-routes; they
+        # retain the pre-Phase-3 depth-bounded behaviour and are marked as
+        # untyped so the dispatch re-check does not silently escalate them.
+        typed_admission = (
+            parent_ctx.role is not Role.UNCLASSIFIED and target_ctx.role is not Role.UNCLASSIFIED
         )
+        if typed_admission:
+            require_delegation(parent_ctx, target_ctx, now=utcnow())  # zero-op refusal
+
+        scope = f"{title.strip()}\n{description.strip()}"[:2000]
+        replay_key = delegation_replay_key(parent_task_id, target.id, scope)
+        async with self._delegation_lock:
+            replayed_id = self._delegation_receipts.get(replay_key)
+            if replayed_id is None:
+                if (
+                    target.role is Role.SUBAGENT
+                    and parent_task_id in self._delegated_subagent_parents
+                ):
+                    raise ValueError("only one subagent per parent assignment is allowed")
+                child = await self._task_manager.create_task(
+                    title=(title or f"Delegated: {parent.title}")[:200],
+                    created_by=target.id,
+                    input={
+                        "description": description,
+                        "_delegation": {
+                            "parent_agent_id": executor.id,
+                            "target_agent_id": target.id,
+                            "parent_task_id": parent_task_id,
+                            "scope": scope,
+                            "replay_key": replay_key,
+                            "typed": typed_admission,
+                        },
+                    },
+                    parent_id=parent_task_id,
+                    priority=priority,
+                )
+                child_id = child.task_id
+                self._delegation_receipts[replay_key] = child_id
+                if target.role is Role.SUBAGENT:
+                    self._delegated_subagent_parents.add(parent_task_id)
+            else:
+                child_id = replayed_id
         self._log.info(
             "task_delegated",
             parent_task_id=parent_task_id,
-            child_task_id=child.task_id,
+            child_task_id=child_id,
             target_agent_id=target.id,
+            replayed=child_id == replayed_id,
         )
         try:
-            return await self.wait_task_result(child.task_id, timeout=timeout)
+            result = await self.wait_task_result(child_id, timeout=timeout)
         except TimeoutError:  # asyncio.TimeoutError aliases TimeoutError
-            # Cancel only work that has not started; running children keep
-            # going and their result stays visible via the task API.
-            if child.status is TaskStatus.PENDING:
-                with suppress(ValueError):
-                    await self._task_manager.update_status(
-                        child.task_id, TaskStatus.BLOCKED, error="delegation wait timed out"
-                    )
+            current = await self._task_manager.get_task(child_id)
+            if current is not None:
+                kind = classify_delegation_expiry(
+                    current.status,
+                    reached_running=current.status is not TaskStatus.PENDING,
+                )
+                if kind == "expired":
+                    # Clean expiry: the child never started, so BLOCKED is a
+                    # terminal, honest outcome and re-admission needs a new
+                    # fence token (a new replay key). Never claim completion.
+                    with suppress(ValueError):
+                        current = await self._task_manager.update_status(
+                            child_id,
+                            TaskStatus.BLOCKED,
+                            error=(
+                                "delegation_expired: clean lease expiry; "
+                                "re-admission requires a new fence token"
+                            ),
+                        )
+                    return current
+            # SIDE EFFECTS POSSIBLE: a running/replayed child keeps its state
+            # and the caller sees UNCERTAIN; never auto-resume or fabricate a
+            # completed result.
             raise
+        return result
 
     async def _delegation_depth(self, task: Task) -> int:
         """Count ancestors of ``task``; cycle-safe (a repeated id stops the walk)."""
@@ -1150,6 +1234,12 @@ class AgencyOrchestrator:
                     child_task_id=None,
                     detail="delegation wait timed out; child may still be running",
                 )
+            if "delegation_expired" in (child.error or ""):
+                return DispatchOutcome(
+                    status="expired",
+                    child_task_id=child.task_id,
+                    detail=child.error or "delegation expired",
+                )
             if child.status is TaskStatus.COMPLETED:
                 return DispatchOutcome(
                     status="completed",
@@ -1349,6 +1439,38 @@ class AgencyOrchestrator:
             finally:
                 self._task_locks.pop(task_id, None)
 
+    async def _validate_delegation_at_dispatch(self, task: Task) -> str | None:
+        """Re-check the admitted relationship at queue dispatch time.
+
+        Delegated children carry their parent/target facts on the task so the
+        same policy is enforced after any revocation, re-parenting or expiry
+        between admission and execution. Non-delegated tasks are unchanged.
+        """
+        facts = task.input.get("_delegation") if isinstance(task.input, dict) else None
+        if not isinstance(facts, dict):
+            return None
+        if facts.get("typed") is False:
+            # Legacy untyped plumbing was admitted under the depth guard only;
+            # do not re-validate it as a typed relationship at dispatch.
+            return None
+        target_id = facts.get("target_agent_id")
+        parent_id = facts.get("parent_agent_id")
+        target = self._identity_registry.get(target_id) if isinstance(target_id, str) else None
+        parent = self._identity_registry.get(parent_id) if isinstance(parent_id, str) else None
+        if target is None or parent is None:
+            return "delegation identity is no longer available"
+        if self._resolve_execution_agent(task) != target.id:
+            return "actual executor differs from the admitted target"
+        try:
+            require_delegation(
+                DelegationContext.from_agent(parent),
+                DelegationContext.from_agent(target),
+                now=utcnow(),
+            )
+        except DelegationRefused as exc:
+            return str(exc)
+        return None
+
     async def _execute_fenced(
         self,
         task: Task,
@@ -1367,6 +1489,10 @@ class AgencyOrchestrator:
         with an honest FAILED outcome. Tasks admitted without a grant (the
         bearer path and internally created tasks) run byte-for-byte unchanged.
         """
+
+        refusal = await self._validate_delegation_at_dispatch(task)
+        if refusal is not None:
+            return await self._refuse_fenced(task, "delegation dispatch refused: " + refusal)
 
         fencer = self._grant_fencing
         digest = task.input.get("grant_digest") if isinstance(task.input, dict) else None

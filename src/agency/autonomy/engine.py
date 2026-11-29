@@ -40,6 +40,7 @@ from agency.autonomy.spawner import decide_spawn
 from agency.autonomy.toolforge import decide_tool_gap
 from agency.factory.service import AgentFactory
 from agency.forge.orchestration import BlacksmithOps
+from agency.kernel.identity import IdentitySource, Role
 from agency.peers.canonical import digest_json
 
 
@@ -63,7 +64,7 @@ class DispatchOutcome:
     because the child's fate is unknown from here.
     """
 
-    status: Literal["completed", "failed", "uncertain"]
+    status: Literal["completed", "failed", "uncertain", "expired"]
     child_task_id: str | None = None
     detail: str = ""
 
@@ -102,7 +103,42 @@ _JOURNAL_TERMINAL: Final = {
     "completed": ("COMPLETED", True),
     "failed": ("FAILED", False),
     "uncertain": ("UNCERTAIN", False),
+    "expired": ("EXPIRED", False),
 }
+
+
+@dataclass(frozen=True, slots=True)
+class GovernedSpawnRequest:
+    """A typed request for a worker — never a live identity by itself.
+
+    Autonomy may request an internal factory-issued worker, but the engine
+    cannot issue one: role, owner and source must come from the governed
+    Factory/Forge path. An injected requester is the only seam allowed to
+    materialise the identity; without one the request is recorded and the
+    subtask stays unassigned until that path runs.
+    """
+
+    subtask_id: str
+    capabilities: tuple[str, ...]
+    blueprint_id: str
+    role: Role = Role.APPRENTICE
+    owner_id: str = "autonomy"
+    identity_source: IdentitySource = IdentitySource.FACTORY_BLUEPRINT
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "kind": "governed_spawn_request",
+            "subtask_id": self.subtask_id,
+            "capabilities": list(self.capabilities),
+            "blueprint_id": self.blueprint_id,
+            "role": self.role.value,
+            "owner_id": self.owner_id,
+            "identity_source": self.identity_source.value,
+        }
+
+
+SpawnRequester = Callable[[GovernedSpawnRequest], str]
+"""Hermetic injection seam: issue a worker through the governed path."""
 
 
 def _spawn_agent(
@@ -111,25 +147,24 @@ def _spawn_agent(
     plan_id: str,
     subtask_id: str,
     caps: list[str],
-) -> str | None:
-    """Plan a generic worker id without issuing an active identity.
+    *,
+    requester: SpawnRequester | None = None,
+) -> tuple[str, dict[str, object]]:
+    """Propose a governed worker; return its id and the typed request.
 
-    Autonomy may *request* a worker, but it may not mint a live identity: the
-    generic ``spawned-*`` shape has no approved role/parent/source. It is
-    therefore never registered in the runtime directory, mirrored into the
-    kernel or exposed through the router. Governed issuance (Factory/Forge)
-    is the only path that admits an identity.
+    No registry write, kernel mirror or router exposure happens here. The
+    generic ``spawned-*`` id is only the request's stable reference; a live
+    identity exists only if ``requester`` issued it through the Factory.
     """
-    if not caps:
-        caps = ["general"]
-    agent_id = f"spawned-{subtask_id[:8]}-{caps[0]}"
-    graph = planner.get_plan(plan_id)
-    sub = graph.get(subtask_id) if graph is not None else None
-    if sub is not None and sub.assigned_agent_id != agent_id:
-        # The runtime registry has no admitted worker for this id; a governed
-        # assignment materialises it later through the delegation path.
-        pass
-    return agent_id
+    requested = caps or ["general"]
+    request = GovernedSpawnRequest(
+        subtask_id=subtask_id,
+        capabilities=tuple(requested),
+        blueprint_id=f"spawned-{subtask_id[:8]}-{requested[0]}",
+    )
+    if requester is not None:
+        return requester(request), request.as_dict()
+    return request.blueprint_id, request.as_dict()
 
 
 def run_autonomous(
@@ -143,6 +178,7 @@ def run_autonomous(
     ops: BlacksmithOps | None = None,
     tool_specs: dict[str, tuple[str, str]] | None = None,
     tool_registry: Any = None,
+    spawn_requester: SpawnRequester | None = None,
 ) -> RunResult:
     """Run one autonomous task: plan, assign/spawn, forge gaps, prove.
 
@@ -167,6 +203,7 @@ def run_autonomous(
         req = sub.required_capabilities if sub else []
         d = decide_spawn(req, existing_caps)
         if d.spawn:
+            spawn_request: dict[str, object] | None = None
             if "forge" in d.capabilities and factory is not None:
                 agent_id: str | None = activate_blacksmith(factory)
                 assigned_graph = planner.get_plan(graph.plan_id)
@@ -177,8 +214,13 @@ def run_autonomous(
                     with suppress(ValueError, KeyError):
                         planner.assign_subtask(agent_id, assigned_sub, plan_id=graph.plan_id)
             else:
-                agent_id = _spawn_agent(
-                    registry, planner, graph.plan_id, a.subtask_id, d.capabilities
+                agent_id, spawn_request = _spawn_agent(
+                    registry,
+                    planner,
+                    graph.plan_id,
+                    a.subtask_id,
+                    d.capabilities,
+                    requester=spawn_requester,
                 )
             existing_caps.update(d.capabilities)
             spawns.append(
@@ -187,6 +229,7 @@ def run_autonomous(
                     "capabilities": d.capabilities,
                     "rule": d.rule_id,
                     "agent_id": agent_id,
+                    "request": spawn_request,
                 }
             )
             proof.append(
@@ -214,14 +257,22 @@ def run_autonomous(
             )
         else:
             # No capable agent and no missing cap (e.g. empty registry, no
-            # caps required): spawn a generic worker so the subtask assigns.
-            agent_id = _spawn_agent(registry, planner, graph.plan_id, a.subtask_id, ["general"])
+            # caps required): propose a governed generic worker.
+            agent_id, spawn_request = _spawn_agent(
+                registry,
+                planner,
+                graph.plan_id,
+                a.subtask_id,
+                ["general"],
+                requester=spawn_requester,
+            )
             spawns.append(
                 {
                     "subtask_id": a.subtask_id,
                     "capabilities": ["general"],
                     "rule": "S-SPAWN",
                     "agent_id": agent_id,
+                    "request": spawn_request,
                 }
             )
             existing_caps.add("general")
@@ -360,6 +411,7 @@ async def dispatch_assignments(
             "completed": "dispatched",
             "failed": "dispatch_failed",
             "uncertain": "dispatch_uncertain",
+            "expired": "dispatch_expired",
         }[outcome.status]
         result.proof.append(
             "dispatch",
