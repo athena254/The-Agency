@@ -23,7 +23,7 @@ from datetime import timedelta
 
 import structlog
 
-from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.interfaces import MemoryBackend
 from agency.memory.service.types import MemoryItem, MemoryTier, utc_now
 
 logger = structlog.get_logger(__name__)
@@ -59,7 +59,7 @@ class TieredMemoryEngine:
 
     def __init__(
         self,
-        store: MemoryStore,
+        store: MemoryBackend,
         *,
         scan_interval: float = DEFAULT_SCAN_INTERVAL,
     ) -> None:
