@@ -15,8 +15,11 @@ from agency.admission.auth import OwnerAuthenticator
 from agency.admission.models import PilotError
 from agency.butler import commands as command_module
 from agency.butler.persona import PersonaFraming
-from agency.factory.service import Blueprint, BlueprintStatus
-from agency.kernel.identity import Agent, Capability, TrustLevel
+from agency.capability.adapters import SkillCapabilityAdapter
+from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
+from agency.factory.service import AgentFactory, Blueprint, BlueprintStatus
+from agency.factory.skill_profile import ProfileResolution, ResolvedSkillPin
+from agency.kernel.identity import Agent, Capability, IdentitySource, Role, TrustLevel
 from agency.prototype.agent_capabilities_api import (
     _COMMAND_HELP,
     CAPABILITY_KEY,
@@ -480,3 +483,175 @@ async def test_capability_state_is_additive(api: Any) -> None:
     assert capability_state(FastAPI()) == {
         CAPABILITY_KEY: {"available": False, "reason": "agent_capabilities_route_unmounted"}
     }
+
+
+def _publish_skill(orch: Any, skill_id: str, version: str, implementation: str) -> str:
+    registry = orch._skill_registry
+    registry.register(
+        SkillSpec(
+            skill_id=skill_id,
+            version=version,
+            name=f"{skill_id} fixture",
+            description="Governed capability evidence fixture.",
+            inputs={},
+            outputs={},
+            permissions=(),
+            implementation=implementation,
+            provenance="real factory metadata",
+            status=SkillStatus.DRAFT,
+        )
+    )
+    registry.transition(skill_id, version, SkillStatus.TESTING, "fixture")
+    registry.transition(skill_id, version, SkillStatus.APPROVED, "fixture")
+    registry.publish(skill_id, version, "fixture")
+    return SkillCapabilityAdapter(registry).get(skill_id, version).content_digest
+
+
+def _approved_pin(
+    skill_id: str, version: str, digest: str, *, available: bool = True
+) -> ResolvedSkillPin:
+    return ResolvedSkillPin(
+        skill_id=skill_id,
+        version=version,
+        digest=digest,
+        required=available,
+        form="executable",
+        eligible_roles=(),
+        min_scope="",
+        permissions=(),
+        native_status="PUBLISHED",
+        available=available,
+        unavailable_reason="" if available else "skill_retired",
+        graph_digest=digest,
+        profile_ref="gov-profile@1.0.0",
+        approver="human-approver",
+        provenance="approved manifest",
+    )
+
+
+async def test_factory_identity_shows_effective_assignment_evidence(api: Any) -> None:
+    """The view reports what dispatch admitted, not a rewritten skill list."""
+    client, c, _app = api
+    orch = c["orch"]
+    digest = _publish_skill(orch, "e2e-count", "1.0.0", "e2e.count")
+    optional_digest = _publish_skill(orch, "e2e-optional", "2.0.0", "e2e.optional")
+    orch._skill_registry.transition("e2e-optional", "2.0.0", SkillStatus.DEPRECATED, "fixture")
+    orch._skill_registry.transition("e2e-optional", "2.0.0", SkillStatus.RETIRED, "fixture")
+    pinned = [
+        _approved_pin("e2e-count", "1.0.0", digest),
+        _approved_pin("e2e-optional", "2.0.0", optional_digest, available=False),
+    ]
+    pins = [pin.to_dict() for pin in pinned]
+    manifest = CapabilityManifest(
+        1,
+        "gov-profile@1.0.0",
+        Role.SPECIALIZED.value,
+        "engineering",
+        (),
+        tuple(
+            CapabilityRef(
+                CapabilityType.SKILL, pin["skill_id"], pin["version"], digest=pin["digest"]
+            )
+            for pin in pins
+        ),
+        tuple(pin["graph_digest"] for pin in pins),
+        (),
+    )
+    blueprint = Blueprint(
+        blueprint_id="bp-frontend",
+        version="1.0.0",
+        name="Frontend blueprint",
+        domain="engineering",
+        role=Role.SPECIALIZED,
+        owner_id="owner",
+        parent_id="coding-domain",
+        skill_refs=(("e2e-count", "1.0.0"), ("e2e-optional", "2.0.0")),
+        skill_profile_json=json.dumps(
+            ProfileResolution(
+                profile_id="gov-profile",
+                version="1.0.0",
+                role=Role.SPECIALIZED.value,
+                profile_digest=manifest.digest,
+                pins=pinned,
+            ).to_dict()
+        ),
+        capability_manifest_json=json.dumps(manifest.to_dict()),
+        status=BlueprintStatus.ACTIVE,
+    )
+    # Real Factory identity metadata: skill_refs are [id, version] pairs while
+    # the governed profile writes dict-shaped pins plus skill_profile.
+    metadata = AgentFactory._typed_metadata(blueprint)
+    assert metadata["skill_refs"] == [["e2e-count", "1.0.0"], ["e2e-optional", "2.0.0"]]
+    assert metadata["skills"] == pins
+    assert metadata["skill_profile"]["profile_id"] == "gov-profile"
+    c["orch"]._factory = _FakeFactory(blueprint)
+    domain = Agent(
+        id="coding-domain",
+        name="Coding",
+        domain="engineering",
+        role=Role.DOMAIN,
+        identity_source=IdentitySource.FACTORY_BLUEPRINT,
+        owner_id="owner",
+        trust_level=TrustLevel.TRUSTED,
+        capabilities=[Capability(name="inspect")],
+        metadata={"blueprint_id": "coding-domain", "owner_id": "owner"},
+    )
+    orch._identity_registry.register(domain)
+    orch._runtime_registry.register(domain)
+    agent = Agent(
+        id="frontend-specialized",
+        name="Frontend",
+        domain="engineering",
+        role=Role.SPECIALIZED,
+        identity_source=IdentitySource.FACTORY_BLUEPRINT,
+        owner_id="owner",
+        parent_id="coding-domain",
+        trust_level=TrustLevel.TRUSTED,
+        capabilities=[Capability(name="inspect")],
+        metadata=metadata,
+    )
+    orch._identity_registry.register(agent)
+    orch._runtime_registry.register(agent)
+
+    parent = await orch._task_manager.create_task(
+        title="accessibility handoff",
+        created_by="coding-domain",
+        input={"description": "review accessibility", "grants": {}},
+    )
+    assignment = orch._resolve_assignment(
+        agent, scope="review accessibility", parent_task=parent, parent_task_id=parent.task_id
+    )
+    assert assignment is not None
+    await orch._task_manager.create_task(
+        title="a11y leaf",
+        created_by=agent.id,
+        input={"description": "a11y", "_capability_assignment": assignment},
+    )
+
+    response = await client.get(
+        "/api/pilot/agents/frontend-specialized/capabilities?workspace=ws-1"
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    def skill_row(label: str) -> dict[str, Any]:
+        return next(row for row in body["sections"]["skills"]["rows"] if row["label"] == label)
+
+    def delegation_row(label: str) -> dict[str, Any]:
+        return next(row for row in body["sections"]["subagents"]["rows"] if row["label"] == label)
+
+    assert skill_row("Blueprint")["value"] == "bp-frontend@1.0.0"
+    assert skill_row("Manifest")["value"] == "gov-profile@1.0.0"
+    assert skill_row("Manifest digest")["value"] == assignment["manifest_digest"]
+    assert skill_row("Evidence")["value"] == assignment["evidence_ref"]
+    assert skill_row("Effective skills")["value"] == "e2e-count@1.0.0"
+    published = skill_row("Skill: e2e-count@1.0.0")
+    assert "approved manifest" in published["value"]  # provenance
+    assert published["source"] != "Unknown"
+    unavailable = skill_row("Skill: e2e-optional@2.0.0")
+    assert unavailable["value"] != "Unknown"
+    assert unavailable["unavailable_reason"] == "skill_retired"
+    assert delegation_row("Actual executor")["value"] == agent.id
+    assert delegation_row("Parent task")["value"] == parent.task_id
+    assert delegation_row("Parent identity")["value"] == "coding-domain"
+    assert c["requests"] == []

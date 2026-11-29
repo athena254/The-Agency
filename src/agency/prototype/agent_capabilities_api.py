@@ -24,6 +24,8 @@ UNKNOWN = "Unknown"
 READ_ONLY = "Read only"
 ROUTE_PREFIX = "/api/pilot/agents"
 MAX_ROWS = 100
+# Task 3 persists the digest-bound selection on Task.input under this key.
+_CAPABILITY_ASSIGNMENT_KEY = "_capability_assignment"
 _DEFAULT_MCP_CONFIG = Path("data/mcp_servers.json")
 _SECRET_KEY_RE = re.compile(
     r"(?i)(?:api.?key|secret|token|password|passwd|credential|private.?key|authorization|bearer)"
@@ -126,6 +128,7 @@ class _Ctx:
     hook_inventory: Any
     workspace_id: str
     workspace_mode: bool
+    assignment: Mapping[str, Any] | None
 
 
 def _text(value: Any, limit: int = 200) -> str | None:
@@ -273,15 +276,16 @@ def _skill_records(registry: Any) -> list[tuple[str, str, str]] | None:
     return records
 
 
-def _skill_pins(value: Any) -> list[tuple[str, str]] | None:
+def _skill_pin_entries(value: Any) -> list[tuple[str, str, Mapping[str, Any]]] | None:
+    """Read digest pin records; raw ``skill_refs`` pairs are not effective pins."""
     if value is None:
         return None
-    pins: list[tuple[str, str]] = []
+    pins: list[tuple[str, str, Mapping[str, Any]]] = []
     for entry in _records(value):
         skill_id = _text(_value(entry, "skill_id")) or _text(_value(entry, "id"))
         version = _text(_value(entry, "version"))
         if skill_id and version:
-            pins.append((skill_id, version))
+            pins.append((skill_id, version, entry))
     return pins
 
 
@@ -521,6 +525,20 @@ def _subagents(ctx: _Ctx) -> dict[str, Any]:
             None if external else "external_worker_identity_unavailable",
         )
     )
+    parent_identity = _text(ctx.metadata.get("parent_id"))
+    if parent_identity:
+        rows.append(_row("Parent identity", parent_identity, "blueprint", READ_ONLY))
+    assignment = ctx.assignment
+    if assignment is not None:
+        executor = _text(assignment.get("executor_id"))
+        if executor:
+            rows.append(_row("Actual executor", executor, "runtime", READ_ONLY))
+        parent_task = _text(assignment.get("parent_task_id"))
+        if parent_task:
+            rows.append(_row("Parent task", parent_task, "runtime", READ_ONLY))
+        evidence = _text(assignment.get("evidence_ref"))
+        if evidence:
+            rows.append(_row("Assignment evidence", evidence, "runtime", READ_ONLY))
     return _section(True, None, rows)
 
 
@@ -616,40 +634,92 @@ def _skills(ctx: _Ctx) -> dict[str, Any]:
         ),
         _row("Approved skills", str(len(approved)), "inventory", READ_ONLY),
     ]
-    pins = _skill_pins(ctx.metadata.get("skills"))
+    blueprint = ctx.blueprint
+    if blueprint is not None:
+        blueprint_id = _text(_value(blueprint, "blueprint_id"))
+        blueprint_version = _text(_value(blueprint, "version"))
+        if blueprint_id and blueprint_version:
+            rows.append(
+                _row("Blueprint", f"{blueprint_id}@{blueprint_version}", "blueprint", READ_ONLY)
+            )
+    assignment = ctx.assignment
+    profile = ctx.metadata.get("skill_profile")
+    profile = profile if isinstance(profile, Mapping) else {}
+    manifest = ""
+    if assignment is not None:
+        manifest = _text(assignment.get("profile_ref")) or _text(profile.get("profile_id")) or ""
+        digest = _text(assignment.get("manifest_digest"))
+        evidence = _text(assignment.get("evidence_ref"))
+        if manifest:
+            rows.append(_row("Manifest", manifest, "blueprint", READ_ONLY))
+        if digest:
+            rows.append(_row("Manifest digest", digest, "runtime", READ_ONLY))
+        if evidence:
+            rows.append(_row("Evidence", evidence, "runtime", READ_ONLY))
+
+    source = assignment.get("pins") if assignment is not None else ctx.metadata.get("skills")
+    pins = _skill_pin_entries(source)
     if pins is None:
         rows.append(
             _row("Effective skills", None, "Unknown", None, "skill_assignments_unavailable")
         )
-    else:
-        effective = [
-            (skill_id, version) for skill_id, version in pins if (skill_id, version) in approved
-        ]
+        return _section(True, None, rows)
+
+    unavailable: dict[tuple[str, str], str] = {}
+    if assignment is not None:
+        for entry in _records(assignment.get("unavailable")):
+            skill_id = _text(_value(entry, "skill_id"))
+            version = _text(_value(entry, "version"))
+            reason = _text(_value(entry, "reason"))
+            if skill_id and version and reason:
+                unavailable[(skill_id, version)] = reason[:64]
+    effective = [
+        (skill_id, version, pin)
+        for skill_id, version, pin in pins
+        if (skill_id, version) in approved and (skill_id, version) not in unavailable
+    ]
+    rows.append(
+        _row(
+            "Effective skills",
+            ", ".join(f"{skill_id}@{version}" for skill_id, version, _ in effective)
+            if effective
+            else "none",
+            "agent override",
+            READ_ONLY,
+        )
+    )
+    for skill_id, version, pin in effective:
+        provenance = _text(pin.get("provenance"))
         rows.append(
             _row(
-                "Effective skills",
-                ", ".join(f"{skill_id}@{version}" for skill_id, version in effective)
-                if effective
-                else "none",
-                "agent override",
-                READ_ONLY,
+                f"Skill: {skill_id}@{version}",
+                f"approved; provenance {provenance or 'not_reported'}",
+                "blueprint" if manifest else "inventory",
+                "View source",
+                None if provenance else "pin_provenance_unavailable",
             )
         )
-        for skill_id, version in effective:
-            rows.append(
-                _row(f"Skill: {skill_id}@{version}", "approved", "inventory", "View source")
+    # Union keeps pins omitted from the admitted set by dispatch visible with
+    # the same bounded reason the runtime returned, never a blank "Unknown".
+    missing = {
+        (skill_id, version): pin
+        for skill_id, version, pin in pins
+        if (skill_id, version) not in approved
+    }
+    for key in unavailable:
+        missing.setdefault(key, {})
+    for skill_id, version in missing:
+        label = f"Skill: {skill_id}@{version}"
+        bounded = unavailable.get((skill_id, version))
+        rows.append(
+            _row(
+                label,
+                "unavailable" if bounded else None,
+                "runtime" if bounded else "Unknown",
+                None,
+                bounded or "pinned_skill_version_unavailable",
             )
-        for skill_id, version in pins:
-            if (skill_id, version) not in approved:
-                rows.append(
-                    _row(
-                        f"Skill: {skill_id}@{version}",
-                        None,
-                        "Unknown",
-                        None,
-                        "pinned_skill_version_unavailable",
-                    )
-                )
+        )
     return _section(True, None, rows)
 
 
@@ -723,7 +793,28 @@ async def _boundary(request: Request) -> tuple[Any, OwnerPrincipal]:
     return pilot, principal
 
 
-def _context(
+async def _saved_assignment(orchestrator: Any, agent_id: str) -> Mapping[str, Any] | None:
+    """Read the last digest-bound selection dispatch persisted for this agent."""
+    manager = getattr(orchestrator, "_task_manager", None)
+    lister = getattr(manager, "list_tasks", None)
+    if not callable(lister):
+        return None
+    try:
+        tasks = await lister(created_by=agent_id)
+    except Exception:  # noqa: BLE001 — degraded assignment evidence stays bounded.
+        return None
+    saved: list[Mapping[str, Any]] = []
+    for task in tasks:
+        task_input = _value(task, "input", None)
+        facts = (
+            task_input.get(_CAPABILITY_ASSIGNMENT_KEY) if isinstance(task_input, Mapping) else None
+        )
+        if isinstance(facts, Mapping) and _text(facts.get("executor_id")) == agent_id:
+            saved.append(facts)
+    return dict(saved[-1]) if saved else None
+
+
+async def _context(
     request: Request,
     principal: OwnerPrincipal,
     agent_id: str,
@@ -765,6 +856,7 @@ def _context(
         hook_inventory=getattr(state, "hook_inventory", None),
         workspace_id=workspace_id,
         workspace_mode=workspace_mode,
+        assignment=await _saved_assignment(orchestrator, agent_id),
     )
 
 
@@ -834,7 +926,7 @@ async def agent_capabilities(
     if workspace_mode and workspace is None:
         raise PilotError("invalid_request")
     resolved = workspace or principal.owner_id
-    ctx = _context(request, principal, agent_id, resolved, workspace_mode)
+    ctx = await _context(request, principal, agent_id, resolved, workspace_mode)
     return _project(ctx, request.app)
 
 
