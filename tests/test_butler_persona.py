@@ -24,7 +24,7 @@ from agency.butler.persona import PersonaFraming
 from agency.butler.service import ButlerService
 from agency.orchestrator import AgencyOrchestrator
 
-MESSAGE = "scan for vulnerabilities"
+MESSAGE = "write code to scan for vulnerabilities"
 SENDER = "tester"
 RAW_OUTPUT = "RAW-AGENT-OUTPUT"
 FRAMED_OUTPUT = "FRAMED REPLY"
@@ -65,7 +65,7 @@ def make_persona_service(llm: LLMCallable | None = None, **config_overrides: Any
         config=config, orchestrator=AgencyOrchestrator(memory_db_path=":memory:"), llm=llm
     )
     svc._decision_model = JevDecisionModel(
-        FakeJevClient({"routes_to_security": 0.9}),
+        FakeJevClient({"routes_to_coding": 0.9}),
         svc.router,
         signal_threshold=config.jev_signal_threshold,
         uncertain_low=config.jev_uncertain_low,
@@ -216,7 +216,7 @@ async def test_framed_reply_flows_through_service(monkeypatch: pytest.MonkeyPatc
         # Decision routing handled routing; the fake was used for framing only.
         assert len(fake.calls) == 1
         prompt, context = fake.calls[0]
-        assert MESSAGE in prompt and "security-agent" in prompt
+        assert MESSAGE in prompt and "coding-agent" in prompt
         assert "# Framing contract" in prompt
         assert context["purpose"] == "persona_framing"
         evidence = await handle_evidence(svc)

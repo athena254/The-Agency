@@ -43,6 +43,8 @@ SECURITY_UNCERTAIN: dict[str, float] = {
     "routes_to_research": 0.2,
     "routes_to_general": 0.2,
 }
+CODING_SIGNAL: dict[str, float] = {"routes_to_coding": 0.9}
+CODING_UNCERTAIN: dict[str, float] = {"routes_to_coding": 0.55}
 
 
 def _unit_agents() -> list[Agent]:
@@ -96,7 +98,7 @@ async def service() -> AsyncIterator[ButlerService]:
 @pytest_asyncio.fixture
 async def jev_service() -> AsyncIterator[ButlerService]:
     """Butler with decision routing enabled and a fixed fake judgment map."""
-    svc = make_jev_service(SECURITY_SIGNAL)
+    svc = make_jev_service(CODING_SIGNAL)
     await svc.start()
     try:
         yield svc
@@ -310,8 +312,8 @@ async def test_default_config_preserves_keyword_routing(service: ButlerService) 
     """With decision_provider='none' (default) routing is unchanged."""
     assert service.config.decision_provider == "none"
     assert service._decision_model is None  # never built
-    agent = await service.route("check the firewall for intrusions", {"sender": "t"})
-    assert agent.domain == "security"
+    agent = await service.route("write code to check the firewall", {"sender": "t"})
+    assert agent.domain == "coding"
     agent = await service.route("research the latest AI news", {"sender": "t"})
     assert agent.domain == "research"
 
@@ -327,52 +329,56 @@ async def test_default_config_audit_evidence_unchanged(service: ButlerService) -
 
 
 @pytest.mark.asyncio
-async def test_jev_signal_threshold_routes_to_security_agent(jev_service: ButlerService) -> None:
-    agent = await jev_service.route("check the firewall for intrusions", {"sender": "t"})
-    assert agent.domain == "security"
+async def test_jev_signal_threshold_routes_to_coding_agent(jev_service: ButlerService) -> None:
+    agent = await jev_service.route("write code to check the firewall", {"sender": "t"})
+    assert agent.domain == "coding"
 
 
 @pytest.mark.asyncio
 async def test_explicit_prefix_wins_in_service() -> None:
-    svc = make_jev_service({"routes_to_research": 0.95})
+    svc = make_jev_service({"routes_to_research": 0.95, "routes_to_coding": 0.1})
     await svc.start()
     try:
-        agent = await svc.route("@security check the firewall for intrusions", {"sender": "t"})
-        assert agent.domain == "security"
+        agent = await svc.route("@coding write code to check the firewall", {"sender": "t"})
+        assert agent.domain == "coding"
     finally:
         await svc.stop()
 
 
 @pytest.mark.asyncio
 async def test_uncertain_judgment_corroborated_in_service() -> None:
-    svc = make_jev_service(SECURITY_UNCERTAIN)
+    svc = make_jev_service(CODING_UNCERTAIN)
     await svc.start()
     try:
-        agent = await svc.route("scan for vulnerabilities", {"sender": "t"})
-        assert agent.domain == "security"
+        agent = await svc.route("write code to scan for vulnerabilities", {"sender": "t"})
+        assert agent.domain == "coding"
     finally:
         await svc.stop()
 
 
 @pytest.mark.asyncio
-async def test_uncertain_judgment_falls_back_to_general_in_service() -> None:
-    svc = make_jev_service(SECURITY_UNCERTAIN)
+async def test_uncertain_judgment_without_general_agent_defers_to_keyword_router(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    svc = make_jev_service(CODING_UNCERTAIN)
+    monkeypatch.setattr(svc, "_build_llm_from_config", lambda: None)
     await svc.start()
     try:
         agent = await svc.route("tell me a joke please", {"sender": "t"})
-        assert agent.domain == "general"
+        assert agent.domain == "coding"
     finally:
         await svc.stop()
 
 
 @pytest.mark.asyncio
-async def test_below_threshold_defers_to_keyword_router() -> None:
-    svc = make_jev_service({"routes_to_research": 0.2})
+async def test_below_threshold_defers_to_keyword_router(monkeypatch: pytest.MonkeyPatch) -> None:
+    svc = make_jev_service({"routes_to_coding": 0.2})
+    monkeypatch.setattr(svc, "_build_llm_from_config", lambda: None)
     await svc.start()
     try:
         # The 0.2 judgment defers; the keyword router (not the judgment) wins.
-        agent = await svc.route("scan the network for threats", {"sender": "t"})
-        assert agent.domain == "security"
+        agent = await svc.route("write code to scan the network for threats", {"sender": "t"})
+        assert agent.domain == "coding"
     finally:
         await svc.stop()
 
@@ -394,7 +400,7 @@ async def test_client_failure_falls_back_and_turn_survives() -> None:
 
 @pytest.mark.asyncio
 async def test_decision_audit_entry_carries_metadata(jev_service: ButlerService) -> None:
-    message = "scan for vulnerabilities and exploits"
+    message = "write code to scan for vulnerabilities and exploits"
     response = await jev_service.handle_message(message, "tester", {})
     assert response
     entries = await jev_service._audit.query()
@@ -403,7 +409,7 @@ async def test_decision_audit_entry_carries_metadata(jev_service: ButlerService)
     evidence = decision_entries[-1].evidence or {}
     assert evidence["decision_source"] == "jev"
     assert evidence["confidence"] == pytest.approx(0.9)
-    assert evidence["judgments"]["routes_to_security"] == pytest.approx(0.9)
+    assert evidence["judgments"]["routes_to_coding"] == pytest.approx(0.9)
     assert set(evidence) <= {"decision_source", "confidence", "judgments"}
     # Audit records carry metadata only — never message content (spec §21).
     assert message not in json.dumps(evidence)
@@ -418,7 +424,7 @@ async def test_service_wires_config_model_and_thresholds(
 
     def fake_client_factory(model: str) -> FakeJevClient:
         built["model"] = model
-        client = FakeJevClient({"routes_to_security": 0.8})
+        client = FakeJevClient({"routes_to_coding": 0.8})
         built["client"] = client
         return client
 
@@ -433,7 +439,7 @@ async def test_service_wires_config_model_and_thresholds(
     try:
         # 0.8 < 0.95 → uncertain zone; keywords agree → keyword_corroborated
         # (with the default 0.7 threshold the same judgment would be "jev").
-        response = await svc.handle_message("scan for vulnerabilities", "tester", {})
+        response = await svc.handle_message("write code to scan for vulnerabilities", "tester", {})
         assert response
         assert built["model"] == "jev-test"
         entries = await svc._audit.query()
