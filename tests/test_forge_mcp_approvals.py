@@ -15,7 +15,7 @@ def _awaiting_job(tmp_path: Path) -> tuple[str, str]:
     db = str(tmp_path / "approvals_jobs.db")
     ops = BlacksmithOps(db)
     try:
-        job = ops.submit("build slice", "do the work", "C:/repo")
+        job = ops.submit("build slice", "do the work", str(tmp_path))
         ops._transition(job, JobState.AWAITING_HUMAN, "test_setup")
     finally:
         ops.close()
