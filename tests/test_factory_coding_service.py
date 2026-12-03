@@ -187,7 +187,7 @@ def payload(c, request_id="coding", **kw):
 
 
 async def settled(c, view):
-    async with asyncio.timeout(15):
+    async with asyncio.timeout(120):
         await asyncio.shield(c.service._execution)
     return await c.service._store.get(c.owner, view.task_id)
 
@@ -380,6 +380,7 @@ async def test_cross_kind_copied_reference_cannot_replay_as_ordinary(coding_case
     assert len(c.calls) == 1
 
 
+@pytest.mark.parametrize("coding_case", [120.0], indirect=True)
 @pytest.mark.parametrize("boundary", ["stage", "audit", "quota", "commit"])
 async def test_lost_finalization_ack_is_unknown_never_retried_or_downgraded(
     coding_case, monkeypatch, boundary

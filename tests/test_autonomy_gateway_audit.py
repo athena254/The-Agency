@@ -96,7 +96,7 @@ async def test_preflight_failure_prevents_work(
         elif path == "route":
             await service.route("hello fixture", {})
         elif path == "execute":
-            agent = next(a for a in service.router.list_agents() if a.domain == "general")
+            agent = next(a for a in service.router.list_agents() if a.domain == "coding")
             await service.execute(agent, "hello fixture", {})
         else:
             await service.handle_message("/new fixture", "fixture-owner", {}, commands_enabled=True)
@@ -196,7 +196,7 @@ async def test_gateway_audit_contains_no_private_bodies_or_sender(
     elif path == "command":
         await service.handle_message("/new " + markers[0], markers[2], {}, commands_enabled=True)
     else:
-        agent = next(a for a in service.router.list_agents() if a.domain == "general")
+        agent = next(a for a in service.router.list_agents() if a.domain == "coding")
         await service.execute(agent, markers[0], {"sender": markers[2]})
     reader = AuditLog(tmp_path / "gateway-audit.db")
     await reader.initialize()

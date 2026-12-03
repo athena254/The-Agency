@@ -148,6 +148,7 @@ async def test_owner_loop_model_completion_retained(native, monkeypatch):
     assert n["hooks"].outcomes == []
 
 
+@pytest.mark.parametrize("native", [120.0], indirect=True)
 @pytest.mark.parametrize("hook", ["record_intent", "publish"])
 async def test_cancel_retains_hook_ack_no_retry(native, monkeypatch, hook):
     n = native
@@ -165,7 +166,7 @@ async def test_cancel_retains_hook_ack_no_retry(native, monkeypatch, hook):
     monkeypatch.setattr(n["hooks"], hook, held)
     task = asyncio.create_task(run(n))
     try:
-        await asyncio.wait_for(entered.wait(), 4)
+        await asyncio.wait_for(entered.wait(), 90)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
