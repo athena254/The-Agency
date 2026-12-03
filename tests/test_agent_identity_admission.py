@@ -293,7 +293,7 @@ def test_install_plan_accepts_only_approved_manifest_source() -> None:
 def test_legacy_forge_manifest_resolves_to_canonical_blacksmith() -> None:
     registry = KernelRegistry()
     canonical = Agent(
-        id="blacksmith",
+        id="active-blacksmith-runtime-id",
         name="blacksmith",
         domain="forge",
         role=Role.BLACKSMITH,
@@ -308,8 +308,8 @@ def test_legacy_forge_manifest_resolves_to_canonical_blacksmith() -> None:
         domain="forge",
         prompt_id="blacksmith",
     )
-    assert apply_install_plan(install([legacy]), registry) == ["blacksmith"]
-    assert [agent.id for agent in registry.list_agents()] == ["blacksmith"]
+    assert apply_install_plan(install([legacy]), registry) == [canonical.id]
+    assert [agent.id for agent in registry.list_agents()] == [canonical.id]
 
 
 def test_coding_identity_resolves_to_canonical_domain_agent() -> None:

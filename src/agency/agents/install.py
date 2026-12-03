@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agency.factory.manager import InstalledAgent
-from agency.kernel.identity import Agent, Capability
+from agency.kernel.identity import Agent, Capability, IdentitySource, Role
 from agency.kernel.identity_admission import require_admissible
 from agency.kernel.policies import ActionClass
 
@@ -122,6 +122,18 @@ def apply_install_plan(plan: InstallPlan, kernel_registry: Any) -> list[str]:
     for entry in plan.installs:
         canonical_id = LEGACY_CANONICAL_IDS.get(entry.agent.id, entry.agent.id)
         canonical = kernel_registry.get(canonical_id)
+        if canonical is None and canonical_id == "blacksmith":
+            canonical = next(
+                (
+                    agent
+                    for agent in existing
+                    if agent.role is Role.BLACKSMITH
+                    and agent.identity_source is IdentitySource.FORGE_CONFIG
+                    and agent.owner_id == "forge-owner"
+                    and not agent.revoked
+                ),
+                None,
+            )
         if canonical is not None:
             applied.append(canonical.id)
             continue
