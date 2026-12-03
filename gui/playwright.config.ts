@@ -30,6 +30,9 @@ const PYTHON =
   process.env.AGENCY_PYTHON ?? path.resolve(HERE, '..', '.venv', 'Scripts', 'python.exe')
 const DESKTOP_PORT = Number(process.env.AGENCY_E2E_PORT ?? 8211)
 const MOBILE_PORT = Number(process.env.AGENCY_E2E_MOBILE_PORT ?? DESKTOP_PORT + 1)
+const GOVERNED_DESKTOP_PORT = Math.max(DESKTOP_PORT, MOBILE_PORT) + 1
+const GOVERNED_MOBILE_PORT = GOVERNED_DESKTOP_PORT + 1
+const governedJourney = /keeps governed evidence across reload and expiry/
 const RUN_ID = `${process.pid}-${Date.now()}`
 const baseURL = (port: number) => `http://127.0.0.1:${port}`
 
@@ -60,8 +63,16 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
-    { name: 'mobile', use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
+    { name: 'desktop', grepInvert: governedJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
+    { name: 'mobile', grepInvert: governedJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
+    { name: 'governed-desktop', grep: governedJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(GOVERNED_DESKTOP_PORT) } },
+    { name: 'governed-mobile', grep: governedJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(GOVERNED_MOBILE_PORT) } },
   ],
-  webServer: [webServer(DESKTOP_PORT, 'desktop'), webServer(MOBILE_PORT, 'mobile')],
+  webServer: [
+    webServer(DESKTOP_PORT, 'desktop'),
+    webServer(MOBILE_PORT, 'mobile'),
+    // The multi-turn journey needs a fresh owner quota on each device.
+    webServer(GOVERNED_DESKTOP_PORT, 'governed-desktop'),
+    webServer(GOVERNED_MOBILE_PORT, 'governed-mobile'),
+  ],
 })

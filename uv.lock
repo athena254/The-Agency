@@ -4439,8 +4439,8 @@ wheels = [
 
 [[package]]
 name = "skillspector"
-version = "2.12.0"
-source = { git = "https://github.com/NVIDIA/skillspector.git#48e0f942ea1f5fdb7aa096a6f65a0adeda2ecc4e" }
+version = "2.13.8"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "boto3" },
     { name = "google-auth", extra = ["requests"] },
@@ -4464,6 +4464,10 @@ dependencies = [
     { name = "tree-sitter-typescript" },
     { name = "typer", version = "0.23.2", source = { registry = "https://pypi.org/simple" } },
     { name = "yara-python" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7e/1a/949514ee8a451e60265b4f7411ead2707d5f3cbbffcebd96f319500e97ad/skillspector-2.13.8.tar.gz", hash = "sha256:f2fac094eb0cec4425d7d6706bcd1e3009006dbf23b84dada2748d4513a638a1", size = 1241637, upload-time = "2026-12-02T04:47:01.428Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bd/ef/5d3e1d3c0b7c8c4081eb0e350456cc88b3c15b56a51700825037f40e58a1/skillspector-2.13.8-py3-none-any.whl", hash = "sha256:ad3e91a23830434d798cba46d3cf7b431990f64e6b7397939713305e55da1332", size = 1349478, upload-time = "2026-12-02T04:47:03.196Z" },
 ]
 
 [[package]]
@@ -4665,7 +4669,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.5.0" },
     { name = "sentence-transformers", marker = "extra == 'memory'", specifier = ">=6.3.0" },
-    { name = "skillspector", marker = "python_full_version >= '3.12'", git = "https://github.com/NVIDIA/skillspector.git" },
+    { name = "skillspector", marker = "python_full_version >= '3.12'", specifier = "==2.13.8" },
     { name = "sqlalchemy", specifier = ">=2.0" },
     { name = "structlog", specifier = ">=24.0" },
     { name = "textual", specifier = ">=0.86.0" },

@@ -110,6 +110,36 @@ jobs:
       - name: Run Node UI tests
         run: node --test tests/*.test.mjs
 
+  browser-tests:
+    name: Mission Control browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Install Python dependencies
+        run: |
+          pip install "uv==${UV_VERSION}"
+          uv sync --frozen --extra dev
+      - name: Install frontend dependencies and Chromium
+        working-directory: gui
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Run browser acceptance tests
+        working-directory: gui
+        run: AGENCY_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" npm run test:e2e -- --workers=2
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: mission-control-browser-results
+          path: gui/test-results/
+
   security-scan:
     name: Security Scan
     runs-on: ubuntu-24.04
