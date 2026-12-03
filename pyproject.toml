@@ -55,6 +55,9 @@ forge = "agency.forge.cli:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/agency"]
 
+[tool.hatch.build.targets.sdist]
+exclude = ["/gui/test-results", "/gui/playwright-report"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
