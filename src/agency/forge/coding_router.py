@@ -121,7 +121,7 @@ class CodingRouter:
         return tuple(sorted(self._backends))
 
     def resolve(self, task: CodingTask) -> str:
-        """Choose the backend: explicit mode, or bounded → striker → apprentice."""
+        """Choose a backend from explicit mode or supplied execution inputs."""
         if task.mode != AUTO:
             if task.mode not in self._backends:
                 raise ValueError(f"no coding backend for mode {task.mode!r}")
@@ -130,7 +130,9 @@ class CodingRouter:
             return BOUNDED
         if task.command:
             return STRIKER
-        return APPRENTICE
+        raise ValueError(
+            "coding needs exact edits, a worker command, or explicit apprentice scaffolding"
+        )
 
     def run(self, task: CodingTask) -> Any:
         mode = self.resolve(task)

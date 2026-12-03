@@ -45,7 +45,7 @@ from agency.kernel.audit import AuditEntry, AuditLog
 from agency.kernel.identity import Agent, IdentitySource, Role
 from agency.kernel.tasks import TaskStatus
 from agency.llm.metered import MeteredDenied, MeteredError
-from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.interfaces import MemoryBackend
 from agency.memory.service.retrieval import RetrievalEngine
 from agency.memory.service.types import MemoryItem, MemoryTier
 from agency.orchestrator import AgencyOrchestrator
@@ -122,7 +122,7 @@ class ButlerService:
         orchestrator: AgencyOrchestrator | None = None,
         router: MessageRouter | None = None,
         audit_log: AuditLog | None = None,
-        memory_store: MemoryStore | None = None,
+        memory_store: MemoryBackend | None = None,
         llm: LLMCallable | None = None,
         thread_store: ThreadStore | None = None,
         factory: AgentFactory | None = None,

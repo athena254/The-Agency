@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.5 — 2026-11-29
+
+Release cut from `release/0.3.5-packaging`.
+
+- Persisted owner planning records and calendar events across restarts.
+- Mission Control repository-map navigation and effective capability evidence.
+- Governed capability manifests, worker assignment binding, and optional PAK catalogs.
+- Private owner launcher liveness and readiness endpoints.
+- Linux and Windows release archives, plus native owner launchers built from the same revision.
+
 ## 0.3.0 — 2026-11-24
 
 Release cut from `main` at `74c24a5` after the branch/worktree consolidation.

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from agency.memory.service.types import MemoryItem
-from agency.memory.service.scope import PrincipalMemoryScope, PrincipalScope
 from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.scope import PrincipalMemoryScope, PrincipalScope
+from agency.memory.service.types import MemoryItem
 from agency.tools.base import ToolContext
 from agency.tools.builtin.memory import MemoryQueryTool, MemoryWriteTool
 

@@ -63,9 +63,7 @@ async def _memory_lifespan(application: FastAPI) -> AsyncIterator[None]:
                 application.state.memory_service = None
 
 
-router = APIRouter(
-    prefix="/api/pilot/memory", tags=["owner-memory"], lifespan=_memory_lifespan
-)
+router = APIRouter(prefix="/api/pilot/memory", tags=["owner-memory"], lifespan=_memory_lifespan)
 
 
 # --------------------------------------------------------------------------- #
@@ -130,7 +128,9 @@ class ExportRequest(_Wire):
 # --------------------------------------------------------------------------- #
 
 
-async def _boundary(request: Request, *, write: bool = False) -> tuple[OwnerPrincipal, dict[str, Any]]:
+async def _boundary(
+    request: Request, *, write: bool = False
+) -> tuple[OwnerPrincipal, dict[str, Any]]:
     owner, body = await guard_owner_request(
         request,
         getattr(request.app.state, "owner_authenticator", None),

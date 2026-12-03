@@ -6,6 +6,8 @@ from typing import Any
 
 import structlog
 
+from agency.agents.skill_mixin import SkillAwareAgent
+
 logger = structlog.get_logger(__name__)
 
 from agency.agents._prompt_shared import ESCALATION_RULE, OUTPUT_CONTRACT
@@ -27,7 +29,7 @@ Rules:
 )
 
 
-class GeneralAgent:
+class GeneralAgent(SkillAwareAgent):
     """Default conversational agent for general chat (standalone-usable)."""
 
     def __init__(self) -> None:
@@ -38,12 +40,12 @@ class GeneralAgent:
 
     def system_prompt(self) -> str:
         """Return the general system prompt."""
-        return GENERAL_SYSTEM_PROMPT
+        return self.with_skills(GENERAL_SYSTEM_PROMPT)
 
     async def handle(self, message: str, context: dict[str, Any] | None = None) -> str:
         """Return the system prompt concatenated with the message."""
         _ = context
-        return f"{GENERAL_SYSTEM_PROMPT}\n\n{message}"
+        return f"{self.system_prompt()}\n\n{message}"
 
 
 __all__ = ["GENERAL_SYSTEM_PROMPT", "GeneralAgent"]

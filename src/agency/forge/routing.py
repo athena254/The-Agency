@@ -46,8 +46,22 @@ _TRIVIAL = ("docs", "typo", "readme", "rename", "comment", "formatting")
 # "rename". Docs-only changes stay trivial.
 _PUBLIC_API_HINTS = ("api", "public", "interface", "export", "symbol", "contract")
 _CODE_SUFFIXES = (
-    ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".kt", ".cs",
-    ".rb", ".php", ".c", ".h", ".cpp", ".swift",
+    ".py",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".go",
+    ".rs",
+    ".java",
+    ".kt",
+    ".cs",
+    ".rb",
+    ".php",
+    ".c",
+    ".h",
+    ".cpp",
+    ".swift",
 )
 _DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
 _DOC_PARTS = ("docs", "doc", "readme")
@@ -86,9 +100,7 @@ def route_job(
     """
     text = f"{title} {task} {risk_hint}".lower()
     paths = tuple(str(p).replace("\\", "/").lower() for p in changed_paths)
-    if any(word in text for word in _RISKY) or any(
-        word in p for p in paths for word in _RISKY
-    ):
+    if any(word in text for word in _RISKY) or any(word in p for p in paths for word in _RISKY):
         return _ROUTES["risky"]
     docs_only = bool(paths) and all(_is_doc_path(p) for p in paths)
     api_or_code = (
@@ -156,3 +168,42 @@ def apply_route_model(command: list[str], model: str) -> tuple[list[str], str]:
         if len(prefix) == 2 and executable == prefix[0] and second == prefix[1]:
             return [*out, flag, model], "flag"
     return out, "unsupported"
+
+
+def pinned_model(command: list[str] | tuple[str, ...]) -> str:
+    """Return the exact model token already pinned in *command*, or ``""``.
+
+    Evidence only: it never guesses a model for an unknown executable, never
+    returns a placeholder such as ``{model}``, and treats ``-m`` as a model
+    flag only for commands known to use one (so ``python -m server`` is not
+    reported as a model pin).
+    """
+    parts = [str(part) for part in command]
+    if not parts:
+        return ""
+    executable = Path(parts[0]).stem.lower()
+    second = parts[1].lower() if len(parts) > 1 else ""
+    known_model_flag = any(
+        (len(prefix) == 1 and executable == prefix[0])
+        or (len(prefix) == 2 and executable == prefix[0] and second == prefix[1])
+        for prefix, _flag in _MODEL_FLAG_COMMANDS
+    )
+
+    def _value(candidate: str) -> str:
+        value = candidate.strip()
+        if not value or value.startswith(("{", "-")):
+            return ""
+        return value
+
+    for index, part in enumerate(parts):
+        if part.startswith("--model="):
+            value = _value(part.split("=", 1)[1])
+            if value:
+                return value
+        if part in ("--model", "-m") and index + 1 < len(parts):
+            if part == "-m" and not known_model_flag:
+                continue
+            value = _value(parts[index + 1])
+            if value:
+                return value
+    return ""

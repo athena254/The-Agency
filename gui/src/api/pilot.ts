@@ -229,8 +229,8 @@ export function fetchVerification(csrf: string | null, taskId: string): Promise<
   return pilotRequest<VerificationView>(`/api/pilot/tasks/${taskId}/verification`, { csrf })
 }
 
-export function fetchTask(csrf: string | null, taskId: string): Promise<OwnerTaskView> {
-  return pilotRequest<OwnerTaskView>(`/api/pilot/tasks/${taskId}`, { csrf })
+export function fetchTask(csrf: string | null, taskId: string, signal?: AbortSignal): Promise<OwnerTaskView> {
+  return pilotRequest<OwnerTaskView>(`/api/pilot/tasks/${encodeURIComponent(taskId)}`, { csrf, signal })
 }
 
 export function submitCalculatorTask(

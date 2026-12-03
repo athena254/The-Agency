@@ -224,6 +224,24 @@ def test_parent_traversal_of_forbidden_root_is_refused_read_only(
     assert not (forbidden / "pilot.db.recover.lock").exists()
 
 
+def test_frozen_launcher_accepts_private_sibling_of_extraction_dir(
+    private_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agency.prototype import pilot_launcher as launcher
+
+    bundle = private_dir / "_MEI-test"
+    data = private_dir / "owner-data"
+    data.mkdir()
+    protect(data)
+    config = config_file(data)
+    token_file(data)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+    monkeypatch.setattr(launcher, "__file__", str(bundle / "agency/prototype/pilot_launcher.py"))
+
+    assert launcher.validate(config, data, check=True).data_dir == data
+
+
 def test_public_acl_is_refused_without_repair(private_dir: Path) -> None:
     from agency.prototype import pilot_launcher as launcher
 
@@ -390,7 +408,11 @@ async def test_partial_orchestrator_construction_closes_owned_resources(
     """A sandbox construction failure explicitly drains the initialized registry/stores."""
     from agency.evidence.store.store import EvidenceStore
     from agency.kernel.audit import AuditLog
-    from agency.memory.service.item_store import MemoryStore
+
+    # The launcher's orchestrator owns an AMSMemoryAdapter, whose close drains
+    # the MemoryService store from ``agency.memory.service.store`` (not the
+    # legacy item_store.MemoryStore). Observe the real owned resource.
+    from agency.memory.service.store import MemoryStore
     from agency.prototype import pilot_launcher as launcher
     from agency.security.sandbox.manager import SandboxManager
     from agency.skills.registry import SkillRegistry
@@ -465,10 +487,26 @@ async def test_real_loopback_http_server_stops_cleanly(
                         break
                     await asyncio.sleep(0.01)
                 assert self.started, "loopback server did not start"
-                async with httpx.AsyncClient() as client:
-                    response = await client.get(f"http://127.0.0.1:{port}/pilot")
-                assert response.status_code == 200
-                assert "Single-owner local pilot" in response.text
+                async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
+                    response = await client.get("/pilot")
+                    assert response.status_code == 200
+                    assert "Single-owner local pilot" in response.text
+                    health = await client.get("/healthz")
+                    assert health.status_code == 200 and health.json() == {"status": "ok"}
+                    ready = await client.get("/readyz")
+                    assert ready.status_code == 200
+                    assert ready.json() == {
+                        "ready": True,
+                        "console": True,
+                        "stores": True,
+                        "provider_configured": True,
+                    }
+                    assert (private_dir / "planning-calendar.db").is_file()
+                    assert (await client.get("/api/pilot/capabilities")).status_code == 401
+                    monkeypatch.setattr(launcher, "_required_stores_ready", lambda _path: False)
+                    degraded = await client.get("/readyz")
+                    assert degraded.status_code == 503 and degraded.json()["stores"] is False
+                    assert (await client.get("/healthz")).status_code == 200
             finally:
                 self.should_exit = True
                 await running

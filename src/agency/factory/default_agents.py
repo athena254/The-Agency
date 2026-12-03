@@ -30,6 +30,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
 from agency.factory.prompts_builtin import ensure_builtin_prompts
 from agency.factory.requested_agent import BASE_PROMPT_REFS
 from agency.factory.service import BlueprintStatus
@@ -63,6 +64,30 @@ def default_agent_prompt_refs(domain: str) -> list[tuple[str, str]]:
     return list(BASE_PROMPT_REFS) + [
         (default_agent_prompt_id(domain), DEFAULT_AGENT_PROMPT_VERSION)
     ]
+
+
+def default_agent_manifest(
+    domain: str, version: str, capabilities: list[str]
+) -> CapabilityManifest:
+    """Capability manifest binding a default agent to its exact prompt pins."""
+    refs = tuple(
+        CapabilityRef(CapabilityType.PROMPT, prompt_id, prompt_version)
+        for prompt_id, prompt_version in default_agent_prompt_refs(domain)
+    )
+    return CapabilityManifest(
+        1,
+        f"{default_agent_blueprint_id(domain)}@{version}",
+        "domain",
+        domain,
+        refs,
+        refs,
+        (),
+        tuple(capabilities),
+    )
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
 
 
 def seed_default_agent_blueprints(
@@ -136,6 +161,20 @@ def _seed_domain(
     active = [bp for bp in versions if bp.status is BlueprintStatus.ACTIVE]
     if active:
         bp = active[-1]
+        prepared = [
+            candidate
+            for candidate in versions
+            if candidate.status is BlueprintStatus.APPROVED
+            and _version_key(candidate.version) > _version_key(bp.version)
+        ]
+        if prepared:
+            replacement = prepared[-1]
+            return factory.reversion(
+                blueprint_id,
+                replacement.version,
+                bp.version,
+                evidence=f"Approved {domain} default upgrade committed by startup reconciliation",
+            )
         runtime_id = bp.runtime_agent_id
         if runtime_id:
             existing: Agent | None = factory.kernel_registry.get(runtime_id)
@@ -147,16 +186,20 @@ def _seed_domain(
             actor=approver,
             evidence=f"Default {domain} agent identity rehydrated after registry loss",
         )
+    capabilities = [domain, "respond"]
     factory.create(
         blueprint_id,
         DEFAULT_AGENT_BLUEPRINT_VERSION,
         blueprint_id,
         domain=domain,
-        capabilities=[domain, "respond"],
+        capabilities=capabilities,
         prompt_refs=default_agent_prompt_refs(domain),
         role=Role.DOMAIN,
         owner_id=DEFAULT_AGENT_OWNER,
         identity_source=IdentitySource.FACTORY_BLUEPRINT,
+        capability_manifest=default_agent_manifest(
+            domain, DEFAULT_AGENT_BLUEPRINT_VERSION, capabilities
+        ),
         creator=creator,
     )
     factory.approve(
@@ -177,6 +220,7 @@ __all__ = [
     "DEFAULT_AGENT_PROMPT_VERSION",
     "RETIRED_DEFAULT_DOMAINS",
     "default_agent_blueprint_id",
+    "default_agent_manifest",
     "default_agent_prompt_id",
     "default_agent_prompt_refs",
     "seed_default_agent_blueprints",

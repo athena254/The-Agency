@@ -615,9 +615,15 @@ function AgentCapabilitiesPanel({ agentId, agentName, token, sectionKey, payload
   onDraft: () => void
 }) {
   const definition = AGENT_CAPABILITY_SECTIONS.find((item) => item.key === sectionKey) ?? AGENT_CAPABILITY_SECTIONS[0]
+  const scope = payload?.workspace_scope
+  const state = payload?.agent_capabilities
+  const scopeText = scope
+    ? `${scope.mode} · ${scope.workspace_id ?? '—'}${scope.available ? '' : ` (${scope.reason ?? 'unavailable'})`}`
+    : 'Not reported'
   return (
     <section data-testid="agent-capabilities" aria-label={`Capabilities for ${agentName}`} className="space-y-3">
       <p className="mc-caption">Read-only inspection. Opening a section or an action never invokes a tool, tests a connection, or runs a command or hook. Request change and Edit open Butler with this agent selected; nothing is sent until you send in Butler.</p>
+      <p className="mc-caption">Scope: {scopeText}. Capability projection: {state ? `${state.available ? 'available' : 'unavailable'} — ${state.reason}` : 'Not reported'}.</p>
       {!token ? <Notice tone="info">Add an owner token in Settings to read the agent capability projection.</Notice> : null}
       {token && pending ? <LoadingBlock label="Loading agent capabilities…" /> : null}
       {token && error ? <ErrorBlock title="Agent capabilities unavailable" detail={capabilityErrorText(error)} onRetry={onRetry} /> : null}

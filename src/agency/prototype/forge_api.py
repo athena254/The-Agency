@@ -9,7 +9,7 @@ import sqlite3
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -55,6 +55,8 @@ class ForgeJobRequest(BaseModel):
     language: Annotated[str, Field(max_length=32)] = ""
     acceptance: Annotated[list[_BoundedText], Field(max_length=16)] = Field(default_factory=list)
     test_paths: Annotated[list[_BoundedText], Field(max_length=16)] = Field(default_factory=list)
+    scope: Literal["docs", "code"] = "code"
+    authorize_code: bool = False
 
 
 class DispatchRequest(BaseModel):
@@ -81,7 +83,7 @@ def _safe_status(status: BlacksmithStatus) -> dict[str, Any]:
 
 
 class ForgeGateway:
-    def __init__(self, db: Path, repo: Path) -> None:
+    def __init__(self, db: Path, repo: Path, *, ops: BlacksmithOps | None = None) -> None:
         self._lock = threading.RLock()
         self._dispatch_lock = threading.Lock()
         self._dispatch_running = False
@@ -90,7 +92,7 @@ class ForgeGateway:
         self._db = db
         self._repo = str(repo)
         self._closed = False
-        self._ops = BlacksmithOps(str(db))
+        self._ops = ops if ops is not None else BlacksmithOps(str(db))
         self._observe_claims(self._ops)
         self._reports = ExternalAgentStore(db)
         self._map_store: RepositoryMapStore | None = None
@@ -155,8 +157,34 @@ class ForgeGateway:
             return self._map_store
 
     def submit(
-        self, *, request_id: str, fingerprint: str, payload: ForgeJobRequest
+        self,
+        *,
+        request_id: str,
+        fingerprint: str,
+        payload: ForgeJobRequest,
+        scope: Literal["docs", "code"] = "docs",
+        approving_owner: str = "",
     ) -> tuple[dict[str, Any], bool]:
+        criteria: tuple[str, ...] = ()
+        contract_digest = ""
+        if payload.authorize_code:
+            if (
+                scope != "code"
+                or not approving_owner
+                or not payload.acceptance
+                or not payload.test_paths
+                or not all(item.strip() for item in (*payload.acceptance, *payload.test_paths))
+            ):
+                raise PilotError("invalid_request")
+            criteria = tuple(f"acceptance-{index}" for index, _ in enumerate(payload.acceptance, 1))
+            contract_digest = hashlib.sha256(
+                json.dumps(
+                    [self._repo, approving_owner, criteria, payload.model_dump(mode="json")],
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest()
         with self._lock:
             try:
                 job, replayed = self._ops.submit_once(
@@ -168,6 +196,9 @@ class ForgeGateway:
                     acceptance=payload.acceptance,
                     test_paths=payload.test_paths,
                     language=payload.language,
+                    scope=scope,
+                    acceptance_ids=criteria,
+                    contract_sha256=contract_digest,
                 )
             except ValueError:
                 raise PilotError("conflict") from None
@@ -351,7 +382,7 @@ async def forge_job(request: Request, job_id: str) -> JSONResponse:
 
 @router.post("/jobs")
 async def submit_job(request: Request) -> JSONResponse:
-    _pilot, _principal, body = await _boundary(request, write=True)
+    _pilot, principal, body = await _boundary(request, write=True)
     if body is None:
         raise PilotError("invalid_request")
     try:
@@ -364,7 +395,11 @@ async def submit_job(request: Request) -> JSONResponse:
     job, replayed = _call(
         request,
         lambda gateway: gateway.submit(
-            request_id=payload.request_id, fingerprint=fingerprint, payload=payload
+            request_id=payload.request_id,
+            fingerprint=fingerprint,
+            payload=payload,
+            scope=payload.scope,
+            approving_owner=principal.owner_id,
         ),
     )
     return JSONResponse(

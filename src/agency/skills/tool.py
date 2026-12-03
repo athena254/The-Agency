@@ -35,7 +35,10 @@ class SkillInvokeTool:
         },
     )
 
-    def __init__(self, invoke: Callable[[str, str, str, dict[str, Any]], SkillRunResult]) -> None:
+    def __init__(
+        self,
+        invoke: Callable[..., SkillRunResult],
+    ) -> None:
         self._invoke = invoke
 
     async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -46,7 +49,19 @@ class SkillInvokeTool:
             or not isinstance(inputs, dict)
         ):
             return ToolResult(tool=self.spec.name, ok=False, error="invalid skill request")
-        result = self._invoke(ctx.agent_id, skill_id, version, inputs)
+        # Only server-built ToolContext facts cross this boundary. Model args
+        # may name an exact pin and supply inputs; they never carry a profile,
+        # grant, assignment or task authority of their own.
+        raw_assignment = ctx.metadata.get("_capability_assignment")
+        assignment = raw_assignment if isinstance(raw_assignment, dict) else None
+        result = self._invoke(
+            ctx.agent_id,
+            skill_id,
+            version,
+            inputs,
+            task_id=ctx.task_id,
+            assignment=assignment,
+        )
         return ToolResult(
             tool=self.spec.name,
             ok=result.success,

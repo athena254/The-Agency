@@ -28,7 +28,7 @@ from dataclasses import dataclass
 import structlog
 
 from agency.butler.threads import ThreadMessage, ThreadStore, ThreadSummary
-from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.interfaces import MemoryBackend
 from agency.memory.service.retrieval import RetrievalEngine
 from agency.memory.service.types import MemoryItem, MemoryTier
 
@@ -83,7 +83,7 @@ class ThreadContextEngine:
     def __init__(
         self,
         thread_store: ThreadStore,
-        memory_store: MemoryStore,
+        memory_store: MemoryBackend,
         *,
         window: int = DEFAULT_WINDOW,
         recall_limit: int = DEFAULT_RECALL_LIMIT,

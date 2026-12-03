@@ -157,7 +157,7 @@ def _utc_now() -> str:
 def _as_dict(row: aiosqlite.Row | None) -> dict[str, Any]:
     if row is None:
         return {}
-    data: dict[str, Any] = dict(row)  # type: ignore[arg-type]
+    data: dict[str, Any] = dict(row)
     if isinstance(data.get("source_refs"), str):
         data["source_refs"] = json.loads(data["source_refs"])
     return data

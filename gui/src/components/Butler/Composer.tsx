@@ -1,7 +1,7 @@
 /* Recipient-aware composer: stable IDs, IME-safe Enter, recoverable sends. */
 
-import { useRef, useState, type KeyboardEvent } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CornerUpLeft, Send } from 'lucide-react'
 import {
   availabilityReason,
@@ -9,12 +9,14 @@ import {
   submitTurn,
   type ConversationThread,
 } from '../../api/conversation'
-import { isPilotAuthFailure, pilotErrorMessage, useCsrf } from '../../api/pilot'
+import { fetchTask, isPilotAuthFailure, pilotErrorMessage, useCsrf } from '../../api/pilot'
 import { useAuth } from '../../stores/auth'
 import { draftKey, useButler, type PendingSubmission } from '../../stores/butler'
 import { scopeKey, useScope } from './queries'
 import { visibleKind } from './labels'
 import { StartCollaboration } from './StartCollaboration'
+
+const SETTLED_TASK_STATES = new Set(['COMPLETED', 'FAILED', 'DENIED', 'CANCELLED', 'UNCERTAIN'])
 
 interface Recipient {
   id: string
@@ -77,6 +79,34 @@ export function Composer({
     (submission) => submission.threadId === thread.id,
   )
 
+  const settledTasks = useQueries({
+    queries: pending.flatMap((submission) => {
+      const taskId = submission.taskId
+      if (submission.state !== 'queued' || !taskId) return []
+      return [{
+        queryKey: scopeKey(scope, 'pilot-task', taskId),
+        queryFn: ({ signal }: { signal: AbortSignal }) => fetchTask(csrf, taskId, signal),
+        enabled: Boolean(token && csrf),
+        refetchInterval: 2_000,
+        refetchIntervalInBackground: false,
+      }]
+    }),
+    combine: (results) => results.flatMap(({ data }) =>
+      data && SETTLED_TASK_STATES.has(data.state) ? [data] : [],
+    ),
+  })
+
+  useEffect(() => {
+    for (const task of settledTasks) {
+      const submission = useButler.getState().submissions[task.request_id]
+      if (task.thread_id !== thread.id || submission?.taskId !== task.task_id) continue
+      removeSubmission(task.request_id)
+      setAnnouncement(`Task ${task.state.toLowerCase()}.`)
+      void queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'messages', thread.id) })
+      void queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-tasks') })
+    }
+  }, [queryClient, removeSubmission, scope, setAnnouncement, settledTasks, thread.id])
+
   const nameOf = (id: string | undefined) =>
     options.find((option) => option.id === id)?.name ?? 'recipient'
 
@@ -105,12 +135,11 @@ export function Composer({
         target_agent_id: target === 'butler' ? undefined : target,
         reply_to_message_id: replyTo,
       })
-      patchSubmission(requestId, { state: 'queued', serverState: result.state })
+      patchSubmission(requestId, { state: 'queued', taskId: result.task_id, serverState: result.state })
       clearDraft(draftId)
       setAnnouncement(`Message sent to ${nameOf(target)}.`)
       await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'messages', thread.id) })
       await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-tasks') })
-      removeSubmission(requestId)
       onSent()
     } catch (err) {
       if (isPilotAuthFailure(err)) {

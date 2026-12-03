@@ -3,10 +3,10 @@
 import asyncio
 from datetime import timedelta
 
-from agency.memory.service.lifecycle import TieredMemoryEngine, tier_for_age
-from agency.memory.service.types import TIER_ORDER, MemoryItem, MemoryQuery, MemoryTier
-from agency.memory.service.retrieval import RetrievalEngine, build_fts_match
 from agency.memory.service.item_store import SCHEMA_VERSION, MemoryStore
+from agency.memory.service.lifecycle import TieredMemoryEngine, tier_for_age
+from agency.memory.service.retrieval import RetrievalEngine, build_fts_match
+from agency.memory.service.types import TIER_ORDER, MemoryItem, MemoryQuery, MemoryTier
 
 
 def test_tier_order_and_navigation():

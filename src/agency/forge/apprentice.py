@@ -535,6 +535,7 @@ def run_apprentice(
     run_review_flag: bool = True,
     llm: Any = None,
     language: str = "",
+    acceptance: tuple[str, ...] | list[str] = (),
     **kwargs: Any,
 ) -> ExternalAgentReport:
     """One apprentice build: LLM files -> gated coding agent -> LLM review.
@@ -547,6 +548,8 @@ def run_apprentice(
     real_repo = Path(repo_root)
     report_id = str(uuid4())
     created_at = datetime.now(UTC)
+    model_name = ""
+    provider_name = ""
 
     def _fail(detail: str, *, review: ReviewReport | None = None) -> ExternalAgentReport:
         inspection, security = _empty_reports(real_repo)
@@ -558,7 +561,12 @@ def run_apprentice(
             created_at=created_at,
             worktree_path=str(real_repo),
             branch=str(branch or "forge-apprentice"),
-            command=("apprentice", APPRENTICE_MODEL),
+            command=("apprentice", model_name) if model_name else ("apprentice",),
+            role="apprentice",
+            model=model_name,
+            model_applied=model_name,
+            model_mechanism="native-config" if model_name else "unknown",
+            worker_provider=provider_name,
             task=task,
             exit_code=1,
             changed_paths=(),
@@ -573,6 +581,8 @@ def run_apprentice(
     llm = llm if llm is not None else build_apprentice_llm()
     if llm is None:
         return _fail("no apprentice LLM configured; run refused (fail closed)")
+    model_name = str(getattr(llm, "model", "") or "")[:160]
+    provider_name = str(getattr(llm, "provider", "") or "")[:80]
 
     # Empty target repos cannot reveal their language: the job carries it.
     lang = (language or "").strip().lower()
@@ -581,12 +591,15 @@ def run_apprentice(
     if lang not in FILE_PLANS:
         lang = detect_apprentice_language(real_repo)
     plan = FILE_PLANS[lang]
+    for path, _ in plan:
+        existing = real_repo / path
+        if existing.exists() or existing.is_symlink():
+            return _fail(f"scaffolding would overwrite existing file: {path}")
 
-    # One file per call with a COMPACT prompt: the full work order stays in
-    # the job record for audit, but generation prompts carry only the service
-    # contract plus the single file's instruction. A reasoning model handed
-    # the whole build spec reasons about the entire app even when asked for
-    # one tiny manifest, blowing past the free provider's duration window.
+    goal = task.strip()[:1600]
+    criteria = "\n".join(f"- {item[:240]}" for item in acceptance[:8])
+
+    # One file per call keeps the provider request bounded and the scaffold coherent.
     files: list[tuple[str, str]] = []
     for path, purpose in plan:
         static_content = STATIC_FILES.get((lang, path))
@@ -595,7 +608,9 @@ def run_apprentice(
             logger.info("forge.apprentice_static_file", file=path)
             continue
         prompt = (
-            f"{COMPACT_CONTRACT}\nNOW WRITE exactly one file: {path} — {purpose}.{_FILE_CONTRACT}"
+            f"{COMPACT_CONTRACT}\nApproved scaffold goal: {goal}\n"
+            f"Acceptance criteria:\n{criteria or 'Use the scaffold contract above.'}\n"
+            f"NOW WRITE exactly one file: {path} — {purpose}.{_FILE_CONTRACT}"
         )
         response: str | None = None
         last_error: str | None = None
@@ -659,7 +674,12 @@ def run_apprentice(
             created_at=created_at,
             worktree_path=coding.worktree_path,
             branch=coding.branch,
-            command=("apprentice", APPRENTICE_MODEL),
+            command=("apprentice", model_name) if model_name else ("apprentice",),
+            role="apprentice",
+            model=model_name,
+            model_applied=model_name,
+            model_mechanism="native-config" if model_name else "unknown",
+            worker_provider=provider_name,
             task=task,
             exit_code=1,
             changed_paths=applied_paths,
@@ -709,7 +729,12 @@ def run_apprentice(
         created_at=created_at,
         worktree_path=coding.worktree_path,
         branch=coding.branch,
-        command=("apprentice", APPRENTICE_MODEL),
+        command=("apprentice", model_name) if model_name else ("apprentice",),
+        role="apprentice",
+        model=model_name,
+        model_applied=model_name,
+        model_mechanism="native-config" if model_name else "unknown",
+        worker_provider=provider_name,
         task=task,
         exit_code=0 if overall == "PASS" else 1,
         changed_paths=applied_paths,

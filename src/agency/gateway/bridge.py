@@ -91,7 +91,7 @@ def _draft_from_text(request_id: str, message: str) -> ForgeDraft:
         if lowered.startswith(prefix):
             text = text[len(prefix) :].strip()
             break
-    product = (text[:120].rstrip(". ") or "requested work")
+    product = text[:120].rstrip(". ") or "requested work"
     return ForgeDraft(
         request_id=request_id,
         product=product,
@@ -190,7 +190,9 @@ class ButlerGateway:
         )
         # ThreadStore lookups are owner-scoped: the project label comes from
         # the stored thread, never from message text or model output.
-        project_id = getattr(self._threads.get_thread(binding.owner_id, thread_id), "workspace_id", "")
+        project_id = getattr(
+            self._threads.get_thread(binding.owner_id, thread_id), "workspace_id", ""
+        )
         started = time.monotonic()
         record, replayed = self._store.admit_request(
             request_id=request_id,
@@ -255,9 +257,7 @@ class ButlerGateway:
             published=published,
             task_id=turn.task_id,
         )
-        record = self._store.update_request(
-            request_id, state=state, task_id=turn.task_id
-        )
+        record = self._store.update_request(request_id, state=state, task_id=turn.task_id)
         # One route produced this turn, so a present agent is the executor the
         # response names. Kept as a cheap counter, never as a permission grant.
         self._store.record_turn_metrics(
@@ -300,7 +300,11 @@ class ButlerGateway:
     ) -> list[ProgressEvent]:
         """Unacknowledged events for an authorized destination, bounded by adapter."""
         record = self._store.get_request(request_id)
-        if record is None or record.owner_id != binding.owner_id or record.destination != destination_id:
+        if (
+            record is None
+            or record.owner_id != binding.owner_id
+            or record.destination != destination_id
+        ):
             raise AuthorizationError("not_found")
         audience = self.authorize_thread(
             binding,
@@ -314,7 +318,11 @@ class ButlerGateway:
         self, binding: PrincipalBinding, request_id: str, destination_id: str, sequence: int
     ) -> None:
         record = self._store.get_request(request_id)
-        if record is None or record.owner_id != binding.owner_id or record.destination != destination_id:
+        if (
+            record is None
+            or record.owner_id != binding.owner_id
+            or record.destination != destination_id
+        ):
             raise AuthorizationError("not_found")
         self._store.ack_delivery(request_id, destination_id, sequence)
 
@@ -389,9 +397,7 @@ class ButlerGateway:
         if record is None or record.owner_id != binding.owner_id:
             raise AuthorizationError("not_found")
         events = self._store.events_since(request_id)
-        if not any(
-            event.kind is EventKind.DECISION_NEEDED and event.published for event in events
-        ):
+        if not any(event.kind is EventKind.DECISION_NEEDED and event.published for event in events):
             raise AuthorizationError("thread_not_allowed")
         # A queued job is remembered in the same durable ledger: a bounced
         # connection never calls Forge submit a second time.
@@ -399,8 +405,7 @@ class ButlerGateway:
             (
                 event
                 for event in events
-                if event.kind is EventKind.PROGRESS
-                and event.text.startswith("Forge job queued:")
+                if event.kind is EventKind.PROGRESS and event.text.startswith("Forge job queued:")
             ),
             None,
         )

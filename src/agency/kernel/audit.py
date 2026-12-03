@@ -450,9 +450,7 @@ class BetaAuditLog(AuditLog):
         return entry_id
 
     @staticmethod
-    def is_acknowledged(
-        entry: AuditEntry, acknowledgement: str, row: Any
-    ) -> bool:
+    def is_acknowledged(entry: AuditEntry, acknowledgement: str, row: Any) -> bool:
         """One shared definition of a durable, readable beta acknowledgement."""
         return acknowledgement == entry.entry_id and row == (entry.result, _json(entry.evidence))
 

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from agency.capability.adapters import PromptCapabilityAdapter, SkillCapabilityAdapter
 from agency.capability.attestation import AttestationError
-from agency.capability.contract import CapabilityRef, CapabilityType
+from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
 from agency.capability.resolver import CapabilityResolver
 from agency.core.hashing import canonical_sha256
 from agency.factory.prompts import PromptKind, PromptRegistry, PromptSpec, PromptStatus
@@ -132,6 +132,11 @@ def _next_version(versions: list[str]) -> str:
 
 def _purpose_prompt_id(blueprint_id: str) -> str:
     return f"purpose-{blueprint_id}"
+
+
+def _canonical_domain(value: str) -> str:
+    """Canonical lookup key for domains: trimmed, lowercase blueprint-safe form."""
+    return value.strip().lower()
 
 
 def _nonblank(value: object, maximum: int) -> str:
@@ -307,7 +312,7 @@ class RequestedAgentService:
         _nonblank(request.creator, MAX_ID_CHARS)
         if request.approver:
             _nonblank(request.approver, MAX_ID_CHARS)
-        domain = request.domain.strip().lower()
+        domain = _canonical_domain(request.domain)
         if domain not in self._approved_domains:
             raise ValueError(
                 f"domain {request.domain!r} is not an approved domain "
@@ -323,13 +328,23 @@ class RequestedAgentService:
             raise ValueError("caller-supplied grants are not permitted.")
 
     def _require_domain_parent(self, request: RequestedAgentRequest) -> Agent:
-        """Resolve an approved, active DOMAIN parent for the typed proposal."""
+        """Resolve the current approved DOMAIN parent for the typed proposal.
+
+        The domain is canonicalized before lookup: mixed case or surrounding
+        whitespace never become part of a durable blueprint id. An already
+        approved replacement revision is committed through the factory's
+        reversion path; a lost live identity is recovered through
+        ``recover_active``. Both seams revalidate the manifest before issuing
+        the child, so a stale or revoked parent cannot be reused.
+        """
         from agency.factory.default_agents import (
             default_agent_blueprint_id,
+            default_agent_manifest,
             default_agent_prompt_refs,
         )
 
         owner = request.owner_id.strip() or self._domain_owner
+        domain = _canonical_domain(request.domain)
         parent_id = request.parent_id
         if parent_id is not None:
             parent = self._kernel.get(parent_id)
@@ -346,7 +361,7 @@ class RequestedAgentService:
                 raise ValueError("parent must be an active DOMAIN agent.")
             if parent.owner_id != owner:
                 raise ValueError("cross-owner parent attachment refused.")
-            if parent.domain != request.domain.strip().lower():
+            if parent.domain != domain:
                 raise ValueError("parent domain differs from the requested domain.")
             return cast(Agent, parent)
 
@@ -355,28 +370,70 @@ class RequestedAgentService:
                 candidate
                 for candidate in self._kernel.list_agents()
                 if candidate.role is Role.DOMAIN
-                and candidate.domain == request.domain.strip().lower()
+                and candidate.domain == domain
                 and candidate.owner_id == owner
             ),
             None,
         )
         if existing is not None:
             return cast(Agent, existing)
-        # Provision the approved domain parent through the same governed
-        # create -> approve -> activate lifecycle; no raw identity is written.
-        bid = default_agent_blueprint_id(request.domain)
-        if not self._factory.list_versions(bid):
+
+        bid = default_agent_blueprint_id(domain)
+        versions = self._factory.list_versions(bid)
+        active = [bp for bp in versions if bp.status is BlueprintStatus.ACTIVE]
+        if active:
+            current = active[-1]
+            prepared = [
+                bp
+                for bp in versions
+                if bp.status is BlueprintStatus.APPROVED
+                and tuple(int(part) for part in bp.version.split("."))
+                > tuple(int(part) for part in current.version.split("."))
+            ]
+            if prepared:
+                replacement = prepared[-1]
+                self._factory.reversion(
+                    bid,
+                    replacement.version,
+                    current.version,
+                    evidence=f"Approved {domain} parent upgrade bound to {request.blueprint_id}",
+                )
+                current = replacement
+            runtime_id = current.runtime_agent_id
+            parent = self._kernel.get(runtime_id) if runtime_id else None
+            if parent is None:
+                parent = self._factory.recover_active(
+                    bid,
+                    current.version,
+                    actor=self._approver,
+                    evidence=f"Domain parent for requested agent {request.blueprint_id} rehydrated",
+                )
+            require_admissible(parent, existing=self._kernel.list_agents())
+            return cast(Agent, parent)
+
+        approved = [bp for bp in versions if bp.status is BlueprintStatus.APPROVED]
+        target_bp: Any = None
+        if approved:
+            target_bp = approved[-1]
+            self._factory.activate(bid, target_bp.version)
+        else:
+            # Provision the approved domain parent through the same governed
+            # create -> approve -> activate lifecycle; no raw identity is written.
             ensure_builtin_prompts(self._prompt_registry)
+            capabilities = [
+                name for name in (domain, "respond") if self._factory.allows_capability(name)
+            ]
             self._factory.create(
                 bid,
                 "1.0.0",
-                f"{request.domain} Agent",
-                domain=request.domain.strip().lower(),
-                capabilities=[request.domain.strip().lower(), "respond"],
-                prompt_refs=default_agent_prompt_refs(request.domain.strip().lower()),
+                f"{domain} Agent",
+                domain=domain,
+                capabilities=capabilities,
+                prompt_refs=default_agent_prompt_refs(domain),
                 role=Role.DOMAIN,
                 owner_id=owner,
                 identity_source=IdentitySource.FACTORY_BLUEPRINT,
+                capability_manifest=default_agent_manifest(domain, "1.0.0", capabilities),
                 creator=REQUESTED_AGENT_PARENT_CREATOR,
             )
             self._factory.approve(
@@ -385,8 +442,9 @@ class RequestedAgentService:
                 approver=self._approver,
                 evidence=f"Approved domain parent for requested agent {request.blueprint_id}",
             )
-        self._factory.activate(bid, "1.0.0")
-        parent = self._kernel.get_required(str(self._factory.get(bid, "1.0.0").runtime_agent_id))
+            self._factory.activate(bid, "1.0.0")
+            target_bp = self._factory.get(bid, "1.0.0")
+        parent = self._kernel.get_required(str(target_bp.runtime_agent_id))
         require_admissible(parent, existing=self._kernel.list_agents())
         return cast(Agent, parent)
 
@@ -502,6 +560,7 @@ class RequestedAgentService:
     def request_agent(self, request: RequestedAgentRequest) -> RequestedAgentResult:
         """Create, approve, and activate a governed agent for ``request``."""
         self._validate_request(request)
+        domain = _canonical_domain(request.domain)
         ensure_builtin_prompts(self._prompt_registry)
         tool_requirements = request.tool_requirements
         if tool_requirements is None and request.use_default_profile:
@@ -532,7 +591,7 @@ class RequestedAgentService:
                 version=prompt_version,
                 name=f"Purpose: {request.name}"[:200],
                 description=(request.purpose or request.name)[:2000],
-                domain=request.domain,
+                domain=domain,
                 kind=PromptKind.BASE,
                 body=body,
                 provenance=f"requested-agent:{request.blueprint_id}",
@@ -562,6 +621,23 @@ class RequestedAgentService:
         owner = request.owner_id.strip() or self._domain_owner
 
         prompt_refs = list(BASE_PROMPT_REFS) + [(pid, prompt_version)]
+        pins = tuple(
+            [CapabilityRef(CapabilityType.SKILL, sid, ver) for sid, ver in attached]
+            + [
+                CapabilityRef(CapabilityType.PROMPT, ref_id, ref_ver)
+                for ref_id, ref_ver in prompt_refs
+            ]
+        )
+        manifest = CapabilityManifest(
+            1,
+            resolution.ref if resolution is not None else f"{request.blueprint_id}@{version}",
+            Role.SPECIALIZED.value,
+            domain,
+            pins,
+            pins,
+            (),
+            tuple(sorted({cap.strip().lower() for cap in request.capabilities})),
+        )
         proposal = TypedAgentProposal(
             blueprint_id=request.blueprint_id,
             version=version,
@@ -569,7 +645,7 @@ class RequestedAgentService:
             owner_id=owner,
             parent_id=parent_bp_id,
             identity_source=IdentitySource.FACTORY_BLUEPRINT,
-            domain=request.domain.strip().lower(),
+            domain=domain,
             capabilities=tuple(request.capabilities),
             source_digest=f"factory:{request.blueprint_id}@{version}",
         )
@@ -577,7 +653,7 @@ class RequestedAgentService:
             request.blueprint_id,
             version,
             request.name,
-            domain=request.domain.strip().lower(),
+            domain=domain,
             capabilities=list(request.capabilities),
             tool_requirements=list(tool_requirements or ()),
             skill_refs=list(attached),
@@ -587,6 +663,7 @@ class RequestedAgentService:
             parent_id=proposal.parent_id,
             identity_source=proposal.identity_source,
             skill_profile=profile_json,
+            capability_manifest=manifest,
             creator=request.creator,
         )
         approver = request.approver or self._approver
@@ -598,7 +675,23 @@ class RequestedAgentService:
             approver=approver,
             evidence=f"Requested agent {request.name!r} approved",
         )
-        agent = self._factory.activate(request.blueprint_id, version)
+        current = next(
+            (
+                bp
+                for bp in self._factory.list_versions(request.blueprint_id)
+                if bp.status is BlueprintStatus.ACTIVE
+            ),
+            None,
+        )
+        if current is not None:
+            agent = self._factory.reversion(
+                request.blueprint_id,
+                version,
+                current.version,
+                evidence=f"Requested agent {request.name!r} superseded {current.version}",
+            )
+        else:
+            agent = self._factory.activate(request.blueprint_id, version)
         require_admissible(agent, existing=self._kernel.list_agents())
         note = (
             f"Activated agent {agent.id}; pinned skills: {attached or 'none'}; "

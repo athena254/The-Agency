@@ -10,10 +10,11 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Never, cast
@@ -98,9 +99,11 @@ class Settings:
     tls_keyfile: Path | None = None
 
 
+_REQUIRED_STORE_FILES = ("pilot.db", "quota.db", "audit.db", "planning-calendar.db")
+
 _RUNTIME_NAMES = frozenset({"owner.token", "pilot.db.recover.lock", "memory"}) | frozenset(
     name + suffix
-    for name in ("pilot.db", "quota.db", "audit.db", "spend.db", "memory.db", "forge_jobs.db")
+    for name in (*_REQUIRED_STORE_FILES, "spend.db", "memory.db", "forge_jobs.db")
     for suffix in ("", "-wal", "-shm", "-journal")
 )
 _ACL_READ = r"""
@@ -202,12 +205,19 @@ def _plain(path: Path, *, directory: bool = False) -> None:
         raise LauncherError("unsafe_file_type")
 
 
+def _installation_root() -> Path:
+    frozen_root = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and isinstance(frozen_root, str):
+        return Path(frozen_root).resolve()
+    return Path(__file__).resolve().parents[3]
+
+
 def _paths(config_path: Path, data_dir: Path, *, check: bool) -> None:
     if ".." in config_path.parts or ".." in data_dir.parts:
         raise LauncherError("isolated_data_dir_required")
     if config_path.parent != data_dir or config_path.name in _RUNTIME_NAMES:
         raise LauncherError("config_must_be_inside_data_dir")
-    forbidden = (Path(__file__).resolve().parents[3], Path.home() / "theagency")
+    forbidden = (_installation_root(), Path.home() / "theagency")
     if any(data_dir.is_relative_to(root) for root in forbidden) or data_dir.drive.startswith(
         "\\\\"
     ):
@@ -289,7 +299,7 @@ def _coding_path(repo: str, data_dir: Path) -> Path:
         or str(path).startswith(("\\\\", "//"))
     ):
         raise LauncherError("invalid_configuration")
-    forbidden = (Path(__file__).resolve().parents[3], Path.home() / "theagency")
+    forbidden = (_installation_root(), Path.home() / "theagency")
     if path.is_relative_to(data_dir) or any(path.is_relative_to(root) for root in forbidden):
         raise LauncherError("invalid_configuration")
     return path
@@ -615,9 +625,22 @@ def build_server_config(app: Any, settings: Settings) -> Any:
     )
 
 
+def _required_stores_ready(data_dir: Path) -> bool:
+    for name in _REQUIRED_STORE_FILES:
+        try:
+            with closing(
+                sqlite3.connect(f"{(data_dir / name).as_uri()}?mode=ro", uri=True, timeout=1)
+            ) as connection:
+                connection.execute("PRAGMA schema_version").fetchone()
+        except (OSError, sqlite3.Error):
+            return False
+    return True
+
+
 async def serve(settings: Settings) -> None:
     """Own fresh concrete resources and the Uvicorn app in this loop/thread."""
     import uvicorn
+    from fastapi.responses import JSONResponse
 
     from agency.admission.auth import OwnerAuthenticator
     from agency.admission.budget import OwnerBudgetAdapter
@@ -629,7 +652,8 @@ async def serve(settings: Settings) -> None:
     from agency.kernel.audit import BetaAuditLog
     from agency.llm.adapter import LLMAdapter
     from agency.orchestrator import AgencyOrchestrator
-    from agency.prototype.app import create_app
+    from agency.prototype.app import STATIC_DIR, create_app
+    from agency.prototype.planning_api import OwnerDataStore
     from agency.telegram.budget_store import BetaBudgetStore
 
     current = validate(
@@ -755,8 +779,35 @@ async def serve(settings: Settings) -> None:
             forge_db=settings.data_dir / "forge_jobs.db",
             forge_repo=Path(__file__).resolve().parents[2],
         )
+        app.state.planning_calendar_store = await asyncio.to_thread(
+            OwnerDataStore, settings.data_dir / "planning-calendar.db"
+        )
         app.state.memory_db_path = str(settings.data_dir / "memory.db")
         app.state.memory_markdown_root = str(settings.data_dir.parent / "memory" / "markdown")
+
+        @app.get("/healthz", include_in_schema=False)
+        async def liveness() -> dict[str, str]:
+            return {"status": "ok"}
+
+        @app.get("/readyz", include_in_schema=False)
+        async def readiness() -> JSONResponse:
+            console = (STATIC_DIR / "mission-control" / "index.html").is_file()
+            stores = bool(app.state.pilot_started) and await asyncio.to_thread(
+                _required_stores_ready, settings.data_dir
+            )
+            provider = settings.provider_config.api_key
+            provider_configured = bool(provider and provider.get_secret_value())
+            ready = console and stores and provider_configured
+            return JSONResponse(
+                {
+                    "ready": ready,
+                    "console": console,
+                    "stores": stores,
+                    "provider_configured": provider_configured,
+                },
+                status_code=200 if ready else 503,
+            )
+
         server = uvicorn.Server(build_server_config(app, settings))
         print(f"Owner token file: {settings.data_dir / 'owner.token'}")
         scheme = "https" if settings.tls_certfile is not None else "http"

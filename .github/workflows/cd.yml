@@ -42,9 +42,11 @@ jobs:
           fetch-depth: 0
       - name: Certify exact revision
         shell: bash
+        env:
+          PINNED_REVISION: ${{ github.event.inputs.revision || github.sha }}
         run: |
           set -euo pipefail
-          pinned='${{ github.event.inputs.revision || github.sha }}'
+          pinned="$PINNED_REVISION"
           actual="$(git rev-parse HEAD)"
           echo "pinned=${pinned}"
           echo "actual=${actual}"
@@ -109,9 +111,74 @@ jobs:
           name: dist
           path: dist/
 
+  build-artifacts:
+    name: Build single-host artifact (${{ matrix.target }})
+    needs: gates
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux
+          - os: windows-latest
+            target: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.revision || github.sha }}
+          fetch-depth: 0
+      - name: Certify exact revision
+        shell: bash
+        env:
+          PINNED_REVISION: ${{ github.event.inputs.revision || github.sha }}
+        run: |
+          set -euo pipefail
+          pinned="$PINNED_REVISION"
+          actual="$(git rev-parse HEAD)"
+          echo "pinned=${pinned}"
+          echo "actual=${actual}"
+          [ "${actual}" = "${pinned}" ]
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install uv
+        run: pip install "uv==${{ env.UV_VERSION }}"
+      - name: Read release version
+        id: version
+        shell: bash
+        run: |
+          version="$(python -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')"
+          echo "value=${version}" >> "$GITHUB_OUTPUT"
+      - name: Build wheel
+        run: uv build
+      - name: Package ${{ matrix.target }} artifact
+        shell: bash
+        run: |
+          version="${{ steps.version.outputs.value }}"
+          extension="tar.gz"
+          if [ "${{ matrix.target }}" = "windows" ]; then extension="zip"; fi
+          python scripts/build_release_artifact.py \
+            --wheel "dist/theagency-${version}-py3-none-any.whl" \
+            --target "${{ matrix.target }}" \
+            --out "dist/theagency-${version}-${{ matrix.target }}.${extension}"
+      - name: Build the native owner launcher
+        run: uv run --frozen --with pyinstaller==6.20.0 python scripts/build_owner_executable.py --out-dir dist/native
+      - name: Upload single-host artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: theagency-${{ steps.version.outputs.value }}-${{ matrix.target }}
+          path: |
+            dist/theagency-${{ steps.version.outputs.value }}-${{ matrix.target }}.tar.gz
+            dist/theagency-${{ steps.version.outputs.value }}-${{ matrix.target }}.zip
+            dist/native/theagency-owner*
+          if-no-files-found: error
+
   publish-pypi:
     name: Publish to PyPI
-    needs: build
+    if: github.ref_type == 'tag'
+    needs: [build, build-artifacts]
     runs-on: ubuntu-24.04
     environment:
       name: pypi
@@ -135,7 +202,8 @@ jobs:
 
   docker:
     name: Build & Push Docker Image
-    needs: gates
+    if: github.ref_type == 'tag'
+    needs: build-artifacts
     runs-on: ubuntu-24.04
     permissions:
       contents: read

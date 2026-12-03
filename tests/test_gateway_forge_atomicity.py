@@ -25,8 +25,11 @@ def test_job_and_request_key_are_committed_together(tmp_path: Path) -> None:
     ops = BlacksmithOps(str(db))
     try:
         job, replayed = ops.submit_once(
-            request_key="weather-draft", fingerprint="fp-1", title="Weather tool",
-            task="build a weather tool", repo=str(tmp_path),
+            request_key="weather-draft",
+            fingerprint="fp-1",
+            title="Weather tool",
+            task="build a weather tool",
+            repo=str(tmp_path),
         )
         assert replayed is False
         assert job.state is JobState.QUEUED
@@ -35,15 +38,21 @@ def test_job_and_request_key_are_committed_together(tmp_path: Path) -> None:
         ops.close()
         ops = BlacksmithOps(str(db))
         again, replayed = ops.submit_once(
-            request_key="weather-draft", fingerprint="fp-1", title="Weather tool",
-            task="build a weather tool", repo=str(tmp_path),
+            request_key="weather-draft",
+            fingerprint="fp-1",
+            title="Weather tool",
+            task="build a weather tool",
+            repo=str(tmp_path),
         )
         assert replayed is True
         assert again.job_id == job.job_id
         with pytest.raises(ValueError):
             ops.submit_once(
-                request_key="weather-draft", fingerprint="fp-2", title="Weather tool",
-                task="build a weather tool", repo=str(tmp_path),
+                request_key="weather-draft",
+                fingerprint="fp-2",
+                title="Weather tool",
+                task="build a weather tool",
+                repo=str(tmp_path),
             )
     finally:
         ops.close()
@@ -114,8 +123,11 @@ def test_second_insert_interruption_leaves_no_orphan_and_replay_is_exact(
         observer.commit()
         with pytest.raises(sqlite3.IntegrityError):
             ops.submit_once(
-                request_key="weather-torn", fingerprint="fp-1", title="Weather tool",
-                task="build a weather tool", repo=str(tmp_path),
+                request_key="weather-torn",
+                fingerprint="fp-1",
+                title="Weather tool",
+                task="build a weather tool",
+                repo=str(tmp_path),
             )
         assert observer.execute("SELECT COUNT(*) FROM forge_jobs").fetchone()[0] == 0
         assert observer.execute("SELECT COUNT(*) FROM forge_request_keys").fetchone()[0] == 0
@@ -129,15 +141,21 @@ def test_second_insert_interruption_leaves_no_orphan_and_replay_is_exact(
     observer = sqlite3.connect(str(db))
     try:
         job, replayed = reopened.submit_once(
-            request_key="weather-torn", fingerprint="fp-1", title="Weather tool",
-            task="build a weather tool", repo=str(tmp_path),
+            request_key="weather-torn",
+            fingerprint="fp-1",
+            title="Weather tool",
+            task="build a weather tool",
+            repo=str(tmp_path),
         )
         assert replayed is False
         assert observer.execute("SELECT COUNT(*) FROM forge_jobs").fetchone()[0] == 1
         assert observer.execute("SELECT COUNT(*) FROM forge_request_keys").fetchone()[0] == 1
         again, replayed_again = reopened.submit_once(
-            request_key="weather-torn", fingerprint="fp-1", title="Weather tool",
-            task="build a weather tool", repo=str(tmp_path),
+            request_key="weather-torn",
+            fingerprint="fp-1",
+            title="Weather tool",
+            task="build a weather tool",
+            repo=str(tmp_path),
         )
         assert replayed_again is True and again.job_id == job.job_id
         assert observer.execute("SELECT COUNT(*) FROM forge_jobs").fetchone()[0] == 1
@@ -166,7 +184,8 @@ def test_dispatch_timeout_keeps_running_flag_until_inner_worker_stops(
     gateway = ForgeGateway(tmp_path / "reaper.db", tmp_path)
     try:
         gateway.submit(
-            request_id="reaper-1", fingerprint="fp-1",
+            request_id="reaper-1",
+            fingerprint="fp-1",
             payload=ForgeJobRequest(request_id="reaper-1", title="Reaper", task="blocked work"),
         )
         gateway.dispatch()
@@ -226,15 +245,13 @@ def test_claim_is_compare_and_swapped_and_verdict_is_attempt_fenced(
         assert claimed.lease_owner == ops._worker_id
         assert ops._claim_job(stale) is None, "stale snapshot re-claimed a live attempt"
         assert other.dispatch_next() is None, "a second worker selected a claimed job"
-        assert (
-            other.heartbeat(job.job_id, owner="someone-else", attempt=1) is None
-        ), "a foreign owner refreshed the lease"
-        assert (
-            other.heartbeat(job.job_id, owner=ops._worker_id, attempt=2) is None
-        ), "a stale attempt refreshed the lease"
-        fenced = other.record_verdict(
-            job.job_id, _pass_report(), attempt=2, owner=ops._worker_id
+        assert other.heartbeat(job.job_id, owner="someone-else", attempt=1) is None, (
+            "a foreign owner refreshed the lease"
         )
+        assert other.heartbeat(job.job_id, owner=ops._worker_id, attempt=2) is None, (
+            "a stale attempt refreshed the lease"
+        )
+        fenced = other.record_verdict(job.job_id, _pass_report(), attempt=2, owner=ops._worker_id)
         assert fenced is None, "a stale attempt never writes a verdict"
         untouched = other.get(job.job_id)
         assert untouched.state is JobState.DISPATCHED and untouched.attempts == 1

@@ -6,6 +6,8 @@ from typing import Any
 
 import structlog
 
+from agency.agents.skill_mixin import SkillAwareAgent
+
 logger = structlog.get_logger(__name__)
 
 from agency.agents._prompt_shared import ESCALATION_RULE, OUTPUT_CONTRACT
@@ -27,7 +29,7 @@ Rules:
 )
 
 
-class PersonalAgent:
+class PersonalAgent(SkillAwareAgent):
     """Domain specialist for personal life management (standalone-usable)."""
 
     def __init__(self) -> None:
@@ -45,11 +47,11 @@ class PersonalAgent:
         self._log = structlog.get_logger(__name__)
 
     def system_prompt(self) -> str:
-        return PERSONAL_SYSTEM_PROMPT
+        return self.with_skills(PERSONAL_SYSTEM_PROMPT)
 
     async def handle(self, message: str, context: dict[str, Any] | None = None) -> str:
         _ = context
-        return f"{PERSONAL_SYSTEM_PROMPT}\n\n{message}"
+        return f"{self.system_prompt()}\n\n{message}"
 
 
 __all__ = ["PERSONAL_SYSTEM_PROMPT", "PersonalAgent"]

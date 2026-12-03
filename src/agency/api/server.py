@@ -85,7 +85,7 @@ from agency.kernel.task_store import TaskStore
 from agency.kernel.tasks import TaskManager
 from agency.lattice import LatticeLease, acquire_lattice
 from agency.memory.factory import build_memory_backend
-from agency.memory.service.item_store import MemoryStore
+from agency.memory.service.adapter import AMSMemoryAdapter
 from agency.memory.service.lifecycle import TieredMemoryEngine
 from agency.memory.service.retrieval import RetrievalEngine
 from agency.orchestrator import AgencyOrchestrator
@@ -251,7 +251,7 @@ async def _finish_cleanup(task: asyncio.Task[BaseException | None]) -> None:
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Own one local Lattice lease and roll back every allocated store."""
     evidence_store: EvidenceStore | None = None
-    memory_store: MemoryStore | None = None
+    memory_store: AMSMemoryAdapter | None = None
     memory_lifecycle: TieredMemoryEngine | None = None
     task_store: TaskStore | None = None
     orchestrator: AgencyOrchestrator | None = None

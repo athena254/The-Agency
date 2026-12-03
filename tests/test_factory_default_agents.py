@@ -377,6 +377,42 @@ def test_repeat_startup_and_rollback_preserve_logical_roster(tmp_path) -> None:
         prompts.close()
 
 
+def test_startup_replaces_pre_upgrade_active_default_through_reversion(tmp_path) -> None:
+    """A prepared upgrade is committed at startup, keeping one active revision."""
+    factory, prompts = _default_factory(tmp_path)
+    try:
+        first = seed_default_agent_blueprints(
+            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+        )
+        bid = default_agent_blueprint_id("research")
+        assert factory.get(bid, "1.0.0").status is BlueprintStatus.ACTIVE
+
+        factory.create(
+            bid,
+            "1.0.1",
+            bid,
+            domain="research",
+            capabilities=["research", "respond"],
+            prompt_refs=default_agent_prompt_refs("research"),
+            role=Role.DOMAIN,
+            owner_id=DEFAULT_AGENT_OWNER,
+            identity_source=IdentitySource.FACTORY_BLUEPRINT,
+            creator=DEFAULT_AGENT_CREATOR,
+        )
+        factory.approve(bid, "1.0.1", approver="human-lead", evidence="prepared upgrade")
+        upgraded = seed_default_agent_blueprints(
+            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+        )
+        assert factory.get(bid, "1.0.1").status is BlueprintStatus.ACTIVE
+        assert factory.get(bid, "1.0.0").status is BlueprintStatus.REVOKED
+        assert upgraded["research"].id != first["research"].id
+        assert set(upgraded) == set(DEFAULT_AGENT_DOMAINS)
+        assert factory.kernel_registry.get(first["research"].id).revoked is True
+    finally:
+        factory.close()
+        prompts.close()
+
+
 def test_each_issued_identity_resolves_in_all_three_directories(tmp_path) -> None:
     from agency.butler.router import MessageRouter
 

@@ -150,6 +150,8 @@ def test_real_rollout_is_out_of_scope() -> None:
     assert calls == []
     assert "no production rollout" in proof.note
 
-    no_runner = run_staged_dry_run(plan_deployment("release-proof-6", "staging", steps=("staging",)), None)
+    no_runner = run_staged_dry_run(
+        plan_deployment("release-proof-6", "staging", steps=("staging",)), None
+    )
     assert no_runner.gate == "FAIL"
     assert no_runner.steps[0].detail == "runner_unavailable"

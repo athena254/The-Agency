@@ -10,7 +10,7 @@ from pathlib import Path
 
 from agency.forge.evidence import EvidenceStore
 from agency.forge.merge_queue import MergeQueueStore
-from agency.forge.orchestration import BlacksmithOps, JobState
+from agency.forge.orchestration import BlacksmithOps, ForgeJob, JobState
 from tests._fake_paths import FAKE_REPO
 from tests.test_forge_orchestration import _report
 
@@ -75,10 +75,14 @@ def test_two_ops_contend_exactly_one_claim(tmp_path: Path) -> None:
         assert stored.attempts == 1
         assert stored.lease_gen == 1
         assert stored.state is JobState.AWAITING_HUMAN
-        count = ops_instances[0]._conn.execute(
-            "SELECT COUNT(*) FROM forge_job_events WHERE job_id = ? AND event = ?",
-            (job.job_id, "job_dispatched"),
-        ).fetchone()[0]
+        count = (
+            ops_instances[0]
+            ._conn.execute(
+                "SELECT COUNT(*) FROM forge_job_events WHERE job_id = ? AND event = ?",
+                (job.job_id, "job_dispatched"),
+            )
+            .fetchone()[0]
+        )
         assert count == 1
     finally:
         for ops in ops_instances:
@@ -118,6 +122,54 @@ def test_stale_verdict_after_expired_lease_redispatch_is_fenced(tmp_path: Path) 
         assert after.report_id == before.report_id
         assert after.state == before.state
         assert any(e == "result_fenced" for e, _ in ops_events)
+    finally:
+        ops.close()
+
+
+def test_replaced_claim_cannot_block_successor(tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    def runner(*_a: object, **_k: object) -> object:
+        calls.append(1)
+        return _report()
+
+    ops = _ops(tmp_path, runner)
+    try:
+        job = ops.submit("Build", "do work", FAKE_REPO)
+        original_claim = ops._claim_job
+
+        def claim_then_replace(candidate: ForgeJob) -> ForgeJob:
+            claimed = original_claim(candidate)
+            assert claimed is not None
+            successor = claimed.model_copy(
+                update={
+                    "attempts": claimed.attempts + 1,
+                    "lease_gen": claimed.lease_gen + 1,
+                    "lease_owner": "successor",
+                }
+            )
+            with ops._transaction() as conn:
+                conn.execute(
+                    "UPDATE forge_jobs SET attempts = ?, lease_gen = ?, document = ?"
+                    " WHERE job_id = ?",
+                    (
+                        successor.attempts,
+                        successor.lease_gen,
+                        successor.model_dump_json(),
+                        job.job_id,
+                    ),
+                )
+            return claimed
+
+        ops._claim_job = claim_then_replace  # type: ignore[method-assign]
+        result = ops.dispatch_next()
+        stored = ops.get(job.job_id)
+        assert stored is not None
+        assert stored.state is JobState.DISPATCHED
+        assert stored.lease_gen == 2
+        assert stored.lease_owner == "successor"
+        assert result is None
+        assert calls == []
     finally:
         ops.close()
 
@@ -222,7 +274,15 @@ def test_code_job_without_contract_blocks_at_dispatch(tmp_path: Path) -> None:
         audit_sink=lambda event, payload: events.append((event, payload)),
     )
     try:
-        job = ops.submit("t", "task", FAKE_REPO, scope="code")
+        job, replayed = ops.submit_once(
+            request_key="software-build",
+            fingerprint="software-build-v1",
+            title="Build a web app",
+            task="Implement the approved work order",
+            repo=FAKE_REPO,
+            scope="code",
+        )
+        assert not replayed
         assert job.scope == "code"
         done = ops.dispatch_next()
         assert done is not None and done.state is JobState.BLOCKED

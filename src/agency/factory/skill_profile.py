@@ -471,6 +471,76 @@ class ProfileRegistry:
         )
 
     @staticmethod
+    def resolve_assigned_pins(
+        pins: Iterable[Mapping[str, Any]],
+        *,
+        current_digest: Callable[[str, str], str],
+        skill_status: Callable[[str, str], str],
+        role: Any = None,
+        task_scope: str = "",
+    ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+        """Re-resolve already-approved pins against live native state.
+
+        Assignment and dispatch both call this with the pins selected by an
+        approved manifest. It reuses the resolver's reason vocabulary: an
+        unavailable required pin blocks fresh work, an unavailable optional
+        pin is returned as a bounded, reportable reason.
+        """
+        available: list[dict[str, Any]] = []
+        unavailable: list[dict[str, str]] = []
+        role_value = getattr(role, "value", role)
+        for raw in pins:
+            if not isinstance(raw, Mapping):
+                continue
+            pin = dict(raw)
+            skill_id = str(pin.get("skill_id") or "")
+            version = str(pin.get("version") or "")
+            reason = ""
+            eligible = tuple(pin.get("eligible_roles") or ())
+            if eligible and role_value not in eligible:
+                reason = "role_not_eligible"
+            else:
+                min_scope = str(pin.get("min_scope") or "")
+                if min_scope and min_scope not in task_scope:
+                    reason = "scope_exceeded"
+            if not reason:
+                try:
+                    if str(skill_status(skill_id, version)).upper() in _RETIRED_STATES:
+                        reason = "skill_retired"
+                except Exception:  # noqa: BLE001 - native state unavailable fails closed
+                    reason = "missing_required_pin"
+            if not reason:
+                try:
+                    live_digest = current_digest(skill_id, version)
+                except Exception:  # noqa: BLE001 - unknown native pin
+                    live_digest = ""
+                    reason = "missing_required_pin"
+                if not reason:
+                    stored_digest = pin.get("digest")
+                    if (
+                        not isinstance(live_digest, str)
+                        or not _DIGEST_RE.fullmatch(live_digest)
+                        or not isinstance(stored_digest, str)
+                        or not _DIGEST_RE.fullmatch(stored_digest)
+                    ):
+                        reason = "digest_unavailable"
+                    elif live_digest != stored_digest:
+                        reason = "digest_mismatch"
+            if reason:
+                if pin.get("required") is True:
+                    raise ProfileResolutionError(reason, f"{skill_id}@{version}")
+                unavailable.append(
+                    {
+                        "skill_id": skill_id,
+                        "version": version,
+                        "reason": reason[:64],
+                    }
+                )
+                continue
+            available.append(pin)
+        return available, unavailable
+
+    @staticmethod
     def _unavailable_pin(
         pin: SkillPin, profile: AgentSkillProfile, reason: str, _task_scope: str
     ) -> ResolvedSkillPin:
@@ -497,6 +567,7 @@ def evaluate_skill_call(
     current_digest: str,
     skill_status: str,
     authorizer: Callable[[str, str], bool] | None,
+    task_grants: Mapping[str, Any] | None = None,
 ) -> str | None:
     """Return a distinguishable denial reason, or ``None`` when callable.
 
@@ -533,6 +604,10 @@ def evaluate_skill_call(
         if not isinstance(permission, str) or not permission:
             return "permission_denied"
         if grants is not None and permission not in grants:
+            return "permission_denied"
+        # Task-side grants come from the server-built assignment, never from
+        # model/tool arguments. An identity grant alone is insufficient.
+        if task_grants is not None and permission not in task_grants:
             return "permission_denied"
         if not callable(authorizer):
             return "permission_denied"

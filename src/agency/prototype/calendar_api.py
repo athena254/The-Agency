@@ -414,7 +414,7 @@ async def _create_or_replay(request: Request) -> JSONResponse:
             "Ambiguous local time; choose an offset.", field=exc.field, offsets=exc.choices
         )
     related = await require_related(request, pilot, principal, payload.related_resource)
-    with store.lock:
+    with store.edit(principal.owner_id):
         existing, replayed = binding_for(bucket, payload.request_id, "calendar_create", digest)
         if replayed:
             snapshot = copy.deepcopy(bucket.events.get(existing or ""))
@@ -436,6 +436,7 @@ async def _create_or_replay(request: Request) -> JSONResponse:
             bucket.events[record["id"]] = record
             bind_request(bucket, payload.request_id, "calendar_create", digest, record["id"])
             snapshot = copy.deepcopy(record)
+            store.persist(principal.owner_id)
     if replayed:
         if snapshot is None:
             raise PilotError("not_found")
@@ -487,7 +488,7 @@ async def patch_event(request: Request, event_id: str) -> JSONResponse:
     )
     store = store_for(request)
     bucket = store.bucket(principal.owner_id)
-    with store.lock:
+    with store.edit(principal.owner_id):
         record = bucket.events.get(event_id)
         if record is None:
             raise PilotError("not_found")
@@ -507,6 +508,7 @@ async def patch_event(request: Request, event_id: str) -> JSONResponse:
             record["updated_at"] = now_iso()
             fresh = event_view(record)
             latest_related = copy.deepcopy(record["related_resource"])
+            store.persist(principal.owner_id)
     fresh["related_resource"] = await related_view(request, pilot, principal, latest_related)
     return conflict_response("event", fresh) if stale else JSONResponse(content=fresh)
 
@@ -538,7 +540,7 @@ async def delete_event(request: Request, event_id: str) -> JSONResponse:
     scopes.scope_open(request, "calendar_event", event_id)
     store = store_for(request)
     bucket = store.bucket(principal.owner_id)
-    with store.lock:
+    with store.edit(principal.owner_id):
         record = bucket.events.get(event_id)
         if record is None:
             raise PilotError("not_found")
@@ -547,4 +549,5 @@ async def delete_event(request: Request, event_id: str) -> JSONResponse:
         else:
             del bucket.events[event_id]
             response = JSONResponse(content={"deleted": True, "id": event_id})
+            store.persist(principal.owner_id)
     return response

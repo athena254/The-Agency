@@ -14,7 +14,7 @@ import pytest
 
 import agency.memory.service.markdown as md
 from agency.memory.service import MemoryConflictError, MemoryPrincipal, MemoryService
-from agency.memory.service.models import MemoryValidationError
+from agency.memory.service.models import MemoryDeniedError, MemoryValidationError
 
 WS = "ws-alpha"
 PROJECT = "proj-a"
@@ -82,8 +82,12 @@ def forge_record(*, job_id: str = "job_forge_42", candidate: str = "a" * 40) -> 
 
 async def test_exact_ticket_ids_rank_first(service: MemoryService) -> None:
     p = principal()
-    bridge = await add_active(service, p, "bridge", "Bridge decision", "BRIDGE-314 was approved for the bridge.")
-    ag = await add_active(service, p, "ag", "Agent decision", "AG-9413 records the agent storage rule.")
+    bridge = await add_active(
+        service, p, "bridge", "Bridge decision", "BRIDGE-314 was approved for the bridge."
+    )
+    ag = await add_active(
+        service, p, "ag", "Agent decision", "AG-9413 records the agent storage rule."
+    )
 
     bridge_hits = await service.search(p, "BRIDGE-314")
     ag_hits = await service.search(p, "where is AG-9413?")
@@ -94,7 +98,9 @@ async def test_exact_ticket_ids_rank_first(service: MemoryService) -> None:
     assert bridge_hits["retrieval_status"] == "ok"
 
 
-async def test_old_decision_recalled_from_another_thread_same_project(service: MemoryService) -> None:
+async def test_old_decision_recalled_from_another_thread_same_project(
+    service: MemoryService,
+) -> None:
     p = principal()
     await add_active(
         service,
@@ -104,31 +110,51 @@ async def test_old_decision_recalled_from_another_thread_same_project(service: M
         "Use the existing object store for the pilot; retention is covered in the linked discussion.",
     )
     other_thread = principal(thread_id="thread-2")
-    hits = await service.search(other_thread, "Why did we keep the pilot object store and retention?")
+    hits = await service.search(
+        other_thread, "Why did we keep the pilot object store and retention?"
+    )
     assert len(hits["items"]) == 1
     assert hits["items"][0]["title"] == "Artifact storage decision"
     assert hits["items"][0]["source_refs"] == [{"kind": "message", "id": "msg_842"}]
-    wrong_project = await service.search(principal(thread_id="thread-2", project_id="proj-b"), "object store")
+    wrong_project = await service.search(
+        principal(thread_id="thread-2", project_id="proj-b"), "object store"
+    )
     assert wrong_project["items"] == []
 
 
 async def test_project_decision_and_verified_forge_checkpoint(service: MemoryService) -> None:
     p = principal()
-    decision = await add_active(service, p, "pd", "Project A decision", "Project A keeps the object store.")
+    decision = await add_active(
+        service, p, "pd", "Project A decision", "Project A keeps the object store."
+    )
     verified = await service.checkpoint(p, "job_forge_42", forge_record())
     assert verified["available"] is True
     assert verified["candidate_sha"] == "a" * 40 and verified["report_digest"] == "d" * 64
 
     hits = await service.search(p, "job_forge_42")
     record_ids = [item["record_id"] for item in hits["items"]]
-    assert decision in {i["record_id"] for i in (await service.search(p, "Project A decision"))["items"]}
+    assert decision in {
+        i["record_id"] for i in (await service.search(p, "Project A decision"))["items"]
+    }
     assert verified["record_id"] in record_ids
     assert any(item["kind"] == "checkpoint" for item in hits["items"])
 
     for job_id, record, reason in (
-        ("job_missing_sha", {k: v for k, v in forge_record(job_id="job_missing_sha").items() if k != "candidate_sha"}, "candidate_sha_unverified"),
+        (
+            "job_missing_sha",
+            {
+                k: v
+                for k, v in forge_record(job_id="job_missing_sha").items()
+                if k != "candidate_sha"
+            },
+            "candidate_sha_unverified",
+        ),
         ("job_stale", {**forge_record(job_id="job_stale"), "lease_status": "stale"}, "stale_lease"),
-        ("job_bad_digest", {**forge_record(job_id="job_bad_digest"), "report_digest": "a" * 40}, "report_digest_unverified"),
+        (
+            "job_bad_digest",
+            {**forge_record(job_id="job_bad_digest"), "report_digest": "a" * 40},
+            "report_digest_unverified",
+        ),
     ):
         unavailable = await service.checkpoint(p, job_id, record)
         assert unavailable["available"] is False and unavailable["reason"] == reason
@@ -155,7 +181,7 @@ async def test_revocation_yields_zero_content_counts_and_citations(service: Memo
     assert exported["manifest"]["items"] == [] and exported["files"] == {}
     assert context["items"] == [] and context["citation_count"] == 0
     assert SECRET_TEXT not in str((search, detail, listed, exported, context))
-    with pytest.raises(Exception):
+    with pytest.raises(MemoryDeniedError):
         await service.propose(revoked, "denied", "decision", "x", "y", [])
 
 
@@ -164,7 +190,9 @@ async def test_markdown_export_import_round_trip_with_revision_cas(
 ) -> None:
     p = principal()
     record_id = await add_active(service, p, "round", "Storage decision", "Use the object store.")
-    await service.revise(p, record_id, "round-rev", 2, body_md="Use the object store for the pilot.")
+    await service.revise(
+        p, record_id, "round-rev", 2, body_md="Use the object store for the pilot."
+    )
     await service.project_pending()
 
     bundle = await service.export_bundle(p)
@@ -209,7 +237,6 @@ async def test_markdown_export_import_round_trip_with_revision_cas(
 
 async def test_bundle_path_escape_is_refused(service: MemoryService) -> None:
     p = principal()
-    body = "---\nschema: agency-memory/v1\nid: mem_escape\nworkspace_id: ws-alpha\nrevision: 1\nkind: decision\nvisibility: private\ntitle: Escape\nupdated_at: '2026-11-28T13:40:00Z'\nsources: []\n---\n\n# Escape\n\nNot allowed.\n"
     text = "not allowed"
     bundle = {
         "schema": "agency-memory-bundle/v1",
@@ -280,7 +307,9 @@ async def test_interruption_around_rename_reconciles_to_one_revision(
     service: MemoryService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     p = principal()
-    record_id = await add_active(service, p, "crash", "Crash decision", "Publication must be idempotent.")
+    record_id = await add_active(
+        service, p, "crash", "Crash decision", "Publication must be idempotent."
+    )
     real_replace = md.os.replace
 
     def after_rename(*args: Any, **kwargs: Any) -> None:

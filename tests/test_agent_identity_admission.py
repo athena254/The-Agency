@@ -408,3 +408,67 @@ async def test_autonomy_spawn_is_not_admitted_as_active_identity(
         assert set(report.quarantined_ids) == set(spawn_ids)
     finally:
         await orch.stop()
+
+
+def test_legacy_active_reconciliation_requires_classification_and_live_pins(tmp_path) -> None:
+    """Legacy records enter the roster via classification and are rechecked on recovery."""
+    from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
+    from agency.factory.service import AgentFactory
+
+    live = {"legacy-pin": True}
+    kernels = KernelRegistry()
+    factory = AgentFactory(
+        str(tmp_path / "legacy-factory.db"),
+        authorizer=lambda actor, perm: perm in {"agent.approve", "agent.recover", "agent.classify"},
+        is_skill_published=lambda sid, ver: live.get(sid, False),
+        allowed_capabilities={"respond"},
+        kernel_registry=kernels,
+        runtime_registry=RuntimeRegistry(),
+    )
+    try:
+        pin = CapabilityRef(CapabilityType.SKILL, "legacy-pin", "1.0.0")
+        manifest = CapabilityManifest(
+            1, "legacy-profile@1.0.0", "domain", "research", (pin,), (pin,), (), ()
+        )
+        factory.create(
+            "legacy",
+            "1.0.0",
+            "Legacy",
+            domain="research",
+            creator="legacy-import",
+            capability_manifest=manifest,
+        )
+        factory.approve("legacy", "1.0.0", approver="governor", evidence="import")
+        agent = factory.activate("legacy", "1.0.0")
+        report = audit_active_identities(kernels, quarantine=False)
+        assert agent.id in report.quarantined_ids
+        factory.classify(
+            "legacy",
+            "1.0.0",
+            role=Role.DOMAIN,
+            owner_id="owner-default",
+            actor="governor",
+            evidence="owner reconciliation",
+        )
+        live["legacy-pin"] = False
+        restarted = AgentFactory(
+            str(tmp_path / "legacy-factory.db"),
+            authorizer=lambda actor, perm: (
+                perm in {"agent.approve", "agent.recover", "agent.classify"}
+            ),
+            is_skill_published=lambda sid, ver: live.get(sid, False),
+            allowed_capabilities={"respond"},
+            kernel_registry=KernelRegistry(),
+            runtime_registry=RuntimeRegistry(),
+        )
+        try:
+            with pytest.raises(ValueError, match="manifest pin|not published"):
+                restarted.recover_active(
+                    "legacy", "1.0.0", actor="governor", evidence="restart after reconciliation"
+                )
+            assert restarted.kernel_registry.get(agent.id) is None
+        finally:
+            restarted.close()
+        assert kernels.get_required(agent.id).revoked is False
+    finally:
+        factory.close()

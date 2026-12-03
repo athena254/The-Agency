@@ -24,7 +24,9 @@ def test_load_config_uses_nvidia_key_for_openai() -> None:
     assert config.model == "moonshotai/kimi-k3.1-pro"
 
 
-def test_legacy_adapter_uses_nvidia_key_when_no_generic_key(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_legacy_adapter_uses_nvidia_key_when_no_generic_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from agency.llm.adapter import LLMAdapter
 
     monkeypatch.setenv("AGENCY_LLM_PROVIDER", "openai")

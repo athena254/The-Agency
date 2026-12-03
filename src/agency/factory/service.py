@@ -25,7 +25,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
@@ -33,6 +33,7 @@ from typing import Any
 
 import structlog
 
+from agency.capability.contract import CapabilityManifest, CapabilityType, verify_manifest_digest
 from agency.factory.compose import compose_system_prompt
 from agency.factory.prompts import (
     REAP_SAFETY_PROMPT_ID,
@@ -267,6 +268,42 @@ def _check_json_bounded(payload: Any) -> None:
         raise ValueError(f"blueprint payload exceeds {MAX_JSON_BYTES} bytes.")
 
 
+def _serialize_json_field(value: Any, label: str) -> str:
+    """Serialize and bound a JSON mapping field with one shared discipline."""
+    if isinstance(value, CapabilityManifest):
+        value = value.to_dict()
+    if value is None:
+        text = ""
+    elif isinstance(value, str):
+        text = value
+    elif isinstance(value, Mapping):
+        text = json.dumps(dict(value), sort_keys=True, ensure_ascii=False)
+    else:
+        raise TypeError(f"{label} must be a mapping or JSON string")
+    if len(text.encode("utf-8")) > MAX_JSON_BYTES:
+        raise ValueError(f"{label} exceeds 64KB serialized cap")
+    if not text:
+        return ""
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid {label} JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise TypeError(f"{label} must encode a mapping")
+    return text
+
+
+def _normalize_manifest(value: Any, label: str = "capability manifest") -> str:
+    text = _serialize_json_field(value, label)
+    if not text:
+        return ""
+    try:
+        CapabilityManifest.from_dict(json.loads(text))
+    except (TypeError, ValueError, KeyError) as exc:
+        raise ValueError(f"invalid {label}: {exc}") from exc
+    return text
+
+
 def _normalize_prompt_params(value: Any) -> dict[str, str]:
     """Normalize bounded ``{{SLOT}}`` parameters; values must be strings."""
     if value is None:
@@ -327,6 +364,8 @@ class Blueprint:
     task_binding: TaskBinding | None = None
     #: Serialized approved profile resolution (pins, digests, provenance).
     skill_profile_json: str = ""
+    #: Serialized resolved capability manifest (exact pins, graph digests).
+    capability_manifest_json: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Return a defensive deep copy as plain data."""
@@ -359,6 +398,7 @@ class Blueprint:
             if self.task_binding
             else None,
             "skill_profile_json": self.skill_profile_json,
+            "capability_manifest_json": self.capability_manifest_json,
         }
 
 
@@ -425,6 +465,8 @@ class AgentFactory:
             "owner_id TEXT NOT NULL DEFAULT '', parent_id TEXT DEFAULT NULL, "
             "identity_source TEXT NOT NULL DEFAULT 'unknown', "
             "task_binding_json TEXT NOT NULL DEFAULT '', "
+            "skill_profile_json TEXT NOT NULL DEFAULT '', "
+            "capability_manifest_json TEXT NOT NULL DEFAULT '', "
             "PRIMARY KEY (blueprint_id, version))"
         )
         self._conn.execute(
@@ -452,6 +494,7 @@ class AgentFactory:
             "identity_source": "TEXT NOT NULL DEFAULT 'unknown'",
             "task_binding_json": "TEXT NOT NULL DEFAULT ''",
             "skill_profile_json": "TEXT NOT NULL DEFAULT ''",
+            "capability_manifest_json": "TEXT NOT NULL DEFAULT ''",
         }
         for name, ddl in additions.items():
             if name not in columns:
@@ -520,6 +563,18 @@ class AgentFactory:
             }
             ref = f"{profile.get('profile_id')}@{profile.get('version')}"
             metadata["approved_profiles"] = [ref]
+        metadata["capability_manifest"] = None
+        if bp.capability_manifest_json:
+            try:
+                manifest = CapabilityManifest.from_dict(json.loads(bp.capability_manifest_json))
+            except (TypeError, ValueError, KeyError) as exc:
+                raise ValueError(f"corrupt capability manifest record: {exc}") from exc
+            metadata["capability_manifest"] = {
+                "digest": manifest.digest,
+                "profile_ref": manifest.profile_ref,
+                "graph_digests": list(manifest.graph_digests),
+                "resolved_refs": [ref.to_dict() for ref in manifest.resolved_refs],
+            }
         return metadata
 
     def _agent_from_blueprint(
@@ -575,6 +630,70 @@ class AgentFactory:
                 f"{bp.owner_id!r}."
             )
 
+    def allows_capability(self, name: str) -> bool:
+        """Whether a caller may pin ``name`` as an L0 capability."""
+        if not isinstance(name, str):
+            return False
+        return name.strip().lower() in self._allowed
+
+    def _revalidate_manifest(self, bp: Blueprint) -> CapabilityManifest | None:
+        """One fail-closed revalidation path for approval, activation,
+        recovery and rollback (reversion).
+
+        Recomputes the canonical manifest digest, rechecks the requested
+        permissions against the current allowlist, and checks every direct and
+        transitive pin against the live native publication authority. A retired
+        or unverifiable required pin refuses the transition without touching
+        the currently active revision.
+        """
+        if not bp.capability_manifest_json:
+            return None
+        try:
+            manifest = CapabilityManifest.from_dict(json.loads(bp.capability_manifest_json))
+        except (TypeError, ValueError, KeyError) as exc:
+            raise ValueError(f"corrupt capability manifest record: {exc}") from exc
+        verify_manifest_digest(manifest)
+        try:
+            _normalize_caps(list(manifest.requested_permissions), self._allowed)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"manifest permission revalidation failed: {exc}") from exc
+        authorities: dict[CapabilityType, tuple[Any | None, str]] = {
+            CapabilityType.SKILL: (self._is_skill_published, "skill"),
+            CapabilityType.WORKFLOW: (self._is_workflow_published, "workflow"),
+            CapabilityType.PROMPT: (self._is_prompt_published, "prompt"),
+        }
+        for ref in manifest.direct_refs + manifest.resolved_refs:
+            callback, kind = authorities.get(ref.capability_type, (None, ref.capability_type.value))
+            if callback is None:
+                raise ValueError(f"manifest pin {ref} unverifiable: no {kind} publication callback")
+            try:
+                eligible = callback(ref.capability_id, ref.version)
+            except Exception as exc:
+                raise ValueError(f"manifest pin {ref} revalidation failed closed: {exc}") from exc
+            if eligible is not True:
+                raise ValueError(
+                    f"manifest pin {ref} is not published (required dependency unavailable)."
+                )
+        return manifest
+
+    def _other_active_versions(self, bp: Blueprint) -> list[str]:
+        """Other ACTIVE revisions of the same logical profile (blueprint id)."""
+        rows = self._conn.execute(
+            "SELECT version FROM blueprints WHERE blueprint_id = ? AND status = ?"
+            " AND version <> ? ORDER BY version",
+            (bp.blueprint_id, BlueprintStatus.ACTIVE.value, bp.version),
+        ).fetchall()
+        return [str(row[0]) for row in rows]
+
+    def _require_single_active_revision(self, bp: Blueprint) -> None:
+        """Race guard: another writer committed an ACTIVE revision meanwhile."""
+        active = self._other_active_versions(bp)
+        if active:
+            raise ValueError(
+                f"another ACTIVE revision exists for {bp.blueprint_id}: {active} "
+                "(use governed reversion)."
+            )
+
     def close(self) -> None:
         """Close the underlying SQLite connection (idempotent)."""
         conn, self._conn = self._conn, None  # type: ignore[assignment]
@@ -612,6 +731,7 @@ class AgentFactory:
         identity_source: Any = IdentitySource.UNKNOWN,
         task_binding: Any = None,
         skill_profile: Any = None,
+        capability_manifest: Any = None,
         creator: str,
     ) -> Blueprint:
         """Store a new blueprint in DRAFT; duplicates raise ValueError."""
@@ -635,22 +755,8 @@ class AgentFactory:
         typed_role = parse_role(role)
         typed_source = parse_identity_source(identity_source)
         binding = self._normalize_binding(task_binding)
-        profile_json = ""
-        if skill_profile:
-            if isinstance(skill_profile, str):
-                profile_json = skill_profile
-            elif isinstance(skill_profile, Mapping):
-                profile_json = json.dumps(dict(skill_profile), sort_keys=True)
-            else:
-                raise TypeError("skill_profile must be a mapping or JSON string")
-            if len(profile_json.encode("utf-8")) > MAX_JSON_BYTES:
-                raise ValueError("skill_profile exceeds 64KB serialized cap")
-            try:
-                parsed = json.loads(profile_json)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(f"invalid skill_profile JSON: {exc}") from exc
-            if not isinstance(parsed, dict):
-                raise ValueError("skill_profile must encode a mapping")
+        profile_json = _serialize_json_field(skill_profile, "skill_profile")
+        manifest_json = _normalize_manifest(capability_manifest)
         if typed_role is not Role.UNCLASSIFIED and typed_source is IdentitySource.UNKNOWN:
             raise ValueError("typed roles require a trusted identity_source.")
         owner = owner_id.strip() if isinstance(owner_id, str) else ""
@@ -690,6 +796,7 @@ class AgentFactory:
             identity_source=typed_source,
             task_binding=binding,
             skill_profile_json=profile_json,
+            capability_manifest_json=manifest_json,
         )
         self._validate_typed_blueprint(candidate)
         now = _now_iso()
@@ -702,9 +809,10 @@ class AgentFactory:
                     " prompt_params_json, prompt_override, creator,"
                     " status, approver, evidence, runtime_agent_id,"
                     " created_at, updated_at, role, owner_id, parent_id,"
-                    " identity_source, task_binding_json, skill_profile_json)"
+                    " identity_source, task_binding_json, skill_profile_json,"
+                    " capability_manifest_json)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                    " ?, ?, ?, ?, ?, ?)",
+                    " ?, ?, ?, ?, ?, ?, ?)",
                     (
                         bid,
                         ver,
@@ -731,6 +839,7 @@ class AgentFactory:
                         typed_source.value,
                         json.dumps(binding.model_dump(mode="json")) if binding else "",
                         profile_json,
+                        manifest_json,
                     ),
                 )
                 self._conn.execute(
@@ -798,7 +907,13 @@ class AgentFactory:
             )
 
     def approve(
-        self, blueprint_id: str, version: str, *, approver: str, evidence: str
+        self,
+        blueprint_id: str,
+        version: str,
+        *,
+        approver: str,
+        evidence: str,
+        capability_manifest: Any = None,
     ) -> Blueprint:
         """Approve a DRAFT blueprint via the trusted authorizer callback.
 
@@ -828,16 +943,27 @@ class AgentFactory:
         if allowed is not True:
             raise PermissionError(f"approver {approver!r} denied for agent.approve.")
         self._check_published_refs(bp)
+        incoming_manifest = _normalize_manifest(capability_manifest)
+        if (
+            incoming_manifest
+            and bp.capability_manifest_json
+            and incoming_manifest != bp.capability_manifest_json
+        ):
+            raise ValueError("capability manifest drift at approval (fail closed).")
+        manifest_json = incoming_manifest or bp.capability_manifest_json
+        if manifest_json:
+            self._revalidate_manifest(replace(bp, capability_manifest_json=manifest_json))
         now = _now_iso()
         with self._conn:
             cur = self._conn.execute(
                 "UPDATE blueprints SET status = ?, approver = ?, evidence = ?,"
-                " updated_at = ? WHERE blueprint_id = ? AND version = ?"
-                " AND status = ?",
+                " capability_manifest_json = ?, updated_at = ? WHERE blueprint_id = ?"
+                " AND version = ? AND status = ?",
                 (
                     BlueprintStatus.APPROVED.value,
                     approver,
                     ev,
+                    manifest_json,
                     now,
                     bp.blueprint_id,
                     bp.version,
@@ -898,6 +1024,20 @@ class AgentFactory:
         the state read, registration, and audit commit so revoke cannot read
         a stale APPROVED snapshot during registration.
         """
+        # One ACTIVE revision per logical profile: a stale caller that
+        # activates a newer approved revision goes through the same atomic
+        # governed replacement path (reversion) instead of creating a second
+        # active identity. The transaction guard below still catches races.
+        candidate = self.get(blueprint_id, version)
+        if candidate.status is BlueprintStatus.APPROVED and not candidate.runtime_agent_id:
+            superseded = self._other_active_versions(candidate)
+            if superseded:
+                return self.reversion(
+                    blueprint_id,
+                    version,
+                    superseded[-1],
+                    evidence=f"Governed activation superseded {superseded[-1]}",
+                )
         agent: Agent | None = None
         registration_attempted = False
         try:
@@ -912,6 +1052,8 @@ class AgentFactory:
                 if bp.runtime_agent_id:
                     raise ValueError("blueprint already active (race/restart ambiguity).")
                 self.validate(bp.blueprint_id, bp.version)
+                self._require_single_active_revision(bp)
+                self._revalidate_manifest(bp)
                 metadata: dict[str, Any] = self._typed_metadata(bp)
                 if bp.prompt_refs:
                     if self._prompt_resolver is None:
@@ -1019,6 +1161,7 @@ class AgentFactory:
                         "recovery requires an ACTIVE blueprint with a recorded runtime id."
                     )
                 self.validate(bp.blueprint_id, bp.version)
+                self._revalidate_manifest(bp)
                 if bp.role is Role.UNCLASSIFIED:
                     raise ValueError(
                         "legacy ACTIVE blueprint requires approved classification before recovery."
@@ -1204,6 +1347,8 @@ class AgentFactory:
                         "reversion would change the logical identity role/owner/domain; refused."
                     )
                 self.validate(bp.blueprint_id, bp.version)
+                self._revalidate_manifest(old)
+                self._revalidate_manifest(bp)
                 metadata: dict[str, Any] = self._typed_metadata(bp)
                 if bp.prompt_refs:
                     if self._prompt_resolver is None:
@@ -1380,6 +1525,7 @@ class AgentFactory:
             updated_at=bp.updated_at,
             metadata=bp.metadata,
             skill_profile_json=bp.skill_profile_json,
+            capability_manifest_json=bp.capability_manifest_json,
             role=typed_role,
             owner_id=owner_id.strip(),
             parent_id=parent_id,
@@ -1422,7 +1568,7 @@ class AgentFactory:
             " prompt_override, creator, status, approver, evidence,"
             " runtime_agent_id, created_at, updated_at,"
             " role, owner_id, parent_id, identity_source, task_binding_json,"
-            " skill_profile_json"
+            " skill_profile_json, capability_manifest_json"
             " FROM blueprints WHERE blueprint_id = ? AND version = ?",
             (blueprint_id, version),
         ).fetchone()
@@ -1439,7 +1585,7 @@ class AgentFactory:
             " prompt_override, creator, status, approver, evidence,"
             " runtime_agent_id, created_at, updated_at,"
             " role, owner_id, parent_id, identity_source, task_binding_json,"
-            " skill_profile_json"
+            " skill_profile_json, capability_manifest_json"
             " FROM blueprints WHERE blueprint_id = ?",
             (blueprint_id,),
         ).fetchall()
@@ -1485,6 +1631,7 @@ class AgentFactory:
             identity_source,
             task_binding_json,
             skill_profile_json,
+            capability_manifest_json,
         ) = row
         try:
             caps = tuple(json.loads(caps_j))
@@ -1539,6 +1686,7 @@ class AgentFactory:
             identity_source=parse_identity_source(identity_source),
             task_binding=binding,
             skill_profile_json=skill_profile_json or "",
+            capability_manifest_json=capability_manifest_json or "",
         )
 
 

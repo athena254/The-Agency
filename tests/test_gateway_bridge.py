@@ -45,7 +45,9 @@ class FakeForgeGateway:
     def submit(
         self, *, request_id: str, fingerprint: str, payload: Any
     ) -> tuple[dict[str, Any], bool]:
-        self.calls.append({"request_id": request_id, "fingerprint": fingerprint, "payload": payload})
+        self.calls.append(
+            {"request_id": request_id, "fingerprint": fingerprint, "payload": payload}
+        )
         job = {"job_id": "job-1", "state": "QUEUED", "title": payload.title}
         return job, len(self.calls) > 1
 
@@ -140,7 +142,9 @@ def test_native_reply_and_explicit_continuation_are_deterministic(env) -> None: 
     binding = gateway.resolve("local", "owner-1", "local")
     assert (
         gateway.continuation_thread(
-            binding, native_reply_thread_id=other.id, explicit_thread_id=thread.id,
+            binding,
+            native_reply_thread_id=other.id,
+            explicit_thread_id=thread.id,
             destination_id="local-owner",
         )
         == other.id
@@ -172,21 +176,19 @@ async def test_weather_tool_draft_queues_exactly_once_after_owner_approval(env) 
     request_id = "req-weather"
     receipt = await gateway.admit_turn(
         binding=binding,
-        **{**_admit_kwargs(thread.id, request_id=request_id),
-           "message": "build me a weather tool"},
+        **{**_admit_kwargs(thread.id, request_id=request_id), "message": "build me a weather tool"},
     )
     draft = gateway.draft_forge_work(request_id, "build me a weather tool", thread.id)
     assert isinstance(draft, ForgeDraft)
     assert draft.product == "weather tool"
     forge = FakeForgeGateway()
     with pytest.raises(AuthorizationError):
-        gateway.submit_approved_draft(
-            binding, draft, forge, request_id=request_id
-        )
+        gateway.submit_approved_draft(binding, draft, forge, request_id=request_id)
     assert forge.calls == []
 
-    decision = next(event for event in store.events_since(request_id)
-                if event.kind is EventKind.DECISION_NEEDED)
+    decision = next(
+        event for event in store.events_since(request_id) if event.kind is EventKind.DECISION_NEEDED
+    )
     gateway.approve_draft(binding, request_id, decision.sequence)
     result = gateway.submit_approved_draft(binding, draft, forge, request_id=request_id)
     assert result["replayed"] is False

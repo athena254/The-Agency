@@ -234,9 +234,7 @@ def status_link(request_id: str) -> str:
     return f"gateway://request/{_require_id(request_id, 'request_id')}"
 
 
-def render_events(
-    events: list[ProgressEvent], *, limit: int = 20, max_chars: int = 2000
-) -> str:
+def render_events(events: list[ProgressEvent], *, limit: int = 20, max_chars: int = 2000) -> str:
     """Bounded adapter rendering: no traces, no unbounded private output."""
     if not 1 <= limit <= 50 or not 100 <= max_chars <= 10000:
         raise ValueError("invalid rendering bounds")
@@ -256,13 +254,10 @@ class GatewayStore:
         self._conn.executescript(_SCHEMA)
         # Forward-only migration: a store created before project_id existed
         # stays readable instead of failing on SELECT *.
-        columns = {
-            row["name"] for row in self._conn.execute("PRAGMA table_info(gateway_requests)")
-        }
+        columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(gateway_requests)")}
         if "project_id" not in columns:
             self._conn.execute(
-                "ALTER TABLE gateway_requests"
-                " ADD COLUMN project_id TEXT NOT NULL DEFAULT ''"
+                "ALTER TABLE gateway_requests ADD COLUMN project_id TEXT NOT NULL DEFAULT ''"
             )
         self._conn.commit()
 
@@ -318,8 +313,12 @@ class GatewayStore:
             cursor = conn.execute(
                 "UPDATE gateway_bindings SET active = 0, revoked_at = ?"
                 " WHERE platform = ? AND account_id = ? AND installation_id = ? AND active = 1",
-                (_now(), platform, _require_id(account_id, "account_id"),
-                 _require_id(installation_id, "installation_id")),
+                (
+                    _now(),
+                    platform,
+                    _require_id(account_id, "account_id"),
+                    _require_id(installation_id, "installation_id"),
+                ),
             )
         return cursor.rowcount > 0
 
@@ -332,8 +331,11 @@ class GatewayStore:
             "SELECT owner_id, platform, account_id, installation_id, active, created_at, revoked_at"
             " FROM gateway_bindings"
             " WHERE platform = ? AND account_id = ? AND installation_id = ? AND active = 1",
-            (_require_platform(platform), _require_id(account_id, "account_id"),
-             _require_id(installation_id, "installation_id")),
+            (
+                _require_platform(platform),
+                _require_id(account_id, "account_id"),
+                _require_id(installation_id, "installation_id"),
+            ),
         ).fetchone()
         if row is None:
             return None
@@ -362,8 +364,12 @@ class GatewayStore:
                 " VALUES (?, ?, ?, 1, ?)"
                 " ON CONFLICT(owner_id, thread_id, principal_id) DO UPDATE SET"
                 " can_read = 1, can_write = excluded.can_write",
-                (_require_id(owner_id, "owner_id"), _require_id(thread_id, "thread_id"),
-                 _require_id(principal_id, "principal_id"), int(write)),
+                (
+                    _require_id(owner_id, "owner_id"),
+                    _require_id(thread_id, "thread_id"),
+                    _require_id(principal_id, "principal_id"),
+                    int(write),
+                ),
             )
 
     def revoke_thread_access(self, owner_id: str, thread_id: str, principal_id: str) -> bool:
@@ -372,8 +378,11 @@ class GatewayStore:
             cursor = conn.execute(
                 "DELETE FROM gateway_thread_access"
                 " WHERE owner_id = ? AND thread_id = ? AND principal_id = ?",
-                (_require_id(owner_id, "owner_id"), _require_id(thread_id, "thread_id"),
-                 _require_id(principal_id, "principal_id")),
+                (
+                    _require_id(owner_id, "owner_id"),
+                    _require_id(thread_id, "thread_id"),
+                    _require_id(principal_id, "principal_id"),
+                ),
             )
         return cursor.rowcount > 0
 
@@ -396,9 +405,13 @@ class GatewayStore:
                 " VALUES (?, ?, ?, ?, ?)"
                 " ON CONFLICT(owner_id, thread_id, platform, destination_id)"
                 " DO UPDATE SET audience = excluded.audience",
-                (_require_id(owner_id, "owner_id"), _require_id(thread_id, "thread_id"),
-                 _require_platform(platform), _require_id(destination_id, "destination_id"),
-                 audience),
+                (
+                    _require_id(owner_id, "owner_id"),
+                    _require_id(thread_id, "thread_id"),
+                    _require_platform(platform),
+                    _require_id(destination_id, "destination_id"),
+                    audience,
+                ),
             )
 
     def authorize_thread(
@@ -421,16 +434,23 @@ class GatewayStore:
         access = conn.execute(
             "SELECT can_read, can_write FROM gateway_thread_access"
             " WHERE owner_id = ? AND thread_id = ? AND principal_id = ?",
-            (_require_id(owner_id, "owner_id"), _require_id(thread_id, "thread_id"),
-             _require_id(principal_id, "principal_id")),
+            (
+                _require_id(owner_id, "owner_id"),
+                _require_id(thread_id, "thread_id"),
+                _require_id(principal_id, "principal_id"),
+            ),
         ).fetchone()
         if access is None or not access["can_read"] or (write and not access["can_write"]):
             raise AuthorizationError("thread_not_allowed")
         destination = conn.execute(
             "SELECT audience FROM gateway_thread_destinations"
             " WHERE owner_id = ? AND thread_id = ? AND platform = ? AND destination_id = ?",
-            (_require_id(owner_id, "owner_id"), _require_id(thread_id, "thread_id"),
-             _require_platform(platform), _require_id(destination_id, "destination_id")),
+            (
+                _require_id(owner_id, "owner_id"),
+                _require_id(thread_id, "thread_id"),
+                _require_platform(platform),
+                _require_id(destination_id, "destination_id"),
+            ),
         ).fetchone()
         if destination is None:
             raise AuthorizationError("destination_not_allowed")
@@ -483,8 +503,19 @@ class GatewayStore:
                 " (request_id, fingerprint, owner_id, platform, sender_id, conversation_id,"
                 "  thread_id, destination, state, task_id, project_id, created_at, updated_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'admitted', NULL, ?, ?, ?)",
-                (request, digest, owner, platform, sender, conversation, thread,
-                 destination, project, now, now),
+                (
+                    request,
+                    digest,
+                    owner,
+                    platform,
+                    sender,
+                    conversation,
+                    thread,
+                    destination,
+                    project,
+                    now,
+                    now,
+                ),
             )
         fresh = self.get_request(request)
         assert fresh is not None
@@ -495,10 +526,14 @@ class GatewayStore:
         return RequestRecord(**{key: row[key] for key in RequestRecord.__dataclass_fields__})
 
     def get_request(self, request_id: str) -> RequestRecord | None:
-        row = self._connection().execute(
-            "SELECT * FROM gateway_requests WHERE request_id = ?",
-            (_require_id(request_id, "request_id"),),
-        ).fetchone()
+        row = (
+            self._connection()
+            .execute(
+                "SELECT * FROM gateway_requests WHERE request_id = ?",
+                (_require_id(request_id, "request_id"),),
+            )
+            .fetchone()
+        )
         return self._record(row) if row is not None else None
 
     def update_request(
@@ -522,11 +557,15 @@ class GatewayStore:
     def list_owner_requests(self, owner_id: str, limit: int = 20) -> list[RequestRecord]:
         if not 1 <= limit <= 100:
             raise ValueError("limit out of range")
-        rows = self._connection().execute(
-            "SELECT * FROM gateway_requests WHERE owner_id = ?"
-            " ORDER BY created_at DESC, request_id DESC LIMIT ?",
-            (_require_id(owner_id, "owner_id"), limit),
-        ).fetchall()
+        rows = (
+            self._connection()
+            .execute(
+                "SELECT * FROM gateway_requests WHERE owner_id = ?"
+                " ORDER BY created_at DESC, request_id DESC LIMIT ?",
+                (_require_id(owner_id, "owner_id"), limit),
+            )
+            .fetchall()
+        )
         return [self._record(row) for row in rows]
 
     # ------------------------------------------------------------------ #
@@ -557,9 +596,12 @@ class GatewayStore:
         now = _now()
         conn = self._connection()
         with conn:
-            if conn.execute(
-                "SELECT 1 FROM gateway_requests WHERE request_id = ?", (request,)
-            ).fetchone() is None:
+            if (
+                conn.execute(
+                    "SELECT 1 FROM gateway_requests WHERE request_id = ?", (request,)
+                ).fetchone()
+                is None
+            ):
                 raise AuthorizationError("not_found")
             row = conn.execute(
                 "SELECT COALESCE(MAX(sequence), 0) + 1 FROM gateway_events WHERE request_id = ?",
@@ -570,13 +612,26 @@ class GatewayStore:
                 "INSERT INTO gateway_events"
                 " (request_id, sequence, kind, text, published, task_id, evidence_ids, created_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (request, sequence, kind.value,
-                 _require_text(text, "text", _MAX_EVENT_TEXT), int(published), task_id,
-                 json.dumps(evidence), now),
+                (
+                    request,
+                    sequence,
+                    kind.value,
+                    _require_text(text, "text", _MAX_EVENT_TEXT),
+                    int(published),
+                    task_id,
+                    json.dumps(evidence),
+                    now,
+                ),
             )
         return ProgressEvent(
-            request, sequence, kind, text.strip()[:_MAX_EVENT_TEXT], published, task_id,
-            evidence, now,
+            request,
+            sequence,
+            kind,
+            text.strip()[:_MAX_EVENT_TEXT],
+            published,
+            task_id,
+            evidence,
+            now,
         )
 
     def events_since(
@@ -588,11 +643,15 @@ class GatewayStore:
         """
         if type(after_sequence) is not int or after_sequence < 0:
             raise ValueError("after_sequence must be a non-negative int")
-        rows = self._connection().execute(
-            "SELECT * FROM gateway_events WHERE request_id = ? AND sequence > ?"
-            " ORDER BY sequence ASC",
-            (_require_id(request_id, "request_id"), after_sequence),
-        ).fetchall()
+        rows = (
+            self._connection()
+            .execute(
+                "SELECT * FROM gateway_events WHERE request_id = ? AND sequence > ?"
+                " ORDER BY sequence ASC",
+                (_require_id(request_id, "request_id"), after_sequence),
+            )
+            .fetchall()
+        )
         events: list[ProgressEvent] = []
         for row in rows:
             if shared and not row["published"]:
@@ -616,8 +675,7 @@ class GatewayStore:
         conn = self._connection()
         with conn:
             cursor = conn.execute(
-                "UPDATE gateway_events SET published = 1"
-                " WHERE request_id = ? AND sequence = ?",
+                "UPDATE gateway_events SET published = 1 WHERE request_id = ? AND sequence = ?",
                 (_require_id(request_id, "request_id"), sequence),
             )
         if cursor.rowcount == 0:
@@ -636,16 +694,26 @@ class GatewayStore:
                 " VALUES (?, ?, ?, ?)"
                 " ON CONFLICT(request_id, destination) DO UPDATE SET"
                 " sequence = excluded.sequence, at = excluded.at",
-                (_require_id(request_id, "request_id"),
-                 _require_id(destination_id, "destination_id"), sequence, _now()),
+                (
+                    _require_id(request_id, "request_id"),
+                    _require_id(destination_id, "destination_id"),
+                    sequence,
+                    _now(),
+                ),
             )
 
     def last_acknowledged(self, request_id: str, destination_id: str) -> int:
-        row = self._connection().execute(
-            "SELECT sequence FROM gateway_delivery_acks WHERE request_id = ? AND destination = ?",
-            (_require_id(request_id, "request_id"),
-             _require_id(destination_id, "destination_id")),
-        ).fetchone()
+        row = (
+            self._connection()
+            .execute(
+                "SELECT sequence FROM gateway_delivery_acks WHERE request_id = ? AND destination = ?",
+                (
+                    _require_id(request_id, "request_id"),
+                    _require_id(destination_id, "destination_id"),
+                ),
+            )
+            .fetchone()
+        )
         return int(row[0]) if row is not None else 0
 
     def record_turn_metrics(
@@ -658,7 +726,9 @@ class GatewayStore:
     ) -> TurnMetrics:
         """Upsert bounded turn counters; omitted values keep the prior reading."""
         request = _require_id(request_id, "request_id")
-        if latency_s is not None and (type(latency_s) not in (int, float) or not 0 <= latency_s <= 3600):
+        if latency_s is not None and (
+            type(latency_s) not in (int, float) or not 0 <= latency_s <= 3600
+        ):
             raise ValueError("latency_s out of range")
         if route_agreement is not None and type(route_agreement) is not bool:
             raise ValueError("route_agreement must be a bool")
@@ -693,7 +763,9 @@ class GatewayStore:
         assert row is not None
         return TurnMetrics(
             one_turn_latency_s=row["latency_s"],
-            route_agreement=None if row["route_agreement"] is None else bool(row["route_agreement"]),
+            route_agreement=None
+            if row["route_agreement"] is None
+            else bool(row["route_agreement"]),
             repeated_submissions=int(row["repeated_submissions"]),
         )
 
@@ -734,16 +806,21 @@ class GatewayStore:
             for event in events
             if event.kind is EventKind.RELEASE_RECEIPT
         ][:_MAX_STATUS_FAILURES]
-        metric_row = self._connection().execute(
-            "SELECT latency_s, route_agreement, repeated_submissions"
-            " FROM gateway_turn_metrics WHERE request_id = ?",
-            (record.request_id,),
-        ).fetchone()
+        metric_row = (
+            self._connection()
+            .execute(
+                "SELECT latency_s, route_agreement, repeated_submissions"
+                " FROM gateway_turn_metrics WHERE request_id = ?",
+                (record.request_id,),
+            )
+            .fetchone()
+        )
         metrics = (
             {
                 "one_turn_latency_s": metric_row["latency_s"],
                 "route_agreement": (
-                    None if metric_row["route_agreement"] is None
+                    None
+                    if metric_row["route_agreement"] is None
                     else bool(metric_row["route_agreement"])
                 ),
                 "repeated_submissions": int(metric_row["repeated_submissions"]),

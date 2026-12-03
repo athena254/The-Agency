@@ -7,11 +7,16 @@ import copy
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
+import sqlite3
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Request
@@ -40,6 +45,8 @@ MAX_BINDINGS = 2000
 MAX_LIMIT = 100
 DEFAULT_LIMIT = 50
 STORE_ATTR = "planning_calendar_store"
+DB_ATTR = "planning_calendar_db"
+DB_ENV = "AGENCY_PLANNING_CALENDAR_DB"
 _STORE_LOCK = threading.Lock()
 
 
@@ -91,23 +98,117 @@ class OwnerData:
 
 
 class OwnerDataStore:
-    def __init__(self) -> None:
+    """Owner buckets; optionally mirrored to a file-backed SQLite database."""
+
+    def __init__(self, db_path: str | Path | None = None) -> None:
         self.lock = threading.RLock()
         self._owners: dict[str, OwnerData] = {}
+        self._db_path: str | None = None
+        if db_path is None:
+            return
+        path = Path(db_path)
+        if not path.is_absolute() or path == Path(":"):
+            raise PilotError("disabled")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._db_path = str(path)
+        with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.executescript(
+                "CREATE TABLE IF NOT EXISTS owner_data ("
+                "owner_id TEXT PRIMARY KEY, items TEXT NOT NULL, events TEXT NOT NULL, "
+                "bindings TEXT NOT NULL, sequence INTEGER NOT NULL);"
+            )
+            for row in conn.execute(
+                "SELECT owner_id, items, events, bindings, sequence FROM owner_data"
+            ):
+                self._owners[str(row["owner_id"])] = OwnerData(
+                    items=json.loads(row["items"]),
+                    events=json.loads(row["events"]),
+                    bindings=json.loads(row["bindings"]),
+                    sequence=int(row["sequence"]),
+                )
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        database = self._db_path
+        if database is None:
+            raise PilotError("disabled")
+        conn = sqlite3.connect(database, timeout=5, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+        finally:
+            conn.close()
 
     def bucket(self, owner_id: str) -> OwnerData:
         with self.lock:
             return self._owners.setdefault(owner_id, OwnerData())
 
+    @contextmanager
+    def edit(self, owner_id: str) -> Iterator[None]:
+        """Restore the last committed view if a durable mutation fails."""
+        with self.lock:
+            bucket = self.bucket(owner_id)
+            previous = copy.deepcopy(bucket) if self._db_path is not None else None
+            try:
+                yield
+            except BaseException:
+                if previous is not None:
+                    bucket.items = previous.items
+                    bucket.events = previous.events
+                    bucket.bindings = previous.bindings
+                    bucket.sequence = previous.sequence
+                raise
+
+    def persist(self, owner_id: str) -> None:
+        """Atomically mirror one owner bucket; a no-op without a configured database."""
+        if self._db_path is None:
+            return
+        with self.lock:
+            bucket = self._owners.get(owner_id)
+            if bucket is None:
+                return
+            payload = {
+                "owner_id": owner_id,
+                "items": json.dumps(bucket.items, sort_keys=True, separators=(",", ":")),
+                "events": json.dumps(bucket.events, sort_keys=True, separators=(",", ":")),
+                "bindings": json.dumps(bucket.bindings, sort_keys=True, separators=(",", ":")),
+                "sequence": bucket.sequence,
+            }
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    "INSERT INTO owner_data(owner_id, items, events, bindings, sequence) "
+                    "VALUES(:owner_id, :items, :events, :bindings, :sequence) "
+                    "ON CONFLICT(owner_id) DO UPDATE SET items=excluded.items, "
+                    "events=excluded.events, bindings=excluded.bindings, "
+                    "sequence=excluded.sequence",
+                    payload,
+                )
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+
 
 def store_for(request: Request) -> OwnerDataStore:
     store = getattr(request.app.state, STORE_ATTR, None)
-    if not isinstance(store, OwnerDataStore):
-        with _STORE_LOCK:
-            store = getattr(request.app.state, STORE_ATTR, None)
-            if not isinstance(store, OwnerDataStore):
-                store = OwnerDataStore()
-                setattr(request.app.state, STORE_ATTR, store)
+    if isinstance(store, OwnerDataStore):
+        return store
+    with _STORE_LOCK:
+        store = getattr(request.app.state, STORE_ATTR, None)
+        if not isinstance(store, OwnerDataStore):
+            configured = getattr(request.app.state, DB_ATTR, None)
+            if not isinstance(configured, (str, Path)) or not str(configured):
+                env_path = os.getenv(DB_ENV, "").strip()
+                configured = env_path or None
+            path = Path(configured).expanduser() if configured is not None else None
+            if path is not None and not path.is_absolute():
+                path = (Path.cwd() / path).resolve()
+            store = OwnerDataStore(path)
+            setattr(request.app.state, STORE_ATTR, store)
     return store
 
 
@@ -356,7 +457,7 @@ async def create_item(request: Request) -> JSONResponse:
     if payload.planned_agent_id is not None and not is_agent_id(payload.planned_agent_id):
         raise PilotError("invalid_request")
     related = await require_related(request, pilot, principal, payload.related_resource)
-    with store.lock:
+    with store.edit(principal.owner_id):
         existing, replayed = binding_for(bucket, payload.request_id, "planning_create", digest)
         if replayed:
             snapshot = copy.deepcopy(bucket.items.get(existing or ""))
@@ -383,6 +484,7 @@ async def create_item(request: Request) -> JSONResponse:
             bucket.items[record_id] = record
             bind_request(bucket, payload.request_id, "planning_create", digest, record_id)
             snapshot = copy.deepcopy(record)
+            store.persist(principal.owner_id)
     if replayed:
         if snapshot is None:
             raise PilotError("not_found")
@@ -444,7 +546,7 @@ async def patch_item(request: Request, item_id: str) -> JSONResponse:
     if "related_resource" in changes and changes["related_resource"] is not None:
         related_change = RelatedResource.model_validate(changes["related_resource"])
         await require_related(request, pilot, principal, related_change)
-    with store.lock:
+    with store.edit(principal.owner_id):
         record = bucket.items.get(item_id)
         if record is None:
             raise PilotError("not_found")
@@ -466,5 +568,6 @@ async def patch_item(request: Request, item_id: str) -> JSONResponse:
             record["updated_at"] = now_iso()
             fresh = item_view(record)
             latest_related = copy.deepcopy(record["related_resource"])
+            store.persist(principal.owner_id)
     fresh["related_resource"] = await related_view(request, pilot, principal, latest_related)
     return conflict_response("item", fresh) if stale else JSONResponse(content=fresh)
