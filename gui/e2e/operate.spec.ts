@@ -415,6 +415,9 @@ test('a task deadline is linked from Calendar and keeps its date across a displa
   const deadline = page.locator(T.calendarEvent).filter({ hasText: title })
   await expect(deadline).toBeVisible()
   await expect(deadline).toContainText(/due date/i)
+  // Preserve the selected date when returning from the planning item.
+  const day = page.locator(`[data-cal-day="${date}"]`)
+  if (await day.count()) await day.click()
   const textBefore = await deadline.innerText()
   await deadline.first().click()
   await page.getByRole('link', { name: 'Open planning item' }).click()

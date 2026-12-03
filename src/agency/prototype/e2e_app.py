@@ -84,6 +84,7 @@ _ACTOR = re.compile(r"Acting agent:\s*([A-Za-z0-9._:-]+)")
 _CAPABILITY_MARKER = "E2E_CAPABILITY_JOURNEY"
 _PATCH_LOCK = threading.Lock()
 _ORIGINAL_ECHO = LLMAdapter._echo_generate
+_ORIGINAL_GENERATE_BOUND = LLMAdapter.generate_bound
 _PATCH_COUNT = 0
 
 # Controlled hierarchy fixture: two typed hops plus one bounded Subagent leaf.
@@ -121,6 +122,12 @@ def _e2e_echo(self: LLMAdapter, prompt: str) -> str:
     match = _TASK.search(prompt)
     task = match.group(1).strip() if match is not None else "owner request"
     return json.dumps({"final": f"E2E echo: {task[:120]}"}, ensure_ascii=False)
+
+
+async def _e2e_generate_bound(self: LLMAdapter, prompt: str, *args: Any, **kwargs: Any) -> str:
+    if "E2E_STOP_RUN_FIXTURE" in prompt:
+        await asyncio.sleep(5)
+    return await _ORIGINAL_GENERATE_BOUND(self, prompt, *args, **kwargs)
 
 
 _ENV_KEYS = ("AGENCY_LLM_API_KEY", "AGENCY_LLM_BASE_URL", "NVIDIA_API_KEY")
@@ -187,6 +194,7 @@ async def _offline_provider() -> AsyncIterator[None]:
     with _PATCH_LOCK:
         if _PATCH_COUNT == 0:
             LLMAdapter._echo_generate = _e2e_echo  # type: ignore[method-assign]
+            LLMAdapter.generate_bound = _e2e_generate_bound  # type: ignore[method-assign]
             for key in _ENV_KEYS:
                 os.environ[key] = ""
         _PATCH_COUNT += 1
@@ -197,6 +205,7 @@ async def _offline_provider() -> AsyncIterator[None]:
             _PATCH_COUNT -= 1
             if _PATCH_COUNT == 0:
                 LLMAdapter._echo_generate = _ORIGINAL_ECHO  # type: ignore[method-assign]
+                LLMAdapter.generate_bound = _ORIGINAL_GENERATE_BOUND  # type: ignore[method-assign]
                 for key, value in saved.items():
                     if value is None:
                         os.environ.pop(key, None)

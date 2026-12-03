@@ -327,7 +327,7 @@ test('Stop run acknowledges the request and no later turns are published', async
   await signIn(page)
   await openThread(page, title)
 
-  const goal = `Long bounded run ${uniqueId()}`
+  const goal = `E2E_STOP_RUN_FIXTURE ${uniqueId()}`
   const { runId } = await startRun(page, goal, [research, coding])
   await page.getByRole('button', { name: /stop run/i }).first().click()
   await expect(page.getByText(/stop requested/i).first()).toBeVisible()
