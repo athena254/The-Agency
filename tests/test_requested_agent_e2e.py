@@ -81,6 +81,8 @@ async def test_orchestrator_request_agent_then_task_improves_it(tmp_path) -> Non
         )
         assert result.attached_skills == ()
         assert ("search-docs", "1.0.0") in result.suggestions
+        parent_bp = factory.get("research-agent", "1.0.0")
+        orch._identity_registry.register(kernels.get_required(parent_bp.runtime_agent_id))
         agent = kernels.get_required(result.agent_id)
         orch._identity_registry.register(agent)
         assert orch._tool_driver is not None
@@ -155,6 +157,7 @@ async def test_classic_task_refines_prompt_from_assessment_evidence(tmp_path) ->
     """Gap 7: classic (non-tool) tasks also reach prompt refinement."""
     orch, factory, prompts, kernels = _wired_orchestrator(tmp_path, human_gate=True)
     await orch.start()
+    orch._tool_driver = None  # Exercise the classic executor path for an approved domain.
     try:
         service = orch.requested_agent_service
         assert service is not None
@@ -164,12 +167,12 @@ async def test_classic_task_refines_prompt_from_assessment_evidence(tmp_path) ->
                 name="Scout",
                 purpose="Search documents by keyword.",
                 creator="owner",
-                # Not in TOOL_CAPABLE_DOMAINS: exercises the classic path where
-                # there are no skill steps to derive gaps from.
-                domain="memory",
+                domain="personal",
                 capabilities=("search",),
             )
         )
+        parent_bp = factory.get("personal-agent", "1.0.0")
+        orch._identity_registry.register(kernels.get_required(parent_bp.runtime_agent_id))
         agent = kernels.get_required(result.agent_id)
         orch._identity_registry.register(agent)
 
@@ -206,6 +209,7 @@ async def test_classic_task_without_self_improve_approval_still_completes(tmp_pa
     """Gap 7: no approver means refinement fails closed but the task completes."""
     orch, factory, prompts, kernels = _wired_orchestrator(tmp_path, human_gate=False)
     await orch.start()
+    orch._tool_driver = None  # Exercise the classic executor path for an approved domain.
     try:
         service = orch.requested_agent_service
         assert service is not None
@@ -215,10 +219,12 @@ async def test_classic_task_without_self_improve_approval_still_completes(tmp_pa
                 name="Scout",
                 purpose="Search documents by keyword.",
                 creator="owner",
-                domain="memory",
+                domain="personal",
                 capabilities=("search",),
             )
         )
+        parent_bp = factory.get("personal-agent", "1.0.0")
+        orch._identity_registry.register(kernels.get_required(parent_bp.runtime_agent_id))
         agent = kernels.get_required(result.agent_id)
         orch._identity_registry.register(agent)
 

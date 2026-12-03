@@ -274,14 +274,16 @@ def test_factory_issued_agent_context_gets_explicit_allowlist(tmp_path) -> None:
             RequestedAgentRequest(
                 blueprint_id="scout",
                 name="Scout",
-                purpose="Inspect binaries.",
+                purpose="Search documents.",
                 creator="owner",
-                domain="forge",
+                domain="research",
                 capabilities=("search",),
                 tool_requirements=("rea",),
             )
         )
         orch = _orchestrator(factory, prompts)
+        parent_bp = factory.get("research-agent", "1.0.0")
+        orch._identity_registry.register(kernels.get_required(parent_bp.runtime_agent_id))
         agent = kernels.get_required(result.agent_id)
         orch._identity_registry.register(agent)
 
@@ -319,6 +321,8 @@ def test_factory_issued_agent_without_reachable_blueprint_fails_closed(tmp_path)
             )
         )
         orch = _orchestrator(None, None)  # factory unreachable
+        parent_bp = factory.get("research-agent", "1.0.0")
+        orch._identity_registry.register(kernels.get_required(parent_bp.runtime_agent_id))
         agent = kernels.get_required(result.agent_id)
         orch._identity_registry.register(agent)
         allowed = orch._tool_context(result.agent_id, "task-1").metadata.get("allowed_tools")
