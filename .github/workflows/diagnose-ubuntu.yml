@@ -1,0 +1,46 @@
+name: Diagnose Ubuntu shard 3 part 2
+
+on:
+  push:
+    branches: [test/agency-ubuntu-shard3]
+
+jobs:
+  diagnose:
+    name: Module group ${{ matrix.group }}/5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4, 5]
+    env:
+      UV_PYTHON_PREFERENCE: only-system
+      AGENCY_LLM_PROVIDER: echo
+      AGENCY_LLM_MODEL: echo
+      AGENCY_BETA_MODE: "0"
+      TELEGRAM_BOT_TOKEN: ""
+      GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: pip install "uv==0.13.1"
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+      - name: Run bounded individual modules
+        shell: bash
+        run: |
+          set -uo pipefail
+          mapfile -t files < <(find tests -type f -name 'test_*.py' -print | LC_ALL=C sort | awk 'NR % 4 == 2' | awk 'NR % 2 == 1' | awk -v g="$GROUP" '(NR - 1) % 5 == g - 1')
+          (( ${#files[@]} > 0 )) || { echo 'Empty diagnostic group' >&2; exit 1; }
+          failures=0
+          for file in "${files[@]}"; do
+            echo "START $file"
+            timeout --signal=TERM --kill-after=10s 180s uv run --no-sync pytest "$file" -v --tb=short -o faulthandler_timeout=60
+            status=$?
+            echo "END $file exit=$status"
+            if (( status != 0 )); then failures=$((failures + 1)); fi
+          done
+          (( failures == 0 ))

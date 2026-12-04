@@ -1,0 +1,114 @@
+name: Publish 0.3.5 testing prerelease
+
+on:
+  push:
+    branches: [test/agency-publish-035-rc1]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish-test-release:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_SHA: 2d01682039019642295d4130c7f01b0f766d20cb
+      CI_RUN: '47361242301'
+      CD_RUN: '47358550567'
+      TAG: test-v0.3.5-rc1
+    steps:
+      - name: Verify exact main, CI and CD
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = "$RELEASE_SHA"
+          gh api "repos/$GH_REPO/actions/runs/$CI_RUN" | jq -e --arg sha "$RELEASE_SHA" '.head_sha == $sha and .head_branch == "main" and .event == "push" and .path == ".github/workflows/ci.yml" and .status == "completed" and .conclusion == "success"' > /dev/null
+          gh api "repos/$GH_REPO/actions/runs/$CD_RUN" | jq -e --arg sha "$RELEASE_SHA" '.head_sha == $sha and .event == "workflow_dispatch" and .path == ".github/workflows/cd.yml" and .status == "completed" and .conclusion == "success"' > /dev/null
+          gh api --paginate --slurp "repos/$GH_REPO/actions/runs/$CD_RUN/jobs?per_page=100" | jq -e '[.[].jobs[] | select(.name == "Publish to PyPI" or .name == "Build & Push Docker Image") | .conclusion] | sort == ["skipped", "skipped"]' > /dev/null
+      - name: Download wheel and sdist
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: downloads/dist
+          run-id: ${{ env.CD_RUN }}
+          github-token: ${{ github.token }}
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: theagency-0.3.5-linux
+          path: downloads/linux
+          run-id: ${{ env.CD_RUN }}
+          github-token: ${{ github.token }}
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: theagency-0.3.5-windows
+          path: downloads/windows
+          run-id: ${{ env.CD_RUN }}
+          github-token: ${{ github.token }}
+      - name: Validate archives and stage assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import shutil
+          import tarfile
+          import zipfile
+          from pathlib import Path, PurePosixPath
+
+          stage = Path('release-assets')
+          stage.mkdir()
+          paths = [Path('downloads/linux/theagency-0.3.5-linux.tar.gz'), Path('downloads/windows/theagency-0.3.5-windows.zip')]
+          for path in paths:
+              target = 'linux' if path.name.endswith('.tar.gz') else 'windows'
+              prefix = f'theagency-0.3.5-{target}/'
+              if target == 'linux':
+                  with tarfile.open(path, 'r:gz') as archive:
+                      entries = [entry for entry in archive.getmembers() if entry.isfile()]
+                      assert archive.getmember(prefix + 'start.sh').mode == 0o755
+                      data = {entry.name: archive.extractfile(entry).read() for entry in entries}
+                      assert len(data) == len(entries)
+              else:
+                  with zipfile.ZipFile(path) as archive:
+                      entries = [entry for entry in archive.infolist() if not entry.is_dir()]
+                      data = {entry.filename: archive.read(entry) for entry in entries}
+                      assert len(data) == len(entries)
+              assert all(name.startswith(prefix) and '..' not in PurePosixPath(name).parts for name in data)
+              sums = data[prefix + 'SHA256SUMS'].decode('utf-8').splitlines()
+              expected = {}
+              for line in sums:
+                  digest, name = line.split('  ', 1)
+                  assert len(digest) == 64 and name not in expected
+                  expected[name] = digest
+              assert set(expected) == {name.removeprefix(prefix) for name in data if name != prefix + 'SHA256SUMS'}
+              assert all(hashlib.sha256(data[prefix + name]).hexdigest() == digest for name, digest in expected.items())
+              shutil.copy2(path, stage / path.name)
+          for path in sorted(Path('downloads/dist').iterdir()):
+              if path.is_file() and (path.name.endswith('.whl') or path.name.endswith('.tar.gz')):
+                  shutil.copy2(path, stage / path.name)
+          assert list(stage.glob('*.whl')) and len(list(stage.glob('*.tar.gz'))) == 2
+          for directory, name in (('linux', 'theagency-owner'), ('windows', 'theagency-owner.exe')):
+              found = list(Path('downloads', directory).rglob(name))
+              assert len(found) <= 1
+              if found:
+                  shutil.copy2(found[0], stage / name)
+          lines = [f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}' for path in sorted(stage.iterdir())]
+          (stage / 'SHA256SUMS').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+          PY
+      - name: Create testing prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = "$RELEASE_SHA"
+          existing=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq "length")
+          test "$existing" = 0 || { echo "Tag or matching ref already exists" >&2; exit 1; }
+          cat > release-notes.md <<EOF
+          Testing prerelease for 0.3.5, built from commit $RELEASE_SHA. This is for evaluation and testing.
+
+          CI: https://github.com/$GH_REPO/actions/runs/$CI_RUN
+          CD: https://github.com/$GH_REPO/actions/runs/$CD_RUN
+          EOF
+          gh release create "$TAG" release-assets/* --target "$RELEASE_SHA" --prerelease --title '0.3.5 RC1 (testing)' --notes-file release-notes.md
