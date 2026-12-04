@@ -943,10 +943,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 320, height: 720 
     if (state?.status === 'ready' && state.results.length) {
       const result = panel.locator('button[data-result-id]').first()
       await expect.poll(async () => result.count()).toBeGreaterThan(0)
-      await result.focus()
-      await expect(result).toBeFocused()
+      await expect(async () => {
+        await result.focus()
+        await expect(result).toBeFocused()
+      }).toPass()
       await page.keyboard.press('Enter')
       await expect.poll(() => new URL(page.url()).searchParams.has('node')).toBe(true)
+      await expect(panel.getByTestId('repo-map-detail-title')).toBeFocused()
       if (viewport.width <= 480) {
         await expect(panel.locator(T.repoMapResults)).toBeHidden()
         const back = panel.getByRole('button', { name: 'Back to results' })
@@ -955,6 +958,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 320, height: 720 
         await page.keyboard.press('Enter')
         await expect.poll(() => new URL(page.url()).searchParams.has('node')).toBe(false)
         await expect(panel.locator(T.repoMapResults)).toBeVisible()
+        await expect(result).toBeFocused()
       }
     }
 

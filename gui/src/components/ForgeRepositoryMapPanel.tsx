@@ -96,6 +96,7 @@ export function ForgeRepositoryMapPanel({
   const detailHeading = useRef<HTMLHeadingElement>(null)
   const resultsPane = useRef<HTMLDivElement>(null)
   const graphPane = useRef<HTMLDivElement>(null)
+  const restoreFocus = useRef<string | null>(null)
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(input), 250)
@@ -165,18 +166,22 @@ export function ForgeRepositoryMapPanel({
     if (selectedNodeId) detailHeading.current?.focus()
   }, [selectedNodeId])
 
+  useEffect(() => {
+    if (node !== null || restoreFocus.current === null) return
+    const previousNode = restoreFocus.current
+    restoreFocus.current = null
+    if (mode === 'graph') {
+      const target = graphPane.current?.querySelector<HTMLButtonElement>(`button[data-node-id="${previousNode}"]`)
+        ?? graphPane.current?.querySelector<HTMLButtonElement>('button')
+      target?.focus()
+    } else {
+      resultsPane.current?.querySelector<HTMLButtonElement>('button[data-result-id]')?.focus()
+    }
+  }, [node, mode])
+
   const goBack = () => {
+    restoreFocus.current = node ?? ''
     onNodeChange(null)
-    window.setTimeout(() => {
-      if (mode === 'graph') {
-        const focusTarget =
-          graphPane.current?.querySelector<HTMLButtonElement>(`button[data-node-id="${node ?? ''}"]`) ??
-          graphPane.current?.querySelector<HTMLButtonElement>('button')
-        focusTarget?.focus()
-      } else {
-        resultsPane.current?.querySelector<HTMLButtonElement>('button[data-result-id]')?.focus()
-      }
-    }, 0)
   }
 
   const status: ForgeRepositoryMap['status'] = map?.status ?? 'unavailable'
