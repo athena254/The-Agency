@@ -108,13 +108,7 @@ def zone_for(name: object) -> tzinfo:
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):
-        pass
-    from dateutil.tz import gettz  # type: ignore[import-untyped]
-
-    zone = gettz(name)
-    if zone is None:
-        raise PilotError("invalid_request")
-    return cast(tzinfo, zone)
+        raise PilotError("invalid_request") from None
 
 
 def parse_local(value: object, field: str) -> datetime:
