@@ -30,6 +30,7 @@ jobs:
   gates:
     name: Gate set at pinned revision (${{ matrix.os }}, shard ${{ matrix.shard }}/4, part ${{ matrix.subshard || 'all' }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +98,7 @@ jobs:
             PYTEST_OPTS=()
             echo "shard $TEST_SHARD/4: ${#TEST_FILES[@]} test modules"
           fi
+          [[ -n "${TEST_FILES[0]-}" ]] || { echo 'The test shard is empty' >&2; exit 1; }
           uv run --no-sync pytest "${TEST_FILES[@]}" -q --tb=short "${PYTEST_OPTS[@]}"
       - name: Core smoke script (offline)
         env:
