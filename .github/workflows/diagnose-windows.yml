@@ -1,0 +1,68 @@
+name: Diagnose Windows shard 2
+
+on:
+  push:
+    branches: [test/agency-windows-shard2]
+
+jobs:
+  diagnose:
+    name: Windows module group ${{ matrix.group }}/4
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4]
+    env:
+      UV_PYTHON_PREFERENCE: only-system
+      AGENCY_LLM_PROVIDER: echo
+      AGENCY_LLM_MODEL: echo
+      AGENCY_BETA_MODE: "0"
+      TELEGRAM_BOT_TOKEN: ""
+      GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: pip install "uv==0.13.1"
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+      - name: Run bounded individual modules
+        shell: pwsh
+        run: |
+          @'
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          files = sorted(p.as_posix() for p in Path("tests").rglob("test_*.py") if p.is_file())
+          shard = [p for i, p in enumerate(files, 1) if i % 4 == 1]
+          group = int(os.environ["GROUP"])
+          selected = [p for i, p in enumerate(shard, 1) if (i - 1) % 4 == group - 1]
+          if not selected:
+              raise SystemExit("Empty diagnostic group")
+          failures = 0
+          for file in selected:
+              print(f"START {file}", flush=True)
+              proc = subprocess.Popen([sys.executable, "-m", "pytest", file, "-v", "--tb=short", "-o", "faulthandler_timeout=45"])
+              try:
+                  status = proc.wait(timeout=90)
+              except subprocess.TimeoutExpired:
+                  print(f"TIMEOUT {file}", flush=True)
+                  try:
+                      subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], timeout=10, check=False)
+                  except (OSError, subprocess.SubprocessError):
+                      pass
+                  try:
+                      proc.wait(timeout=10)
+                  except subprocess.TimeoutExpired:
+                      proc.kill()
+                  status = 124
+              print(f"END {file} exit={status}", flush=True)
+              failures += status != 0
+          raise SystemExit(1 if failures else 0)
+          '@ | .venv/Scripts/python.exe -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
