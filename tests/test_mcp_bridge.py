@@ -19,11 +19,13 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from pydantic import ValidationError
 from structlog.testing import capture_logs
 
+from agency.tools import mcp_bridge
 from agency.tools.base import ToolContext, ToolError, ToolRisk
 from agency.tools.mcp_bridge import (
     McpBridgeError,
@@ -427,3 +429,46 @@ def test_silent_server_times_out_fails_closed(tmp_path: Path) -> None:
     config = _config(_write_server(tmp_path), "silent")
     with pytest.raises(McpBridgeError, match="timeout"):
         discover_tools(config, timeout_s=1)
+
+
+def test_spawn_isolates_posix_process_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = MagicMock()
+    popen = MagicMock(return_value=proc)
+    monkeypatch.setattr(mcp_bridge, "_is_windows", lambda: False)
+    monkeypatch.setattr(mcp_bridge.subprocess, "Popen", popen)
+    monkeypatch.setattr(mcp_bridge.threading, "Thread", MagicMock())
+    session = mcp_bridge._StdioSession(McpServerConfig(name="fixture", command="fixture"), 1)
+    assert popen.call_args.kwargs["start_new_session"] is True
+    monkeypatch.setattr(mcp_bridge, "_kill_process_tree", MagicMock())
+    session.close()
+
+
+@pytest.mark.parametrize(
+    "group,own_group,expected", [(42, 9, True), (42, 42, False), (9, 9, False), (8, 9, False)]
+)
+def test_cleanup_never_signals_an_unowned_process_group(
+    monkeypatch: pytest.MonkeyPatch, group: int, own_group: int, expected: bool
+) -> None:
+    proc = MagicMock(pid=42)
+    killpg = MagicMock()
+    monkeypatch.setattr(mcp_bridge, "_is_windows", lambda: False)
+    monkeypatch.setattr(mcp_bridge.os, "getpgid", lambda _pid: group, raising=False)
+    monkeypatch.setattr(mcp_bridge.os, "getpgrp", lambda: own_group, raising=False)
+    monkeypatch.setattr(mcp_bridge.os, "killpg", killpg, raising=False)
+    mcp_bridge._kill_process_tree(proc)
+    assert killpg.called is expected
+    proc.kill.assert_called_once()
+
+
+def test_cleanup_falls_back_to_child_on_group_lookup_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    proc = MagicMock(pid=42)
+    killpg = MagicMock()
+    monkeypatch.setattr(mcp_bridge, "_is_windows", lambda: False)
+    monkeypatch.setattr(mcp_bridge.os, "getpgid", MagicMock(side_effect=OSError), raising=False)
+    monkeypatch.setattr(mcp_bridge.os, "getpgrp", lambda: 9, raising=False)
+    monkeypatch.setattr(mcp_bridge.os, "killpg", killpg, raising=False)
+    mcp_bridge._kill_process_tree(proc)
+    killpg.assert_not_called()
+    proc.kill.assert_called_once()

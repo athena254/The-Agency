@@ -236,10 +236,13 @@ def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
         return
     killpg = getattr(os, "killpg", None)
     getpgid = getattr(os, "getpgid", None)
+    getpgrp = getattr(os, "getpgrp", None)
     sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
-    if killpg is not None and getpgid is not None:
+    if killpg is not None and getpgid is not None and getpgrp is not None:
         with contextlib.suppress(OSError):
-            killpg(getpgid(proc.pid), sigkill)
+            group = getpgid(proc.pid)
+            if group == proc.pid and group != getpgrp():
+                killpg(group, sigkill)
     with contextlib.suppress(OSError):
         proc.kill()
 
@@ -283,6 +286,7 @@ class _StdioSession:
                 encoding="utf-8",
                 errors="replace",
                 bufsize=1,
+                start_new_session=not _is_windows(),
             )
         except OSError as exc:
             raise McpBridgeError(
