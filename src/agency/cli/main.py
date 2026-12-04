@@ -2273,7 +2273,7 @@ def _make_worker(name: str, model: str | None, timeout_s: int) -> ExternalWorker
     if key in {"claude", "claudecode", "claude-code"}:
         return ClaudeCodeWorker(timeout_s=timeout_s)
     if key == "codex":
-        return CodexWorker(timeout_s=timeout_s)
+        return CodexWorker(model=model, timeout_s=timeout_s)
     if key == "pi":
         return PiWorker(timeout_s=timeout_s)
     if key == "cursor":

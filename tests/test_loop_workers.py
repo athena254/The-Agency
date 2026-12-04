@@ -178,7 +178,14 @@ def test_preset_commands_and_names():
         "gpt-5",
     ]
     assert list(ClaudeCodeWorker().command) == ["claude", "-p", "--output-format", "text"]
-    assert list(CodexWorker().command) == ["codex", "--full-auto", "-"]
+    codex_command = ["codex", "-a", "never", "exec", "--sandbox", "workspace-write", "--ephemeral"]
+    assert list(CodexWorker().command) == [*codex_command, "-"]
+    assert list(CodexWorker(model="example-model").command) == [
+        *codex_command,
+        "--model",
+        "example-model",
+        "-",
+    ]
     assert list(PiWorker().command) == ["pi", "--prompt"]
     assert list(CursorWorker().command) == ["cursor-agent", "-p"]
     assert OpencodeWorker().name == "opencode"

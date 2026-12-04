@@ -314,13 +314,12 @@ def ClaudeCodeWorker(**kw: Any) -> ExternalWorker:
     return ExternalWorker(["claude", "-p", "--output-format", "text"], **kw)
 
 
-def CodexWorker(**kw: Any) -> ExternalWorker:
-    """Codex CLI preset: ``codex --full-auto -``.
-
-    Best-effort: ``-`` reads the task prompt from stdin, but exact flag
-    support depends on the installed codex version.
-    """
-    return ExternalWorker(["codex", "--full-auto", "-"], **kw)
+def CodexWorker(model: str | None = None, **kw: Any) -> ExternalWorker:
+    """Run a one-shot Codex session with the local CLI login and worktree sandbox."""
+    command = ["codex", "-a", "never", "exec", "--sandbox", "workspace-write", "--ephemeral"]
+    if model is not None:
+        command += ["--model", model]
+    return ExternalWorker([*command, "-"], **kw)
 
 
 def PiWorker(**kw: Any) -> ExternalWorker:
