@@ -146,6 +146,9 @@ export function SettingsPage() {
   const scope = useScope()
   const { ownerToken, setOwnerToken, setAuthNotice, workspaceId, setWorkspaceId } = useAuth()
   const [draft, setDraft] = useState(ownerToken ?? '')
+  const [verifyState, setVerifyState] = useState<'idle' | 'verifying' | 'verified' | 'rejected'>(
+    ownerToken ? 'verified' : 'idle',
+  )
   const [visible, setVisible] = useState(false)
   const csrf = useCsrf()
   const [params, setParams] = useSearchParams()
@@ -276,6 +279,33 @@ export function SettingsPage() {
     })
   }
 
+  const verifyToken = async (event: FormEvent) => {
+    event.preventDefault()
+    if (verifyState === 'verifying') return
+    const candidate = draft.trim()
+    if (!candidate) {
+      setOwnerToken(null)
+      setDraft('')
+      setAuthNotice(null)
+      setVerifyState('idle')
+      return
+    }
+    const previousToken = ownerToken
+    setAuthNotice(null)
+    setVerifyState('verifying')
+    // fetchCapabilities reads the in-memory bearer from the auth store, so the
+    // candidate is installed for the read; a rejection restores the previous
+    // token and never leaves an unverified value connected.
+    setOwnerToken(candidate)
+    try {
+      await fetchCapabilities(csrf)
+      setVerifyState('verified')
+    } catch {
+      setOwnerToken(previousToken)
+      setVerifyState('rejected')
+    }
+  }
+
   const showSecret = (secret: string | null, label: string) => {
     if (!secret) throw new Error('The server did not return a credential. Nothing was displayed or stored.')
     setMinted({ secret, label })
@@ -386,7 +416,7 @@ export function SettingsPage() {
           The bearer authorizes the owner-pilot surface. It is held in memory for this session only —
           never written to disk, logs or the repository.
         </p>
-        <div className="flex items-center gap-2">
+        <form className="flex items-center gap-2" onSubmit={(event) => void verifyToken(event)}>
           <div className="relative flex-1">
             <label htmlFor="mc-owner-token" className="sr-only">Owner pilot bearer token</label>
             <input
@@ -408,10 +438,7 @@ export function SettingsPage() {
               {visible ? <EyeOff size={14} /> : <Eye size={14} />}
             </button>
           </div>
-          <button type="button" className="mc-btn mc-btn-primary flex-none" onClick={() => {
-            setOwnerToken(draft.trim() || null)
-            setAuthNotice(null)
-          }}>
+          <button type="submit" className="mc-btn mc-btn-primary flex-none" disabled={verifyState === 'verifying'}>
             Save
           </button>
           {ownerToken ? (
@@ -419,18 +446,32 @@ export function SettingsPage() {
               setOwnerToken(null)
               setDraft('')
               setAuthNotice(null)
+              setVerifyState('idle')
             }}>
               Clear
             </button>
           ) : null}
-        </div>
+        </form>
         <div className="mt-2 flex items-center gap-2 text-xs" aria-live="polite">
-          <span className={`mc-status-dot ${ownerToken ? 'bg-green' : 'bg-amber'}`} />
+          <span className={`mc-status-dot ${verifyState === 'verified' ? 'bg-green' : 'bg-amber'}`} />
           <span className="text-text-3">
-            {ownerToken ? 'Token set for this session' : 'No token set'}
+            {verifyState === 'verified'
+              ? 'Token set for this session'
+              : verifyState === 'verifying'
+                ? 'Verifying…'
+                : verifyState === 'rejected'
+                  ? 'Token rejected'
+                  : 'No token set'}
           </span>
           <span className="mc-caption">Mode: {capabilities.data?.mode ?? 'not reported'}</span>
         </div>
+        <details className="mt-2 text-xs text-text-3">
+          <summary className="cursor-pointer">How verification works</summary>
+          <p className="mt-1 leading-relaxed">
+            The token is checked with an authenticated read of the owner capabilities surface before
+            the connected badge appears. It stays in memory for this session only.
+          </p>
+        </details>
       </section>
 
       <section className="mc-panel px-5 py-4" aria-label="Workspace membership and role">

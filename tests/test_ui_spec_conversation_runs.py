@@ -730,3 +730,53 @@ async def test_no_unrelated_transcript_or_memory_reaches_worker(harness: Harness
             assert "PRIVATE_MARKER_42" not in prompt
             assert private not in prompt
             assert "public topic" in prompt
+
+
+async def test_targeted_group_turn_reports_actual_executor(harness: Harness) -> None:
+    """A targeted turn must ship the real executor beside the requested target.
+
+    The requested ``author_id`` / ``target_agent_ids`` stay untouched; the new
+    executor fields report the shared owner provider that actually ran the turn.
+    Older messages (without the new fields) must keep loading intact.
+    """
+    client = harness.client
+    harness.state["script"] = [final("legacy answer"), final("targeted answer")]
+
+    legacy = await new_thread(client, "executor-legacy", "Legacy")
+    legacy_task = await client.post(
+        "/api/pilot/tasks",
+        json={"request_id": "exec-legacy", "thread_id": legacy, "message": "hello"},
+    )
+    assert legacy_task.status_code == 202, legacy_task.text
+    await wait_task(client, legacy_task.json()["task_id"])
+    historical = await read_messages(client, legacy)
+    assert [row["content"] for row in historical] == ["hello", "legacy answer"]
+
+    group = await new_thread(
+        client, "executor-group", "Group", kind="group", participants=["research", "coding"]
+    )
+    targeted = await client.post(
+        "/api/pilot/tasks",
+        json={
+            "request_id": "exec-target",
+            "thread_id": group,
+            "message": "ship it",
+            "target_agent_id": "coding",
+        },
+    )
+    assert targeted.status_code == 202, targeted.text
+    await wait_task(client, targeted.json()["task_id"])
+
+    messages = await read_messages(client, group)
+    shipped = messages[-1]
+    assert shipped["author_kind"] == "agent"
+    assert shipped["author_id"] == "coding"  # requested target preserved
+    assert shipped["executor_kind"] == "butler"
+    assert shipped["executor_agent_id"] is None
+    assert shipped["executor_agent_id"] != shipped["author_id"]
+
+    # Historical messages from before the new fields still load unchanged.
+    assert [row["content"] for row in await read_messages(client, legacy)] == [
+        "hello",
+        "legacy answer",
+    ]

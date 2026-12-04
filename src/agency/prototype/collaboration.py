@@ -972,6 +972,8 @@ class CollaborationEngine:
                         **data,
                         "state": "running",
                         "current_agent_id": target,
+                        "executor_kind": "butler",
+                        "executor_agent_id": None,
                         "completed_turns": int(data["completed_turns"]),
                         "pending": pending,
                         "queued_successor": queued,
@@ -985,6 +987,8 @@ class CollaborationEngine:
                         **data,
                         "state": "running",
                         "current_agent_id": target,
+                        "executor_kind": "butler",
+                        "executor_agent_id": None,
                         "pending": pending,
                         "queued_successor": None,
                         "next_turn": turn + 1,
@@ -1136,6 +1140,8 @@ class CollaborationEngine:
             "author_display_name": target,
             "run_id": run_id,
             "task_id": view.task_id,
+            "executor_kind": "butler",
+            "executor_agent_id": None,
         }
         await self._store.link_task(
             principal,

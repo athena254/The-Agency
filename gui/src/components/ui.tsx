@@ -184,16 +184,29 @@ export function ConfirmDialog({
   onCancel: () => void
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const onCancelRef = useRef(onCancel)
+
+  useEffect(() => {
+    onCancelRef.current = onCancel
+  }, [onCancel])
 
   useEffect(() => {
     if (!open) return
-    confirmRef.current?.focus()
+    // The destructive action must never be the initial focus. Keep the
+    // confirm ref for the fallback when a Cancel control is not rendered.
+    const trigger = document.activeElement as HTMLElement | null
+    const initial = cancelRef.current ?? confirmRef.current
+    initial?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCancel()
+      if (event.key === 'Escape') onCancelRef.current()
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onCancel])
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      trigger?.focus()
+    }
+  }, [open])
 
   if (!open) return null
   return (
@@ -213,7 +226,7 @@ export function ConfirmDialog({
           {body}
         </p>
         <div className="mt-4 flex justify-end gap-2">
-          <button type="button" className="mc-btn" onClick={onCancel} disabled={busy}>
+          <button type="button" ref={cancelRef} className="mc-btn" onClick={onCancel} disabled={busy}>
             Cancel
           </button>
           <button

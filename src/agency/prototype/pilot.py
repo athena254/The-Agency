@@ -374,6 +374,8 @@ async def submit(request: Request) -> JSONResponse:
             "author_id": target,
             "author_display_name": target,
             "task_id": view.task_id,
+            "executor_kind": "butler",
+            "executor_agent_id": None,
         }
         await store.link_task(
             principal,
