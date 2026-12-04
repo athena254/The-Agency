@@ -158,11 +158,11 @@ def test_cmd_shim_fallback_when_direct_launch_fails(tmp_path, monkeypatch):
     real_spawn = ea._spawn
     calls: list[list[str]] = []
 
-    def flaky_spawn(cmd_list, cwd):
+    def flaky_spawn(cmd_list, cwd, stdout, stderr):
         calls.append(list(cmd_list))
         if len(calls) == 1:
             raise OSError("simulated WinError 193")
-        return real_spawn(cmd_list, cwd)
+        return real_spawn(cmd_list, cwd, stdout, stderr)
 
     monkeypatch.setattr(ea, "_spawn", flaky_spawn)
 
@@ -174,6 +174,31 @@ def test_cmd_shim_fallback_when_direct_launch_fails(tmp_path, monkeypatch):
     assert Path(calls[0][0]).suffix.lower() == ".cmd"
     assert calls[1][:3] == ["cmd", "/c", "call"]
     assert calls[1][3] == calls[0][0]
+
+
+def test_timeout_reap_is_bounded_and_retains_partial_output(monkeypatch, tmp_path):
+    class StuckProcess:
+        returncode = None
+
+        def wait(self, timeout):
+            waits.append(timeout)
+            raise subprocess.TimeoutExpired("fixture", timeout)
+
+    waits = []
+    killed = []
+    proc = StuckProcess()
+
+    def spawn(_command, _cwd, stdout, stderr):
+        stdout.write(b"partial stdout")
+        stderr.write(b"partial stderr")
+        return proc
+
+    monkeypatch.setattr(ea, "_spawn", spawn)
+    monkeypatch.setattr(ea, "_kill_process_tree", killed.append)
+    code, stdout, stderr = ea._run_agent(["fixture"], str(tmp_path), 1)
+    assert (code, stdout, stderr) == (124, "partial stdout", "partial stderr\n[timeout]")
+    assert waits == [1, ea.KILL_GRACE_TIMEOUT_S]
+    assert killed == [proc]
 
 
 def test_agent_timeout_kills_process_tree(tmp_path):

@@ -39,7 +39,7 @@ import tempfile
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, Self, TextIO
+from typing import IO, Any, Literal, Self, TextIO
 from uuid import uuid4
 
 import structlog
@@ -326,12 +326,14 @@ def _is_batch_shim(exe: str) -> bool:
     return _is_windows() and Path(exe).suffix.lower() in _WINDOWS_BATCH_SUFFIXES
 
 
-def _spawn(cmd_list: list[str], cwd: str) -> subprocess.Popen[str]:
+def _spawn(
+    cmd_list: list[str], cwd: str, stdout: IO[bytes], stderr: IO[bytes]
+) -> subprocess.Popen[str]:
     """Start the agent in its own session/process group for tree kills."""
     kwargs: dict[str, Any] = {
         "cwd": cwd,
-        "stdout": subprocess.PIPE,
-        "stderr": subprocess.PIPE,
+        "stdout": stdout,
+        "stderr": stderr,
         "text": True,
         "encoding": "utf-8",
         "errors": "replace",
@@ -376,31 +378,40 @@ def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
 
 def _run_agent(cmd_list: list[str], cwd: str, timeout_s: int) -> tuple[int | None, str, str]:
     """Run the agent with an explicit timeout and process-tree cleanup."""
-    try:
-        proc = _spawn(cmd_list, cwd)
-    except (OSError, ValueError) as exc:
-        if not _is_batch_shim(cmd_list[0]):
-            return 127, "", f"failed to launch agent: {exc}"
-        # Some Windows hosts cannot CreateProcess a .CMD/.BAT directly; retry
-        # through cmd.exe. `call` handles shim paths containing spaces.
-        fallback = ["cmd", "/c", "call", cmd_list[0], *cmd_list[1:]]
+    # Files avoid pipe readers waiting forever for inherited handles in descendants.
+    with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
         try:
-            proc = _spawn(fallback, cwd)
-        except (OSError, ValueError) as fallback_exc:
-            return 127, "", f"failed to launch agent: {fallback_exc}"
+            proc = _spawn(cmd_list, cwd, stdout_file, stderr_file)
+        except (OSError, ValueError) as exc:
+            if not _is_batch_shim(cmd_list[0]):
+                return 127, "", f"failed to launch agent: {exc}"
+            fallback = ["cmd", "/c", "call", cmd_list[0], *cmd_list[1:]]
+            try:
+                proc = _spawn(fallback, cwd, stdout_file, stderr_file)
+            except (OSError, ValueError) as fallback_exc:
+                return 127, "", f"failed to launch agent: {fallback_exc}"
 
-    timed_out = False
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        _kill_process_tree(proc)
-        stdout, stderr = proc.communicate()
-    exit_code = 124 if timed_out else proc.returncode
-    stderr_text = _decode_stream(stderr)
+        timed_out = False
+        try:
+            proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _kill_process_tree(proc)
+            try:
+                proc.wait(timeout=KILL_GRACE_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                pass
+        stdout_file.flush()
+        stderr_file.flush()
+        stdout_size = os.fstat(stdout_file.fileno()).st_size
+        stderr_size = os.fstat(stderr_file.fileno()).st_size
+        stdout_file.seek(0)
+        stderr_file.seek(0)
+        stdout = _decode_stream(stdout_file.read(stdout_size))
+        stderr = _decode_stream(stderr_file.read(stderr_size))
     if timed_out:
-        stderr_text = (stderr_text + "\n[timeout]").strip()
-    return exit_code, _decode_stream(stdout), stderr_text
+        stderr = (stderr + "\n[timeout]").strip()
+    return (124 if timed_out else proc.returncode), stdout, stderr
 
 
 def _changed_paths(worktree: Path, base_commit: str = "") -> list[str]:
