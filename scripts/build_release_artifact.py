@@ -179,6 +179,7 @@ def _write_tar(base: Path, top: str, out: Path) -> None:
             info.gid = 0
             info.uname = ""
             info.gname = ""
+            info.mode = 0o755 if path.is_dir() or relative == "start.sh" else 0o644
             if path.is_file():
                 with path.open("rb") as stream:
                     tar.addfile(info, stream)

@@ -90,6 +90,9 @@ def test_linux_artifact_contains_wheel_assets_and_reused_launcher(
     assert f"{top}/mission-control/assets/index-abc.css" in members
     assert "agency.prototype.pilot_launcher" in members[f"{top}/start.sh"].decode()
     assert "start.sh" in members[f"{top}/README.md"].decode()
+    with tarfile.open(out, "r:gz") as archive:
+        assert archive.getmember(f"{top}/start.sh").mode == 0o755
+        assert archive.getmember(f"{top}/README.md").mode == 0o644
     assert manifest["version"] == VERSION
     assert manifest["target"] == "linux"
     assert manifest["mission_control_files"] == 3
