@@ -55,7 +55,7 @@ jobs:
         run: uv run --no-sync mypy src/
 
   test:
-    name: Test (Python ${{ matrix.python-version }}, ${{ matrix.os }})
+    name: Test (Python ${{ matrix.python-version }}, ${{ matrix.os }}, shard ${{ matrix.shard }}, part ${{ matrix.subshard || 'all' }})
     runs-on: ${{ matrix.os }}
     # Bound each matrix leg so a hung test/transport can never wedge CI forever.
     timeout-minutes: 20
@@ -65,6 +65,26 @@ jobs:
         python-version: ["3.11", "3.12"]
         os: [ubuntu-24.04, windows-latest]
         shard: [1, 2, 3, 4]
+        exclude:
+          - os: ubuntu-24.04
+            shard: 3
+        include:
+          - python-version: "3.11"
+            os: ubuntu-24.04
+            shard: 3
+            subshard: 1
+          - python-version: "3.11"
+            os: ubuntu-24.04
+            shard: 3
+            subshard: 2
+          - python-version: "3.12"
+            os: ubuntu-24.04
+            shard: 3
+            subshard: 1
+          - python-version: "3.12"
+            os: ubuntu-24.04
+            shard: 3
+            subshard: 2
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
@@ -75,17 +95,29 @@ jobs:
         run: pip install "uv==${{ env.UV_VERSION }}"
       - name: Install dependencies
         run: uv sync --frozen --extra dev
-      - name: Run hermetic tests (shard ${{ matrix.shard }}/4)
+      - name: Run hermetic tests (shard ${{ matrix.shard }}/4, part ${{ matrix.subshard || 'all' }})
         shell: bash
         env:
           AGENCY_LLM_PROVIDER: echo
           AGENCY_LLM_MODEL: echo
           AGENCY_BETA_MODE: "0"
           TELEGRAM_BOT_TOKEN: ""
+          TEST_OS: ${{ matrix.os }}
+          TEST_SHARD: ${{ matrix.shard }}
+          TEST_SUBSHARD: ${{ matrix.subshard || '0' }}
         run: |
-          mapfile -t TEST_FILES < <(find tests -type f -name 'test_*.py' -print | sort | awk -v s="${{ matrix.shard }}" 'NR % 4 == s - 1')
-          echo "shard ${{ matrix.shard }}/4: ${#TEST_FILES[@]} test modules"
-          uv run --no-sync pytest "${TEST_FILES[@]}" -v --tb=short --cov=agency --cov-report=xml --cov-report=term-missing
+          mapfile -t ALL_TEST_FILES < <(find tests -type f -name 'test_*.py' -print | LC_ALL=C sort)
+          if [[ "$TEST_OS" == "ubuntu-24.04" && "$TEST_SHARD" == "3" ]]; then
+            mapfile -t SHARD_FILES < <(printf '%s\n' "${ALL_TEST_FILES[@]}" | awk 'NR % 4 == 2')
+            mapfile -t TEST_FILES < <(printf '%s\n' "${SHARD_FILES[@]}" | awk -v s="$TEST_SUBSHARD" 'NR % 2 == s - 1')
+            PYTEST_OPTS=(-o faulthandler_timeout=60)
+            echo "shard 3/4 subshard $TEST_SUBSHARD/2: ${#TEST_FILES[@]} test modules"
+          else
+            mapfile -t TEST_FILES < <(printf '%s\n' "${ALL_TEST_FILES[@]}" | awk -v s="$TEST_SHARD" 'NR % 4 == s - 1')
+            PYTEST_OPTS=()
+            echo "shard $TEST_SHARD/4: ${#TEST_FILES[@]} test modules"
+          fi
+          uv run --no-sync pytest "${TEST_FILES[@]}" -v --tb=short --cov=agency --cov-report=xml --cov-report=term-missing "${PYTEST_OPTS[@]}"
       - name: Core smoke script (offline)
         env:
           AGENCY_LLM_PROVIDER: echo

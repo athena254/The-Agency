@@ -28,13 +28,23 @@ concurrency:
 
 jobs:
   gates:
-    name: Gate set at pinned revision (${{ matrix.os }}, shard ${{ matrix.shard }}/4)
+    name: Gate set at pinned revision (${{ matrix.os }}, shard ${{ matrix.shard }}/4, part ${{ matrix.subshard || 'all' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-latest]
         shard: [1, 2, 3, 4]
+        exclude:
+          - os: ubuntu-24.04
+            shard: 3
+        include:
+          - os: ubuntu-24.04
+            shard: 3
+            subshard: 1
+          - os: ubuntu-24.04
+            shard: 3
+            subshard: 2
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,17 +75,29 @@ jobs:
         run: uv run --no-sync ruff format --check src/ tests/
       - name: Strict mypy
         run: uv run --no-sync mypy src/
-      - name: Hermetic Python tests (shard ${{ matrix.shard }}/4)
+      - name: Hermetic Python tests (shard ${{ matrix.shard }}/4, part ${{ matrix.subshard || 'all' }})
         shell: bash
         env:
           AGENCY_LLM_PROVIDER: echo
           AGENCY_LLM_MODEL: echo
           AGENCY_BETA_MODE: "0"
           TELEGRAM_BOT_TOKEN: ""
+          TEST_OS: ${{ matrix.os }}
+          TEST_SHARD: ${{ matrix.shard }}
+          TEST_SUBSHARD: ${{ matrix.subshard || '0' }}
         run: |
-          mapfile -t TEST_FILES < <(find tests -type f -name 'test_*.py' -print | sort | awk -v s="${{ matrix.shard }}" 'NR % 4 == s - 1')
-          echo "shard ${{ matrix.shard }}/4: ${#TEST_FILES[@]} test modules"
-          uv run --no-sync pytest "${TEST_FILES[@]}" -q --tb=short
+          mapfile -t ALL_TEST_FILES < <(find tests -type f -name 'test_*.py' -print | LC_ALL=C sort)
+          if [[ "$TEST_OS" == "ubuntu-24.04" && "$TEST_SHARD" == "3" ]]; then
+            mapfile -t SHARD_FILES < <(printf '%s\n' "${ALL_TEST_FILES[@]}" | awk 'NR % 4 == 2')
+            mapfile -t TEST_FILES < <(printf '%s\n' "${SHARD_FILES[@]}" | awk -v s="$TEST_SUBSHARD" 'NR % 2 == s - 1')
+            PYTEST_OPTS=(-o faulthandler_timeout=60)
+            echo "shard 3/4 subshard $TEST_SUBSHARD/2: ${#TEST_FILES[@]} test modules"
+          else
+            mapfile -t TEST_FILES < <(printf '%s\n' "${ALL_TEST_FILES[@]}" | awk -v s="$TEST_SHARD" 'NR % 4 == s - 1')
+            PYTEST_OPTS=()
+            echo "shard $TEST_SHARD/4: ${#TEST_FILES[@]} test modules"
+          fi
+          uv run --no-sync pytest "${TEST_FILES[@]}" -q --tb=short "${PYTEST_OPTS[@]}"
       - name: Core smoke script (offline)
         env:
           AGENCY_LLM_PROVIDER: echo
