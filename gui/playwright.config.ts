@@ -33,6 +33,10 @@ const MOBILE_PORT = Number(process.env.AGENCY_E2E_MOBILE_PORT ?? DESKTOP_PORT + 
 const GOVERNED_DESKTOP_PORT = Math.max(DESKTOP_PORT, MOBILE_PORT) + 1
 const GOVERNED_MOBILE_PORT = GOVERNED_DESKTOP_PORT + 1
 const governedJourney = /keeps governed evidence across reload and expiry/
+const retryJourney = /retry after an ambiguous response reuses the exact request ID and body/
+const isolatedJourneys = /keeps governed evidence across reload and expiry|retry after an ambiguous response reuses the exact request ID and body/
+const RETRY_DESKTOP_PORT = GOVERNED_MOBILE_PORT + 1
+const RETRY_MOBILE_PORT = RETRY_DESKTOP_PORT + 1
 const RUN_ID = `${process.pid}-${Date.now()}`
 const baseURL = (port: number) => `http://127.0.0.1:${port}`
 
@@ -63,10 +67,12 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', grepInvert: governedJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
-    { name: 'mobile', grepInvert: governedJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
+    { name: 'desktop', grepInvert: isolatedJourneys, use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
+    { name: 'mobile', grepInvert: isolatedJourneys, use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
     { name: 'governed-desktop', grep: governedJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(GOVERNED_DESKTOP_PORT) } },
     { name: 'governed-mobile', grep: governedJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(GOVERNED_MOBILE_PORT) } },
+    { name: 'retry-desktop', grep: retryJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(RETRY_DESKTOP_PORT) } },
+    { name: 'retry-mobile', grep: retryJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(RETRY_MOBILE_PORT) } },
   ],
   webServer: [
     webServer(DESKTOP_PORT, 'desktop'),
@@ -74,5 +80,7 @@ export default defineConfig({
     // The multi-turn journey needs a fresh owner quota on each device.
     webServer(GOVERNED_DESKTOP_PORT, 'governed-desktop'),
     webServer(GOVERNED_MOBILE_PORT, 'governed-mobile'),
+    webServer(RETRY_DESKTOP_PORT, 'retry-desktop'),
+    webServer(RETRY_MOBILE_PORT, 'retry-mobile'),
   ],
 })

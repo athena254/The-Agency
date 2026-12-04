@@ -940,12 +940,6 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 320, height: 720 
     await page.keyboard.press('Enter')
     await expect.poll(() => new URL(page.url()).searchParams.get('view')).toBe('candidate')
 
-    const search = panel.getByLabel('Search symbols or files')
-    await search.focus()
-    await page.keyboard.type('a')
-    await expect(search).toHaveValue('a')
-    await search.fill('')
-
     if (state?.status === 'ready' && state.results.length) {
       const result = panel.locator('button[data-result-id]').first()
       await expect.poll(async () => result.count()).toBeGreaterThan(0)
@@ -963,6 +957,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 320, height: 720 
         await expect(panel.locator(T.repoMapResults)).toBeVisible()
       }
     }
+
+    const search = panel.getByLabel('Search symbols or files')
+    await search.focus()
+    await page.keyboard.type('a')
+    await expect(search).toHaveValue('a')
+    await search.fill('')
 
     const overflow = await page.evaluate(() => {
       const scope = globalThis as unknown as {
