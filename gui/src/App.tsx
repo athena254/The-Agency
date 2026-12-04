@@ -57,7 +57,7 @@ const PAGES: { path: string; title: string; subtitle: string; element: ReactNode
   {
     path: '/memories',
     title: 'Memories',
-    subtitle: 'Read-only memory store view',
+    subtitle: 'Workspace-scoped recall, proposals and Markdown files',
     element: <MemoriesPage />,
   },
   {

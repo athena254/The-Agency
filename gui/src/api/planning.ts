@@ -239,6 +239,13 @@ export interface BoardCard {
 
 export const PLANNING_STATUSES = ['backlog', 'ready', 'in_progress', 'done']
 
+/**
+ * Additive executor hints. An owner pilot may publish the agent that actually
+ * executed a task separately from the thread creator; prefer that field when
+ * a server supplies it and fall back to the creator only as a last resort.
+ */
+type ExecutorFields = { executor_agent_id?: string | null; executed_by?: string | null }
+
 /** Execution state mapping from spec �3.1; unknown labels stay raw in `status`. */
 export function executionGroup(
   task: OwnerTaskView,
@@ -248,6 +255,15 @@ export function executionGroup(
   const observedState = String(observed?.status ?? '').toLowerCase()
   const reason = task.error_code ?? observed?.error ?? null
   const terminal = ['COMPLETED', 'FAILED', 'CANCELLED', 'DENIED', 'UNCERTAIN']
+  const taskExecutor = task as OwnerTaskView & ExecutorFields
+  const observedExecutor = observed as (ObserveTask & ExecutorFields) | undefined
+  const executorId =
+    taskExecutor.executor_agent_id ??
+    observedExecutor?.executor_agent_id ??
+    taskExecutor.executed_by ??
+    observedExecutor?.executed_by ??
+    observed?.created_by ??
+    null
   let group = 'other'
   if (task.cancel_requested && !terminal.includes(state)) group = 'stop'
   else if (state === 'ADMITTED' || observedState === 'queued') group = 'queued'
@@ -263,14 +279,16 @@ export function executionGroup(
     type: 'execution',
     group,
     status: task.state,
-    actualAgent: observed?.created_by ? { id: observed.created_by, label: observed.created_by } : null,
+    actualAgent: executorId ? { id: executorId, label: executorId } : null,
     plannedAgent: null,
     dueDate: null,
     priority: null,
     updatedAt: task.updated_at ?? observed?.updated_at ?? null,
     reason: group === 'attention' ? reason ?? `Execution reported ${task.state}.` : null,
     outcome: terminal.includes(state) ? reason ?? state : null,
-    stopRequested: task.cancel_requested,
+    // A settled cancellation stays as history, not a live request. Claiming an
+    // active stop after settlement is misleading, so only non-terminal states show it.
+    stopRequested: task.cancel_requested && !terminal.includes(state),
     threadId: task.thread_id,
     jobId: null,
     evidenceId: null,
