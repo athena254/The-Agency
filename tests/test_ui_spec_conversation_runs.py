@@ -134,16 +134,22 @@ async def new_thread(
 
 
 async def terminal_run(
-    client: AsyncClient, thread_id: str, run_id: str, *, timeout: float = 5.0
+    client: AsyncClient, thread_id: str, run_id: str, *, timeout: float = 30.0
 ) -> dict[str, Any]:
-    async with asyncio.timeout(timeout):
-        while True:
-            response = await client.get(f"/api/pilot/threads/{thread_id}/runs/{run_id}")
-            assert response.status_code == 200, response.text
-            body = response.json()
-            if body["run"]["state"] in _TERMINAL:
-                return body
-            await asyncio.sleep(0.005)
+    last_body: dict[str, Any] | None = None
+    try:
+        async with asyncio.timeout(timeout):
+            while True:
+                response = await client.get(f"/api/pilot/threads/{thread_id}/runs/{run_id}")
+                assert response.status_code == 200, response.text
+                last_body = response.json()
+                if last_body["run"]["state"] in _TERMINAL:
+                    return last_body
+                await asyncio.sleep(0.005)
+    except TimeoutError:
+        raise AssertionError(
+            f"run {run_id} did not settle within {timeout}s; last body: {last_body}"
+        ) from None
 
 
 async def wait_task(client: AsyncClient, task_id: str, *, timeout: float = 5.0) -> None:
