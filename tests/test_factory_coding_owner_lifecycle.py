@@ -103,6 +103,7 @@ async def test_stop_waits_actual_retained_work_before_owned_closure(
     entered, release = asyncio.Event(), asyncio.Event()
     host_entered, host_release = threading.Event(), threading.Event()
     close_events, stop_results = [], []
+    negative_drain = asyncio.Event()
     client = c.http_client
     original_stage = service._store.stage_coding_result
     original_native_stop = c.executor.stop
@@ -126,6 +127,8 @@ async def test_stop_waits_actual_retained_work_before_owned_closure(
     async def observe_stop(**kw):
         result = await original_native_stop(**kw)
         stop_results.append(result)
+        if result is False:
+            negative_drain.set()
         return result
 
     for obj, label in [
@@ -164,7 +167,7 @@ async def test_stop_waits_actual_retained_work_before_owned_closure(
         else:
             await asyncio.wait_for(entered.wait(), 10)
         stopping = asyncio.create_task(service.stop())
-        await asyncio.sleep(0.12)
+        await asyncio.wait_for(negative_drain.wait(), 10)
         assert not stopping.done()
         assert not service._closed and service._ready
         assert close_events == []
