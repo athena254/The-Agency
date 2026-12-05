@@ -394,8 +394,11 @@ test('calendar owner events support create, edit and confirmed delete', async ({
 
   await page.locator(T.calendarEvent).filter({ hasText: edited }).first().click()
   await page.getByRole('button', { name: /delete/i }).first().click()
-  await expect(page.getByRole('dialog')).toContainText(/confirm|delete/i)
-  const confirm = page.getByRole('dialog').getByRole('button', { name: /delete|confirm/i }).first()
+  const confirmDialog = page.getByRole('dialog')
+  await expect(confirmDialog).toContainText(/confirm|delete/i)
+  await expect(confirmDialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
+  const confirm = confirmDialog.getByRole('button', { name: 'Delete event', exact: true })
+  await page.keyboard.press('Tab')
   await expect(confirm).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.locator(T.calendarEvent).filter({ hasText: edited })).toHaveCount(0)

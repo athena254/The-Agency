@@ -37,6 +37,9 @@ const retryJourney = /retry after an ambiguous response reuses the exact request
 const isolatedJourneys = /keeps governed evidence across reload and expiry|retry after an ambiguous response reuses the exact request ID and body/
 const RETRY_DESKTOP_PORT = GOVERNED_MOBILE_PORT + 1
 const RETRY_MOBILE_PORT = RETRY_DESKTOP_PORT + 1
+const UX_DESKTOP_PORT = RETRY_MOBILE_PORT + 1
+const UX_MOBILE_PORT = UX_DESKTOP_PORT + 1
+const isolatedUX = /ux-(a11y|executor)\.spec\.ts$/
 const RUN_ID = `${process.pid}-${Date.now()}`
 const baseURL = (port: number) => `http://127.0.0.1:${port}`
 
@@ -67,12 +70,14 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', grepInvert: isolatedJourneys, use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
-    { name: 'mobile', grepInvert: isolatedJourneys, use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
+    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: isolatedUX, use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
+    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: isolatedUX, use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
     { name: 'governed-desktop', grep: governedJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(GOVERNED_DESKTOP_PORT) } },
     { name: 'governed-mobile', grep: governedJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(GOVERNED_MOBILE_PORT) } },
     { name: 'retry-desktop', grep: retryJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(RETRY_DESKTOP_PORT) } },
     { name: 'retry-mobile', grep: retryJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(RETRY_MOBILE_PORT) } },
+    { name: 'ux-desktop', testMatch: isolatedUX, use: { ...devices['Desktop Chrome'], baseURL: baseURL(UX_DESKTOP_PORT) } },
+    { name: 'ux-mobile', testMatch: isolatedUX, use: { ...devices['Pixel 7'], baseURL: baseURL(UX_MOBILE_PORT) } },
   ],
   webServer: [
     webServer(DESKTOP_PORT, 'desktop'),
@@ -82,5 +87,8 @@ export default defineConfig({
     webServer(GOVERNED_MOBILE_PORT, 'governed-mobile'),
     webServer(RETRY_DESKTOP_PORT, 'retry-desktop'),
     webServer(RETRY_MOBILE_PORT, 'retry-mobile'),
+    // These journeys consume owner quota and seed a queued Forge job.
+    webServer(UX_DESKTOP_PORT, 'ux-desktop'),
+    webServer(UX_MOBILE_PORT, 'ux-mobile'),
   ],
 })
