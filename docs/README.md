@@ -9,6 +9,8 @@ direction documents are [SOURCE_CONSOLIDATED_BRIEF.md](SOURCE_CONSOLIDATED_BRIEF
 ## Status and planning
 
 - [CURRENT_STATE.md](CURRENT_STATE.md): implemented surfaces, verification, limits.
+- [FIRST_RELEASE_EVIDENCE.md](FIRST_RELEASE_EVIDENCE.md): Tasks 1–4 capability slice,
+  gate totals, saved journey evidence and legacy/Lattice reconciliation.
 - [ROADMAP.md](ROADMAP.md): build order.
 - [KNOWN_ISSUES.md](KNOWN_ISSUES.md): open problems.
 - [PRODUCTION_READINESS_PLAN.md](PRODUCTION_READINESS_PLAN.md): gated engineering plan.

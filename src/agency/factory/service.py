@@ -51,6 +51,7 @@ from agency.kernel.identity import (
     parse_role,
     validate_agent_role,
 )
+from agency.kernel.identity_admission import require_admissible
 from agency.kernel.policies import ActionClass
 
 logger = structlog.get_logger(__name__)
@@ -1474,10 +1475,11 @@ class AgentFactory:
     ) -> Blueprint:
         """Record an owner-approved classification for a legacy blueprint.
 
-        Classification is the only way an UNCLASSIFIED historical record may
-        enter the active roster. It needs the trusted ``agent.classify``
-        permission and durable evidence; the typed role is then validated like
-        any newly issued identity.
+        Only an UNCLASSIFIED row may be typed. An ACTIVE typed row is never
+        rewritten beneath a running identity, and the typed result must pass
+        the same admission gate as any other live identity. A stale live
+        registration for an ACTIVE legacy row is reconciled after the audit
+        commits.
         """
         if not _is_nonblank(actor):
             raise ValueError("classification actor must be nonblank.")
@@ -1503,51 +1505,54 @@ class AgentFactory:
         )
         binding = self._normalize_binding(task_binding)
         bp = self.get(blueprint_id, version)
-        classified = Blueprint(
-            blueprint_id=bp.blueprint_id,
-            version=bp.version,
-            name=bp.name,
-            domain=bp.domain,
-            capabilities=bp.capabilities,
-            capability_ceilings=bp.capability_ceilings,
-            tool_requirements=bp.tool_requirements,
-            skill_refs=bp.skill_refs,
-            workflow_refs=bp.workflow_refs,
-            prompt_refs=bp.prompt_refs,
-            prompt_params=bp.prompt_params,
-            prompt_override=bp.prompt_override,
-            creator=bp.creator,
-            status=bp.status,
-            approver=bp.approver,
-            evidence=bp.evidence,
-            runtime_agent_id=bp.runtime_agent_id,
-            created_at=bp.created_at,
-            updated_at=bp.updated_at,
-            metadata=bp.metadata,
-            skill_profile_json=bp.skill_profile_json,
-            capability_manifest_json=bp.capability_manifest_json,
+        if bp.status is BlueprintStatus.ACTIVE and bp.role is not Role.UNCLASSIFIED:
+            raise ValueError("ACTIVE typed blueprint cannot be reclassified (fail closed).")
+        owner = owner_id.strip() if isinstance(owner_id, str) else ""
+        if not owner:
+            raise ValueError("classification requires a nonblank owner_id.")
+        classified = replace(
+            bp,
             role=typed_role,
-            owner_id=owner_id.strip(),
+            owner_id=owner,
             parent_id=parent_id,
             identity_source=typed_source,
             task_binding=binding,
         )
         self._validate_typed_blueprint(classified)
+        self._check_singleton_role(classified)
+        existing = self._kernels.list_agents(include_revoked=True)
+        candidate = self._agent_from_blueprint(classified, agent_id=bp.runtime_agent_id)
+        require_admissible(candidate, existing=existing)
+        if parent_id:
+            parent_identity = next(
+                (
+                    identity
+                    for identity in existing
+                    if identity.id == parent_id
+                    or identity.metadata.get("blueprint_id") == parent_id
+                ),
+                None,
+            )
+            if parent_identity is not None:
+                require_admissible(parent_identity, existing=existing)
+
         now = _now_iso()
         with self._conn:
             cur = self._conn.execute(
                 "UPDATE blueprints SET role = ?, owner_id = ?, parent_id = ?,"
                 " identity_source = ?, task_binding_json = ?, updated_at = ?"
-                " WHERE blueprint_id = ? AND version = ?",
+                " WHERE blueprint_id = ? AND version = ? AND status = ?"
+                " AND role = 'unclassified'",
                 (
                     typed_role.value,
-                    classified.owner_id,
+                    owner,
                     parent_id,
                     typed_source.value,
                     json.dumps(binding.model_dump(mode="json")) if binding else "",
                     now,
                     blueprint_id,
                     version,
+                    bp.status.value,
                 ),
             )
             if cur.rowcount != 1:
@@ -1557,7 +1562,38 @@ class AgentFactory:
                 " to_status, actor, evidence, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (blueprint_id, version, bp.status.value, bp.status.value, actor, ev, now),
             )
+        self._reconcile_classified_identity(bp, candidate)
         return self.get(blueprint_id, version)
+
+    def _reconcile_classified_identity(self, bp: Blueprint, candidate: Agent) -> None:
+        """Replace a stale live identity for an ACTIVE legacy row in place."""
+        if bp.status is not BlueprintStatus.ACTIVE or not bp.runtime_agent_id:
+            return
+        runtime_id = bp.runtime_agent_id
+        kernel_identity = self._kernels.get(runtime_id)
+        runtime_record = self._runtimes.get_agent(runtime_id)
+        if kernel_identity is None and runtime_record is None:
+            return
+        stale = (
+            kernel_identity is None
+            or runtime_record is None
+            or kernel_identity.revoked
+            or kernel_identity.role != candidate.role
+            or kernel_identity.owner_id != candidate.owner_id
+            or kernel_identity.parent_id != candidate.parent_id
+            or kernel_identity.identity_source != candidate.identity_source
+            or kernel_identity.task_binding != candidate.task_binding
+            or kernel_identity.metadata != candidate.metadata
+            or runtime_record.agent is not kernel_identity
+        )
+        if not stale:
+            return
+        if runtime_record is not None:
+            self._runtimes.deregister(runtime_id)
+        if kernel_identity is not None:
+            self._kernels.deregister(runtime_id)
+        self._kernels.register(candidate)
+        self._runtimes.register(candidate)
 
     def get(self, blueprint_id: str, version: str) -> Blueprint:
         """Return one blueprint snapshot; unknown raises KeyError."""

@@ -1028,7 +1028,7 @@ def test_legacy_blueprint_rows_stay_readable_but_need_classification(tmp_path) -
             "legacy",
             "1.0.0",
             "Legacy",
-            "general",
+            "research",
             '["inspect"]',
             "[]",
             "[]",
@@ -1385,5 +1385,209 @@ def test_recovery_and_rollback_revalidate_revoked_dependency(tmp_path) -> None:
             fac.recover_active("analyst", "1.0.0", actor="recovery-operator", evidence="restart")
         assert kernels.get_required(old.id).revoked is False
         assert fac.get("analyst", "1.0.0").status is BlueprintStatus.ACTIVE
+    finally:
+        fac.close()
+
+
+# ---------------------------------------------------------------------------
+# Classification hardening (gaps.md:583)
+# ---------------------------------------------------------------------------
+
+
+def _legacy_row(fac: AgentFactory, bid: str, **over):
+    args = {
+        "blueprint_id": bid,
+        "version": "1.0.0",
+        "name": bid.replace("-", " ").title(),
+        "domain": "research",
+        "creator": "legacy-import",
+    }
+    args.update(over)
+    return fac.create(**args)
+
+
+def test_classify_refuses_active_typed_blueprint(tmp_path) -> None:
+    fac, kernels, _ = _typed_factory(tmp_path)
+    try:
+        _approve_activate(fac, _typed_draft(fac, "coding-domain", Role.DOMAIN).blueprint_id)
+        with pytest.raises(ValueError, match="ACTIVE"):
+            fac.classify(
+                "coding-domain",
+                "1.0.0",
+                role=Role.BUTLER,
+                owner_id="owner-a",
+                actor="lead",
+                evidence="attempted rewrite",
+            )
+        assert fac.get("coding-domain", "1.0.0").role is Role.DOMAIN
+        assert kernels.list_agents()[0].role is Role.DOMAIN
+    finally:
+        fac.close()
+
+
+@pytest.mark.parametrize("role", [Role.BUTLER, Role.BLACKSMITH])
+def test_classify_refuses_duplicate_singleton(tmp_path, role: Role) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        _approve_activate(fac, _typed_draft(fac, "first-" + role.value, role).blueprint_id)
+        _legacy_row(fac, "legacy-" + role.value)
+        with pytest.raises(ValueError, match="singleton|already"):
+            fac.classify(
+                "legacy-" + role.value,
+                "1.0.0",
+                role=role,
+                owner_id="owner-a",
+                actor="lead",
+                evidence="roster mapping",
+            )
+        assert fac.get("legacy-" + role.value, "1.0.0").role is Role.UNCLASSIFIED
+    finally:
+        fac.close()
+
+
+def test_classify_refuses_revoked_live_parent(tmp_path) -> None:
+    fac, kernels, _ = _typed_factory(tmp_path)
+    try:
+        parent = _approve_activate(
+            fac, _typed_draft(fac, "coding-domain", Role.DOMAIN).blueprint_id
+        )
+        kernels.revoke(parent.id)
+        _legacy_row(fac, "legacy-child", domain="coding")
+        with pytest.raises(ValueError, match="parent|revoked|admitted"):
+            fac.classify(
+                "legacy-child",
+                "1.0.0",
+                role=Role.SPECIALIZED,
+                owner_id="owner-a",
+                parent_id="coding-domain",
+                actor="lead",
+                evidence="child mapping",
+            )
+        assert fac.get("legacy-child", "1.0.0").role is Role.UNCLASSIFIED
+    finally:
+        fac.close()
+
+
+def test_classify_reconciles_stale_live_identity(tmp_path) -> None:
+    from agency.kernel.identity_admission import assert_admissible
+
+    fac, kernels, runtimes = _typed_factory(tmp_path)
+    try:
+        _legacy_row(fac, "legacy-live")
+        fac.approve("legacy-live", "1.0.0", approver="approver", evidence="legacy approval")
+        stale = fac.activate("legacy-live", "1.0.0")
+        assert stale.role is Role.UNCLASSIFIED
+        classified = fac.classify(
+            "legacy-live",
+            "1.0.0",
+            role=Role.DOMAIN,
+            owner_id="owner-a",
+            actor="lead",
+            evidence="owner-approved mapping",
+        )
+        assert classified.role is Role.DOMAIN
+        live = kernels.get_required(stale.id)
+        assert live.role is Role.DOMAIN
+        assert live.revoked is False
+        assert assert_admissible(live).admitted is True
+        assert runtimes.get_agent(stale.id).agent is live
+        assert len(kernels.list_agents(include_revoked=True)) == 1
+    finally:
+        fac.close()
+
+
+@pytest.mark.parametrize(
+    ("actor", "evidence"),
+    [("", "evidence"), ("  ", "evidence"), ("lead", ""), ("lead", "   ")],
+)
+def test_classify_requires_actor_and_nonblank_evidence(tmp_path, actor: str, evidence: str) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        _legacy_row(fac, "legacy-fields")
+        with pytest.raises(ValueError):
+            fac.classify(
+                "legacy-fields",
+                "1.0.0",
+                role=Role.DOMAIN,
+                owner_id="owner-a",
+                actor=actor,
+                evidence=evidence,
+            )
+    finally:
+        fac.close()
+
+
+def test_classify_evidence_length_bound(tmp_path) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        _legacy_row(fac, "legacy-long")
+        with pytest.raises(ValueError, match="4096"):
+            fac.classify(
+                "legacy-long",
+                "1.0.0",
+                role=Role.DOMAIN,
+                owner_id="owner-a",
+                actor="lead",
+                evidence="x" * 4097,
+            )
+    finally:
+        fac.close()
+
+
+def test_classify_authorizer_is_mandatory_and_fail_closed(tmp_path) -> None:
+    fac, _, _ = _typed_factory(tmp_path, authorizer=None)
+    try:
+        _legacy_row(fac, "legacy-no-auth")
+        with pytest.raises(PermissionError):
+            fac.classify(
+                "legacy-no-auth",
+                "1.0.0",
+                role=Role.DOMAIN,
+                owner_id="owner-a",
+                actor="lead",
+                evidence="mapping",
+            )
+    finally:
+        fac.close()
+
+    def _approve_only(actor: str, permission: str) -> bool:
+        return permission == "agent.approve"
+
+    def _broken(actor: str, permission: str) -> bool:
+        raise RuntimeError("authorizer unavailable")
+
+    for label, authorizer in (("wrong-permission", _approve_only), ("broken", _broken)):
+        second, _, _ = _typed_factory(tmp_path / label, authorizer=authorizer)
+        try:
+            _legacy_row(second, "legacy-denied")
+            with pytest.raises(PermissionError):
+                second.classify(
+                    "legacy-denied",
+                    "1.0.0",
+                    role=Role.DOMAIN,
+                    owner_id="owner-a",
+                    actor="lead",
+                    evidence="mapping",
+                )
+        finally:
+            second.close()
+
+
+def test_classify_writes_factory_event(tmp_path) -> None:
+    fac, _, _ = _typed_factory(tmp_path)
+    try:
+        _legacy_row(fac, "legacy-event")
+        fac.classify(
+            "legacy-event",
+            "1.0.0",
+            role=Role.DOMAIN,
+            owner_id="owner-a",
+            actor="lead",
+            evidence="mapped",
+        )
+        events = fac.list_events("legacy-event", "1.0.0")
+        assert events[-1]["actor"] == "lead"
+        assert events[-1]["evidence"] == "mapped"
+        assert events[-1]["from_status"] == events[-1]["to_status"] == "DRAFT"
     finally:
         fac.close()
