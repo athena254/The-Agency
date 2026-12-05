@@ -58,11 +58,11 @@ async function createTaskViaApi(
   threadId: string,
 ): Promise<{ taskId: string; requestId: string }> {
   const requestId = `ux-task-${uniqueId()}`
-  const response = await page.request.post('/api/pilot/tasks', {
+  const response = await page.request.post('/api/e2e/admit-owner-task', {
     headers: { ...authHeaders(), 'X-Prototype-CSRF': await csrfToken(page), 'Content-Type': 'application/json' },
     data: { request_id: requestId, thread_id: threadId, message: `ux a11y message ${uniqueId()}` },
   })
-  expect([200, 202]).toContain(response.status())
+  expect(response.status(), await response.text()).toBe(201)
   const body = (await response.json()) as { task_id: string; state: string }
   expect(body.state).toBe('ADMITTED')
   return { taskId: body.task_id, requestId }

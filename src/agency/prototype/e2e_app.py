@@ -23,7 +23,7 @@ from pydantic import SecretStr
 
 from agency.admission.auth import OwnerAuthenticator
 from agency.admission.budget import OwnerBudgetAdapter
-from agency.admission.models import PilotError
+from agency.admission.models import OwnerTaskRequest, PilotError
 from agency.admission.service import OwnerPilotService
 from agency.admission.store import OwnerPilotStore
 from agency.butler.service import ButlerService
@@ -59,6 +59,7 @@ from agency.orchestrator import AgencyOrchestrator
 from agency.prototype.app import create_app
 from agency.prototype.forge_api import ForgeGateway
 from agency.prototype.owner_guard import guard_owner_request
+from agency.prototype.pilot import _boundary
 from agency.skills.executor import OperationRegistry
 from agency.skills.registry import SkillSpec, SkillStatus
 from agency.telegram.budget_store import BetaBudgetStore
@@ -447,6 +448,21 @@ def create_e2e_app() -> FastAPI:
     app.state.forge_repository_map_enabled = True
     forge_db = directory / "forge_jobs.db"
     app.state.forge_gateway = ForgeGateway(forge_db, repository, ops=_ClaimOnlyForgeOps(forge_db))
+
+    @app.post("/api/e2e/admit-owner-task", status_code=201)
+    async def admit_owner_task(
+        request: Request, payload: OwnerTaskRequest
+    ) -> dict[str, str | None]:
+        # Seed a real admission without starting execution so the cancellation
+        # journey tests the pre-dispatch state on every host.
+        _, principal, _ = await _boundary(request, write=True)
+        row = await store.admit(
+            principal,
+            payload.request_id,
+            operation="turn",
+            payload={"thread_id": payload.thread_id, "message": payload.message},
+        )
+        return {"task_id": row.task_id, "state": row.state}
 
     @app.post("/api/e2e/seed-repository-map")
     async def seed_repository_map(request: Request) -> JSONResponse:

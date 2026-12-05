@@ -105,7 +105,9 @@ test('the requested recipient and the actual executor stay distinct labels', asy
   expect([200, 202], `task admission must succeed: ${admitted.status()}`).toContain(admitted.status())
 
   const transcript = butler.locator(T.transcript)
-  const messageCard = transcript.locator('article').filter({ hasText: bodyText }).first()
+  const messageCard = transcript
+    .getByRole('article', { name: 'Message from Owner' })
+    .filter({ has: page.getByText(bodyText, { exact: true }) })
   await expect(messageCard).toBeVisible({ timeout: 20_000 })
 
   // Two distinct, always-present labels, even for legacy rows with no
