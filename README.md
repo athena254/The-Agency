@@ -1,33 +1,16 @@
 # The Agency
 
-The Agency is a governed multi-agent execution system. A human talks to a Butler
-gateway, an orchestrator routes work to agents and tools, and every state change
-passes through kernel policies, an audit log and sandbox isolation. The point is
-autonomous work that stays bounded and provable, with a human holding the release
-decision.
+The Agency is a governed multi-agent execution system. You talk to a Butler
+gateway. An orchestrator routes work to agents and tools. Every state change
+goes through kernel policies, an audit log and sandbox isolation. A human
+makes the release decision.
 
-**Status: pre-production prototype.** It is not daily-driver qualified and not a
-deployed production runtime. Beta model/tool ingress is disabled, and the legacy
-HTTP business routes return 503 by design until peer execution authorization
-exists. [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) records what is implemented,
-what was verified and at which revision. Treat everything else as planned.
-
-## What works today
-
-- A single-owner pilot service over local HTTP: durable threads and tasks, three
-  read-only tools (calculator, utc_time, web_search), attempt quotas, and typed
-  receipts for verified work.
-- Two browser surfaces: the dependency-free pilot workspace and the Mission
-  Control console (React, built assets committed so a clone can serve it).
-- Forge, a bounded software factory. Inspection, a static security scan, isolated
-  test runs and review compose into one pipeline with SQLite evidence. Forge
-  never authorizes its own merge or release; shipping needs human approval.
-- Versioned agent, skill and workflow registries.
-- Scoped memory (SMS) with an optional pinned Honcho mirror.
-- Two terminal UIs (`agency tui` and `forge`) and a bounded autonomous loop.
-
-Isolation and security are implemented but not independently audited. Do not
-treat this codebase as production-hardened.
+Status: pre-production prototype. It has not been qualified for daily use, and
+it is not a deployed production runtime. Beta model/tool ingress is disabled.
+The legacy HTTP business routes return 503 by design until peer execution
+authorization exists. [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) records
+what is implemented, what was verified and at which revision. Treat everything
+else as planned.
 
 ## Quick start
 
@@ -40,8 +23,8 @@ agency --help
 ```
 
 The LLM backend can be a local Ollama or any OpenAI-compatible endpoint. Set
-`AGENCY_LLM_PROVIDER`, `AGENCY_LLM_MODEL` and the matching key in `.env`. Keys
-live in `.env` only, never in code, logs or commits.
+`AGENCY_LLM_PROVIDER`, `AGENCY_LLM_MODEL` and the matching key in `.env`. Keep
+keys in `.env` only. Do not put them in code, logs, or commits.
 
 ```bash
 agency start                              # API server on http://127.0.0.1:8000
@@ -54,7 +37,7 @@ python -m agency.prototype.pilot_launcher # single-owner pilot + console
 launcher binds loopback only and creates its own owner token. Container
 artifacts and box deployment are covered in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-Tests and gates (these match CI):
+Tests and gates (the same commands CI runs):
 
 ```bash
 python -m pytest tests/ -q
@@ -63,6 +46,23 @@ ruff format --check src/ tests/
 python -m mypy src/
 node --test tests/*.test.mjs
 ```
+
+## What works today
+
+- A single-owner pilot service over local HTTP: durable threads and tasks, three
+  read-only tools (calculator, utc_time, web_search), attempt quotas, and typed
+  receipts for verified work.
+- Two browser surfaces: the dependency-free pilot workspace and the Mission
+  Control console (React, built assets committed so a clone can serve it).
+- Forge, a bounded software factory. Inspection, a static security scan,
+  isolated test runs and review run as one pipeline with SQLite evidence. Forge
+  never authorizes its own merge or release. Shipping requires human approval.
+- Versioned agent, skill and workflow registries.
+- Scoped memory (SMS) with an optional pinned Honcho mirror.
+- Two terminal UIs (`agency tui` and `forge`) and a bounded autonomous loop.
+
+Isolation and security are implemented. They have not been independently
+audited. Do not treat this codebase as production-hardened.
 
 ## Repository layout
 
@@ -85,17 +85,18 @@ ops/          owner trial bridges
 - [Architecture](docs/ARCHITECTURE.md), [deployment](docs/DEPLOYMENT.md),
   [roadmap](docs/ROADMAP.md), [known issues](docs/KNOWN_ISSUES.md).
 - [docs/archive/](docs/archive/README.md): historical handoffs, research and
-  verification records, kept for provenance.
+  verification records retained for provenance.
 
 ## Boundaries
 
-ATHENA is a separate peer platform, not an Agency component; no core capability
-depends on it. The
-[Athena-global-skills](https://github.com/athena254/Athena-global-skills) repo is
-a source of patterns, not a dependency; nothing is auto-imported from it. Other
-projects are consumed over HTTP, never vendored, and Forge's reviewer is
-Agency-native. The spec set lives in `docs/SPEC_*.md`; Forge treats those paths
-as protected, so changing them needs explicit human approval.
+ATHENA is a separate peer platform. It is not an Agency component, and no
+Agency core capability depends on it. The
+[Athena-global-skills](https://github.com/athena254/Athena-global-skills) repo
+is a source of patterns. The Agency does not depend on it, and nothing is
+auto-imported from it. Other projects are used over HTTP. They are never
+vendored. Forge's reviewer is Agency-native. The spec set lives in
+`docs/SPEC_*.md`. Forge treats those paths as protected. Changing them requires
+explicit human approval.
 
 ## License
 

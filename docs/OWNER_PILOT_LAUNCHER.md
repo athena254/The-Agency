@@ -1,6 +1,6 @@
 # Owner pilot launcher
 
-This supports the existing single-owner pilot API on this checkout. It is a local, limited-autonomy pilot—not a production service or live-provider certification. Do not run it against canonical Agency data.
+This supports the existing single-owner pilot API on this checkout. It is a local, limited-autonomy pilot, not a production service or live-provider certification. Do not run it against canonical Agency data.
 
 Create an isolated directory with private permissions/ACLs, place `owner.json` directly inside it, and use explicit config values only:
 

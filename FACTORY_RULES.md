@@ -1,13 +1,13 @@
 # FACTORY_RULES.md — The Agency
 
-Triage, quality gates, and limits for the software factory. Read by the
-orchestrator and agents at the start of every workflow.
+Triage, quality gates, and limits for the software factory. The orchestrator
+and agents read this file at the start of every workflow.
 
 ## Triage
 - Classify each issue against MISSION.md. Reject (with reason) anything that
   is out of scope or drift, even if plausible and well-argued.
-- PR size limit: one logical change per PR. Oversized PRs are split.
-- Mandatory browser/UI testing when the change touches UI.
+- PR size limit: one logical change per PR. Split oversized PRs.
+- Browser/UI testing is mandatory when a change touches UI.
 
 ## Quality gates (all must pass before merge)
 1. Forge inspection gate (bounded inventory + Python syntax).
@@ -19,9 +19,9 @@ orchestrator and agents at the start of every workflow.
 
 ## Limits
 - Max ~15 parallel features per machine (RAM is tight).
-- No human writes or reviews raw code in the flow; humans tend the harness.
-- Secrets from `.env` only.
-- All state changes through the kernel (FindingLifecycle). No shortcuts.
+- No human writes or reviews raw code in the flow. Humans tend the harness.
+- Use secrets from `.env` only.
+- All state changes go through the kernel (FindingLifecycle), with no shortcuts.
 - ATHENA is a peer platform, never a dependency.
 - Protected paths (never auto-edited): infra/, secrets, CI config, migrations,
   and anything under docs/SPEC*.md without explicit approval.

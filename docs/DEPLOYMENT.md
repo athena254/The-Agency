@@ -1,6 +1,6 @@
 # Deployment artifacts
 
-Status: **repo-side artifacts repaired; not verified on a Docker host or against the Simular box.** This document is the contract for `Dockerfile`, `docker-compose.yml`, the GitHub workflows and the box deployment scripts. It does not authorize deployment.
+Status: repo-side artifacts repaired; not verified on a Docker host or against the Simular box. This document is the contract for `Dockerfile`, `docker-compose.yml`, the GitHub workflows and the box deployment scripts. It does not authorize deployment.
 
 ## What runs
 
@@ -61,8 +61,8 @@ The Telegram bot is a separate process behind the `telegram` profile. It reads `
 
 The Simular box keeps its deployment at `/workspace/deploy_agency.sh` and `/workspace/start_pilot.sh`. The box was unreachable in this pass, so the canonical contract is recorded here and the repo-side references live in `scripts/`:
 
-* `scripts/deploy_agency.sh` — refuses a dirty `src/`+`tests/` tree, builds the image from the current commit, starts only the API service, and waits for `/v1/health` before reporting ready. It requires `AGENCY_LLM_API_KEY` unless the provider is `ollama`, and never prints secret values.
-* `scripts/start_pilot.sh` — runs `agency.prototype.pilot_launcher` with an explicit `--data-dir` and `--config`; the launcher verifies ACLs/permissions and never reads `.env`. The first run must be without `--check` so `owner.token` can be created.
+* `scripts/deploy_agency.sh`: refuses a dirty `src/`+`tests/` tree, builds the image from the current commit, starts only the API service, and waits for `/v1/health` before reporting ready. It requires `AGENCY_LLM_API_KEY` unless the provider is `ollama`, and never prints secret values.
+* `scripts/start_pilot.sh`: runs `agency.prototype.pilot_launcher` with an explicit `--data-dir` and `--config`; the launcher verifies ACLs/permissions and never reads `.env`. The first run must be without `--check` so `owner.token` can be created.
 
 Before relying on the box, diff its `/workspace/*.sh` against these references and confirm the box uses the same health endpoint and token variable name.
 
@@ -79,11 +79,11 @@ To certify an arbitrary revision, run `CD` via `workflow_dispatch` with the full
 
 After the gate set passes at the pinned revision, `cd.yml` builds one artifact per target OS: `theagency-<version>-linux.tar.gz` and `theagency-<version>-windows.zip`. `scripts/build_release_artifact.py` creates them from the built wheel:
 
-* `dist/theagency-<version>-py3-none-any.whl` — the installable package.
-* `mission-control/` — the packaged console assets extracted from that wheel, proving the artifact ships the built GUI rather than a Node toolchain.
-* `start.sh` / `start.cmd` — a thin wrapper that runs the existing `agency.prototype.pilot_launcher` module with the caller's arguments (same contract as `scripts/start_pilot.sh`).
-* `README.md` — install, private data directory and owner access route.
-* `SHA256SUMS` — covers every other file; the archives are byte-reproducible.
+* `dist/theagency-<version>-py3-none-any.whl`: the installable package.
+* `mission-control/`: the packaged console assets extracted from that wheel, proving the artifact ships the built GUI rather than a Node toolchain.
+* `start.sh` / `start.cmd`: a thin wrapper that runs the existing `agency.prototype.pilot_launcher` module with the caller's arguments (same contract as `scripts/start_pilot.sh`).
+* `README.md`: install, private data directory and owner access route.
+* `SHA256SUMS`: covers every other file; the archives are byte-reproducible.
 
 No credentials, runtime databases or provider keys are bundled. These are build artifacts only: `cd.yml` still requires the existing separate release decision before anything is published or tagged. Build one locally from a wheel with:
 
@@ -119,7 +119,7 @@ Enabling without an explicit executable falls back to an absolute `graphify` on 
 
 * argv: `graphify extract <snapshot> --code-only --max-workers 1 --out <scratch>`, writing `<scratch>/graphify-out/graph.json`; only `graph.json` is read.
 * env: `GRAPHIFY_BACKEND=none`, `GRAPHIFY_VIZ_NODE_LIMIT=0`, `GRAPHIFY_MAX_GRAPH_BYTES=8388608`.
-* `--backend none` is **not** accepted by the pinned CLI (choices: `gemini|kimi|claude|openai|deepseek|ollama`) — use the env var plus `--code-only`.
+* `--backend none` is **not** accepted by the pinned CLI (choices: `gemini|kimi|claude|openai|deepseek|ollama`): use the env var plus `--code-only`.
 * `--exclude` does not exist in the pinned extract help; exclusions come from staged tracked files and `.graphifyignore`.
 * `--no-cluster` omits provenance metadata (`graph.schema_version` / `graphify_version`) and is not used; normal extraction with `GRAPHIFY_VIZ_NODE_LIMIT=0` supplies metadata and generates no HTML.
 
@@ -127,7 +127,7 @@ Enabling without an explicit executable falls back to an absolute `graphify` on 
 
 * Initial scope is Python and TypeScript, code-only local analysis.
 * One extraction at a time; 30-second timeout; 8 MiB graph cap.
-* Browser responses are capped at 40 nodes and 96 edges (query <=120 chars, neighborhood depth <=3); work-order context summaries are capped at 800 characters. Static relationships are clues, not verified impact — existing gates keep their authority.
+* Browser responses are capped at 40 nodes and 96 edges (query <=120 chars, neighborhood depth <=3); work-order context summaries are capped at 800 characters. Static relationships are clues, not verified impact: existing gates keep their authority.
 * Mission Control offers an optional interactive graph view. It uses pinned `d3-force@3.0.1` (ISC) for layout only; Agency renders its own SVG. The list/detail view remains the keyboard and screen-reader path, and the graph is available on mobile.
 
 ### Egress and isolation
@@ -136,7 +136,7 @@ The extractor runs on a staged, approved tracked-file snapshot with credentials 
 
 ### Rollback
 
-Set `FORGE_REPO_MAP_ENABLED=0` (or `false`, `no`, `off`) to switch the map off; an unknown value also fails closed. Forge continues with its original work orders and reports honest `unavailable` / `disabled` reasons where a map would appear. Existing evidence references remain valid; no stored evidence is rewritten.
+Set `FORGE_REPO_MAP_ENABLED=0` (or `false`, `no`, `off`) to switch the map off; an unknown value also fails closed. Forge continues with its original work orders and reports `unavailable` / `disabled` reasons where a map would appear. Existing evidence references remain valid; no stored evidence is rewritten.
 
 ### Value qualification — not yet measured
 
@@ -152,7 +152,7 @@ Comparative value has **not** been measured. Before enabling on a real repositor
 
 ## Not verified in this pass
 
-* `docker build` / `docker compose up` — Docker is not installed on this host.
+* `docker build` / `docker compose up`: Docker is not installed on this host.
 * The Simular box scripts and any live container start.
 * The GitHub workflows themselves (no runner available here); action versions were chosen from the versions already used in this repository.
 

@@ -1,14 +1,12 @@
 # The Agency: Consolidated Architecture, Product Direction, and Implementation Brief
 
-> **Purpose:** This document consolidates the architectural, product, engineering, and roadmap decisions discussed for **The Agency** so a coding agent can use it as a single source of truth while implementing and improving the repository.
+> Purpose: This document consolidates the architectural, product, engineering, and roadmap decisions discussed for **The Agency** so a coding agent can use it as a single source of truth while implementing and improving the repository.
 
 Repository:
 - `https://github.com/athena254/The-Agency`
 
 Related but separate repository:
 - `https://github.com/athena254/Athena-global-skills`
-
----
 
 ## 1. Executive Summary
 
@@ -41,13 +39,11 @@ The goal is not to reproduce those systems. The goal is to build a coherent syst
 7. composability and extensibility;
 8. transparent execution and provenance.
 
----
-
 # 2. Critical Platform Boundary: The Agency vs ATHENA
 
 ## 2.1 ATHENA is separate
 
-**ATHENA and The Agency are peer platforms.**
+ATHENA and The Agency are peer platforms.
 
 Do not treat ATHENA as a subsystem, dependency, parent process, or component of The Agency.
 
@@ -95,8 +91,6 @@ That requires genuine separation of concerns.
 
 The Agency should not automatically inherit decisions, assumptions, or authority from the system it may eventually be expected to audit or challenge.
 
----
-
 # 3. What The Agency Is
 
 The Agency should be understood as a **general-purpose agent operating system/framework**, not merely an LLM application.
@@ -143,8 +137,6 @@ Adversarial QA
 Memory / Context Management
 ```
 
----
-
 # 4. Existing Repository Direction
 
 The repository currently describes The Agency as a decentralized multi-agent orchestration system built around a shared graph/"Lattice" model.
@@ -166,8 +158,6 @@ However, the implementation and documentation should evolve toward the broader a
 Do not blindly preserve an old design merely because it already exists.
 
 The repository should converge on one internally consistent architecture.
-
----
 
 # 5. Butler
 
@@ -263,8 +253,6 @@ Workspace
 
 This allows a user to return days later without losing the project's state.
 
----
-
 # 6. Context Architecture
 
 The Agency should separate:
@@ -293,8 +281,6 @@ A context manager should answer:
 6. Which artifacts are authoritative?
 7. Which context is stale?
 8. Which context came from untrusted sources?
-
----
 
 # 7. Agent Factory
 
@@ -381,8 +367,6 @@ Create
   -> Retire
 ```
 
----
-
 # 8. Skills
 
 ## 8.1 Skills as reusable capabilities
@@ -448,8 +432,6 @@ Hashing -> deterministic
 ```
 
 Use an LLM only where judgment or semantic reasoning is required.
-
----
 
 # 9. Workflows
 
@@ -540,8 +522,6 @@ Store:
 - evaluation suite;
 - provenance.
 
----
-
 # 10. Agent + Skill + Workflow Relationship
 
 The architecture should distinguish these three primitives:
@@ -580,8 +560,6 @@ A skill may invoke deterministic tools.
 
 The architecture should avoid circular ownership and unclear lifecycle semantics.
 
----
-
 # 11. The Forge
 
 ## 11.1 Rename the Agency's internal software factory
@@ -594,7 +572,7 @@ This is distinct from the user's separate, general-purpose software factory.
 
 The external/general software factory is being developed independently and is intended to build arbitrary software.
 
-**Forge is specifically the software factory embedded within The Agency.**
+Forge is specifically the software factory embedded within The Agency.
 
 ## 11.2 Forge mission
 
@@ -684,8 +662,6 @@ Instead:
 
 The result should feel native to The Agency rather than bolted on.
 
----
-
 # 12. Forge Architecture
 
 A useful conceptual architecture:
@@ -719,8 +695,6 @@ Forge should use deterministic workflows heavily.
 
 For example, a software change pipeline can be represented as a workflow rather than trusting an agent to remember every step.
 
----
-
 # 13. Lattice and Coordination
 
 The existing Lattice concept should remain important, but its responsibility must be explicit.
@@ -743,8 +717,6 @@ It should help determine:
 Where possible, these decisions should be deterministic.
 
 The Lattice should not become an opaque LLM conversation channel.
-
----
 
 # 14. Governance
 
@@ -771,8 +743,6 @@ QUARANTINE
 ```
 
 These should remain explicit machine-readable states.
-
----
 
 # 15. QA Critic / Adversarial Review
 
@@ -806,8 +776,6 @@ The QA layer should be capable of blocking work.
 
 Do not make it a decorative "second opinion" LLM.
 
----
-
 # 16. Sandbox
 
 The sandbox should isolate risky or untrusted execution.
@@ -839,8 +807,6 @@ untrusted external content
 untrusted code
 high-impact actions
 ```
-
----
 
 # 17. Security Model
 
@@ -877,8 +843,6 @@ Security controls should include:
 - isolation between workspaces;
 - isolation between untrusted and trusted content.
 
----
-
 # 18. Provenance and Auditability
 
 Every meaningful action should be traceable.
@@ -911,8 +875,6 @@ This becomes particularly important for:
 - agent-generated agents;
 - workflow-generated artifacts.
 
----
-
 # 19. Memory
 
 Memory should be separated by scope.
@@ -943,8 +905,6 @@ Memory retrieval should be:
 - scoped;
 - auditable.
 
----
-
 # 20. Model Abstraction
 
 The Agency should not hard-code itself to one model provider.
@@ -963,15 +923,13 @@ Create a model abstraction layer supporting:
 
 Agent definitions should reference capabilities and policies rather than hard-coded assumptions wherever practical.
 
----
-
 # 21. External Agents
 
 The Agency should be capable of integrating external agents when useful.
 
 However:
 
-**external agents are optional integrations, not architectural dependencies.**
+external agents are optional integrations, not architectural dependencies.
 
 The Agency's own:
 
@@ -986,8 +944,6 @@ must remain operational without external agent frameworks.
 
 External agents should pass through explicit adapters and trust boundaries.
 
----
-
 # 22. Competitive Positioning
 
 The intended comparison set is:
@@ -1000,8 +956,6 @@ The intended comparison set is:
 The Agency should not simply claim superiority.
 
 Instead, document concrete differences.
-
-The central question is:
 
 > Why would someone choose The Agency?
 
@@ -1033,8 +987,6 @@ Capabilities, tools, agents, workflows, and sandboxes can be governed explicitly
 
 These are design goals and architectural differentiators, not claims that the implementation already provides all of them.
 
----
-
 # 23. Repository Documentation
 
 The current documentation set is listed in the root `README.md` table, with
@@ -1053,8 +1005,6 @@ Clearly distinguish:
 - partially implemented;
 - planned;
 - experimental.
-
----
 
 # 24. Suggested Git Branch / PR Structure
 
@@ -1096,8 +1046,6 @@ Documentation PRs can proceed alongside these where they accurately describe the
 ```
 
 The GitHub connector previously exposed branch creation and repository write capabilities but returned HTTP 403 when an actual branch creation was attempted. Do not claim that branches or PRs exist unless GitHub confirms the mutation succeeded.
-
----
 
 # 25. Engineering Principles
 
@@ -1144,8 +1092,6 @@ Support retries, checkpoints, escalation, rollback, and quarantine.
 ## Principle 10: Documentation follows reality
 
 Never document planned functionality as implemented functionality.
-
----
 
 # 26. Proposed Core Object Model
 
@@ -1202,8 +1148,6 @@ Agency
 
 This is a conceptual model, not a mandate to force every object into one database schema.
 
----
-
 # 27. Agent Lifecycle
 
 Recommended lifecycle:
@@ -1227,8 +1171,6 @@ RETIRED
 ```
 
 A failed evaluation should prevent deployment unless an explicit override/approval exists.
-
----
 
 # 28. Workflow Lifecycle
 
@@ -1254,8 +1196,6 @@ Every workflow version should be immutable once published.
 
 Changes should create new versions.
 
----
-
 # 29. Skill Lifecycle
 
 Recommended lifecycle:
@@ -1275,8 +1215,6 @@ RETIRED
 ```
 
 Skills should have compatibility metadata so agents and workflows know whether a new version can safely replace an older one.
-
----
 
 # 30. Software Factory Workflow
 
@@ -1335,8 +1273,6 @@ RELEASE
 
 Many of these steps should be deterministic.
 
----
-
 # 31. Coding Agent Behavior
 
 The Forge coding agent should:
@@ -1358,8 +1294,6 @@ The Forge coding agent should:
 15. never silently alter unrelated files.
 
 The coding agent should not assume that generated code is correct merely because a model produced it.
-
----
 
 # 32. Self-Improvement
 
@@ -1401,8 +1335,6 @@ Merge
 ```
 
 Do not implement uncontrolled self-modification.
-
----
 
 # 33. Testing Strategy
 
@@ -1454,8 +1386,6 @@ For:
 
 Every significant bug should ideally become a regression test.
 
----
-
 # 34. Observability
 
 The system should expose:
@@ -1474,8 +1404,6 @@ The system should expose:
 - artifacts.
 
 The Butler should present useful summaries without hiding the underlying execution trace.
-
----
 
 # 35. Human-in-the-Loop
 
@@ -1501,8 +1429,6 @@ human approval + additional validation
 
 The actual policy should be configurable rather than hard-coded around arbitrary assumptions.
 
----
-
 # 36. Multi-Agent Collaboration
 
 Agents should have explicit roles.
@@ -1523,8 +1449,6 @@ Useful roles include:
 
 The Lattice should define ownership and handoffs.
 
----
-
 # 37. Conflict Resolution
 
 When agents disagree:
@@ -1537,8 +1461,6 @@ When agents disagree:
 6. preserve the decision provenance.
 
 Do not silently average incompatible agent opinions.
-
----
 
 # 38. Artifact Model
 
@@ -1569,8 +1491,6 @@ Artifacts should have:
 - version;
 - parent artifacts.
 
----
-
 # 39. Research and External Information
 
 When agents research external information:
@@ -1581,8 +1501,6 @@ When agents research external information:
 - retain citations/provenance;
 - avoid presenting unverified claims as facts;
 - make source trust configurable.
-
----
 
 # 40. Failure Handling
 
@@ -1612,8 +1530,6 @@ CANCELLED
 COMPLETED
 ```
 
----
-
 # 41. Performance
 
 Do not make every operation an expensive model invocation.
@@ -1631,8 +1547,6 @@ Use:
 
 Model choice should depend on task requirements.
 
----
-
 # 42. Cost Control
 
 Track:
@@ -1647,8 +1561,6 @@ Track:
 Workflows should be able to enforce budgets.
 
 An agent should not be allowed to burn unlimited resources because it became emotionally attached to solving a typo.
-
----
 
 # 43. Developer Experience
 
@@ -1668,8 +1580,6 @@ create_task(...)
 ```
 
 These APIs should remain simple even if the internal system is sophisticated.
-
----
 
 # 44. CLI / Developer Interface
 
@@ -1703,8 +1613,6 @@ agency forge release
 
 Exact commands are implementation decisions.
 
----
-
 # 45. Immediate Implementation Priorities
 
 The coding agent should first inspect the existing repository and map the current implementation against this document.
@@ -1736,8 +1644,6 @@ Produce a gap matrix:
 Do not assume a feature exists because the README says it exists.
 
 Inspect the actual implementation.
-
----
 
 # 46. Recommended First Engineering Sequence
 
@@ -1792,8 +1698,6 @@ Inspect the actual implementation.
 - improve developer/user experience;
 - document concrete differentiation.
 
----
-
 # 47. What NOT to Do
 
 Do not:
@@ -1812,8 +1716,6 @@ Do not:
 - erase provenance;
 - make self-improvement uncontrolled;
 - build marketing claims before validating implementation.
-
----
 
 # 48. Definition of a Mature Agency
 
@@ -1875,10 +1777,6 @@ Everything:
     Is auditable and traceable.
 ```
 
-That is the target system.
-
----
-
 # 49. Final Architectural Principle
 
 The Agency should not be thought of as:
@@ -1911,43 +1809,39 @@ Forge = software production system
 Agency = the system that composes and governs all of them
 ```
 
-The Agency should use AI where AI provides leverage and ordinary software where ordinary software is more reliable.
-
-That combination is the core engineering philosophy.
-
----
+The Agency should use AI where it helps and ordinary software where ordinary software is more reliable.
 
 # 50. Coding Agent Instructions
 
 When implementing this document:
 
-1. **Inspect first.**
+1. Inspect first.
    Never assume the repository matches the documentation.
 
-2. **Preserve working functionality.**
+2. Preserve working functionality.
    Refactor incrementally.
 
-3. **Prefer small, reviewable changes.**
+3. Prefer small, reviewable changes.
 
-4. **Use feature branches.**
+4. Use feature branches.
    Do not directly dump large architectural changes into `main`.
 
-5. **Create tests with new functionality.**
+5. Create tests with new functionality.
 
-6. **Update documentation alongside implementation.**
+6. Update documentation alongside implementation.
 
-7. **Do not fake completeness.**
+7. Do not fake completeness.
    Mark incomplete systems explicitly.
 
-8. **Use deterministic implementations whenever practical.**
+8. Use deterministic implementations whenever practical.
 
-9. **Keep the Agency independent of ATHENA.**
+9. Keep the Agency independent of ATHENA.
 
-10. **Treat Agent Factory, Skill Registry, Workflow Registry, Butler, Lattice, Governance, QA, Sandbox, and Forge as explicit architectural boundaries.**
+10. Treat Agent Factory, Skill Registry, Workflow Registry, Butler, Lattice, Governance, QA, Sandbox, and Forge as explicit architectural boundaries.
 
-11. **Treat security and provenance as cross-cutting infrastructure.**
+11. Treat security and provenance as cross-cutting infrastructure.
 
-12. **When introducing a new autonomous capability, define:**
+12. When introducing a new autonomous capability, define:
     - inputs;
     - outputs;
     - permissions;
@@ -1957,15 +1851,13 @@ When implementing this document:
     - lifecycle;
     - observability.
 
-13. **When introducing an LLM-powered component, document why an LLM is required instead of deterministic code.**
+13. When introducing an LLM-powered component, document why an LLM is required instead of deterministic code.
 
-14. **When modifying an existing architecture, update the relevant specifications.**
+14. When modifying an existing architecture, update the relevant specifications.
 
-15. **When a change is substantial, create a PR rather than silently merging it.**
+15. When a change is substantial, create a PR rather than silently merging it.
 
-16. **Do not claim GitHub mutations succeeded unless the GitHub API confirms them.**
-
----
+16. Do not claim GitHub mutations succeeded unless the GitHub API confirms them.
 
 # 51. North Star
 
@@ -2004,8 +1896,6 @@ continue it later
 ```
 
 The result should be a coherent autonomous work environment, not a pile of agents yelling into a shared chatroom.
-
----
 
 ## Status of this document
 

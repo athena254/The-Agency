@@ -10,7 +10,7 @@ All four local branch tips and all three registered worktree source snapshots we
 
 ## Exact completion scope
 
-This pass finishes and qualifies **the already-started local v1 slices**, not every long-term feature in the 51-section product brief. Work uses frozen `SPEC_LOCAL_RECOVERY_V1.md`, `SPEC_MODEL_METERING_V1.md`, the implemented Butler thread boundaries, and the owner authorization above. Do not implement an unapproved consensus policy, autonomous factory, public authentication service or production release pipeline merely to claim all work done. Outstanding product capabilities become explicit gated items in `PRODUCTION_READINESS_PLAN.md`.
+This pass finishes and qualifies **the already-started local v1 slices**. It does not cover every long-term feature in the 51-section product brief. Work uses frozen `SPEC_LOCAL_RECOVERY_V1.md`, `SPEC_MODEL_METERING_V1.md`, the implemented Butler thread boundaries, and the owner authorization above. Do not implement an unapproved consensus policy, autonomous factory, public authentication service or production release pipeline merely to claim all work done. Outstanding product capabilities become explicit gated items in `PRODUCTION_READINESS_PLAN.md`.
 
 ### Recovery worker
 

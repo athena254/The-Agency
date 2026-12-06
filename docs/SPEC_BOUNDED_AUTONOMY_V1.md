@@ -1,7 +1,7 @@
 # Bounded autonomy v1 — one dependable Agency task
 
 Date: October 16, 2026.
-Status: **PROPOSED milestone contract; no runtime enablement or deployment approval.**
+Status: PROPOSED milestone contract; no runtime enablement or deployment approval.
 Baseline: `1c7e7da2774ee4687741a0e346cbf2d593a9c845`, based on tested source `ba9ec76896cd70df290f0fe70fe7c9ac0a7528ee`.
 Branch: `docs/bounded-autonomy-20261016`.
 
@@ -39,13 +39,13 @@ BA-06. Beta model/tool execution and closed HTTP business routes stay denied unt
 Proposed class: `public-fixture-summary/v1`.
 Goal: inspect an immutable approved manifest of public/sample UTF-8 text documents; produce a structured summary with resolvable source spans and identified conflicting claims; save a report in one newly created task output location.
 
-This is **read-only input plus a narrowly authorized output write**, not a wholly read-only task. Publishing the report is a bounded side effect subject to the output grant and recovery rules. No access to arbitrary user directories, home directories, repository credentials, private conversations or runtime databases is granted by this document.
+This is read-only input plus a narrowly authorized output write, not a wholly read-only task. Publishing the report is a bounded side effect subject to the output grant and recovery rules. No access to arbitrary user directories, home directories, repository credentials, private conversations or runtime databases is granted by this document.
 
 Proposed worker tools, NOT current shipped tool names:
 - `fixture_list()` -> manifest entries with opaque document IDs, byte sizes and content digests.
 - `fixture_read(document_id, start_line, end_line)` -> bounded text and a provenance receipt tied to the pinned manifest/digest.
 
-The worker submits a structured candidate, never an absolute output path or authority fields. A separately scoped runtime staging operation stores that immutable candidate for checking. `report_publish(report)` is a proposed **internal post-check actuator**, not an advertised worker tool: it accepts only the exact checked artifact digest plus the applicable verified output authorization, audit intent and current fence. Calls made before checking/final authorization are denied with zero publication. Candidate staging and final publication are both bounded task-owned writes and must be authorized/recoverable; a checker receipt is not itself a resource grant.
+The worker submits a structured candidate, never an absolute output path or authority fields. A separately scoped runtime staging operation stores that immutable candidate for checking. `report_publish(report)` is a proposed internal post-check actuator, not an advertised worker tool: it accepts only the exact checked artifact digest plus the applicable verified output authorization, audit intent and current fence. Calls made before checking/final authorization are denied with zero publication. Candidate staging and final publication are both bounded task-owned writes and must be authorized/recoverable; a checker receipt is not itself a resource grant.
 
 No shell, arbitrary Python, package installation, browser, bridge, memory query/write, web search/fetch, credential access, agent creation, policy change or self-modifying code is available in this class. Use public fixture content only. Recalled conversation is optional authorized reference data, not required to demonstrate the first task; do not enable legacy memory tools to add continuity.
 
@@ -153,7 +153,7 @@ A1 maintenance can proceed after its own approval without deciding D-01 through 
 
 ## 9. Acceptance scenarios and claim boundaries
 
-Each scenario must record exact revision, configured limits/identities/policy version, actual observations, artifact digests, child cleanup and outcome. **Not run in this documentation checkpoint.**
+Each scenario must record exact revision, configured limits/identities/policy version, actual observations, artifact digests, child cleanup and outcome. Not run in this documentation checkpoint.
 
 AC-01 Useful goal: authenticated request -> Butler -> Lattice assignment -> actual worker tool choices/observations -> independent checks -> immutable report -> durable result -> Butler.
 AC-02 Dynamic choice: varied/reordered fixtures produce observation-dependent actions rather than a canned final answer or a hardcoded sequence falsely described as agent reasoning.

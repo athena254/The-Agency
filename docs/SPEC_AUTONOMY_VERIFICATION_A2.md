@@ -10,7 +10,7 @@ Research: `RESEARCH_AUTONOMY_VERIFICATION_A2_20261016.md`.
 
 ## 1. Plain-English purpose and boundaries
 
-Tell callers what actually ran and what was checked. Finishing a model/tool loop is not proof its answer is correct, safe, independently verified or authorized. A2 adds truthful reporting and repairs the reproduced zero-work completion defect; it does not implement the complete bounded-autonomy task lifecycle.
+Tell callers what ran and what was checked. Finishing a model/tool loop is not proof its answer is correct, safe, independently verified or authorized. A2 adds truthful reporting and repairs the reproduced zero-work completion defect; it does not implement the complete bounded-autonomy task lifecycle.
 
 Preserve A1 quoted recall and all existing beta denials, prototype request guards and isolated tool/memory/thread/Lattice exclusion. No new tools, model calls, verifier models, providers, filesystem authority, HTTP routes, orchestration powers, peer policy, ledger migrations or deployment. Butler stays a human gateway, not an autonomous governor. Existing uncontrolled legacy execution is not relabeled authorized by this work.
 
@@ -62,7 +62,7 @@ Required fields:
 - `category`: existing RiskCategory string (critical/high/medium/low/negligible) or null.
 - `finding_id`: string or null.
 
-not_assessed requires not_performed and both nullable fields null. assessed requires legacy_risk_engine/v1, the real engine-returned category and the finding ID actually assessed. Never use `none` as a risk category. This is a heuristic category over a synthetic execution Finding, not calibrated task safety, authorization or an independent assessment. This report deliberately omits the risk vector and user-supplied asset names; it must not invent or summarize them as measured zeroes.
+not_assessed requires not_performed and both nullable fields null. assessed requires legacy_risk_engine/v1, the real engine-returned category and the finding ID assessed. Never use `none` as a risk category. This is a heuristic category over a synthetic execution Finding, not calibrated task safety, authorization or an independent assessment. This report deliberately omits the risk vector and user-supplied asset names; it must not invent or summarize them as measured zeroes.
 
 ### 4.4 SubtaskAssessment
 
@@ -93,11 +93,11 @@ Reject contradictory summaries and a completed empty-subtask record. Aggregate c
 
 ### 4.6 Existing record additions
 
-`ExecutionResult.assessment: ExecutionAssessment | None = None` — additive compatibility for standalone AgentExecutor and old internal test doubles. Orchestrated and isolated production paths populate it. `ExecutionResult.attempts` permits zero to represent the reproduced zero-work failure truthfully; default remains one. At the orchestrator level this historical field counts executed units, not total provider attempts; no new metering claim.
+`ExecutionResult.assessment: ExecutionAssessment | None = None`, additive compatibility for standalone AgentExecutor and old internal test doubles. Orchestrated and isolated production paths populate it. `ExecutionResult.attempts` permits zero to represent the reproduced zero-work failure truthfully; default remains one. At the orchestrator level this historical field counts executed units, not total provider attempts; no new metering claim.
 
-`ButlerReply.assessment: ExecutionAssessment | None = None` — additive frozen dataclass field for the isolated path. `ButlerReply.task_id: str | None = None` also carries the actual result ID so the prototype can recheck binding without taking the expected ID from the report itself; legacy doubles without an ID remain unavailable. This additive provenance field closes an inspection-discovered consumer seam, without changing inbound requests or granting authority. Text-only Butler methods retain their public string return type.
+`ButlerReply.assessment: ExecutionAssessment | None = None`, additive frozen dataclass field for the isolated path. `ButlerReply.task_id: str | None = None` also carries the actual result ID so the prototype can recheck binding without taking the expected ID from the report itself; legacy doubles without an ID remain unavailable. This additive provenance field closes an inspection-discovered consumer seam, without changing inbound requests or granting authority. Text-only Butler methods retain their public string return type.
 
-`ChatResponse.assessment: ExecutionAssessment | None = None` — additive outbound field. ChatRequest stays message-only, extra=forbid. Report absence stays null; never turn it into a passed assessment. Production returns the real report. Existing test doubles can return no report and must display an unavailable notice.
+`ChatResponse.assessment: ExecutionAssessment | None = None`, additive outbound field. ChatRequest stays message-only, extra=forbid. Report absence stays null; never turn it into a passed assessment. Production returns the real report. Existing test doubles can return no report and must display an unavailable notice.
 
 ## 5. Aggregation and execution matrix
 
@@ -192,7 +192,7 @@ Use vertical RED→GREEN slices: first expose tool report, then classic truthful
 
 M1 recovered evidence/diagnostic: completed; research records observations, not an autonomy pass.
 M2 spec checkpoint: review source/consumer coverage and open decisions, commit docs only, present exact commit and request owner approval. No code before that approval.
-M3 implementation: execute scoped RED/GREEN tracer bullets; report actual completed slices and focused results, not just worker process status. Commit reviewed source/tests only with explicit paths.
+M3 implementation: execute scoped RED/GREEN tracer bullets; report actual completed slices and focused results, including worker process status. Commit reviewed source/tests only with explicit paths.
 M4 qualification: independent code/security review; all tests on exact revision; Ruff check and format check, strict mypy, UI tests, cold imports for agency.tools.driver, agency.llm.metered, agency.telegram.handler, telegram_bot and assessment. Full pytest with explicit echo provider and Python external-network guard, separate scratch CWD/data/logs/basetemp and no `.env` in the tested source checkout. Python guard is not native-child or OS isolation; UI Node tests are a separate containment scope.
 
 Use discovered Python 3.11 interpreter read-only; PYTHONPATH and test paths must point to this isolated checkout. Preserve failed runs, start/completion timestamps, commands, JUnit totals, source/test fingerprints and exact changed-file lists outside cache. A source/test change during qualification invalidates that exact-revision claim. A later docs-only commit may reference earlier code qualification only after tree-equality proof.

@@ -1,6 +1,6 @@
 # Bring-your-own PAK catalog (optional)
 
-Agency does **not** need a PAK catalog to start. Nothing loads one at boot, and no agents are installed automatically.
+Agency does not need a PAK catalog to start. Nothing loads one at boot, and no agents are installed automatically.
 
 To preview someone else's catalog:
 

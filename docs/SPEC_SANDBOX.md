@@ -4,25 +4,23 @@
 
 The Sandbox addon provides **isolated execution environments** where The Agency agents can safely run potentially breaking code. Multiple agents can use sandboxes concurrently, each getting their own isolated workspace with enforced resource limits.
 
-**Two Modes:**
-- **Mode 1: Clean Room** — Empty Python environment for testing algorithms, math, data processing
-- **Mode 2: The Agency Mirror (Gemini)** — Full The Agency codebase inside sandbox for testing system changes before mainstream rollout
-
----
+Two Modes:
+- Mode 1: Clean Room: Empty Python environment for testing algorithms, math, data processing
+- Mode 2: The Agency Mirror (Gemini): Full The Agency codebase inside sandbox for testing system changes before mainstream rollout
 
 ## 2. Backend Options
 
 ### 2.1 Docker Backend (Primary)
 
-**Why Docker:**
+Why Docker:
 - Strong isolation via Linux namespaces (PID, network, mount, IPC, UTS) + cgroups
 - Filesystem isolation: read-only root, writable tmpfs, volume mounts
 - Network isolation: `--network none` by default
 - Security: seccomp filters, AppArmor profiles, `--cap-drop ALL`, `--security-opt no-new-privileges`
-- Snapshotting: `docker commit` for instant state restore
+- Snapshotting: `docker commit` for state restore
 - Available: Docker daemon running on system
 
-**Container Creation:**
+Container Creation:
 ```bash
 docker run \
   --cpu-quota 50000 \
@@ -39,26 +37,26 @@ docker run \
   sleep infinity
 ```
 
-**Execution:**
+Execution:
 ```bash
 docker exec <container> python -u sandbox_wrapper.py
 ```
 
-**Metrics:**
+Metrics:
 ```bash
 docker stats --format "{{.CPUPerc}}\t{{.MemUsage}}\t{{.NetIO}}\t{{.BlockIO}}"
 ```
 
 ### 2.2 Process Backend (Fallback)
 
-**When Docker unavailable:**
+When Docker unavailable:
 - `subprocess.Popen` with `start_new_session=True` (new process group)
 - `resource.setrlimit()` for CPU, memory, file descriptors, processes
 - `os.nice()` for CPU priority
 - Process group kill for clean termination
-- Weaker but still bounded — suitable for trusted code
+- Weaker but still bounded: suitable for trusted code
 
-**Resource Limits Applied:**
+Resource Limits Applied:
 ```python
 resource.setrlimit(resource.RLIMIT_CPU, (runtime_seconds, runtime_seconds))
 resource.setrlimit(resource.RLIMIT_AS, (memory_mb * 1024 * 1024, -1))
@@ -68,13 +66,11 @@ resource.setrlimit(resource.RLIMIT_NPROC, (64, 64))
 
 ### 2.3 RestrictedPython Backend (Optional)
 
-**Weakest isolation — only for trusted code:**
+Weakest isolation, only for trusted code:
 - In-process execution with RestrictedPython compilation
 - Minimal isolation: just compiler-level restrictions
 - No filesystem or process isolation
 - Requires `pip install RestrictedPython`
-
----
 
 ## 3. Mode 1: Clean Room
 
@@ -82,23 +78,21 @@ resource.setrlimit(resource.RLIMIT_NPROC, (64, 64))
 - Python 3.11 runtime
 - Minimal OS (Debian slim via Docker, or host OS via subprocess)
 - Pre-installed packages from base image
-- Workspace directory (`/workspace`) — where code runs
-- Agent's code — copied in at runtime
+- Workspace directory (`/workspace`): where code runs
+- Agent's code: copied in at runtime
 
 ### 3.2 What's NOT Inside
-- ❌ The Agency core system (no access to Lattice, agents, governance)
-- ❌ Other agents' data (isolated per sandbox)
-- ❌ Host filesystem (except limited `/tmp` access)
-- ❌ Database connections (unless explicitly provided)
-- ❌ API keys/secrets (must be injected via config)
+- The Agency core system (no access to Lattice, agents, governance)
+- Other agents' data (isolated per sandbox)
+- Host filesystem (except limited `/tmp` access)
+- Database connections (unless explicitly provided)
+- API keys/secrets (must be injected via config)
 
 ### 3.3 Use Cases
 - Mathematical computations
 - Data transformations
 - Third-party library testing
 - Safe code that doesn't need The Agency
-
----
 
 ## 4. Mode 2: The Agency Mirror (Sandbox Gemini)
 
@@ -132,17 +126,15 @@ Phase 4: Mainstream (merge to main)
 - Integration testing before mainstream merge
 - Dry-running governance proposals
 
----
-
 ## 5. The Agent Wrapper Pattern
 
 ### 5.1 What It Is
 A Python script (`sandbox_wrapper.py`) injected into each workspace that provides:
-1. **Resource limit enforcement** — Sets `resource.setrlimit()` before running code
-2. **Import filtering** — Installs import hook that blocks unauthorized modules
-3. **Safe execution** — Executes `agent_code.py` in controlled globals dict
-4. **Result capture** — Captures result via `__AGENT_RESULT__` marker
-5. **Error handling** — Handles exceptions via `__AGENT_ERROR__` marker
+1. Resource limit enforcement: Sets `resource.setrlimit()` before running code
+2. Import filtering: Installs import hook that blocks unauthorized modules
+3. Safe execution: Executes `agent_code.py` in controlled globals dict
+4. Result capture: Captures result via `__AGENT_RESULT__` marker
+5. Error handling: Handles exceptions via `__AGENT_ERROR__` marker
 
 ### 5.2 Communication Protocol
 ```
@@ -196,8 +188,6 @@ except Exception as e:
     print(f"__AGENT_ERROR__{e}\n{traceback.format_exc()}")
     sys.exit(1)
 ```
-
----
 
 ## 6. Public API
 
@@ -288,8 +278,6 @@ class SandboxStats:
     uptime_seconds: float = 0.0
 ```
 
----
-
 ## 7. SandboxManager — Concurrency & Lifecycle
 
 ### 7.1 Concurrency Model
@@ -321,8 +309,6 @@ CREATING → READY → RUNNING → (COMPLETED | ERROR) → DESTROYED
 ### 7.4 Background Cleanup
 Removes aged sandboxes (default >1h). Configurable TTL per sandbox.
 
----
-
 ## 8. Docker Infrastructure
 
 ### 8.1 Base Image Dockerfile
@@ -345,8 +331,6 @@ subprocess.run(
     check=True,
 )
 ```
-
----
 
 ## 9. Standalone HTTP Service
 
@@ -373,8 +357,6 @@ curl -X POST http://localhost:8000/sandbox/create \
   -d '{"subject":"demo","backend":"docker"}'
 ```
 
----
-
 ## 10. Security Boundaries
 
 | Threat | Docker | Process | RestrictedPython |
@@ -387,8 +369,6 @@ curl -X POST http://localhost:8000/sandbox/create \
 | Import malicious module | ✅ Hook blocks | ⚠️ Can import all | ⚠️ Can import all |
 | Escape to host | ✅ Very hard | ⚠️ Possible | ❌ Trivial |
 
----
-
 ## 11. Performance Characteristics
 
 | Backend | Startup | Overhead | Isolation | Use Case |
@@ -396,8 +376,6 @@ curl -X POST http://localhost:8000/sandbox/create \
 | Docker | ~50-200ms | ~5-10MB RAM | Strong | Production, untrusted |
 | Process | ~5-20ms | ~2-5MB RAM | Medium | Trusted, fast iteration |
 | RestrictedPython | ~1ms | ~1MB RAM | Weak | Development only |
-
----
 
 ## 12. Error Handling
 

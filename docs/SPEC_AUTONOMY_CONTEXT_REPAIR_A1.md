@@ -1,7 +1,7 @@
 # A1 — recalled-context propagation without widening authority
 
 Date: October 16, 2026.
-Status: **IMPLEMENTED and locally qualified; not pushed, merged or deployed.**
+Status: IMPLEMENTED and locally qualified; not pushed, merged or deployed.
 Base: `1c7e7da2774ee4687741a0e346cbf2d593a9c845`.
 Approved specification checkpoint: `020c9883732ab3cd793bb63449263d9a2df0c1d5`; implementation source/tests matched the handoff baseline before edits. Qualified code commit: `e1dce2dcde3880f04cb3d78e8d2663515df6f8c9`. See section 8 for exact evidence and limitations; this is not an integrated autonomy or peer-authority pass.
 Parent milestone: [SPEC_BOUNDED_AUTONOMY_V1.md](SPEC_BOUNDED_AUTONOMY_V1.md).
@@ -74,7 +74,7 @@ No new public parameters or endpoints. This slice adds no new input-size limit; 
 
 Each named behavior must have an assertion-bearing test. Parameterization is allowed; do not claim a test count in advance. Use public synthetic markers only.
 
-A1-T01 Classic captured prompt contains exactly one decodable copy of the supplied recalled string through actual `execute_task` execution, not merely a helper unit test.
+A1-T01 Classic captured prompt contains exactly one decodable copy of the supplied recalled string through actual `execute_task` execution. A helper unit test alone is not sufficient evidence.
 A1-T02 General and research tool paths contain the same fixed data label and exact recalled value once; retain domain prompts and task text.
 A1-T03 No context/missing key/None/empty/whitespace cases produce no recall block and preserve baseline prompts.
 A1-T04 Quotes, newlines, Unicode and fake closing delimiters round-trip through JSON; no loss/duplication or caller-context mutation.
@@ -118,7 +118,7 @@ Approval of A1 authorizes only this maintenance slice. A2 truthful observable as
 
 ### Authorization and exact change boundary
 
-The owner approved A1 with "Start". Fresh free-worker checks found Cline 3.0.65 required re-authentication; native OpenCode 1.19.0 returned HTTP 403 FreeTierError for Muse Spark and one explicitly free MiMo control. The public npm registry advertised OpenCode 1.19.2; no install/update or provider restriction bypass was performed. The owner then explicitly selected: "Let this session implement A1 directly—this slice only". No external paid CLI coding worker or live Agency provider was used. A read-only independent reviewer was part of A1 verification, not a bulk implementation fallback.
+The owner approved A1 with "Start". Fresh free-worker checks found Cline 3.0.65 required re-authentication; native OpenCode 1.19.0 returned HTTP 403 FreeTierError for Muse Spark and one explicitly free MiMo control. The public npm registry advertised OpenCode 1.19.2; no install/update or provider restriction bypass was performed. The owner then explicitly selected: "Let this session implement A1 directly, this slice only". No external paid CLI coding worker or live Agency provider was used. A read-only independent reviewer was part of A1 verification, not a bulk implementation fallback.
 
 Code commit `e1dce2dcde3880f04cb3d78e8d2663515df6f8c9` changes only:
 - `src/agency/orchestrator.py`: the approved private renderer, early recall validation after beta denial, classic prompt propagation and replacement of the raw tool recall block.
@@ -144,13 +144,13 @@ Tests ran on the working tree before the code commit existed. Before committing,
 
 ### Actual final results
 
-- Full offline Python suite: **1,706 passed; zero failures, errors or skips**. Harness wall time 313.72 seconds; pytest reported 310.46 seconds. No timeout.
-- New A1 file: **42 cases**, also included in that full suite.
-- Focused A1 + existing memory continuity + Butler-thread integration + prototype checks: **87 passed**, zero failures/errors/skips.
+- Full offline Python suite: 1,706 passed; zero failures, errors or skips. Harness wall time 313.72 seconds; pytest reported 310.46 seconds. No timeout.
+- New A1 file: 42 cases, also included in that full suite.
+- Focused A1 + existing memory continuity + Butler-thread integration + prototype checks: 87 passed, zero failures/errors/skips.
 - Repo-wide `ruff check src/ tests/`: passed.
 - Repo-wide `ruff format --check src/ tests/`: passed, 241 files already formatted.
 - Strict mypy: passed on 150 source files.
-- Node prototype UI suite: **14 passed**, zero failures.
+- Node prototype UI suite: 14 passed, zero failures.
 - Full/focused Python runs retained one existing Starlette TestClient/httpx deprecation warning. No dependency change was attempted. ResourceWarning, PytestUnhandledThreadExceptionWarning and PytestUnraisableExceptionWarning were promoted to errors; timed faulthandler dumps remained disabled under this Windows qualification lane.
 
 The verified interpreter was Python 3.11.16 from the existing project venv, used read-only. Absolute worker source/test paths and explicit echo settings were used. Python DNS/socket connections outside loopback were denied; loopback remained available for Windows asyncio and local fixtures. Working data/temp/cache/SQLite paths were task-specific scratch paths, not canonical runtime stores. This is Python-level test control, not OS containment of arbitrary native child programs. Node UI checks are not protected by the Python guard.

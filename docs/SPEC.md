@@ -3,14 +3,12 @@
 > An independent, autonomous, security-first general agent system for
 > understanding, testing, defending, verifying, and improving complex systems.
 
-**Status:** BUILD SPECIFICATION
-**Version:** 1.0
-**Project:** The Agency
-**Relationship to ATHENA:** Independent peer
-**Primary role:** Security, adversarial analysis, verification, resilience
-**Architecture:** General agent platform with a security-first specialization
-
----
+Status: BUILD SPECIFICATION
+Version: 1.0
+Project: The Agency
+Relationship to ATHENA: Independent peer
+Primary role: Security, adversarial analysis, verification, resilience
+Architecture: General agent platform with a security-first specialization
 
 ## 1. Vision
 
@@ -30,13 +28,9 @@ THE AGENCY is an autonomous agent operating system designed to:
 12. Provide evidence rather than simply asserting that something is secure.
 13. Escalate consequential decisions to humans.
 
-THE AGENCY is not merely a collection of cybersecurity agents.
-
-It is a general agent system whose specialization is:
+THE AGENCY is a general agent system whose specialization is:
 
 > "Assume something may fail. Find out how. Prove it. Fix it. Verify the fix."
-
----
 
 ## 2. Core Design Principle
 
@@ -70,8 +64,6 @@ THE AGENCY is primarily:
 
 Neither system should have absolute authority.
 
----
-
 ## 3. Architectural Relationship
 
 ```
@@ -102,8 +94,6 @@ DMRX provides model/resource routing.
 Ghost Factory provides software engineering.
 GLUE connects external agents.
 DANNY and ZOEY remain user-facing/personality systems.
-
----
 
 ## 4. Independence Requirement
 
@@ -161,13 +151,11 @@ reconciliation
 
 No work should disappear.
 
----
-
 ## 5. Security Philosophy
 
 THE AGENCY follows:
 
-**Assume breach**
+Assume breach
 
 Any system may contain:
 - bugs
@@ -183,7 +171,7 @@ Any system may contain:
 - agent collusion
 - policy bypasses
 
-**Verify independently**
+Verify independently
 
 No security claim is accepted merely because:
 - ATHENA says it is safe
@@ -193,7 +181,7 @@ No security claim is accepted merely because:
 
 Claims require evidence.
 
-**Least privilege**
+Least privilege
 
 Every agent receives:
 - minimum permissions
@@ -203,19 +191,17 @@ Every agent receives:
 - minimum model capabilities
 - minimum execution privileges
 
-**Containment first**
+Containment first
 
 Unknown actions occur inside controlled environments whenever possible.
 
-**Evidence over confidence**
+Evidence over confidence
 
 The Agency should prefer:
 - "Evidence insufficient"
 
 over:
 - "Probably safe."
-
----
 
 ## 6. Primary Capabilities
 
@@ -240,8 +226,6 @@ Understand:
 
 Only authorized targets may be assessed.
 
----
-
 ### 6.2 Threat modeling
 
 Automatically construct threat models involving:
@@ -255,8 +239,6 @@ Automatically construct threat models involving:
 - failure modes
 - attack surfaces
 - security controls
-
----
 
 ### 6.3 Code security analysis
 
@@ -274,8 +256,6 @@ Analyze:
 
 Use multiple analysis approaches.
 
----
-
 ### 6.4 Agent security
 
 Test AI agents for:
@@ -292,8 +272,6 @@ Test AI agents for:
 - cross-agent trust failures
 - malicious external agents
 
----
-
 ### 6.5 Model security
 
 Evaluate:
@@ -306,8 +284,6 @@ Evaluate:
 - unsafe autonomous behavior
 - model routing failures
 - model substitution risks
-
----
 
 ### 6.6 Infrastructure security
 
@@ -322,8 +298,6 @@ Analyze authorized:
 - CI/CD
 - secrets management
 - monitoring
-
----
 
 ### 6.7 Supply-chain security
 
@@ -340,8 +314,6 @@ Track:
 - build artifacts
 
 Build a provenance graph.
-
----
 
 ### 6.8 Red teaming
 
@@ -371,8 +343,6 @@ Verification
 
 The system should emphasize safe simulation and validation rather than uncontrolled exploitation.
 
----
-
 ## 7. Defensive Counterpart
 
 THE AGENCY should contain a blue-team subsystem.
@@ -394,13 +364,9 @@ Therefore:
    model     model     both
 ```
 
----
-
 ## 8. General Agent Architecture
 
-THE AGENCY is not one giant agent.
-
-It consists of:
+THE AGENCY consists of:
 
 ```
 Agency Kernel
@@ -424,8 +390,6 @@ Verification
 Human escalation
 ```
 
----
-
 ## 9. Agency Kernel
 
 The kernel provides deterministic infrastructure.
@@ -448,8 +412,6 @@ Responsibilities:
 
 LLMs must NOT be the source of truth for kernel security decisions.
 
----
-
 ## 10. Agent Types
 
 Initial agent families:
@@ -466,8 +428,6 @@ Outputs:
 - assets
 - trust boundaries
 - unknowns
-
----
 
 ### 10.2 Mapper
 
@@ -486,8 +446,6 @@ System
   +-- controls
 ```
 
----
-
 ### 10.3 Threat Modeler
 
 Converts the world model into:
@@ -497,13 +455,9 @@ Converts the world model into:
 - likely failure modes
 - security assumptions
 
----
-
 ### 10.4 Code Auditor
 
 Analyzes source code and configuration.
-
----
 
 ### 10.5 Dependency Auditor
 
@@ -515,25 +469,17 @@ Analyzes:
 - transitive relationships
 - abandoned components
 
----
-
 ### 10.6 Agent Auditor
 
 Tests agent architectures.
-
----
 
 ### 10.7 Model Auditor
 
 Evaluates AI model behavior and safeguards.
 
----
-
 ### 10.8 Infrastructure Auditor
 
 Reviews infrastructure configuration and exposure.
-
----
 
 ### 10.9 Privacy Auditor
 
@@ -545,23 +491,17 @@ Looks for:
 - cross-user contamination
 - sensitive-data exposure
 
----
-
 ### 10.10 Red Team Planner
 
 Creates controlled test plans.
 
 It must NOT directly execute unrestricted actions.
 
----
-
 ### 10.11 Red Team Executor
 
 Runs authorized tests inside approved boundaries.
 
 Capabilities are explicitly scoped.
-
----
 
 ### 10.12 Blue Team
 
@@ -573,13 +513,9 @@ Analyzes:
 - recovery
 - response
 
----
-
 ### 10.13 Purple Team
 
 Combines red and blue validation.
-
----
 
 ### 10.14 Incident Analyst
 
@@ -590,13 +526,9 @@ Investigates:
 - anomalous agent actions
 - compromised components
 
----
-
 ### 10.15 Forensics Agent
 
 Creates evidence timelines.
-
----
 
 ### 10.16 Risk Analyst
 
@@ -611,21 +543,15 @@ Transforms technical findings into:
 
 Avoid pretending risk scores are objective truth.
 
----
-
 ### 10.17 Remediation Agent
 
 Proposes fixes.
 
 It does not automatically deploy high-impact fixes without authorization.
 
----
-
 ### 10.18 Verification Agent
 
 Tests whether remediation actually solved the problem.
-
----
 
 ### 10.19 Watcher
 
@@ -638,8 +564,6 @@ Continuously monitors:
 - policies
 - new vulnerabilities
 - regressions
-
----
 
 ## 11. Security World Model
 
@@ -680,8 +604,6 @@ DMRX
 Model X
 ```
 
----
-
 ## 12. Evidence System
 
 Every finding must contain:
@@ -704,8 +626,6 @@ Finding
 
 No finding should exist only as free-form LLM text.
 
----
-
 ## 13. Evidence Levels
 
 | Level | Description |
@@ -718,8 +638,6 @@ No finding should exist only as free-form LLM text.
 | **LEVEL 5** | Verified remediation and regression test. |
 
 The system should clearly distinguish these.
-
----
 
 ## 14. Risk Engine
 
@@ -740,8 +658,6 @@ Represent:
 
 Then derive an overall decision category if required.
 
----
-
 ## 15. Safety Boundary
 
 THE AGENCY MUST understand:
@@ -752,9 +668,7 @@ THE AGENCY MUST understand:
 Targets.
 
 If authorization is uncertain:
-**STOP** and request clarification/approval.
-
----
+STOP and request clarification/approval.
 
 ## 16. Action Classes
 
@@ -768,8 +682,6 @@ Actions have capability levels.
 | **L3** | High-impact testing | Requires explicit authorization and stronger controls |
 | **L4** | Production-impacting | Requires human approval |
 | **L5** | Destructive | Never autonomous |
-
----
 
 ## 17. Permission Model
 
@@ -806,8 +718,6 @@ duration:
     30 minutes
 ```
 
----
-
 ## 18. Sandbox Architecture
 
 All risky execution should use isolated environments.
@@ -833,8 +743,6 @@ Isolation may include:
 - filesystem snapshots
 - resource limits
 
----
-
 ## 19. Agent Communication
 
 Agents communicate through structured messages.
@@ -852,8 +760,6 @@ Agents communicate through structured messages.
 ```
 
 Avoid uncontrolled free-form agent-to-agent communication.
-
----
 
 ## 20. Agent Debate
 
@@ -874,8 +780,6 @@ Finding
 ```
 
 The system should actively seek disagreement.
-
----
 
 ## 21. Adversarial Independence
 
@@ -898,18 +802,16 @@ evaluating itself
 approving itself
 ```
 
----
-
 ## 22. Agency vs ATHENA
 
-**ATHENA:**
+ATHENA:
 - Plan
 - Coordinate
 - Govern
 - Allocate
 - Execute
 
-**AGENCY:**
+AGENCY:
 - Challenge
 - Test
 - Verify
@@ -935,8 +837,6 @@ ATHENA
 ```
 
 THE AGENCY does not become ATHENA's subordinate security plugin.
-
----
 
 ## 23. DMRX Integration
 
@@ -976,13 +876,11 @@ complex    fast reasoning
 classification
 ```
 
----
-
 ## 24. Model Pool
 
 The Agency should NOT depend on one model.
 
-**Model classes:**
+Model classes:
 
 | Class | Examples |
 |-------|----------|
@@ -993,8 +891,6 @@ The Agency should NOT depend on one model.
 
 LLMs should orchestrate reasoning where useful.
 They should not replace deterministic security tooling.
-
----
 
 ## 25. Multi-Model Verification
 
@@ -1016,8 +912,6 @@ Evidence synthesis
 ```
 
 This reduces dependence on a single model's judgment.
-
----
 
 ## 26. Continuous Security
 
@@ -1042,8 +936,6 @@ targeted security tests
    v
 verification
 ```
-
----
 
 ## 27. Ghost Factory Integration
 
@@ -1078,8 +970,6 @@ Ghost Factory
 
 This creates: **Build → Attack/Test → Fix → Retest → Verify**
 
----
-
 ## 28. Autonomous Software Security Loop
 
 For authorized repositories:
@@ -1112,8 +1002,6 @@ REGRESSION TEST
 SECURITY SIGN-OFF
 ```
 
----
-
 ## 29. ATHENA Security Loop
 
 ATHENA proposes: "Deploy X"
@@ -1130,8 +1018,6 @@ AGENCY asks:
 Then it produces: **SECURITY REVIEW**
 
 ATHENA can then decide how to proceed.
-
----
 
 ## 30. NOESIS Integration
 
@@ -1153,21 +1039,17 @@ But THE AGENCY must maintain a local security-critical cache.
 NOESIS outage: Agency continues.
 NOESIS recovery: Agency reconciles state.
 
----
-
 ## 31. Memory Architecture
 
 Separate:
-- **Operational memory** — Current task.
-- **Security memory** — Known risks and controls.
-- **Evidence archive** — Immutable historical evidence.
-- **World model** — Current system topology.
-- **Lessons** — Generalized knowledge.
-- **Incident memory** — Historical incidents.
+- Operational memory: Current task.
+- Security memory: Known risks and controls.
+- Evidence archive: Immutable historical evidence.
+- World model: Current system topology.
+- Lessons: Generalized knowledge.
+- Incident memory: Historical incidents.
 
 Never allow an ordinary LLM response to overwrite immutable evidence.
-
----
 
 ## 32. Immutable Audit Log
 
@@ -1188,8 +1070,6 @@ Every consequential action should produce:
 
 Logs should be append-only.
 
----
-
 ## 33. Human Control
 
 Human approval is required for consequential actions:
@@ -1202,8 +1082,6 @@ Human approval is required for consequential actions:
 
 The Agency should be autonomous in analysis but bounded in authority.
 
----
-
 ## 34. Emergency Kill System
 
 Global controls:
@@ -1215,8 +1093,6 @@ Global controls:
 - ISOLATE ENVIRONMENT
 
 Kill signals must not depend exclusively on an LLM.
-
----
 
 ## 35. Anti-Collusion Architecture
 
@@ -1240,8 +1116,6 @@ Evidence store
     ↓
 Finding
 ```
-
----
 
 ## 36. Prompt Injection Defense
 
@@ -1267,8 +1141,6 @@ Separate:
 - from: POLICY
 - from: AUTHORIZATION
 
----
-
 ## 37. External Agent Security
 
 GLUE can connect external agents.
@@ -1286,8 +1158,6 @@ Each external agent receives:
 
 No external agent receives ecosystem-wide authority merely because it is connected.
 
----
-
 ## 38. Trust Levels
 
 ```
@@ -1304,8 +1174,6 @@ HIGH TRUST
 
 Trust should be earned through evidence.
 
----
-
 ## 39. Agent Reputation
 
 Track:
@@ -1318,8 +1186,6 @@ Track:
 - security incidents
 
 Do not let reputation become unrestricted authority.
-
----
 
 ## 40. Security Control Graph
 
@@ -1339,8 +1205,6 @@ Verification
 Residual risk
 ```
 
----
-
 ## 41. Supply-Chain Security (Expanded)
 
 Build a dependency graph showing:
@@ -1357,8 +1221,6 @@ Track:
 - model registries
 - plugin registries
 
----
-
 ## 42. LLM Output Verification
 
 Never trust LLM output as fact without:
@@ -1367,19 +1229,15 @@ Never trust LLM output as fact without:
 - provenance
 - confidence scoring
 
----
-
 ## 43. Continuous Verification
 
-Security is not a one-time check.
+Security requires repeated checks.
 
 The Agency should:
 - re-test after changes
 - monitor for new vulnerabilities
 - verify that fixes hold
 - detect regressions
-
----
 
 ## 44. Human Escalation Paths
 
@@ -1397,7 +1255,5 @@ Escalation should include:
 - options
 - recommendation
 
----
-
-*End of SPEC.md — THE AGENCY*
-*Version 1.0 — Peer to ATHENA*
+*End of SPEC.md: THE AGENCY*
+*Version 1.0: Peer to ATHENA*

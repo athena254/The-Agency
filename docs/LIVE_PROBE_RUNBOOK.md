@@ -71,12 +71,12 @@ evidence records `send.skipped = true`.
 A fixed, bounded sequence of four GETs, one request each, five-second timeout,
 64 KiB response cap, no retries:
 
-1. `health` — `GET /v1/health`, unauthenticated; expects `200`.
-2. `auth_rejection` — `GET /v1/tasks` with no credential; expects `401` or
-   `503`. This proves fail-closed behaviour.
-3. `admitted_read` — `GET /v1/tasks` with the real bearer token from the
+1. `health`: `GET /v1/health`, unauthenticated; expects `200`.
+2. `auth_rejection`: `GET /v1/tasks` with no credential; expects `401` or
+   `503`, which shows fail-closed behaviour.
+3. `admitted_read`: `GET /v1/tasks` with the real bearer token from the
    operator's token file; expects `200`.
-4. `decision_snapshot` — `GET /v1/governance/proposals/{id}/decision` with the
+4. `decision_snapshot`: `GET /v1/governance/proposals/{id}/decision` with the
    same real token; records the actual status and digest. The current server
    requires a signed grant on this route, so an honest `401`/`403`/`503` is
    recorded as observed; it is never relabelled as an admitted snapshot.

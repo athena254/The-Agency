@@ -3,15 +3,13 @@
 ## Core Concept
 
 When a conversational agent receives a complex request, it:
-1. **Decomposes** it into independent sub-queries
-2. **Routes** each sub-query to the best specialist agent
-3. **Executes ALL in parallel** (asyncio.gather)
-4. **Synthesizes** results into a unified, richer response
-5. **Cross-references** insights from multiple agents
+1. Decomposes it into independent sub-queries
+2. Routes each sub-query to the best specialist agent
+3. Executes all in parallel (asyncio.gather)
+4. Synthesizes results into a unified, richer response
+5. Cross-references insights from multiple agents
 
-**Result**: Richer than any single agent could produce alone.
-
----
+The synthesized result covers more than one agent alone would produce.
 
 ## Architecture
 
@@ -52,8 +50,6 @@ User: "I want a full finance reviews report"
               │  • Generates recommendations│
               └─────────────────────────────┘
 ```
-
----
 
 ## Decomposition Strategy
 
@@ -146,8 +142,6 @@ Decomposition tree:
    └─ Upcoming tech investments
 ```
 
----
-
 ## Parallel Execution
 
 ```python
@@ -204,8 +198,6 @@ class ConversationalAgent:
 
         return response
 ```
-
----
 
 ## Synthesis Logic
 
@@ -295,8 +287,6 @@ class ConversationalAgent:
         return anomalies
 ```
 
----
-
 ## Iterative Deep-Dive
 
 ```python
@@ -351,8 +341,6 @@ class ConversationalAgent:
 
         return f"🔍 Investigation results:\n" + "\n".join(findings)
 ```
-
----
 
 ## Configuration
 
@@ -457,8 +445,6 @@ orchestration:
   max_context_chars: 500
 ```
 
----
-
 ## Flow Diagram
 
 ```
@@ -530,8 +516,6 @@ User Message
 └─────────────────────────────────────────────────────────────┘
 ```
 
----
-
 ## Implementation Files
 
 ```
@@ -562,8 +546,6 @@ athena/agents/
 └── context_sharing.yaml           # Context sharing policies
 ```
 
----
-
 ## Comparison: Old vs New
 
 | Aspect | Sequential Delegation | Parallel Orchestration |
@@ -578,20 +560,16 @@ athena/agents/
 | **Anomaly detection** | None | Automatic cross-reference |
 | **Follow-up** | Manual | Automatic when anomalies detected |
 
----
-
 ## Key Design Principles
 
-1. **Parallel by Default**: All independent sub-queries execute simultaneously
-2. **Best Agent for Each Piece**: Each sub-query targets the most capable agent
-3. **Graceful Degradation**: If optional agents fail, still deliver with available data
-4. **Anomaly Detection**: Cross-reference results to find discrepancies
-5. **Iterative Deep-Dive**: Follow-up rounds investigate anomalies
-6. **Context Enrichment**: Pull only permitted context from other agents
-7. **Configurable**: All settings (thresholds, timeouts, policies) in YAML
-8. **Extensible**: New agents auto-register capabilities, orchestrator discovers them
-
----
+1. Parallel by Default: All independent sub-queries execute simultaneously
+2. Best Agent for Each Piece: Each sub-query targets the most capable agent
+3. Graceful Degradation: If optional agents fail, still deliver with available data
+4. Anomaly Detection: Cross-reference results to find discrepancies
+5. Iterative Deep-Dive: Follow-up rounds investigate anomalies
+6. Context Enrichment: Pull only permitted context from other agents
+7. Configurable: All settings (thresholds, timeouts, policies) in YAML
+8. Extensible: New agents auto-register capabilities, orchestrator discovers them
 
 *Signed-off-by: Hermes Agent <hermes@nousresearch.com>*
 *Date: 2026-09-16*

@@ -4,8 +4,6 @@ Date: 2026-11-27. Scope: read-only synthesis of local notes plus a skim of
 `D:/agency-autonomy/src/agency/forge/*.py`. No repository file, `.env`, or
 worktree was edited. No secrets appear in this document.
 
----
-
 ## 0. Source files consulted (provenance)
 
 | File | Role in this design |
@@ -18,8 +16,6 @@ worktree was edited. No secrets appear in this document.
 | `D:/agency-autonomy/gaps.md` §22 | The eight concrete Forge efficiency/autonomy gaps and their "outcome" acceptance criteria; cross-cutting no-secrets/no-auto-merge rule. |
 | `D:/agency-autonomy/FACTORY_RULES.md` | Triage, five quality gates, limits (max ~15 parallel jobs, humans tend the harness, secrets from `.env` only, protected paths). |
 | `D:/agency-autonomy/src/agency/forge/*.py` | The implementation surface this loop must map onto (module inventory in §3). |
-
----
 
 ## 1. Distilled principles (with source file names)
 
@@ -42,8 +38,6 @@ worktree was edited. No secrets appear in this document.
 | P15 | **Everything product-specific lives in the adapter; the engine is generic.** | `DARK-FACTORY-DESIGN.md` §12.13, §4; `omniscient/dark-factory` adapter pattern in `LEARNINGS.md` §2. |
 | P16 | **Independence gaps need named fixes**: unverified judges get a human-owned gold set/path-based hard rules; critics run on a different model family on high risk. | `DARK-FACTORY-DESIGN.md` §8d; `gaps.md` §22 (quorum on risky). |
 | P17 | **No secrets anywhere; workers never push/merge/deploy; commit on own branch; focused tests + Ruff/Mypy.** | `gaps.md` §22 cross-cutting rule; `FACTORY_RULES.md`. |
-
----
 
 ## 2. The concrete closed loop
 
@@ -78,8 +72,6 @@ that key, so re-running any stage is safe. The current state of a job is one of
 - Focused tests plus Ruff/Mypy gates before a PASS is trusted.
 - Timeouts, output caps, and bounded token/tool/file budgets everywhere; a stalled job becomes `UNCERTAIN`, not "success".
 
----
-
 ## 3. Loop stage → existing Forge module mapping
 
 | Stage | Existing modules in `src/agency/forge/` | Present / missing |
@@ -93,26 +85,22 @@ that key, so re-running any stage is safe. The current state of a job is one of
 | **Learn** | `self_improve.detect_problems/plan_issue/publish_issue/bridge_issue_to_job`, `correlation.CorrelationStore.append/events`, `metrics.format_metrics`, `holdout` (gold scenarios) | Present: guarded draft→issue→job bridge with named approver + idempotency. Missing (§22.8): CI/gate-failure ingestion disconnected; gold-set eval gate for factory self-changes (§8d). |
 | **Repeat** | `scheduler.generate_timer`, `orchestration.status/recover_uncertain`, `metrics.compute_metrics`, `observability`, `prompts`/`prompt_params` | Present: generate-only scheduling artifacts + recovery semantics + self-measurement. Missing: heartbeat/lease updates and cost estimates in watch/trace (§22.6). |
 
----
-
 ## 4. Top five changes to make Forge more autonomous and better, ordered by impact and cost
 
-**1. Close the four cheap wiring gaps that already have acceptance criteria — HIGH impact, LOW cost.**
+1. Close the four cheap wiring gaps that already have acceptance criteria: HIGH impact, LOW cost.
 Wire the routed model into the worker command template (§22.1), auto-discover a repo-local `.env` and record the actual review provider (§22.2), auto-run `runtime_verify` on risky jobs with FAIL blocking evidence (§22.3), and run the suite after `integration.propose_integration` before reporting a branch ready (§22.7). These are already-designed, mostly configuration/plumbing changes; each has an explicit outcome in `gaps.md` §22. They convert "capability exists" into "capability fires unattended".
 
-**2. Connect self-improvement to real gate/CI failures — HIGH impact, MEDIUM cost.**
+2. Connect self-improvement to real gate/CI failures: HIGH impact, MEDIUM cost.
 Feed bounded FAIL/ERROR reports into `self_improve.detect_problems` with `correlation.make_key` idempotency, produce candidate jobs, and require a named human approval before any publish/dispatch (§22.8). This closes the loop in §2 stage LEARN→SENSE and is the single change that turns Forge from a one-pass pipeline into a self-correcting factory. Fail closed, dedupe on key, never let A09 edit its own gold set.
 
-**3. Strengthen the pre-code and apprentice gates — HIGH impact, MEDIUM cost.**
-Upgrade `planning.check_plan` from shape to quality: non-empty allow-list, named test command, and explicit risks required for code jobs, with a caveat for legacy plans (§22.4). In parallel give `apprentice` a real bounded path — enforced tool/token budget, refusal of risky classes, promotion evidence recorded, distinct from striker (§22.5). Together these stop vague plans and cheap-wrong edits from consuming verification budget.
+3. Strengthen the pre-code and apprentice gates: HIGH impact, MEDIUM cost.
+Upgrade `planning.check_plan` from shape to quality: non-empty allow-list, named test command, and explicit risks required for code jobs, with a caveat for legacy plans (§22.4). In parallel give `apprentice` a real bounded path: enforced tool/token budget, refusal of risky classes, promotion evidence recorded, distinct from striker (§22.5). Together these stop vague plans and cheap-wrong edits from consuming verification budget.
 
-**4. Make live state and cost honest — MEDIUM impact, LOW–MEDIUM cost.**
-Add lease/heartbeat updates during DISPATCHED so `forge status` shows real state instead of `UNCERTAIN` while running, and include agent duration plus estimated cost in traces where available (§22.6). This enables budget kill-switches (A05), trustworthy multi-monitoring of parallel agents, and detection of stuck workers — prerequisites for running more than a handful of jobs unattended.
+4. Report live state and cost accurately (MEDIUM impact, LOW to MEDIUM cost).
+Add lease/heartbeat updates during DISPATCHED so `forge status` shows real state instead of `UNCERTAIN` while running, and include agent duration plus estimated cost in traces where available (§22.6). This enables budget kill-switches (A05), trustworthy multi-monitoring of parallel agents, and detection of stuck workers, prerequisites for running more than a handful of jobs unattended.
 
-**5. Add independent, eval-gated critics for risky work — HIGH impact, HIGH cost.**
-Enforce a second critic on a different model family plus multi-model quorum for `risky` routing (`routing.require_quorum`), a human-curated gold set that self-improvement cannot edit, and shadow-run new models on golden tasks before promotion (`DARK-FACTORY-DESIGN.md` §8d, §12.6, §12.13). This addresses the independence gaps that make otherwise-green pipelines untrustworthy (the judge of the factory is itself unverified). Highest long-term payoff for "better results" but the most expensive to build and maintain; do it after 1–4 make the loop reliable.
-
----
+5. Add independent, eval-gated critics for risky work: HIGH impact, HIGH cost.
+Enforce a second critic on a different model family plus multi-model quorum for `risky` routing (`routing.require_quorum`), a human-curated gold set that self-improvement cannot edit, and shadow-run new models on golden tasks before promotion (`DARK-FACTORY-DESIGN.md` §8d, §12.6, §12.13). This addresses the independence gaps that make otherwise-green pipelines untrustworthy (the judge of the factory is itself unverified). Highest long-term payoff for "better results" but the most expensive to build and maintain; do it after 1-4 make the loop reliable.
 
 ## 5. Closing note
 
@@ -120,7 +108,7 @@ The Forge already implements most of the loop's *mechanisms* (state machine,
 worktrees, gates, evidence, human approvals, idempotency keys). The autonomy
 gap is mostly *wiring and enforcement*, not missing modules: routing, runtime
 verification, post-merge test execution, and self-improvement ingestion exist
-as code but are not yet connected to the job flow. Prioritize items 1–3 for the
-largest autonomy gain per unit effort; keep items 4–5 on the roadmap for
+as code but are not yet connected to the job flow. Prioritize items 1-3 for the
+largest autonomy gain per unit effort; keep items 4-5 on the roadmap for
 trustworthy unattended scaling. Always: no secrets, no worker-side
 push/merge/deploy, own-branch commits, focused tests + Ruff/Mypy.

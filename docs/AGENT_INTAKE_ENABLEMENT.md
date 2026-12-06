@@ -3,7 +3,7 @@
 Scope: single-host staging only. Owner decision recorded 2026-11-27: agent
 intake MAY be enabled with all gates intact. This document records how; it does
 **not** enable it in this repository: no flag is set, no proof is installed, and
-no deployment, merge or release is performed. The decision is conditional —
+no deployment, merge or release is performed. The decision is conditional:
 the flag, pinned genesis, proof and signed grant must still be supplied by the
 operator.
 
@@ -42,7 +42,7 @@ The decision is actionable only after the owner has:
    `AGENCY_GENESIS_PATH` points to a valid pinned genesis, and
    `AGENCY_FINALITY_PROOF_PATH` points to a valid signed proof. A missing or
    invalid proof leaves the route at 503. This is an application-level staging
-   attestation, NOT CometBFT light-client finality or host-independent authority.
+   attestation, not CometBFT light-client finality or host-independent authority.
    Generate a proof with:
    `python scripts/make_finality_proof.py --genesis <genesis.json> --keys-json <fingerprint-to-PEM.json> --height H --app-hash <sha256> --out <proof.json>`.
    The existing presence-only `AGENCY_FINALITY_POLICY` placeholder is not used.

@@ -1,9 +1,7 @@
 # GUI Implementation Assessment — The Agency
 
 Internal working document. Source of truth: the checked-out repository at `feat/wave1-on-main`
-(HEAD `5bf5f3a`). All claims below were verified by reading code and docs, not inferred from page names.
-
----
+(HEAD `5bf5f3a`). Claims were checked against code and docs.
 
 ## 1. Existing frontend architecture
 
@@ -20,8 +18,6 @@ Internal working document. Source of truth: the checked-out repository at `feat/
 | API layer | `api/client.ts` (fetch wrapper, `ApiError`), `api/pilot.ts` (pilot endpoints + `useCsrf`), `api/observe.ts` (read-only observe views), `stores/auth.ts:pilotRequest` (bearer + `X-Prototype-CSRF`). No `/v1` calls in the GUI. |
 | Styling | `gui/src/index.css`: Tailwind v4 `@theme` tokens (`ink-*`, `line`, `text-*`, `signal*`, `amber`, `green`, `red`, `purple`, fonts, radii) + `@layer components` `mc-*` classes + reduced-motion rule. **No `tailwind.config.*`, no postcss config, no path aliases, no CSS modules.** No inline styles or hardcoded colors in TSX. |
 | Tests | No frontend tests exist. Backend has extensive pytest coverage of the endpoints; `tests/*ui.test.mjs` tests the *legacy static* UIs, not `gui/src`. `FACTORY_RULES.md:10` requires browser/UI testing for UI changes. |
-
----
 
 ## 2. Route inventory and current page state
 
@@ -44,13 +40,11 @@ Internal working document. Source of truth: the checked-out repository at `feat/
 
 **Nav items are 13; 5 pages are locked stubs; 8 are functional.**
 
----
-
 ## 3. Backend capabilities (verified)
 
 Two FastAPI apps:
-- **Prototype app** `agency.prototype.app` — serves `/mission-control`, `/api/*` (pilot + observe), port **8766** per launcher (GUI proxy still says 8001). Owns the GUI.
-- **Main API** `agency.api.server` — port 8000; every `/v1/*` route except `GET /v1/health` and ballot POST returns **503 "Peer authorization is unavailable"** (`server.py:282-299`).
+- Prototype app `agency.prototype.app`: serves `/mission-control`, `/api/*` (pilot + observe), port **8766** per launcher (GUI proxy still says 8001). Owns the GUI.
+- Main API `agency.api.server`: port 8000; every `/v1/*` route except `GET /v1/health` and ballot POST returns **503 "Peer authorization is unavailable"** (`server.py:282-299`).
 
 Real, durable pilot data (SQLite `pilot.db`, `quota.db`, `audit.db`, optional `spend.db`):
 threads/messages, tasks with replay & terminal immutability, task-scoped cancel, calculator verification receipts, coding fixture receipts, capabilities, spending snapshot, read-only observability overview/skills/tools, health, agent roster, session CSRF, isolated `/api/chat` (model call, no tools/memory/Lattice).
@@ -59,85 +53,77 @@ Honest-by-design limitations:
 - `observe` risk numbers are `heuristic_only=true`, `legacy_risk_engine/v1`.
 - Coding is an opt-in single-fixture (`literal-assignment-v1`), `tests_run`/`release_authorized` fixed false.
 - Agent/evidence/memory/skill/tool stores are in-memory in the launcher deployment; observe degrades honestly.
-- `/api/health` has **no `components` field** — Dashboard's "Components online 0/0" reads a nonexistent key (`docs/CURRENT_STATE.md:52`).
+- `/api/health` has no `components` field, so Dashboard's "Components online 0/0" reads a nonexistent key (`docs/CURRENT_STATE.md:52`).
 
 Backend capabilities **not exposed** in GUI: `GET /api/pilot/tool-status`, standalone observe sub-routes, generic `POST /api/pilot/tasks`, opt-in tool configuration/invocation, `/v1` routes, legacy `/pilot` UI, CLI/Forge/Tui/Lattice subsystems.
 
-Gates: **P1** request identity/budget/audit (incomplete), **P2** peer application authority (**core blocker**, `/v1` closed), **P3** isolation/storage/privacy, **P4** capability lifecycle. Decisions D-01…D-05 (approved) define the 4-validator/3-of-4 quorum, signed membership, attributable inputs, task-scoped grants, and local-only bounded resources. Docs are emphatic: locked surfaces must show honest locked states, never fake controls; placeholder telemetry must become live data or honest empty states.
-
----
+Gates: **P1** request identity/budget/audit (incomplete), **P2** peer application authority (**core blocker**, `/v1` closed), **P3** isolation/storage/privacy, **P4** capability lifecycle. Decisions D-01…D-05 (approved) define the 4-validator/3-of-4 quorum, signed membership, attributable inputs, task-scoped grants, and local-only bounded resources. The docs require locked surfaces to show honest locked states and no fake controls; placeholder telemetry must become live data or honest empty states.
 
 ## 4. UI/UX gap analysis
 
-**Trust & honesty (highest severity)**
-1. Dashboard `stats` query and Activity feed are fabricated (`Dashboard.tsx:36-40,129-147`) — directly violates the product's anti-fabrication identity and `KNOWN_ISSUES.md` KI-05.
-2. Health "Components online" reads a field the backend never returns — a permanently wrong 0/0.
+Trust and honesty (highest severity)
+1. Dashboard `stats` query and Activity feed are fabricated (`Dashboard.tsx:36-40,129-147`), which directly violates the product's anti-fabrication identity and `KNOWN_ISSUES.md` KI-05.
+2. Health "Components online" reads a field the backend never returns, a permanently wrong 0/0.
 3. IDE shows `Square` (stop icon) on a disabled button; no stop action exists.
 4. Locked pages (Memories/Evidence/Skills) are not marked in nav, so they appear operational until clicked.
 5. Hard-coded editorial assertions ("Loopback · owner", "Local runtime v0.1.0", "D-01–D-05 approved", "mercury-3") are not derived from data.
 
-**Interaction & state coverage**
+Interaction and state coverage
 6. Agents, Settings, Dashboard lack loading/error states.
 7. Refresh affordances are duplicated ad hoc (`RefreshCw` in Tasks/Threads/Observability) instead of one primitive.
-8. No global search, command menu, notifications, breadcrumbs, or toasts — consistent with current backend capability, so these should NOT be invented.
+8. No global search, command menu, notifications, breadcrumbs, or toasts, consistent with current backend capability, so these should not be invented.
 
-**Accessibility (WCAG 2.2 AA)**
+Accessibility (WCAG 2.2 AA)
 9. Only one `aria-label` in the whole app (Settings eye toggle).
 10. Sidebar nav lacks `aria-current`; locked nav items lack `aria-disabled`.
 11. No skip link; `<main>` has no id; no landmark labeling; icon-only refresh buttons have no accessible name.
 12. No focus-visible styles for inputs/selects/textarea/links (only `.mc-btn` and `.mc-nav-item`).
 13. Color-only status encoding (green dot) without text alternatives in some places.
 
-**Responsiveness**
-14. Sidebar is fixed `w-60` with no mobile collapse — horizontal overflow on tablet/mobile.
+Responsiveness
+14. Sidebar is fixed `w-60` with no mobile collapse, horizontal overflow on tablet/mobile.
 15. Wide two-column grids use `xl:`/`lg:` only; no graceful stacking for narrow widths in all pages.
 16. Tables (Agents) have no responsive treatment.
 
-**Design system**
+Design system
 17. Tokens exist but are incomplete: no spacing scale, no typography scale, no shadow/z-index/transition tokens, no disabled token, no semantic state tokens beyond 4 colors.
 18. `mc-panel-raised` is defined but unused; component primitives are duplicated across pages (`PanelRow`, `Chip`, `StateChip`, `EmptyState`, `LoadingBlock`, `PilotErrorNote`, `Header`, `Section` are each local to one or two files).
 19. Two chat icons, three icons for "Tasks", `Shield`/`ShieldCheck` ambiguity, `Gauge` overload, inconsistent icon typing (`typeof X` vs `LucideIcon`).
 
-**Technical risks**
-20. Vite dev proxy port (8001) mismatches launcher (8766) — local verification needs a corrected proxy or a launcher on 8001.
+Technical risks
+20. Vite dev proxy port (8001) mismatches launcher (8766); local verification needs a corrected proxy or a launcher on 8001.
 21. No frontend tests and no browser tooling installed; browser verification requires adding a runner or using an external harness.
 22. TS 7 + Vite 8 are very new; strict flags (`noUnusedLocals`, `erasableSyntaxOnly`) mean casual edits break `tsc -b`.
-23. Token is memory-only: a refresh logs the user out — expected, but UX must communicate it.
+23. Token is memory-only: a refresh logs the user out, which is expected, but UX must communicate it.
 24. `enabled: Boolean(token)` silently renders nothing in `PilotOverview` panels if used outside `PilotGate`.
-
----
 
 ## 5. Proposed information architecture (no new routes)
 
 Keep the 13 real routes. Group nav into labelled sections so the hierarchy is legible without adding unavailable features:
 
-- **Operate** — Dashboard (`/`), Observability (`/observability`), IDE (`/ide`)
-- **Work** — Threads (`/threads`), Tasks (`/tasks`), Coding (`/coding`), Agents (`/agents`)
-- **Inspect** — Evidence, Memories, Skills (locked, marked as such)
-- **Platform** — Lattice, Forge (locked), Settings
+- Operate: Dashboard (`/`), Observability (`/observability`), IDE (`/ide`)
+- Work: Threads (`/threads`), Tasks (`/tasks`), Coding (`/coding`), Agents (`/agents`)
+- Inspect: Evidence, Memories, Skills (locked, marked as such)
+- Platform: Lattice, Forge (locked), Settings
 
-Mark all five locked routes with `aria-disabled` + a visible lock/P2 badge; keep them navigable only to their explanatory `LockedPanel` (honest, not fake-operational). Do not add items for nonexistent functionality.
+Mark all five locked routes with `aria-disabled` and a visible lock/P2 badge; keep them navigable only to their explanatory `LockedPanel`. Do not add items for nonexistent functionality.
 
 Per-page journey contract to apply: objective → primary information → primary action → secondary actions → failure modes → result feedback → recovery. Every data-driven page must implement loading / refresh / empty / unavailable / error / locked / offline states.
 
----
-
 ## 6. Recommended implementation order
 
-1. **Phase 3 — Design system** (this doc → tokens, typography, primitives). Lowest risk, unblocks everything.
-2. **Trust fixes** — remove fabricated Dashboard telemetry; derive real counts from pilot tasks/agents; honest empty states; fix health `components`; remove fake stop affordance.
-3. **Phase 4 — Shell** — responsive sidebar/drawer, nav grouping, `aria-current`, skip link, focus styles, labelled landmarks, consistent page headers.
-4. **Phase 5 — Pages**, highest value first: Dashboard → Observability → Tasks → Threads → Coding → Agents → IDE → Settings → locked pages. Each: real data, all states, accessibility, responsive check.
-5. **Phase 6 — Visual refinement** with real browser screenshots at desktop/laptop/tablet/mobile.
-6. **Phase 7 — QA**: `npm run lint`, `npm run build` (includes `tsc -b`), then browser interaction checks. Add a minimal test runner only if needed to satisfy `FACTORY_RULES.md:10`.
-7. **Phase 8 — Honest completion report** distinguishing implemented / unavailable / unverified / blocked.
-
----
+1. Phase 3, design system (this doc: tokens, typography, primitives). Lowest risk, unblocks everything.
+2. Trust fixes: remove fabricated Dashboard telemetry; derive real counts from pilot tasks/agents; honest empty states; fix health `components`; remove fake stop affordance.
+3. Phase 4, shell: responsive sidebar/drawer, nav grouping, `aria-current`, skip link, focus styles, labelled landmarks, consistent page headers.
+4. Phase 5, pages, highest value first: Dashboard, then Observability, Tasks, Threads, Coding, Agents, IDE, Settings, then locked pages. Each: real data, all states, accessibility, responsive check.
+5. Phase 6, visual refinement with real browser screenshots at desktop/laptop/tablet/mobile.
+6. Phase 7, QA: `npm run lint`, `npm run build` (includes `tsc -b`), then browser interaction checks. Add a minimal test runner only if needed to satisfy `FACTORY_RULES.md:10`.
+7. Phase 8, honest completion report distinguishing implemented / unavailable / unverified / blocked.
 
 ## 7. Critical risks to watch
 
-- Any change that makes a locked surface look operational, or displays unverified success, violates the product's core identity — reject it.
+- Any change that makes a locked surface look operational, or displays unverified success, violates the product's core identity, so reject the change.
 - Never hardcode backend data; never bypass bearer/CSRF; keep the token out of storage, logs and URLs.
 - Preserve React Query/Zustand patterns; do not add a redundant state layer or replace the framework.
-- `tsc -b` with TS 7 strict flags is the build gate — no suppressed errors.
+- The build gate is `tsc -b` with TS 7 strict flags, with no suppressed errors.
 - The Vite proxy port must be reconciled before browser verification.

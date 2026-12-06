@@ -1,8 +1,6 @@
 # The Agency — Project Specification Summary
 
-**Project The Agency** is a decentralized multi-agent AI orchestration system. This document is a quick-reference index to the full specification suite.
-
----
+Project The Agency is a decentralized multi-agent AI orchestration system. This document is a quick-reference index to the full specification suite.
 
 ## 1. Specification Documents
 
@@ -15,37 +13,33 @@
 | `docs/SPEC_GATEWAY.md` | Gateway/Butler addon: three-mode specification | Pending |
 | `docs/SPEC_BUDDY.md` | Buddy UI agent: fork integration spec | Pending |
 
----
-
 ## 2. Component Summary
 
 ### 2.1 Gateway (Butler) — `theagency/gateways/`
-- **Three modes**: Butler-only, Separate (RECOMMENDED), Merged
-- **Responsibilities**: Message routing, governance, health monitoring
-- **Does NOT do**: Intelligence, decisions, memory storage
-- **Key files**: `launcher.py`, `butler_separate.py`, `butler_only.py`, `butler_merged.py`, `gateway_agent.py`
+- Three modes: Butler-only, Separate (RECOMMENDED), Merged
+- Responsibilities: Message routing, governance, health monitoring
+- Does NOT do: Intelligence, decisions, memory storage
+- Key files: `launcher.py`, `butler_separate.py`, `butler_only.py`, `butler_merged.py`, `gateway_agent.py`
 
 ### 2.2 Buddy — `theagency/gateways/buddy/`
-- **What**: UI rendering agent (forked Space-Agent)
-- **Two pages**: Mission Control (default) + Buddy Page (floating icon)
-- **Rendering**: Charts, tables, cards, forms via component registry
-- **Sync**: Git subtree for upstream Space-Agent updates
-- **Key files**: `node.py`, `components/registry.py`, `components/renderers.py`, `personality.md`
+- What: UI rendering agent (forked Space-Agent)
+- Two pages: Mission Control (default) + Buddy Page (floating icon)
+- Rendering: Charts, tables, cards, forms via component registry
+- Sync: Git subtree for upstream Space-Agent updates
+- Key files: `node.py`, `components/registry.py`, `components/renderers.py`, `personality.md`
 
 ### 2.3 Sandbox — `addons/sandbox/`
-- **Two modes**: Clean Room (Mode 1) + The Agency Mirror/Gemini (Mode 2)
-- **Backends**: Docker (primary), Process (fallback), RestrictedPython (optional)
-- **Concurrency**: Per-subject asyncio.Semaphore
-- **Key files**: `sandbox_api.py`, `sandbox_manager.py`, `backends/docker_backend.py`, `sandbox_service.py`
+- Two modes: Clean Room (Mode 1) + The Agency Mirror/Gemini (Mode 2)
+- Backends: Docker (primary), Process (fallback), RestrictedPython (optional)
+- Concurrency: Per-subject asyncio.Semaphore
+- Key files: `sandbox_api.py`, `sandbox_manager.py`, `backends/docker_backend.py`, `sandbox_service.py`
 
 ### 2.4 Adversarial/QA Critic — `addons/adversarial/`
-- **What**: Quality enforcement system (NOT red teaming)
-- **Dimensions**: 10 quality dimensions (correctness, security, etc.)
-- **Scoring**: Severity-weighted (critical=4x, high=3x, medium=2x)
-- **Actions**: ALLOW, BLOCK, REQUIRE_APPROVAL, RETRY, ESCALATE, QUARANTINE
-- **Key files**: `critic.py`, `enforcer.py`, `registry.py`, `scenarios.py`, `canary.py`
-
----
+- What: Quality enforcement system (not red teaming)
+- Dimensions: 10 quality dimensions (correctness, security, etc.)
+- Scoring: Severity-weighted (critical=4x, high=3x, medium=2x)
+- Actions: ALLOW, BLOCK, REQUIRE_APPROVAL, RETRY, ESCALATE, QUARANTINE
+- Key files: `critic.py`, `enforcer.py`, `registry.py`, `scenarios.py`, `canary.py`
 
 ## 3. Key Design Patterns
 
@@ -75,8 +69,6 @@ Phase 4: merge to main (mainstream)
 review() → score 0-1 → quality level → enforcement action
 ```
 
----
-
 ## 4. Cross-Component Integration
 
 ```
@@ -93,8 +85,6 @@ User → Gateway → Lattice → Domain Agents
    (exit code,         (ALLOW/BLOCK/
     memory, time)       RETRY/ESCALATE)
 ```
-
----
 
 ## 5. Implementation Priority
 
@@ -122,8 +112,6 @@ User → Gateway → Lattice → Domain Agents
 - Scenario-based adversarial testing
 - SARIF/HTML reporting
 
----
-
 ## 6. Research Foundations
 
 | Source | Patterns Adopted |
@@ -131,8 +119,6 @@ User → Gateway → Lattice → Domain Agents
 | **Sparfuchs QA** | Multi-layer adapter, preflight gating, coverage babysitting, gap healing, canary suite, cross-provider audit |
 | **Cisco Skill Scanner** | Pack-based composition, policy knobs, signature/YARA rules, SARIF reporting |
 | **Giskard OSS** | Scenario-based testing, LLM-based checks with Jinja2, hierarchical scoring |
-
----
 
 ## 7. Glossary
 
@@ -150,8 +136,6 @@ User → Gateway → Lattice → Domain Agents
 | **Pack** | Group of related rules (core, security, adversarial) |
 | **Scenario** | Multi-step adversarial test case |
 | **Severity Weight** | Scoring multiplier (critical=4x, high=3x, etc.) |
-
----
 
 ## 8. Related Repositories
 

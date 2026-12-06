@@ -13,7 +13,7 @@ pgvector, a deriver worker and an LLM key, and is a separate FastAPI service.
 
 ## Decision
 
-Adopt Honcho as an **optional, pinned, external adapter** — never as a fork and
+Adopt Honcho as an **optional, pinned, external adapter**, never as a fork and
 never as an in-process dependency:
 
 1. SMS is always the durable source of truth; every write lands in SQLite.
@@ -23,7 +23,7 @@ never as an in-process dependency:
    `PrincipalScope.agent_id` hash).
 5. `honcho-ai` is pinned to an exact version (`2.9.0`); the server image must be
    pinned by digest in the deployment example. Upgrades are deliberate,
-   evidence-gated PRs — upstream `main` is never tracked.
+   evidence-gated PRs: upstream `main` is never tracked.
 
 ## Consequences
 

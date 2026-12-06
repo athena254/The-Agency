@@ -2,12 +2,12 @@
 
 ## 1. Overview
 
-Buddy is the **user-facing UI agent** in The Agency. It's a fork of [agent0ai/space-agent](https://github.com/agent0ai/space-agent), adapted to run as a first-class The Agency node. It handles:
+Buddy is the user-facing UI agent in The Agency. It's a fork of [agent0ai/space-agent](https://github.com/agent0ai/space-agent), adapted to run as a first-class The Agency node. It handles:
 
-1. **Mission Control** (default page) — Domain agent summaries, charts, tables, system status
-2. **Buddy Page** — Renders complex visualizations (charts, tables, cards, forms) via component registry
+1. Mission Control (default page), Domain agent summaries, charts, tables, system status
+2. Buddy Page, Renders complex visualizations (charts, tables, cards, forms) via component registry
 
-**Key characteristic**: Buddy is a **UI renderer**, not a domain agent. It doesn't have domain expertise — it routes user queries to the right domain agents and renders their responses.
+Key characteristic: Buddy is a UI renderer, not a domain agent. It doesn't have domain expertise, it routes user queries to the right domain agents and renders their responses.
 
 ---
 
@@ -391,13 +391,13 @@ def render_form(data: dict) -> str:
 
 ### 4.1 Two Pages
 
-1. **Mission Control** (default)
+1. Mission Control (default)
    - Domain agent summaries
    - Charts and tables from agent responses
    - System status overview
    - Quick actions
 
-2. **Buddy Page** (floating icon)
+2. Buddy Page (floating icon)
    - Complex visualizations
    - Interactive forms
    - Detailed agent renders

@@ -50,7 +50,7 @@ SINGLE-HOST STAGING verify: PASS
   sha256: 5c6e872c9077f2b85802f88b93456e32f5ff09d2e9c3cdcb6e318badea29efb7
 ```
 
-Honest failures were exercised too (`rc=1` each):
+Failures were also exercised (`rc=1` each):
 
 ```
 SINGLE-HOST STAGING verify: FAIL: cometbft binary digest mismatch: expected 0000000000000000000000000000000000000000000000000000000000000000, found 5c6e872c9077f2b85802f88b93456e32f5ff09d2e9c3cdcb6e318badea29efb7
@@ -83,7 +83,7 @@ PASS single-host-staging: D:\agency-staging\single-host-20261127T235200\report.j
 ```
 
 Report: `D:/agency-staging/single-host-20261127T235200/report.json`
-(schema `agency.consensus.local_cometbft_staging_report/v1`). Key fields:
+(schema `agency.consensus.local_cometbft_staging_report/v1`). Fields:
 
 - four distinct CometBFT node IDs and four distinct validator public keys,
   equal CometBFT power; homes `node0`..`node3`, each with its own keys;
@@ -100,7 +100,7 @@ Report: `D:/agency-staging/single-host-20261127T235200/report.json`
   (`replay[].match = true`);
 - live ABCI `Query` on each peer matched the header app hash at its own height;
 - cleanup: `terminated=[node0,node1,node2,node3]`, `hosts_stopped=4`,
-  `errors=[]`, `confirmed_stopped=true`. Exit codes were `1` for each node —
+  `errors=[]`, `confirmed_stopped=true`. Exit codes were `1` for each node:
   Windows `terminate()` maps to 1; the processes were confirmed gone.
 
 Independent post-run check (no process and no port left behind):
@@ -115,7 +115,7 @@ OCCUPIED_PORTS= []
 
 RED was confirmed first: the new test file failed at collection for all 15
 hermetic tests with `FileNotFoundError: ... scripts\local_cometbft_staging.py`
-(the intended reason — the module did not exist). After implementation:
+(the intended reason: the module did not exist). After implementation:
 
 ```
 15 passed, 1 skipped in 3.44s

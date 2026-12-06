@@ -1,6 +1,6 @@
 # REVIEW: agency-agents import — catalog status, integrity, and the road to promotion
 
-**Date:** 2026-11-21 · **Status:** REVIEW COMPLETE — promotion pending owner go-ahead + SkillSpector install · **Scope:** all four quarantined inbox clones
+Date: 2026-11-21 · Status: REVIEW COMPLETE: promotion pending owner go-ahead + SkillSpector install · Scope: all four quarantined inbox clones
 
 ## 1. Catalog state (evidence: `data/prompts.db`, 2,890 records, all DRAFT)
 
@@ -20,8 +20,8 @@ verification pass).
 
 ## 2. Integrity findings
 
-- Sampled bodies across divisions are intact (6–11k chars of real persona content).
-- **6 debris records must never be promoted** (clone pointers / changelog stubs, bodies < 40
+- Sampled bodies across divisions are intact (6-11k chars of real persona content).
+- 6 debris records must never be promoted (clone pointers / changelog stubs, bodies < 40
   chars): `AGENTS-9802a78f8251` ("CLAUDE.md"), `CLAUDE-05d31a664c47` ("@AGENTS.md"),
   `SKILL-c19909c0bbe6`, `SKILL-79585f5cc10e`, `SKILL-99a1a2c49c0f` (pointer stubs),
   `changelog-d0e1742150f0`. They are DRAFTs; the promotion query must exclude
@@ -31,10 +31,10 @@ verification pass).
 
 ## 3. Division → tool-needs mapping (connects the catalog to PLAN_TOOL_PROVISIONING)
 
-Tool inventory today: **registered builtins** (web_search, web_fetch, memory_query,
-memory_write, utc_time, calculator, forge_read), **opt-in locals** (sandbox_exec),
-**opt-in externals** (web_scrape, google_workspace, last30days, computer_use),
-**Forge catalog** (RE toolchain), **MCP bridging** (configurable via `data/mcp_servers.json`).
+Tool inventory today: registered builtins (web_search, web_fetch, memory_query,
+memory_write, utc_time, calculator, forge_read), opt-in locals (sandbox_exec),
+opt-in externals (web_scrape, google_workspace, last30days, computer_use),
+Forge catalog (RE toolchain), MCP bridging (configurable via `data/mcp_servers.json`).
 
 | Division cluster | Serves today with | Gap the Forge must close (BUILDABLE/IMPORT) |
 |---|---|---|
@@ -46,13 +46,13 @@ memory_write, utc_time, calculator, forge_read), **opt-in locals** (sandbox_exec
 | healthcare/gis | web, memory | domain API connectors (respect privacy policy) |
 | SKILL records (1,113) | n/a — executable skills are gated by SkillSpec review, not tool provisioning | per-skill operation registration (gaps.md #3) |
 
-Every gap is a **software tool**, so per PLAN_TOOL_PROVISIONING the Forge builds or imports
-it when a promoted agent's `tool_requirements` declare it — no new pipeline needed for any
+Every gap is a software tool, so per PLAN_TOOL_PROVISIONING the Forge builds or imports
+it when a promoted agent's `tool_requirements` declare it: no new pipeline needed for any
 domain.
 
 ## 4. Promotion gate state (honest)
 
-- **SkillSpector is not installed on this host** — the owner-decided reviewer for promotion
+- SkillSpector is not installed on this host: the owner-decided reviewer for promotion
   (`skillspector scan <path> --no-llm --format json`; clone at `D:/agency-toolprov/SkillSpector`).
   Install: `uv tool install --python 3.13 git+https://github.com/NVIDIA/skillspector.git`.
   Until installed, promotion of any batch is `REVIEWER_UNAVAILABLE` and stays blocked
@@ -65,7 +65,7 @@ domain.
 ## 5. Recommended next steps (owner order)
 
 1. Install SkillSpector (one command, above).
-2. Pick the first promotion batch (suggested: `research` + `engineering` — 197 records, both
+2. Pick the first promotion batch (suggested: `research` + `engineering`: 197 records, both
    fully servable by existing tools; lowest tool-gap).
 3. Run the batch promotion with SkillSpector gates; report survivors per division.
 4. Iterate division by division; the tool-gap table above drives the Forge build/import queue.

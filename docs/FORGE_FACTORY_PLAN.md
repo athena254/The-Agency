@@ -19,30 +19,30 @@ Worktree isolation, coding agent, evidence capture, scenario/holdout runner, AI 
 
 ## Phased plan (simple English)
 
-Phase 1 — Governance files (markdown, model-agnostic) [low risk, high leverage]
+Phase 1: Governance files (markdown, model-agnostic) [low risk]
 - Write MISSION.md (what the product is + out-of-scope list of >=5 plausible-but-wrong requests).
 - Write AGENTS.md / FACTORY_RULES.md (triage rules, PR size limits, quality gates, mandatory browser testing).
 - Write harness/END-TO-END.md (2-5 user journeys in plain English, naming expected value).
 - Write .factory/holdout/HOLDOUT.md (independent scenarios; keep private from builder).
 
-Phase 2 — Isolation
+Phase 2: Isolation
 - Git worktree per feature/issue (Ras Mic "isolate"). Each agent gets its own station; never edit main directly.
 
-Phase 3 — Build
+Phase 3: Build
 - Bounded coding agent: takes a plan, applies edits via patch, then runs inspection + scan + tests. Our existing gate becomes the "build verification."
 - Code-structure skill: service layer with explicit inputs/structured returns (readable by humans).
 
-Phase 4 — Prove (evidence-driven)
+Phase 4: Prove (evidence-driven)
 - Before/after capture: screenshots, video, or numbers (Ras Mic).
 - Scenario-based validation: run real user journeys against a running app (StrongDM "validation replaces review").
 - Holdout runner: a separate validator workflow the builder cannot see (Cole/StrongDM holdout pattern).
 
-Phase 5 — Ship
+Phase 5: Ship
 - AI reviewer loop: an independent reviewer (NYX or Greptile) scores the PR; loop back to build until threshold (e.g. 5/5, zero unresolved comments).
 - Merge queue: reads required checks + protected paths, seals plan by script (Cole's pattern). Human approves merge.
 - Protected paths list: factory never touches infra/secrets/config without approval.
 
-Phase 6 — Autonomy (optional, last)
+Phase 6: Autonomy (optional, last)
 - Scheduling via systemd/cron timer; discovery publishes verified findings as new issues.
 - PRD -> backlog slicing (archon-backlog style).
 - Cost instrumentation: token tracking, medium models routine, large for reasoning.
@@ -54,4 +54,4 @@ Phase 6 — Autonomy (optional, last)
 - Protected paths enforced by script, not by prompt.
 
 ## Suggested first concrete step
-Do Phase 1 (the four markdown files) + Phase 2 (worktree isolation helper) first. These are cheap, immediately useful, and unlock everything else. Then Phase 4 (evidence + holdout runner) since we already have the test runner. Coding agent (Phase 3) comes after the gates exist.
+Do Phase 1 (the four markdown files) + Phase 2 (worktree isolation helper) first. These steps are cheap and immediately useful, and the later phases build on them. Then Phase 4 (evidence + holdout runner) since we already have the test runner. Coding agent (Phase 3) comes after the gates exist.

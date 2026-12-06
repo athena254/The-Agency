@@ -2,12 +2,12 @@
 
 ## 1. Overview
 
-The **QA Critic** addon is a **quality enforcement system** (NOT red teaming) that simultaneously reviews every agent's work, finds loopholes, and enforces strict quality standards. It ensures quality even in full autonomy.
+The QA Critic addon is a quality enforcement system (NOT red teaming) that simultaneously reviews every agent's work, finds loopholes, and enforces strict quality standards. It ensures quality even in full autonomy.
 
-**Based on research from:**
-- Sparfuchs QA — Multi-layer adapter, preflight gating, coverage babysitting
-- Cisco Skill Scanner — Pack-based composition, policy knobs
-- Giskard OSS — Scenario-based testing, LLM-based checks
+Based on research from:
+- Sparfuchs QA, Multi-layer adapter, preflight gating, coverage babysitting
+- Cisco Skill Scanner, Pack-based composition, policy knobs
+- Giskard OSS, Scenario-based testing, LLM-based checks
 
 ---
 
@@ -546,9 +546,9 @@ class EnforcementDecision:
 ## 14. Error Handling
 
 ### 14.1 Three-Tier Model
-1. **Check-level errors** — Rule itself failed → ERROR status, doesn't fail review unless CRITICAL
-2. **Execution errors** — Agent crashed → Auto-BLOCK + ESCALATE
-3. **System errors** — QA system down → Fail-OPEN or fail-CLOSED based on `error_policy`
+1. Check-level errors, Rule itself failed → ERROR status, doesn't fail review unless CRITICAL
+2. Execution errors, Agent crashed → Auto-BLOCK + ESCALATE
+3. System errors, QA system down → Fail-OPEN or fail-CLOSED based on `error_policy`
 
 ### 14.2 Recovery Strategies
 - Retry with exponential backoff for transient failures

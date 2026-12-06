@@ -1,6 +1,6 @@
 # Telegram beta operator runbook (pre-deployment)
 
-**Status:** review checklist only. Draft PR #9 is not a deployment. The bot observed in the dirty `C:/Users/alphi/theagency` checkout must not be stopped merely because remote `main` changed. No secrets, tokens, chat contents or runtime databases should be committed or pasted into logs.
+Status: review checklist only. Draft PR #9 is not a deployment. The bot observed in the dirty `C:/Users/alphi/theagency` checkout must not be stopped merely because remote `main` changed. No secrets, tokens, chat contents or runtime databases should be committed or pasted into logs.
 
 ## Before deciding to release
 

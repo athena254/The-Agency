@@ -1,26 +1,26 @@
 # The Agency — current implementation state
 
-Updated November 22, 2026. **Pre-production prototype; not daily-driver-qualified or a production-ready decentralized runtime.** The target remains `SOURCE_CONSOLIDATED_BRIEF.md`. The approved policy inputs are recorded in `OWNER_DECISIONS_D01_D05.md`; the gated engineering plan is `PRODUCTION_READINESS_PLAN.md`. Older status/resume/audit files (including `archive/STATUS_AND_RESUME_20261018.md` and `archive/research-evidence/status-audit-20261018.json`) are historical and are not current acceptance. Dated handoffs, research, qualification and review records now live under `archive/`; see `archive/README.md`.
+Updated November 22, 2026. Pre-production prototype; not daily-driver-qualified or a production-ready decentralized runtime. The target remains `SOURCE_CONSOLIDATED_BRIEF.md`. The approved policy inputs are recorded in `OWNER_DECISIONS_D01_D05.md`; the gated engineering plan is `PRODUCTION_READINESS_PLAN.md`. Older status/resume/audit files (including `archive/STATUS_AND_RESUME_20261018.md` and `archive/research-evidence/status-audit-20261018.json`) are historical and are not current acceptance. Dated handoffs, research, qualification and review records now live under `archive/`; see `archive/README.md`.
 
 ## November 29, 2026 — first capability release slice (build branch)
 
-Tasks 1–4 of `plans/2026-11-29-unified-agency-capability-layer.md` shipped as one slice on
+Tasks 1-4 of `plans/2026-11-29-unified-agency-capability-layer.md` shipped as one slice on
 `feat/unified-capability-layer` (commits `ab8c20f` → `f7254e8`, normalization `9f8b844`).
 The governed owner journey Butler → Coding → Frontend → time-limited Subagent passed with
 saved evidence that survived reload and an expired Subagent that received no further work.
 Release-gate follow-ups are `c1e8b5d` (governed legacy classification), `df5db0c` (legacy
 forge manifest → canonical `blacksmith`) and `c4a1093` (Lattice roster reconciliation).
-Full details, exact commands, digests, counts and honest limits:
+Full details, exact commands, digests, counts and limits:
 [FIRST_RELEASE_EVIDENCE.md](FIRST_RELEASE_EVIDENCE.md). Task 5 had not started at this checkpoint.
 
 ## November 22, 2026 build session (source-backed additions on `main`)
 
 All items below are committed linearly on `main` (tip `5d328fa`), each verified with focused
 gates (pytest + Ruff check/format + strict mypy) in its own worktree before landing via
-CAS fast-forward. Unless stated, everything is hermetic — no live provider, browser or
+CAS fast-forward. Unless stated, everything is hermetic: no live provider, browser or
 deployment qualification is implied beyond the legs explicitly recorded.
 
-- **Forge improvements wave (`48fb5dd`, 19 commits).** The `feat/forge-improvements` line
+- Forge improvements wave (`48fb5dd`, 19 commits). The `feat/forge-improvements` line
   (plan `docs/PLAN_FORGE_IMPROVEMENTS.md`) landed: review gate reads the actual diff with a
   hallucination guard and frozen-tree delta re-review (P1); strikers receive rendered work
   orders with retry feedback and a per-attempt dispatch ledger (P2); self-modification
@@ -30,19 +30,19 @@ deployment qualification is implied beyond the legs explicitly recorded.
   generation and factory-owned static transport shells (rust/go/python/node), hardened per
   review findings. 233 forge tests green on the merged tree; the reviewer-gate calibration
   run (≥20 hand-labeled verdicts before trusting threshold-4 blocking) is still pending.
-- **R-02 real specialist dispatch (`bf9d89d`, test alignment `576bcbd`).** The classic
+- R-02 real specialist dispatch (`bf9d89d`, test alignment `576bcbd`). The classic
   planner path now executes each subtask with its own scoped text (title/description framed
   as "subtask N of M"), threads completed-dependency outputs as quoted untrusted data with
-  honest unavailability markers, honors the planner's capability-based
+  unavailability markers, honors the planner's capability-based
   `assigned_agent_id` (fallback preserved), and records the actual executing agent in each
   subtask audit entry. The tool-capable and delegation paths are unchanged.
-- **Independent-checker strictness fix (`8a9a48f`, follow-up `0508394`).** The verifier no
-  longer receives the verifier's own check-category names as output-mention criteria — the
+- Independent-checker strictness fix (`8a9a48f`, follow-up `0508394`). The verifier no
+  longer receives the verifier's own check-category names as output-mention criteria: the
   defect that scored a correct answer `0.667/failed` (gaps.md gap 10's recorded finding).
-  Correct keyword-free output now verifies honestly; safety enforcement is pinned to
-  survive; the refine-prompt e2e expectation was aligned with the honest gap observation.
+  Correct keyword-free output now verifies; safety enforcement is pinned to
+  survive; the refine-prompt e2e expectation was aligned with the gap observation.
   The verifier still has no independent accuracy oracle (recorded `not_performed`).
-- **Factory-managed default agents, plan slices 1-3 (`cb3ffe1`, `093d341`, `adfd909`).**
+- Factory-managed default agents, plan slices 1-3 (`cb3ffe1`, `093d341`, `adfd909`).
   Six builtin PUBLISHED prompt records port the domain constants byte-verbatim
   (`prompts_builtin/default_agents/`), an idempotent fail-closed seeder creates → approves
   → activates `<domain>-agent@1.0.0` blueprints (explicit authorizer + approver, no
@@ -50,8 +50,8 @@ deployment qualification is implied beyond the legs explicitly recorded.
   routes through factory-issued identities when wired, falling back to legacy registration
   when the factory is absent (hermetic paths untouched). Plan slices 4-6 (improve_agent
   wiring for defaults, blacksmith prompt record, capability projection) remain open.
-- **KI-02 / KI-04 test-infrastructure repairs (`84371da`, `ae27bb5`).** KI-02: the broad
-  sweep found NO remaining emitter — the full suite (~4950 tests) ran in five chunks with
+- KI-02 / KI-04 test-infrastructure repairs (`84371da`, `ae27bb5`). KI-02: the broad
+  sweep found no remaining emitter: the full suite (~4950 tests) ran in five chunks with
   thread warnings promoted to errors, zero emissions, with the detection method itself
   validated by fault-injection probes and a code-level ownership sweep of all seven
   aiosqlite-allocating stores; no speculative refactor was added. KI-04: the recovery CLI's
@@ -59,33 +59,33 @@ deployment qualification is implied beyond the legs explicitly recorded.
   (regression fails on pre-fix code), every discarding assert carries rc+stdout+stderr,
   premature child exit is detected rather than waited out, and 5× sequential Windows stress
   runs are green (Ubuntu leg remains qualification debt).
-- **Gap 10 second-provider qualification (`182faec`) + adapter fix (`2a909be`).** Google
+- Gap 10 second-provider qualification (`182faec`) + adapter fix (`2a909be`). Google
   (`gemini-3.5-flash-lite` via `AGENCY_LLM_PROVIDER=google`) qualified live as the second
   task provider: adapter marker round-trip and a full dispatcher task (live planner,
   executor, exact correct output, terminal `completed`, audit/evidence/memory) both pass;
   CentAI legs re-ran green in the same comparison script. The legacy `LLMAdapter()` env
   path now detects `GOOGLE_API_KEY`/`GEMINI_API_KEY` and defaults google to the Gemini free
-  model (previously 404'd via the Pollinations fallback — observed live). Honest limits: no
+  model (previously 404'd via the Pollinations fallback: observed live). Limits: no
   Google soak/restart legs, `gemini-4-hydrogen` rate-limited on this key, one run per
   provider. Evidence: `D:/agency-second-provider/evidence/second-provider-evidence.json`
   (outside the repo, secret-scanned).
-- **Gap 18 TLS-termination tail (`0fe1d0c`, `4810b82`, `5d328fa`).** The owner pilot
+- Gap 18 TLS-termination tail (`0fe1d0c`, `4810b82`, `5d328fa`). The owner pilot
   launcher accepts optional `--tls-certfile`/`--tls-keyfile` (both-or-nothing, fail closed
   on a half pair), `scripts/gen_test_ca.py` generates a local test-only CA + server leaf
   (SANs, overwrite refusal, LOCAL TESTS ONLY), and the hermetic e2e makes a real HTTPS
   request with the chain verified through the generated CA (`verify=False` nowhere).
   Production peer certificates from a real PKI remain external; no other HTTP surface is
   TLS-wired.
-- **Ledger corrections established by verification (docs pass).** B-05 web_fetch
+- Ledger corrections established by verification (docs pass). B-05 web_fetch
   connection-address pinning (DNS rebinding between validation and connect) is implemented
   and tested (`PinnedAddressTransport`, `tests/test_beta_web_fetch_security.py` "B-05
-  connection-address pinning" section) — `web_fetch` stays policy-disabled for beta, but
+  connection-address pinning" section): `web_fetch` stays policy-disabled for beta, but
   the technical gap is closed. R-04's scoped memory-tool path exists
   (`PrincipalMemoryScope`, principal-bound SQL, redacted errors); the legacy unscoped
   runtime stays single-user by design. Skill runtime binding exists on the tool path
   (learned skills surfaced with `agency_skill` invocation + step evidence recording).
   `feat/slice-c-live` and `feat/slice-d-ballots` are fully contained in `main`'s history.
-- **Deferred this session (honest):** ABCI proposal-kind record support and the localhost
+- Deferred this session: ABCI proposal-kind record support and the localhost
   grant-revocation control channel (Slice-C deviations 1-2; builder hit its quota before
   committing), the GUI Forge live-status page + vite dev-proxy port alignment, factory
   default-agent plan slices 4-6, and the forge reviewer-gate calibration run. Gaps 17
@@ -138,7 +138,7 @@ Source: `src/agency/admission/`, `src/agency/prototype/{app,pilot,pilot_launcher
 - Pages: Dashboard, IDE, Agents, Tasks, Memories, Evidence, Skills, Lattice, Forge, Settings. The IDE is the isolated model-only `/api/chat` path; Tasks reads `/api/pilot/tasks` and cancels active tasks; Settings holds the owner bearer in memory.
 - The console's API client calls `/api/health`, `/api/agents`, `/api/session` and `/api/chat` without the owner bearer, and uses a separate `pilotRequest` helper that attaches the in-memory bearer plus CSRF for `/api/pilot/*`. The bearer is never written to disk, storage, cookies, URLs or logs.
 - P2-gated surfaces render explicit locked states rather than fake controls: Memories, Evidence, Skills, Lattice and Forge show a `LockedPanel` naming the gate (`P1 identity + audit`, `P2 peer authority`, `P3 isolation`, `P4 capability lifecycle`). The Lattice page states that the current Lattice is a single-process SQLite prototype, not consensus.
-- Honest labels: the IDE states it is model-only with no tools, memory or Lattice mirroring; the assessment panel is labelled "honest status, not verification"; Settings states that business API routes are closed until peer authority exists and that D-01–D-05 are approved.
+- Labels: the IDE states it is model-only with no tools, memory or Lattice mirroring; the assessment panel is labelled "honest status, not verification"; Settings states that business API routes are closed until peer authority exists and that D-01-D-05 are approved.
 - Boundaries: `gui/` has no test suite; the committed bundle is the built artifact of the checked-in source. Dashboard task/memory/evidence counts are placeholder zeros and the Activity feed contains static entries, so they are not live telemetry. In pilot-configured mode the console's unauthenticated `/api/health` and `/api/agents` calls are rejected because those routes require owner authentication; the console is fully usable only against the non-pilot prototype surface, or after its bearer wiring is extended.
 
 Source: `gui/`, `src/agency/prototype/static/mission-control/`, `src/agency/prototype/app.py`.
@@ -186,8 +186,8 @@ Source: `telegram/budget_store.py`, `admission/{budget,store,service,policy}.py`
 - Local recovery APIs `run_recoverable`, `resume`, `reconcile`, `inspect_recoverable` use file-backed SQLite, an OS-owned lock, digest/version/actor binding, committed step state and explicit unknown status. These are library APIs, not automatic recovery of arbitrary agent tasks or exactly-once side effects.
 - AgentFactory v1 stores versioned blueprints, approval provenance, L0/UNKNOWN activation and revocation. No autonomous capability development/evaluation/deployment or restart rehydration is claimed.
 - The factory prompt library stores versioned prompt records, composes a system prompt deterministically at activation, and ships shared segments plus bundled REAP prompt packs (MIT, pinned upstream commit, safety-pairing enforced). Runtime surfaces consume the issued prompt from identity metadata (malformed prompts fail closed), and the optional Forge availability provider fills the `reap-tool-availability` slots from the host tool catalog. No LLM generation is involved.
-- Forge v2 is a bounded, human-gated factory, not only an inventory gate. `src/agency/forge/pipeline.py:102` composes inspection (`inspection.py`), a static security scan (`security_scan.py`), an isolated test runner (`test_runner.py`) and LLM/static review (`reviewer.py`) into one durable verdict with SQLite evidence (`evidence.py:98`). A coding agent edits in an isolated worktree (`coding_agent.py`, `agents/coding.py`); a worker loop drives bounded work (`autonomy/loop_driver.py`, via `agency loop run|resume|status` at `cli/main.py:1034`); tool authoring uses `build_tool` (`autonomy/forge_auto.py:137`). Local ship (`ship.py:113`) requires human approval by default and never auto-releases. Many sub-surfaces remain Partial; a PASS is evidence only, not a production-readiness claim. The owner factory coding core above is a separate bounded fixture and does not change that boundary.
-- Blacksmith orchestration (`feat/blacksmith-orchestrator`, Nov 20): the Blacksmith is the Forge's manager, not a coder. Naming taxonomy: **Blacksmith** (manager), **strikers** (external CLI workers, labelled `striker:<executable>` so evidence names what ran), **apprentices** (the Agency's own factory-issued agents, default name `apprentice-<caps>`; default L0-only, with optional human-approved A1 promotion to L1_SAFE_ANALYSIS). Its factory identity pins the `agency-forge-orchestrator` role segment plus the three shared discipline segments (`autonomy/blacksmith.py`, `factory/prompts_builtin/segments/agency-forge-orchestrator.md`). `forge/orchestration.py` (BlacksmithOps) runs a persisted job lifecycle — QUEUED → DISPATCHED → PASSED → AWAITING_HUMAN; FAILED → bounded retries (default 2) → BLOCKED; crashed DISPATCHED → UNCERTAIN at reopen, never auto-resumed — over the existing pipeline. PASS jobs save evidence and enter the merge queue as a sealed plan with unapproved entries (human approval required; never auto-merges). `autonomy/strategies.py:forge_build_strategy` tags build subtasks with `forge` so the engine spawns and assigns the Blacksmith; `orchestrator._execute_forge` routes forge-domain tasks to BlacksmithOps, never to the chat path. The engine's former simulated tool-gap self-publish is replaced by real `build_tool_job` verdicts (real report ids + artifact digests) or an honest `build_blocked` (KI-09). The LLM review gate receives the tests sub-gate result and filters fabricated `tests-not-run` findings. `agency forge status` reports the queue read-only. Verified on this branch: focused suites green (orchestration 11 incl. an import-order regression, routing 7, management 5, honesty 4, prompt 5) and live runs — the engine tool-gap path spawned the prompted Blacksmith and registered `mini_add` with a real PASS report (`e7971c00`); real striker dispatch stayed confined to D: worktrees (opencode's own log names the worktree); provider failures were recorded as honest FAILs with real report ids; retry exhaustion produced BLOCKED; a killed dispatch recovered as UNCERTAIN. A live striker PASS through BlacksmithOps is verified with a Hermes one-shot worker (`hermes chat -q {task} --in {workdir} --oneshot --yolo -t terminal,file --max-turns 20 --run-budget 300`): jobs `66f9cf6b` (retry after provider failures) and `f2ecaffa` (durable file-backed stores) reached AWAITING_HUMAN with all four sub-gates PASS, evidence and merge-queue reports loadable from disk, merge entry `approved=False`, and isolation verified from outside (KI-10). Not production-qualified; no merge/release authority.
+- Forge v2 is a bounded, human-gated factory. `src/agency/forge/pipeline.py:102` composes inspection (`inspection.py`), a static security scan (`security_scan.py`), an isolated test runner (`test_runner.py`) and LLM/static review (`reviewer.py`) into one durable verdict with SQLite evidence (`evidence.py:98`). A coding agent edits in an isolated worktree (`coding_agent.py`, `agents/coding.py`); a worker loop drives bounded work (`autonomy/loop_driver.py`, via `agency loop run|resume|status` at `cli/main.py:1034`); tool authoring uses `build_tool` (`autonomy/forge_auto.py:137`). Local ship (`ship.py:113`) requires human approval by default and never auto-releases. Many sub-surfaces remain Partial; a PASS is evidence only, not a production-readiness claim. The owner factory coding core above is a separate bounded fixture and does not change that boundary.
+- Blacksmith orchestration (`feat/blacksmith-orchestrator`, Nov 20): the Blacksmith is the Forge's manager, not a coder. Naming taxonomy: **Blacksmith** (manager), **strikers** (external CLI workers, labelled `striker:<executable>` so evidence names what ran), **apprentices** (the Agency's own factory-issued agents, default name `apprentice-<caps>`; default L0-only, with optional human-approved A1 promotion to L1_SAFE_ANALYSIS). Its factory identity pins the `agency-forge-orchestrator` role segment plus the three shared discipline segments (`autonomy/blacksmith.py`, `factory/prompts_builtin/segments/agency-forge-orchestrator.md`). `forge/orchestration.py` (BlacksmithOps) runs a persisted job lifecycle (QUEUED → DISPATCHED → PASSED → AWAITING_HUMAN; FAILED → bounded retries (default 2) → BLOCKED; crashed DISPATCHED → UNCERTAIN at reopen, never auto-resumed) over the existing pipeline. PASS jobs save evidence and enter the merge queue as a sealed plan with unapproved entries (human approval required; never auto-merges). `autonomy/strategies.py:forge_build_strategy` tags build subtasks with `forge` so the engine spawns and assigns the Blacksmith; `orchestrator._execute_forge` routes forge-domain tasks to BlacksmithOps, never to the chat path. The engine's former simulated tool-gap self-publish is replaced by real `build_tool_job` verdicts (real report ids + artifact digests) or a `build_blocked` (KI-09). The LLM review gate receives the tests sub-gate result and filters fabricated `tests-not-run` findings. `agency forge status` reports the queue read-only. Verified on this branch: focused suites green (orchestration 11 incl. an import-order regression, routing 7, management 5, honesty 4, prompt 5) and live runs: the engine tool-gap path spawned the prompted Blacksmith and registered `mini_add` with a real PASS report (`e7971c00`); real striker dispatch stayed confined to D: worktrees (opencode's own log names the worktree); provider failures were recorded as FAILs with real report ids; retry exhaustion produced BLOCKED; a killed dispatch recovered as UNCERTAIN. A live striker PASS through BlacksmithOps is verified with a Hermes one-shot worker (`hermes chat -q {task} --in {workdir} --oneshot --yolo -t terminal,file --max-turns 20 --run-budget 300`): jobs `66f9cf6b` (retry after provider failures) and `f2ecaffa` (durable file-backed stores) reached AWAITING_HUMAN with all four sub-gates PASS, evidence and merge-queue reports loadable from disk, merge entry `approved=False`, and isolation verified from outside (KI-10). Not production-qualified; no merge/release authority.
 - Unified capability contract library exists (`src/agency/capability/`; `SPEC_CAPABILITY_CONTRACT_V1.md`) but is not a deployed product feature. **Source of truth (resolved):** the native registries (`AgentFactory`, `SkillRegistry`, `WorkflowRegistry`, `PromptRegistry`) remain canonical; contracts are derived, content-addressed, read-only views used for composition eligibility, attestation-gated publication and discovery. The spec's "contract as source of truth" wording is aspirational and is not implemented. `CapabilityType.AGENT_TEAM`/`TOOL_ADAPTER`/`KNOWLEDGE_PACK`/`EVALUATION_SUITE` are declared but have no adapter and are not supported by the resolver (AGENT_TEAM raises an explicit "not implemented / no team construct" error). Evaluation is a resolver/evidence gate with per-gate checks, not a test runner. Skill optimization is research only (`archive/RESEARCH_SKILL_OPT.md`).
 
 Source: `src/agency/workflows/`, `skills/registry.py`, `factory/`, `agents/prompts.py`, `forge/`; tests under `tests/`.
@@ -238,9 +238,9 @@ See `PRODUCTION_READINESS_PLAN.md` for dependencies, observable acceptance gates
 
 ## Next development checkpoint
 
-A1, A2 and A3.1 are implemented. The owner pilot (M1/M2/M3), persistent task workspace, local pilot UI and Mission Control console are implemented as bounded local surfaces. The owner factory coding core is exposed over the pilot HTTP API (`POST /api/pilot/coding-tasks`, `GET /api/pilot/coding-tasks/:id`, `GET /api/pilot/coding-status`) and the Mission Control coding page, gated on an opt-in configured fixture repository; without it the surface reports an honest locked state. No complete bounded-autonomy acceptance scenario is signed off, and no live provider, real browser or deployment qualification is recorded.
+A1, A2 and A3.1 are implemented. The owner pilot (M1/M2/M3), persistent task workspace, local pilot UI and Mission Control console are implemented as bounded local surfaces. The owner factory coding core is exposed over the pilot HTTP API (`POST /api/pilot/coding-tasks`, `GET /api/pilot/coding-tasks/:id`, `GET /api/pilot/coding-status`) and the Mission Control coding page, gated on an opt-in configured fixture repository; without it the surface reports a locked state. No complete bounded-autonomy acceptance scenario is signed off, and no live provider, real browser or deployment qualification is recorded.
 
-The next work is to freeze the P1/P2 contracts against the approved D-01–D-05 decisions, then implement and independently review the peer application path. A4 peer authority, A5 task/recovery/outbox, A6 useful independent-checker task and A7 fault/adversarial/real-model qualification remain open. The uncommitted branch work above is exploratory and does not change this production sequence.
+The next work is to freeze the P1/P2 contracts against the approved D-01-D-05 decisions, then implement and independently review the peer application path. A4 peer authority, A5 task/recovery/outbox, A6 useful independent-checker task and A7 fault/adversarial/real-model qualification remain open. The uncommitted branch work above is exploratory and does not change this production sequence.
 
 ## Verification and known limitations
 
@@ -250,6 +250,6 @@ Q-18 check (Nov 20): a hermetic repro in `tests/test_admission_worker_protocol.p
 
 Wave 1 landing and durable result chain (Nov 20, branch `feat/wave1-on-main`, not yet merged to `main`): the uncommitted Wave1 ABCI work was reconciled onto the A4/A5 main line. `src/agency/consensus/abci/` (ABCI v0.38.26 codec, wire, socket host), `actions.py`, `actuator.py`, `app.py`, `consumer_input.py`, `genesis.py`, `src/agency/core/hashing.py`, the peer proposal/ballot/chain-head builders and their hermetic tests are now committed here. The uncommitted "test-aligned" codec variant was **rejected**: it changed authoritative ABCI oneof tags (e.g. `_RES_ECHO` 2->1, `_RES_FINALIZE_BLOCK` 21->12) and would break real CometBFT framing; the committed authoritative codec and its tests were kept. The block pipeline adapter is `BlockEngineAdapter`; the minimal single-grant `EngineAdapter` (A4 seam) is preserved unchanged, so both APIs coexist.
 
-`BlockEngineAdapter` now accepts optional `fencing: FencingStateStore` and `journal: AssignmentJournal` dependencies (default `None`, preserving existing behavior). When configured, execution goes through `FencedActuator` with a hash-chained `FinalityReceipt`, resource-side fencing and replay rejection; the assignment lifecycle is committed atomically with an outbox in `AssignmentJournal` (UNCERTAIN on reopen, tamper-fail-closed). A `result` record is appended to the hash-chained `PeerLog`, and `results_for(proposal_id)`, `result_for_grant(grant_digest)` and `results_for_consumer(consumer_id)` now actually filter persisted results. Honest limits: this is still hermetic/single-host; no live CometBFT 4-peer run, no independent anchoring of the log/journal heads, the outbox is at-least-once (consumer delivery/retry is not implemented), and A6/A7/R-02/R-05/R-06 plus P3/P5/P6 remain open.
+`BlockEngineAdapter` now accepts optional `fencing: FencingStateStore` and `journal: AssignmentJournal` dependencies (default `None`, preserving existing behavior). When configured, execution goes through `FencedActuator` with a hash-chained `FinalityReceipt`, resource-side fencing and replay rejection; the assignment lifecycle is committed atomically with an outbox in `AssignmentJournal` (UNCERTAIN on reopen, tamper-fail-closed). A `result` record is appended to the hash-chained `PeerLog`, and `results_for(proposal_id)`, `result_for_grant(grant_digest)` and `results_for_consumer(consumer_id)` now actually filter persisted results. Limits: this is still hermetic/single-host; no live CometBFT 4-peer run, no independent anchoring of the log/journal heads, the outbox is at-least-once (consumer delivery/retry is not implemented), and A6/A7/R-02/R-05/R-06 plus P3/P5/P6 remain open.
 
-Verification at `d93c01f`: Ruff lint/format clean; strict mypy passes on 313 source files; the hermetic Python suite passes 4239 tests with 100 skips and 0 failures (full suite run in four filename-prefix chunks with the developer's untracked `.env` hidden; with `.env` present, `test_beta_demands_poll_db_path` fails environmentally because that file supplies `TELEGRAM_POLL_DB_PATH` -- not a product regression). Final merge into `main` is pending: `main` is checked out in another worktree carrying an unrelated in-progress integration.
+Verification at `d93c01f`: Ruff lint/format clean; strict mypy passes on 313 source files; the hermetic Python suite passes 4239 tests with 100 skips and 0 failures (full suite run in four filename-prefix chunks with the developer's untracked `.env` hidden; with `.env` present, `test_beta_demands_poll_db_path` fails environmentally because that file supplies `TELEGRAM_POLL_DB_PATH`: not a product regression). Final merge into `main` is pending: `main` is checked out in another worktree carrying an unrelated in-progress integration.

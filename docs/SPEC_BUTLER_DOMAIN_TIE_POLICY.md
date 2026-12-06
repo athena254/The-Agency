@@ -10,10 +10,10 @@
 
 When the Butler gateway has no LLM configured, it routes an incoming message to
 a registered agent identity using deterministic domain-keyword scoring. A single
-message can score equally for two domains — for example, "scan for evidence"
+message can score equally for two domains, for example, "scan for evidence"
 hits both the security keyword "scan" and the evidence keyword "evidence". The
 public contract for this case is currently backwards: the detector's docstring
-says it returns "None on tie/empty", while the implementation actually returns
+says it returns "None on tie/empty", while the implementation returns
 the first-declared domain in the keyword registry (verified by a read-only
 probe: `"scan for evidence" -> "security"`, `"remember the risk" -> "memory"`,
 `"firewall and proof" -> "security"`). Callers therefore cannot tell from the
@@ -89,7 +89,7 @@ outside this smallest slice.
   detector (which domain is returned for a given message, or None), never the
   internal scoring loop, weights, or registry-order mechanics.
 - Module tested: the Butler keyword router. No new module or seam is created.
-- **Seam used (existing, highest available):** the public `detect_domain`
+- Seam used (existing, highest available): the public `detect_domain`
   method, exercised in the Butler integration test module's existing router
   section (`tests/test_butler.py`, `test_detect_domains` and its neighbours).
   This is a pure, synchronous, no-I/O seam; one seam only.
@@ -119,7 +119,7 @@ outside this smallest slice.
 ## Test Plan
 
 1. Add to the existing router section of `tests/test_butler.py` a parametrized
-   characterization test over at least three tie messages with **different**
+   characterization test over at least three tie messages with different
    first-declared winners, so the test would catch both a "return None on tie"
    change and a registry reorder. Observed tie cases to pin:
    `"scan for evidence"` → `security` (security declared before evidence),
@@ -129,7 +129,7 @@ outside this smallest slice.
    such as `"xyzzy qwerty"` → `None`.
 3. Assert one single-hit case to guard AC4, e.g. the existing
    `"scan for vulnerabilities and exploits"` → `security`.
-4. Confirm the new test passes against the **unmodified** committed code before
+4. Confirm the new test passes against the unmodified committed code before
    any docstring change (behaviour-preservation proof), then make the docstring
    edit and re-run it.
 5. Re-run the two existing seam files (`tests/test_butler.py`,

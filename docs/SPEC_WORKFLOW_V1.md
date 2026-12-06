@@ -1,12 +1,12 @@
 # Workflow v1: bounded deterministic execution
 
-Status: planned slice on `architecture/agency-core`; source requirements in `SOURCE_CONSOLIDATED_BRIEF.md` sections 9–10, 17–18, 28, 40. This is intentionally smaller than the long-term durable Forge workflow system.
+Status: planned slice on `architecture/agency-core`; source requirements in `SOURCE_CONSOLIDATED_BRIEF.md` sections 9-10, 17-18, 28, 40. This slice is smaller than the long-term durable Forge workflow system.
 
 ## Ownership and contract
 
 `agency.workflows.registry` owns immutable, versioned definitions and run records in SQLite; `agency.workflows.executor` owns execution. Version identity is `(workflow_id, version)`; versions are exact dotted numeric triplets and immutable once registered. A definition consists of ordered steps `(step_id, operation, dependencies, permissions)`. Each step invokes a pre-registered deterministic Python callable; no string eval, shell, dynamic import, external agent call or remote skill execution. An operation receives structured `inputs` and a mapping of prior named step outputs. It cannot directly change workflow control state. Definitions are validated at registration: unique step IDs, known dependencies, no self edge or cycle, no duplicate version, no unknown operation at run time, bounded step count. Stable topological order uses declaration order as tie breaker.
 
-Each execution pins an exact version and stores run ID, actor ID, definition identity, creation/completion time, per-step status/output/error and final status. Inputs/outputs must be JSON serializable and size-bounded. Start `PENDING`, transition through `RUNNING` to `COMPLETED` or `FAILED`, never pretend a failed side-effect was rolled back. A failed or denied step stops subsequent execution and records failure. Run records are inspectable after store restart. **Not promised:** exactly-once side effects, retry/compensation, distributed scheduling, automatic crash resume, agent reasoning nodes, human approval UI. Those require follow-on specifications.
+Each execution pins an exact version and stores run ID, actor ID, definition identity, creation/completion time, per-step status/output/error and final status. Inputs/outputs must be JSON serializable and size-bounded. Start `PENDING`, transition through `RUNNING` to `COMPLETED` or `FAILED`, never pretend a failed side-effect was rolled back. A failed or denied step stops subsequent execution and records failure. Run records are inspectable after store restart. Not promised: exactly-once side effects, retry/compensation, distributed scheduling, automatic crash resume, agent reasoning nodes, human approval UI. Those require follow-on specifications.
 
 ## Security
 

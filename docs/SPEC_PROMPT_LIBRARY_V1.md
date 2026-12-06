@@ -56,7 +56,7 @@ definitions, templates) and §7.3 (reusable capability factory).
 - Segments: `agency-base-identity`, `agency-evidence-discipline`,
   `agency-l0-scope`, `reap-core-methodology`, `reap-safety-scope`,
   `reap-tool-availability`.
-- Packs: 26 REAP packs covering REA sections 0–22 plus the wildcard, prompt
+- Packs: 26 REAP packs covering REA sections 0-22 plus the wildcard, prompt
   index and prompt-writing tips. Bodies are verbatim upstream prompt text
   (MIT); the upstream commit is pinned in `manifest.yaml` and recorded in every
   provenance string.

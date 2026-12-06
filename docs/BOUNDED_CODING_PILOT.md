@@ -4,7 +4,7 @@
 
 An explicitly commissioned, already approved agent can handle one fixed job through the owner API and Remex: change the trusted fixture `m.py` to the literal assignment `x = 2`. The native planner and AgencyCodingAgent/Forge perform the edit in an isolated Git worktree. The independent static literal-assignment checker records a bound receipt. The source fixture is unchanged.
 
-This is a narrow integration milestone, not general autonomous coding, peer-governance completion, a hostile-code sandbox or permission to merge/deploy. `tests_run=false` and `release_authorized=false` remain explicit in the receipt. A completed task and a passing objective check are different facts.
+This is a narrow integration milestone. It does not cover general autonomous coding, peer-governance completion, a hostile-code sandbox or permission to merge/deploy. `tests_run=false` and `release_authorized=false` remain explicit in the receipt. A completed task and a passing objective check are different facts.
 
 ## Explicit user entry
 
@@ -32,10 +32,10 @@ The existing launcher supports `await agency.prototype.pilot_launcher.serve(sett
 
 No activation shortcut or automatic identity creation/recreation is provided. The default CLI still calls `serve(settings)` with coding disabled. A factory database marked ACTIVE after a process restart does not recreate an ephemeral runtime identity; new work remains unavailable until separately commissioned. Saved task/receipt replay remains available with coding disabled.
 
-Transferred native work must really settle before its stores and loop close. Cancellation fences publication but is not a hard host/process kill. Shutdown may wait indefinitely; do not close the stores early or clear uncertainty to force a clean exit.
+Transferred native work must settle before its stores and loop close. Cancellation fences publication but is not a hard host/process kill. Shutdown may wait indefinitely; do not close the stores early or clear uncertainty to force a clean exit.
 
 ## Executed qualification
 
 `tests/test_factory_coding_socket.py` exercises the real Uvicorn TCP listener and actual owner API, launcher, native Forge, checker and durable stores. It drives Remex with a synthetic Telegram sink and a clearly synthetic model HTTP response; neither a real provider nor Telegram is called. It checks output bytes, original preservation, one model attempt, saved transcript/receipt and reopen/replay with coding disabled, then rejects conflicting and fresh-disabled requests.
 
-This evidence is synthetic end-to-end integration acceptance, not a live-model/live-bot acceptance or installation. Keep live services and historical uncertain work untouched until an explicit rollout with a verified provider, approved identity, backups and rollback is authorized.
+This evidence is synthetic end-to-end integration acceptance. It is not a live-model/live-bot acceptance or installation. Keep live services and historical uncertain work untouched until an explicit rollout with a verified provider, approved identity, backups and rollback is authorized.

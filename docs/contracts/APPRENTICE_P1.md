@@ -21,7 +21,7 @@ human-approved blueprint re-version. Default behavior (no ceilings) stays L0-onl
 ## Specification
 
 ### 1. Blueprint ceilings (`factory/service.py`)
-- `Blueprint` gains field `capability_ceilings: tuple[tuple[str, str], ...] = ()` —
+- `Blueprint` gains field `capability_ceilings: tuple[tuple[str, str], ...] = ()`:
   (capability name, ActionClass value) pairs. Persist as JSON column
   `capability_ceilings_json TEXT` using the existing `_ensure_columns` ALTER TABLE pattern;
   serialize/deserialize alongside the existing JSON fields.
@@ -54,7 +54,7 @@ def promote_apprentice_a1(
   agency-l0-scope, all 1.0.0) + ("apprentice-researcher", "1.0.0"),
   creator = "apprentice-promotion".
 - The factory MUST have `is_prompt_published` + `prompt_resolver` configured; otherwise
-  raise ValueError (fail closed — no silent auto-attach here).
+  raise ValueError (fail closed, with no silent auto-attach here).
 - `approve` with the given approver (factory enforces approver ≠ creator), then `activate`,
   then `revoke` the previous version with evidence "superseded by A1 promotion".
 - Return the new agent id.
@@ -76,23 +76,23 @@ Add the manifest entry next to the other agency-* segments (do not touch REAP en
 ### 4. Read tool (`tools/builtin/forge_read.py`)
 Follow the existing builtin tool pattern (see `calculator.py` for ToolSpec/ToolResult shape).
 - Name `forge_read`, risk read-only. Args: `{"path": "<relative or absolute file path>"}`.
-- Requires `ctx.metadata["worktree_root"]` (absolute). Missing → ToolResult error
+- Requires `ctx.metadata["worktree_root"]` (absolute). If it is missing, return a ToolResult error
   "worktree_root required".
 - Resolve the target strictly inside the worktree root: reject `..` traversal, symlinks
   escaping the root, and absolute paths outside the root (use Path.resolve()).
 - Refuse protected paths: reuse `agency.forge.protected_paths` (same list the Forge uses).
-- Max file size 65536 bytes; larger → error. Missing file → error.
-- Success → `{"content": <utf-8 text, errors replaced>, "sha256": <hex of bytes>, "bytes": n}`.
+- Max file size is 65536 bytes; a larger file produces an error. A missing file also produces an error.
+- On success, return `{"content": <utf-8 text, errors replaced>, "sha256": <hex of bytes>, "bytes": n}`.
 - Register in the builtin bootstrap alongside calculator/utc_time.
 
 ### 5. Tests (`tests/test_apprentice_read.py`) — all must pass
 1. Promotion: factory WITH prompt resolver (PromptRegistry tmp + ensure_builtin_prompts,
    is_prompt_published + prompt_resolver wired, authorizer allowing agent.approve for
    "lead"); create+approve+activate a base blueprint (creator "owner"); promote with
-   approver "lead" → new version ACTIVE, old REVOKED; kernel agent capabilities
+   approver "lead" gives a new version ACTIVE and old REVOKED; kernel agent capabilities
    forge.read/forge.inspect have max_level L1_SAFE_ANALYSIS; plain "forge" stays L0.
 2. Promotion with approver == creator raises ValueError.
-3. Factory without prompt resolver → promote raises ValueError (fail closed).
+3. Factory without prompt resolver: promote raises ValueError (fail closed).
 4. Default blueprint (no ceilings) activates L0-only (backward compat).
 5. create with ceiling above L2 (e.g. L3_HIGH_IMPACT) raises ValueError.
 6. create with ceiling name not in capabilities raises ValueError.
@@ -100,7 +100,7 @@ Follow the existing builtin tool pattern (see `calculator.py` for ToolSpec/ToolR
 8. forge_read rejects "../escape" and an absolute path outside the worktree.
 9. forge_read rejects a protected path (pick one from the protected list present in repo).
 10. forge_read rejects a file larger than 65536 bytes.
-11. forge_read without worktree_root in ctx → error result.
+11. forge_read without worktree_root in ctx gives an error result.
 Use tmp_path fixtures; hermetic (no network); follow existing test style (typed, ruff-clean).
 
 ## Verification (must all pass before finishing)

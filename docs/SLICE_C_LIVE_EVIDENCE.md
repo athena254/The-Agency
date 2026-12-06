@@ -17,7 +17,7 @@ transaction bytes, `/tx`, `/commit`, `/block`, `/status`). No transport is mocke
   `0.38.26`, SHA-256 `d7e7d47eae03d6318c5dde83a96af411dbbacc8b0505b501efe0375ee393535c`,
   built from source commit `94d77f9f51a72e2b7d832798859f6222f08028f8` (provenance in
   `COMET_LAB_VERIFIED_STATUS.md`).
-- Membership: fresh per run — 4 generated Ed25519 peer identities written as an Agency
+- Membership: fresh per run, 4 generated Ed25519 peer identities written as an Agency
   genesis JSON; every host child loads the same file, so membership epoch/root are
   pinned identically across peers. Final run membership root:
   `a2b2cb2a7ff4dc1cde84102fdf8e53a85c31be38150f1e4dc5e376d9e7491260`.
@@ -28,29 +28,29 @@ The C3 socket host as previously landed could not survive a real CometBFT node. 
 live run exposed and fixed four defects (all in `src/agency/consensus/abci/` +
 `agency/consensus/app.py`), each covered by hermetic tests:
 
-1. **Wire framing**: CometBFT's socket transport frames each protobuf message with a
+1. Wire framing: CometBFT's socket transport frames each protobuf message with a
    base-128 varint length prefix (`abci/types/messages.go` → `protoio` delimited
    writer); the host used a fixed 4-byte big-endian prefix. Symptom: CometBFT
    connected all four ABCI connections (consensus, mempool, query, snapshot) but the
    handshake never completed. Fixed in `host.py`; hermetic socket tests now frame with
    varints.
-2. **Commit request never decoded**: the codec had no `Request.commit` (field 11)
+2. Commit request never decoded: the codec had no `Request.commit` (field 11)
    branch, so every `CommitSync` received `ResponseException("unknown request kind")`,
    which CometBFT treats as fatal ("consensus connection terminated. Did the
    application crash?"). Found via a logging proxy host; fixed in `codec.py`.
-3. **Unanswered CheckTx/Query**: CometBFT 0.38 dials four connections and kills the
+3. Unanswered CheckTx/Query: CometBFT 0.38 dials four connections and kills the
    application connection on any `ResponseException`. Added `check_tx` (mempool) and
    `query` decoding plus dispatch: CheckTx runs `AgencyApplication.check_tx` (new
-   deterministic, committed-state-only admission precheck — structure, pinned
+   deterministic, committed-state-only admission precheck, structure, pinned
    epoch/root, eligible voter, monotonic-seq replay; expiry stays at
    ProcessProposal/FinalizeBlock because it needs block BFT time), and Query returns
    the committed height and state root.
-4. **Concurrent connections**: the host served one connection at a time, which deadlocks
+4. Concurrent connections: the host served one connection at a time, which deadlocks
    CometBFT's four-connection client. The host now serves each accepted connection on
    its own thread and serializes all request dispatch through one lock (the shared
    application never sees concurrent mutation).
-5. **Destructive retain height**: `ResponseCommit` returned
-   `retain_height=<current height>`, which makes CometBFT prune all earlier blocks —
+5. Destructive retain height: `ResponseCommit` returned
+   `retain_height=<current height>`, which makes CometBFT prune all earlier blocks,
    breaking post-restart handshake replay. Now returns 0 (keep history).
 
 ## Scenario results (final run)
@@ -73,7 +73,7 @@ Each host child ran with `--peer-log` (SQLite, WAL, `synchronous=FULL`) and its 
 `issuer.key`. After all processes were stopped, every node's log was reopened through
 the production `PeerLog` class: chain verification healthy on all 4 nodes
 (125–128 records each, durability FULL). Every executed proposal has **exactly one**
-`executed_grant` record per node across the entire run — including node3, whose ledger
+`executed_grant` record per node across the entire run, including node3, whose ledger
 is in-memory and was restarted mid-run: the actuator's executed-grant dedup catches the
 replayed grant by digest, so catch-up replay does not re-execute. Per-proposal record
 noise (`result` records re-appended per block by the minimal CLI adapter seam) is
@@ -81,27 +81,27 @@ append-only and does not affect the exactly-once execution guarantee.
 
 ## Deviations (explicit, no silent weakening)
 
-1. **Proposal txs are represented by their ballots.** The deterministic ABCI surface in
+1. Proposal txs are represented by their ballots. The deterministic ABCI surface in
    this increment processes `ballot` records only: a `proposal`-kind envelope is
    rejected at ProcessProposal (block rejected, chain would stall) and recorded as
    `UNSUPPORTED_RECORD_KIND` at FinalizeBlock. "Submit a proposal" therefore means
    broadcasting the 3/4 approve ballots that carry the proposal to a quorum decision
    (D-01 arithmetic, `passed` at 3 approvals). Decisions are inside the app hash; the
    replay oracle re-derives them independently.
-2. **Revocation runs in-process, not through a live host channel.** The running host
+2. Revocation runs in-process, not through a live host channel. The running host
    exposes no control channel to revoke a grant inside its in-memory ledger, so the
    revocation phase exercises the real `grants.py`/`actuator.py` paths (issue → verify
    → revoke → verify → actuator) in-process against the same membership the live net
    used. Transport identity/authorization independence is covered by the live phases.
-3. **Heights advance continuously; stall/replay evidence is per-transaction and
-   per-record.** The app hash binds height and BFT time (per the determinism contract),
+3. Heights advance continuously; stall/replay evidence is per-transaction and
+   per-record. The app hash binds height and BFT time (per the determinism contract),
    so it changes on every block; CometBFT's `needProofBlock` then commits empty proof
    blocks at the round cadence even with `create_empty_blocks=false` (observed ~0.7 s
    cadence). "Isolated node stalls" therefore compares frozen height against a moving
    majority (still unambiguous), and the replay phase proves idempotency via the CheckTx
    rejection, the immutable `/tx` index height, and unchanged `executed_grant` counts
    instead of frozen heights.
-4. **Conflicting proposals mapped to the app's equivocation primitive.** CometBFT
+4. Conflicting proposals mapped to the app's equivocation primitive. CometBFT
    itself never commits two blocks at the same height, so "two conflicting proposals at
    one height" is realized as two conflicting ballots (approve/deny) from the same voter
    for the same proposal across consecutive heights. Exactly one of the pair is accepted

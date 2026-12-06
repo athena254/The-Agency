@@ -2,7 +2,7 @@
 
 > November 22, 2026 update: a multi-workstream build session landed on `main`: the Forge
 > improvements wave (apprentice builder, multi-language gates, static transport shells,
-> review-gate hardening — `48fb5dd`), R-02 real subtask-specific specialist dispatch with
+> review-gate hardening, `48fb5dd`), R-02 real subtask-specific specialist dispatch with
 > dependency outputs (`bf9d89d`), the independent-checker strictness fix (`8a9a48f`),
 > factory-managed default agents (slices 1-3: governed prompt records + idempotent
 > fail-closed blueprint seeding + Butler routing through factory-issued identities),
@@ -18,29 +18,29 @@
 
 > November 19, 2026 update: the current source-backed feature ledger is [CURRENT_STATE.md](CURRENT_STATE.md). The active engineering order is P0 reproducible baseline -> P1 end-to-end identity/budget/audit -> P2 peer application authority -> P3 isolation/privacy/recovery -> P4 Factory/skills/Forge integration -> P5 deployment operations -> P6 independent release review. See [PRODUCTION_READINESS_PLAN.md](PRODUCTION_READINESS_PLAN.md) for dependencies and acceptance criteria. The owner decisions D-01–D-05 are approved and recorded in [OWNER_DECISIONS_D01_D05.md](OWNER_DECISIONS_D01_D05.md). The hermetic Python suite, owner pilot service/API/UI, persistent task workspace and Mission Control console now exist as bounded local surfaces; none of them is production readiness or peer authority.
 
-> **Normative direction:** `docs/SOURCE_CONSOLIDATED_BRIEF.md` §§45–46 (priorities and
+> Normative direction: `docs/SOURCE_CONSOLIDATED_BRIEF.md` §§45–46 (priorities and
 > build sequence) and `docs/SPEC_AGENCY_CORE_RECONCILIATION.md` (code-backed gap matrix
-> and first build slice). Status words below are coarse — Implemented / Exists /
-> Partial / Planned / Missing — because the evidence does not warrant precise
+> and first build slice). Status words below are coarse, Implemented / Exists /
+> Partial / Planned / Missing, because the evidence does not warrant precise
 > percentages. Nothing here is a production-readiness claim.
 
 ## Corrections to prior versions of this file
 
-- **ResearchAgent was listed as "0% / not started" (Phase 4).** That was wrong:
+- ResearchAgent was listed as "0% / not started" (Phase 4). That was wrong:
   `src/agency/agents/research/agent.py` (`ResearchAgent`) exists. Corrected to
-  "exists, partial" — end-to-end behavior was not verified in this docs pass.
-- **CI/CD Pipeline was listed as "0% / planned" (Phase 5).** That was wrong:
+  "exists, partial", end-to-end behavior was not verified in this docs pass.
+- CI/CD Pipeline was listed as "0% / planned" (Phase 5). That was wrong:
   `.github/workflows/ci.yml` and `.github/workflows/cd.yml` exist. Corrected to
-  "exists, outcome unverified" — workflow success and live operation were not
+  "exists, outcome unverified", workflow success and live operation were not
   verified in this docs pass.
-- **The October 18 status ledger described a blocked suite and 16 Node UI tests.**
+- The October 18 status ledger described a blocked suite and 16 Node UI tests.
   Superseded: the suite is now hermetic (`tests/conftest.py` pins settings and
   isolates every runtime database) and recorded 3513 passed, 3 skipped, 4
   Windows-only harness errors at the Nov 9 checkpoint; the harness-ID issue was
   fixed in `4406f59` (focused re-run: 11 passed), with a full-suite re-run still
   pending. 79 Node UI tests passed. See `CURRENT_STATE.md`.
-- **The owner pilot service/API/UI, persistent task workspace and Mission Control
-  console were absent from the earlier ledger.** They now exist as bounded local
+- The owner pilot service/API/UI, persistent task workspace and Mission Control
+  console were absent from the earlier ledger. They now exist as bounded local
   surfaces and are listed below. They do not change the P2 gap.
 - Absolute "Complete ✅" labels and precise percentages (20/30/40/60%) were removed;
   they implied evidence this pass did not establish. No new percentages or dates
@@ -98,31 +98,31 @@ auto-imported.
 
 ## Build sequence (from the brief and reconciliation spec)
 
-1. **Architecture reconciliation** — the current ledger is `CURRENT_STATE.md`;
+1. Architecture reconciliation: the current ledger is `CURRENT_STATE.md`;
    claim boundaries are in `PRODUCTION_READINESS_PLAN.md`.
-2. **Thread context foundation** — owner-scoped threads/messages and the durable
+2. Thread context foundation: owner-scoped threads/messages and the durable
    owner task workspace are implemented locally; authenticated public API access
    awaits P2.
-3. **Agent Factory** — v1 governed identity creation exists; a bounded literal
+3. Agent Factory: v1 governed identity creation exists; a bounded literal
    coding fixture exists at service level. Add evaluation, safe permission and
    restart reconciliation before automatic deployment.
-4. **Forge** — read-only inspection, a coding operator and protected-path
+4. Forge: read-only inspection, a coding operator and protected-path
    guardrail exist. Build isolated testing, review, coding agent, artifact store
    and authorized release in separately verified slices.
-5. **Security and governance hardening** — owner decisions D-01–D-05 are approved;
+5. Security and governance hardening: owner decisions D-01–D-05 are approved;
    capability permissions, sandbox audit and the P2 approval/grant path remain.
-6. **Competitive maturity** — benchmarks, UX, documented differentiation (brief §22).
+6. Competitive maturity: benchmarks, UX, documented differentiation (brief §22).
 
 Each phase needs its own spec, tests, and review. The consolidated brief's 51 sections
 remain the target requirements.
 
 ## Historical sprint notes (preserved, not current status)
 
-- **Sprint 1 (historical claim):** core services, reorganization, auto-research,
+- Sprint 1 (historical claim): core services, reorganization, auto-research,
   simulation, QA suite, git adoption, concurrent addon design. Preserved as reported
   history; not re-verified against current code here.
-- **Sprint 2 (historical claim ~30%):** Lattice + governance + finance domain target;
-  reported as scaffolding done, domain agents not started — except that the research
+- Sprint 2 (historical claim ~30%): Lattice + governance + finance domain target;
+  reported as scaffolding done, domain agents not started, except that the research
   agent module does exist (see correction above).
 - Old timeline estimates (v0.1.0/v0.2.0 "complete", v0.3.0/v0.4.0/v1.0.0 week counts)
   are withdrawn: they rested on the same unverified percentages removed above. No new
@@ -133,5 +133,5 @@ remain the target requirements.
 ## Full system specification
 
 For the target system (architecture, agents, addons, memory, bridges, data models,
-deployment), see `docs/SOURCE_CONSOLIDATED_BRIEF.md` — it is the canonical reference
+deployment), see `docs/SOURCE_CONSOLIDATED_BRIEF.md`, it is the canonical reference
 for direction, not a claim about what is built.

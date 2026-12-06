@@ -1,6 +1,6 @@
 # Agent Factory v1 — governed identity creation
 
-Status: design, not completed functionality. Source: `SOURCE_CONSOLIDATED_BRIEF.md` sections 6, 17–18, 26–32, 40–50. The existing `agency.kernel.identity.Agent` is the runtime identity. Do not create a second runtime agent model.
+Status: design, not completed functionality. Source: `SOURCE_CONSOLIDATED_BRIEF.md` sections 6, 17-18, 26-32, 40-50. The existing `agency.kernel.identity.Agent` is the runtime identity. Do not create a second runtime agent model.
 
 ## Boundary and contract
 

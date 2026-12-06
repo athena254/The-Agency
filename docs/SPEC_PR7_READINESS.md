@@ -17,9 +17,9 @@ Make PR #7 reviewable and, if safe, bring CI to green without changing its featu
 
 ## Workstreams
 
-1. **Independent review (read-only).** Map the HTTP identity, Forge inspection, and legacy absorber surfaces and their callers; attempt to reproduce concrete privilege, path, TOCTOU, and write-side-effect failures with hermetic tests or minimal local probes. Report file/line, reproduction, and severity. No external exploitation or network calls.
-2. **Ruff debt.** Start with `uv run --no-sync ruff check src/ tests/ --output-format concise` (27 findings). Fix targeted findings without changing behavior; add regression tests for any changed behavior. Do not alter mypy-owned files except by agreement at integration.
-3. **Mypy debt.** Start with `uv run --no-sync mypy src/` (65 findings). Group by dependency and correct types/real contracts; minimize changes to Ruff-owned files and avoid suppressions. Validate affected tests.
+1. Independent review (read-only). Map the HTTP identity, Forge inspection, and legacy absorber surfaces and their callers; attempt to reproduce concrete privilege, path, TOCTOU, and write-side-effect failures with hermetic tests or minimal local probes. Report file/line, reproduction, and severity. No external exploitation or network calls.
+2. Ruff debt. Start with `uv run --no-sync ruff check src/ tests/ --output-format concise` (27 findings). Fix targeted findings without changing behavior; add regression tests for any changed behavior. Do not alter mypy-owned files except by agreement at integration.
+3. Mypy debt. Start with `uv run --no-sync mypy src/` (65 findings). Group by dependency and correct types/real contracts; minimize changes to Ruff-owned files and avoid suppressions. Validate affected tests.
 
 ## Acceptance
 

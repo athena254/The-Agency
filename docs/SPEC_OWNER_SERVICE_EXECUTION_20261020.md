@@ -4,7 +4,7 @@ Additive implementation refinement of SPEC_OWNER_PILOT_M2_M3_20261019.md and SPE
 
 ## Verified dependency gate
 
-The real Registry/Driver is integrated at e05919d. Parent qualification at that exact revision passed 361 focused tests (including the timeout repair and original beta/legacy regressions), zero failures/errors/skips, in 58.65 seconds. The durable uncertainty helper and public owner timeout ceiling were separately integrated and parent-qualified: 152 tests passed at 3209655. These selections overlap; they are not a full-suite or live-provider result. The Registry/Driver dependency gate is now cleared. No private fallback types are needed or allowed.
+The real Registry/Driver is integrated at e05919d. Parent qualification at that exact revision passed 361 focused tests (including the timeout repair and original beta/legacy regressions), zero failures/errors/skips, in 58.65 seconds. The durable uncertainty helper and public owner timeout ceiling were separately integrated and parent-qualified: 152 tests passed at 3209655. These selections overlap; they do not constitute a full-suite or live-provider result. The Registry/Driver dependency gate is now cleared. No private fallback types are needed or allowed.
 
 ## Exclusive implementation ownership
 

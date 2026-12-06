@@ -1,18 +1,18 @@
 # The Agency — Architecture (canonical current + labeled history)
 
-> **Normative direction:** `docs/SOURCE_CONSOLIDATED_BRIEF.md` (target design) and
+> Normative direction: `docs/SOURCE_CONSOLIDATED_BRIEF.md` (target design) and
 > `docs/SPEC_AGENCY_CORE_RECONCILIATION.md` (code-backed gap matrix).
 > This file states the **current** architecture first, then preserves older material
-> explicitly labeled **HISTORICAL / SUPERSEDED** — it is not deleted, but it is not
+> explicitly labeled **HISTORICAL / SUPERSEDED**: it is not deleted, but it is not
 > the current design.
 
 ## 0. Platform boundary (normative)
 
-**ATHENA and The Agency are peer platforms.** ATHENA is **not** a subsystem,
+ATHENA and The Agency are peer platforms. ATHENA is **not** a subsystem,
 dependency, parent process, or component of The Agency. The Agency operates
 independently with its own agents, partial Agent Factory/skills/workflows,
 governance, Butler, and a partial Forge inspection gate. Any future ATHENA
-interaction is an explicit, optional adapter across a trust boundary — never a hidden
+interaction is an explicit, optional adapter across a trust boundary, never a hidden
 source of truth for Agency state. (Source: consolidated brief §2.)
 
 Anything below that depicts "ATHENA Core" as the Agency's internal core, or routes
@@ -89,7 +89,7 @@ External agents/bridges (`src/agency/bridges/`: claude, codex, hermes, openclaw 
 coordinator) are **optional integrations behind explicit adapters**, never
 architectural dependencies (brief §21). `Athena-global-skills`
 (`https://github.com/athena254/Athena-global-skills`) is a separate source of
-patterns for future Forge/skills work — not a dependency, not auto-imported
+patterns for future Forge/skills work: not a dependency, not auto-imported
 (brief §11.4).
 
 ## 2. Component map: actual vs planned
@@ -116,17 +116,17 @@ No precise completion percentages are stated: the evidence does not warrant them
 
 ## 3. What changed vs the historical docs (contradictions fixed)
 
-- **ATHENA as internal core** (old §"System Overview", "ATHENA CORE (Python)" diagram,
+- ATHENA as internal core (old §"System Overview", "ATHENA CORE (Python)" diagram,
   "Three Integrated Layers" with Athena Core): contradicts brief §2. Now labeled
   historical/superseded (§5+). Current system has no ATHENA dependency.
-- **"ResearchAgent 0%"** (old README status table, old ROADMAP Phase 4): contradicts
+- "ResearchAgent 0%" (old README status table, old ROADMAP Phase 4): contradicts
   `src/agency/agents/research/agent.py`. Corrected to "exists, partial".
-- **"CI/CD Pipeline 0% / planned"** (old ROADMAP Phase 5): contradicts
+- "CI/CD Pipeline 0% / planned" (old ROADMAP Phase 5): contradicts
   `.github/workflows/ci.yml` + `cd.yml`. Corrected to "exists, outcome unverified".
-- **"Production-ready" / "Fully functional" + absolute percentages** (old README/HEALTH/ROADMAP):
+- "Production-ready" / "Fully functional" + absolute percentages (old README/HEALTH/ROADMAP):
   unwarranted without evidence (brief §§47, 50: do not claim planned features as
   implemented). Replaced with coarse Implemented/Partial/Planned states.
-- **Quickstart** (`python -m theagency.gateways.launcher`, `pip install -e ".[all]"`,
+- Quickstart (`python -m theagency.gateways.launcher`, `pip install -e ".[all]"`,
   `docker-compose -f docker-compose.sandbox.yml`): targets do not exist in this
   checkout (package is `src/agency`, extras are `dev/neo4j/qdrant/ollama/llm`, only
   `docker-compose.yml` exists). Removed; README lists verified commands only.
@@ -138,17 +138,15 @@ Agent Factory owning the agent lifecycle; versioned skill and workflow registrie
 with deterministic execution; Lattice as deterministic coordination/governance
 substrate; Forge as the Agency-native software factory operated by a bounded coding
 agent; capability-based security, sandboxing, provenance, and audit enforced in code.
-`Athena-global-skills` informs future skill patterns. See brief §§5–22 and the
+`Athena-global-skills` informs future skill patterns. See brief §§5-22 and the
 reconciliation spec's build slice (thread store → skill registry → workflow
 registry/executor → Agent Factory v1; full Forge and durable approvals later).
-
----
 
 # HISTORICAL / SUPERSEDED MATERIAL (preserved, not current)
 
 > Everything below this line is preserved historical specification. It contains the
 > pre-reconciliation design in which ATHENA appeared as the Agency's internal core.
-> Do not build from it without checking §§0–4 above and the two normative docs.
+> Do not build from it without checking §§0-4 above and the two normative docs.
 > It is kept so historical detail is not gratuitously lost.
 
 ## System Overview (HISTORICAL — superseded by §§0–2 above)
@@ -156,11 +154,11 @@ registry/executor → Agent Factory v1; full Forge and durable approvals later).
 **The Agency** was previously described as a **Qubes OS-inspired decentralized
 multi-agent architecture** where:
 
-- **Athena Core** is a single, minimal agent capable of handling **any and all user requests** without addons
-- **Domain Agents** (Personal, Work, Finance, Business, Learning, Technology, Social, Research, Security) handle broad life areas
-- **Sub-Specialists** are spawned per-domain (e.g., Finance → InvestmentAgent, PersonalBanker, CryptoAgent, StocksExpert)
-- **Addons/Nodes** act as "superpowers" — removable modules that multiply agent capability
-- **External Coordinator** bridges Claude Code, Codex, Goose, OpenClaw, Hermes, AgentZero, DeerFlow, Pi agent, OpenCode
+- Athena Core is a single, minimal agent capable of handling **any and all user requests** without addons
+- Domain Agents (Personal, Work, Finance, Business, Learning, Technology, Social, Research, Security) handle broad life areas
+- Sub-Specialists are spawned per-domain (e.g., Finance → InvestmentAgent, PersonalBanker, CryptoAgent, StocksExpert)
+- Addons/Nodes act as "superpowers": removable modules that multiply agent capability
+- External Coordinator bridges Claude Code, Codex, Goose, OpenClaw, Hermes, AgentZero, DeerFlow, Pi agent, OpenCode
 
 ### Three Integrated Layers (HISTORICAL)
 
@@ -169,8 +167,6 @@ multi-agent architecture** where:
 | **Athena Core** | Python | Domain agents, bridges, SMS/Noesis, coordination |
 | **Paperclip** | Node.js + React | Business Agent UI (companies, org chart, tasks) |
 | **Mission Control** | Python Textual TUI | Unified UI for all agents (embeds Paperclip for Business) |
-
----
 
 ## Architecture Diagram (HISTORICAL — superseded; ATHENA-as-core is not the current design)
 
@@ -232,8 +228,6 @@ multi-agent architecture** where:
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
----
-
 ## Mission Control Pages (HISTORICAL — Textual TUI plan, not implemented)
 
 | Page | Technology | Content |
@@ -251,8 +245,6 @@ multi-agent architecture** where:
 | **Social** | Textual widgets | Network, community, events |
 | **Research** | Textual widgets | Papers, experiments, knowledge gaps |
 | **Business** | **WebView (Paperclip)** | Companies, org chart, business tasks, budgets |
-
----
 
 ## Bridge HTTP API (HISTORICAL — old Athena-bridge contract; current adapters live in `src/agency/bridges/`)
 
@@ -302,8 +294,6 @@ Response (streaming SSE):
 ### Auth
 
 Simple API key: `Authorization: Bearer <key>`
-
----
 
 ## Paperclip Integration (HISTORICAL — TypeScript adapter sketch, not Agency-native)
 
@@ -366,8 +356,6 @@ research_analyst:
   budget_daily: 6.00
 ```
 
----
-
 ## Domain Agents (HISTORICAL roster — current code has research/general/demo agents only)
 
 | Agent | Bridge | Specializations |
@@ -380,8 +368,6 @@ research_analyst:
 | **Technology** | Codex | Infrastructure, DevOps, tools |
 | **Social** | Claude | Network, community, events |
 | **Research** | Hermes | Papers, experiments, knowledge |
-
----
 
 ## Bridges (HISTORICAL table — current adapters: `src/agency/bridges/` claude/codex/hermes/openclaw)
 
@@ -397,8 +383,6 @@ research_analyst:
 | **PiAgentBridge** | Subprocess/API | `pi-agent` CLI | Easy-Medium |
 | **OpenCodeBridge** | Subprocess | `opencode` CLI | Easy |
 | **GooseBridge** | ACP | `goose run` | Medium |
-
----
 
 ## Task Message Flow (HISTORICAL — Paperclip-originated flow)
 
@@ -438,8 +422,6 @@ Paperclip posts comment: "✅ Code generated. Cost: $0.42"
 Task status: completed
 ```
 
----
-
 ## Build Plan, 3 Parallel Tracks (HISTORICAL — superseded by brief §§45–46 and the reconciliation build slice)
 
 ### Track 1: Athena Bridge HTTP API (2 days)
@@ -462,8 +444,6 @@ Task status: completed
 - [ ] Personal, Work, Finance, Learning, Technology, Social, Research pages
 - [ ] Business page (WebView embedding Paperclip)
 - [ ] Polish, themes, plugins
-
----
 
 ## Data Models (HISTORICAL sketches — current models live in `src/agency/kernel/`, `src/agency/lattice/models.py`)
 
@@ -512,8 +492,6 @@ class CapabilityAdvertisement:
     metadata: dict = field(default_factory=dict)
 ```
 
----
-
 ## Quality Assurance (HISTORICAL — current QA: verifier + red/blue/purple critics)
 
 ### QA Critic
@@ -532,21 +510,19 @@ class CapabilityAdvertisement:
 - All bridges tested with mocked subprocess/API calls
 - Integration tests use temporary directories and JSON fallback
 
----
-
 ## Competitive Analysis (HISTORICAL research notes — brief §22 remains the normative positioning)
 
 ### Competitors Researched (10)
-1. **agent-zero** — Secure containerized agent
-2. **goose** — Multi-provider MCP agent (43.6k stars)
-3. **cline** — IDE-integrated coding (20.5k stars)
-4. **OpenHands** — Sandboxed code execution (28.3k stars)
-5. **OpenCode** — Terminal LSP-native coding
-6. **DeerFlow** — Production LangGraph agent
-7. **pi-mono** — Clean modular monorepo
-8. **Hermes** — Multi-agent protocol + memory
-9. **OpenClaw** — Multi-channel inbox + device automation
-10. **PAI** — Persistent learning AI
+1. agent-zero: Secure containerized agent
+2. goose: Multi-provider MCP agent (43.6k stars)
+3. cline: IDE-integrated coding (20.5k stars)
+4. OpenHands: Sandboxed code execution (28.3k stars)
+5. OpenCode: Terminal LSP-native coding
+6. DeerFlow: Production LangGraph agent
+7. pi-mono: Clean modular monorepo
+8. Hermes: Multi-agent protocol + memory
+9. OpenClaw: Multi-channel inbox + device automation
+10. PAI: Persistent learning AI
 
 ### Where The Agency Wins (HISTORICAL claims — validate through implementation per brief §22)
 1. Truly decentralized (no central gateway bottleneck)
@@ -572,8 +548,6 @@ class CapabilityAdvertisement:
 11. Cloud scalability (P4)
 12. Test coverage (ongoing)
 
----
-
 ## Glossary (HISTORICAL — partially superseded; Butler/Lattice/QA meanings updated in §§0–2)
 
 | Term | Definition |
@@ -595,22 +569,18 @@ class CapabilityAdvertisement:
 | **Wing** | Per-agent isolated storage (~/.athena/wings/{name}/) |
 | **Drawer** | Memory container within a wing |
 
----
-
 ## Pre-June 2026 Context (HISTORICAL extraction notes)
 
-**Full extraction from chat exports (12,880 messages):** See `docs/EXTRACTED_CONTEXT.md`
+Full extraction from chat exports (12,880 messages): See `docs/EXTRACTED_CONTEXT.md`
 
-Key additions from pre-June chats:
-- **Complete agent roster** with responsibilities (11 agents including Kael, Zoey, Clara, Teresa, Onyx, JACK, Remex, Qore, Umbral, Nexus, charlie)
-- **Built addons:** auto_research (Karpathy), simulation (MiroFish), QA suite (Jack)
-- **Project reorganization:** `ADDONS/` → `skills/`, SMS nodes → `core/sms/`, `CORE/` → `core/`
-- **Concurrent execution design:** all addons support multi-agent parallel execution
-- **Git adoption:** project under version control, Forge auto-commits every 15 min
-- **External integrations:** Postiz (social media), Buddy (Space-Agent fork), SearXNG
-- **Infrastructure:** WSL Kali, Docker Desktop, VPS target at 172.238.240.113
-
----
+Additions from pre-June chats:
+- Complete agent roster with responsibilities (11 agents including Kael, Zoey, Clara, Teresa, Onyx, JACK, Remex, Qore, Umbral, Nexus, charlie)
+- Built addons: auto_research (Karpathy), simulation (MiroFish), QA suite (Jack)
+- Project reorganization: `ADDONS/` → `skills/`, SMS nodes → `core/sms/`, `CORE/` → `core/`
+- Concurrent execution design: all addons support multi-agent parallel execution
+- Git adoption: project under version control, Forge auto-commits every 15 min
+- External integrations: Postiz (social media), Buddy (Space-Agent fork), SearXNG
+- Infrastructure: WSL Kali, Docker Desktop, VPS target at 172.238.240.113
 
 *Historical section preserved from the pre-reconciliation architecture doc (last updated
-2026-09-17). Current architecture is §§0–4 above.*
+2026-09-17). Current architecture is §§0-4 above.*

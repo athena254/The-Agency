@@ -2,20 +2,20 @@
 
 ## 1. Overview
 
-The Gateway (codename "Butler") is the **front door** to The Agency. It's a **dumb message relay** that connects user interfaces (Telegram, Discord, CLI, VS Code) to the The Agency system.
+The Gateway (codename "Butler") is the front door to The Agency. It's a dumb message relay that connects user interfaces (Telegram, Discord, CLI, VS Code) to the The Agency system.
 
-**What it does:**
+What it does:
 - Receives messages from whatever interface the user is using
 - Routes them to the right agent(s) inside the Lattice
 - Sends back responses through the same interface
-- Handles governance — votes, escalations, system healing
-- Monitors health — CPU, memory, disk, agent count, lattice status
+- Handles governance, votes, escalations, system healing
+- Monitors health, CPU, memory, disk, agent count, lattice status
 
-**What it does NOT do:**
+What it does NOT do:
 - ❌ No intelligence of its own ("dumb relay")
 - ❌ No local state (except config)
-- ❌ Doesn't make decisions — agents in the Lattice do that
-- ❌ Doesn't store memory — the Lattice does
+- ❌ Doesn't make decisions, agents in the Lattice do that
+- ❌ Doesn't store memory, the Lattice does
 
 ---
 
@@ -32,7 +32,7 @@ User → Butler → Domain Agents directly
 - Simple text-based responses through the same interface
 - Use case: headless servers, API-only, lightweight deployments
 
-**Config:** `mode: "butler-only"`
+Config: `mode: "butler-only"`
 
 ### 2.2 Mode 2: Butler + Buddy Separate (RECOMMENDED)
 
@@ -45,9 +45,9 @@ User → Butler → Lattice → Buddy → Domain Agents
 - Butler handles auth, rate-limiting, interface routing
 - Buddy runs as separate The Agency node in its own process
 - Full graphical UI with tool execution, agent routing, visualization
-- Clean separation — each can scale independently
+- Clean separation, each can scale independently
 
-**Config:** `mode: "separate"` (default)
+Config: `mode: "separate"` (default)
 
 ### 2.3 Mode 3: Butler + Buddy Merged
 
@@ -62,7 +62,7 @@ User → ButlerBuddy (single process) → Domain Agents
 - Can't upgrade/scale independently
 - Only for dev/demo/single-container
 
-**Config:** `mode: "merged"`
+Config: `mode: "merged"`
 
 ---
 
@@ -140,9 +140,9 @@ class GatewayAgent:
 ```
 
 ### 4.2 Governance Hooks
-- **Voting**: Butler participates in governance votes (e.g., "should we restart agent X?")
-- **Escalation**: When something breaks, Butler escalates to human or higher authority
-- **Healing**: System-wide healing — restart misbehaving agents, vote to replace them
+- Voting: Butler participates in governance votes (e.g., "should we restart agent X?")
+- Escalation: When something breaks, Butler escalates to human or higher authority
+- Healing: System-wide healing, restart misbehaving agents, vote to replace them
 
 ---
 

@@ -4,7 +4,7 @@ Owner requested parallel free OpenCode, Freebuff and Cline work toward this targ
 
 ## Product boundary
 
-Butler is NOT an agent, neither smart nor dumb: it is the human gateway to the Lattice. It passes authenticated human requests/input and presents results; it has no independent goals, vote, validator key, planning authority or unilateral execution permission. Agent reasoning belongs to Lattice peers. A supervisor can launch/restart processes, not authorize tasks. Scheduling/coordination roles are replaceable. Missing required human/consumer input blocks execution; no fabricated approval.
+Butler is the human gateway to the Lattice. It passes authenticated human requests/input and presents results; it has no independent goals, vote, validator key, planning authority or unilateral execution permission. Agent reasoning belongs to Lattice peers. A supervisor can launch/restart processes, not authorize tasks. Scheduling/coordination roles are replaceable. Missing required human/consumer input blocks execution; no fabricated approval.
 
 Run genuinely separate peers with separate identities, keys and stores on one host. Explicit peer interfaces must remain portable to separate hosts. One host/admin remains a shared compromise/availability domain; single-host testing does not prove independent-host Byzantine resilience.
 

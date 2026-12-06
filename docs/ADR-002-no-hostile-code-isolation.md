@@ -1,8 +1,8 @@
 # ADR-002: No hostile-code isolation claim on this host
 
-**Date**: 2026-11-27
-**Status**: accepted (beta scope)
-**Deciders**: owner (selected "keep fail-closed + explicit no-L2 claim")
+Date: 2026-11-27
+Status: accepted (beta scope)
+Deciders: owner (selected "keep fail-closed + explicit no-L2 claim")
 
 ## Context
 
@@ -22,9 +22,9 @@ isolation as a security boundary.
 
 ## Alternatives Considered
 
-- **Restricted process backend**: reduces accident radius, still not a boundary;
+- Restricted process backend: reduces accident radius, still not a boundary;
   rejected as misleading (YAGNI).
-- **Block beta until Docker**: rejected; beta must not expose hostile-code paths.
+- Block beta until Docker: rejected; beta must not expose hostile-code paths.
 
 ## Consequences
 

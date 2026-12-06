@@ -10,7 +10,7 @@ Research date: 2026-09-28. Program branch: `spec/free-only-decentralized-program
 Build as many useful integrated Agency features as possible with free Cline CLI models, Freebuff and OpenCode Muse Spark 1.3 doing the heavy work. Research autonomous-system practices and failure recovery; preserve full decentralized authority. The coordinator may plan and independently verify, but must not substitute paid coding workers.
 
 New explicit owner decisions:
-- Consequential peer decisions must tolerate Byzantine/compromised peers, not merely crashes.
+- Consequential peer decisions must tolerate Byzantine/compromised peers, including crash failures.
 - Every affected consumer must give attributable input. Missing input blocks execution.
 - A consumer rejection is recorded evidence, NOT an individual veto; the approved peer decision policy may override it.
 
@@ -24,7 +24,7 @@ The tracked inventory at this revision contains 36 documentation files, 147 sour
 
 - [Feature gap map](archive/RESEARCH_FREE_PROGRAM_GAP_MAP.md): free MiMo performed broad source lookups but timed out before writing; free Muse recovered a bounded report from archived successful source-tool outputs. It explicitly leaves uninspected areas UNVERIFIED; it is not an exhaustive implementation-ready product audit.
 - [Recovery report](archive/RESEARCH_FREE_PROGRAM_RECOVERY.md): the MiMo lookup run likewise timed out; free Muse produced the report and a correction. Independent review caught and rejected a reversal of the owner's Byzantine requirement, an unsafe retry/compensation suggestion, and misleading model-budget wording. The integrated version corrects these; worker completion alone was not trusted.
-- [BFT report](archive/RESEARCH_FREE_PROGRAM_BFT.md): free Muse completed directly. Review strengthened the laboratory gate to require a successful synthetic authorized transition, not only refusals.
+- [BFT report](archive/RESEARCH_FREE_PROGRAM_BFT.md): free Muse completed directly. Review strengthened the laboratory gate to require a successful synthetic authorized transition in addition to refusals.
 - Evidence-only snapshots are retained under `docs/research-evidence/` with the baseline identified. They contain successful source lookup results, not model reasoning or private runtime data. References to snapshot line numbers are historical evidence, not current live code.
 - Two MiMo audit runs ended at their configured time limits. Cline headless `--id` continuation failed for both positional and piped prompts; fresh explicitly pinned free Muse workers recovered the reports. All completed model-worker receipts inspected reported zero cost. This is provider-reported usage, not an independently audited account bill. No paid coding worker was used.
 - Only documentation is integrated at this checkpoint. Source/tests/configuration, canonical runtime data and the running bot are unchanged by the program.
@@ -40,7 +40,7 @@ Verified directly:
 - `docs/BETA_GAPS.md` current canonical checkpoint identifies remaining beta wiring, SSRF, live-delivery, peer execution and recovery gates. Historical table rows must not be treated as current truth without the newer checkpoint.
 
 Fresh baseline checks in isolated `agency-free-program`, not the canonical live-data tree:
-- `AGENCY_LLM_PROVIDER=echo AGENCY_LLM_MODEL=echo PYTHONPATH=src ...python.exe -m pytest tests/ -q`: **1146 passed, 23 warnings**, 132.81 seconds, exit 0. Warnings include aiosqlite worker threads reaching a closed event loop; retain as technical debt, not a clean-shutdown claim.
+- `AGENCY_LLM_PROVIDER=echo AGENCY_LLM_MODEL=echo PYTHONPATH=src ...python.exe -m pytest tests/ -q`: 1146 passed, 23 warnings, 132.81 seconds, exit 0. Warnings include aiosqlite worker threads reaching a closed event loop; retain as technical debt, not a clean-shutdown claim.
 - Ruff check: passed; format check: 216 files already formatted.
 - Mypy: no issues in 144 source files.
 - `node --test tests/prototype_ui.test.mjs`: 14 passed, 0 failed.
@@ -165,7 +165,7 @@ Required executable scenarios:
 - Partition without adequate proof -> zero consequential effects; heal -> verified convergence. Missing consumer -> zero execution even with otherwise valid consensus. Present rejection follows approved policy, not fabricated assent.
 - Forged/equivocating/replayed/stale-epoch messages rejected; conflicting proposals cannot both execute; stale worker fencing rejected at target resource.
 - Disk full/unwritable/audit commit failure -> failure before success claim. Readiness becomes false and recovers only after reconciliation.
-- Backup -> controlled corruption -> restore -> replay protection/signing state intact. Actual restore and rollback drill, not just backup-file creation.
+- Backup -> controlled corruption -> restore -> replay protection/signing state intact. Actual restore and rollback drill, beyond backup-file creation.
 - No `.env`/private data in worker inputs, artifacts, logs, evidence, prompt traces or commits. No paid model, hidden model fallback or quota bypass.
 - Full pytest, Ruff check/format, mypy, UI checks and independent security review. Platform CI and live checks are separate claims.
 
@@ -173,17 +173,17 @@ Deployment needs a verified sandbox/platform, independently provisioned peer hos
 
 ## 9. Primary sources and how used
 
-- Anthropic, Building effective agents: https://www.anthropic.com/engineering/building-effective-agents — simple composable workflows, explicit tools, bounded loops, environmental evidence and evaluation; not endorsement of central runtime authority.
-- AWS, timeouts/retries/jitter: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/ — timeouts, capped retry/backoff/jitter and unknown side effects.
-- AWS, idempotent APIs: https://builder.aws.com/content/3Ev0BENTyBr0XxzRk5FDZzgNYos/making-retries-safe-with-idempotent-apis — stable request identifiers and atomicity.
-- AWS, transactional outbox: https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html — state + outbox in one transaction; dedup consumers; not exactly-once external execution.
-- Google SRE, cascading failures: https://sre.google/sre-book/addressing-cascading-failures/ — bounded queues, load shedding, propagated deadlines, overload recovery.
-- CometBFT full consensus specification: https://raw.githubusercontent.com/cometbft/cometbft/main/spec/consensus/consensus.md — rounds, locks, commit proofs, Byzantine assumptions; candidate only, not selected/installed.
-- Raft paper: https://raft.github.io/raft.pdf — crash-fault comparison, not chosen BFT protocol.
-- Temporal workflow execution: https://docs.temporal.io/workflow-execution — durable history/replay pattern; a Temporal service would not be peer governance authority and is not added as a dependency.
-- OpenCode pricing/privacy: https://opencode.ai/docs/zen/ — exact free identifier and contributor data-use caveat.
-- Cline free models: https://docs.cline.bot/getting-started/free-models ; live catalog https://api.cline.bot/api/v1/ai/cline/recommended-models — free lanes rotate, CLI-only promotions, model-improvement use; exact live probes are stronger than listings.
-- Freebuff CLI README: https://raw.githubusercontent.com/CodebuffAI/freebuff/main/freebuff/cli/release/README.md — free service limitations/data processing; catalog descriptions varied across fetches, so live UI is not a completed-model proof.
+- Anthropic, Building effective agents: https://www.anthropic.com/engineering/building-effective-agents, simple composable workflows, explicit tools, bounded loops, environmental evidence and evaluation; not endorsement of central runtime authority.
+- AWS, timeouts/retries/jitter: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/, timeouts, capped retry/backoff/jitter and unknown side effects.
+- AWS, idempotent APIs: https://builder.aws.com/content/3Ev0BENTyBr0XxzRk5FDZzgNYos/making-retries-safe-with-idempotent-apis, stable request identifiers and atomicity.
+- AWS, transactional outbox: https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html, state + outbox in one transaction; dedup consumers; not exactly-once external execution.
+- Google SRE, cascading failures: https://sre.google/sre-book/addressing-cascading-failures/, bounded queues, load shedding, propagated deadlines, overload recovery.
+- CometBFT full consensus specification: https://raw.githubusercontent.com/cometbft/cometbft/main/spec/consensus/consensus.md, rounds, locks, commit proofs, Byzantine assumptions; candidate only, not selected/installed.
+- Raft paper: https://raft.github.io/raft.pdf, crash-fault comparison, not chosen BFT protocol.
+- Temporal workflow execution: https://docs.temporal.io/workflow-execution, durable history/replay pattern; a Temporal service would not be peer governance authority and is not added as a dependency.
+- OpenCode pricing/privacy: https://opencode.ai/docs/zen/, exact free identifier and contributor data-use caveat.
+- Cline free models: https://docs.cline.bot/getting-started/free-models ; live catalog https://api.cline.bot/api/v1/ai/cline/recommended-models, free lanes rotate, CLI-only promotions, model-improvement use; exact live probes are stronger than listings.
+- Freebuff CLI README: https://raw.githubusercontent.com/CodebuffAI/freebuff/main/freebuff/cli/release/README.md, free service limitations/data processing; catalog descriptions varied across fetches, so live UI is not a completed-model proof.
 
 ## 10. Next approval scope
 

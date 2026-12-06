@@ -1,8 +1,8 @@
 # The Agency memory service specification
 
-- **Status** — Proposed implementation contract. Inspected November 28, 2026 against local `68be516` and the current pilot working tree.
-- **Audience** — The engineer or coding agent implementing the Agency's default memory service.
-- **Outcome** — A human or authorized agent can recall an old decision, see its source, and recover the last verified project checkpoint from a new conversation. The system keeps real Markdown files and respects private and shared workspace boundaries.
+- Status: Proposed implementation contract. Inspected November 28, 2026 against local `68be516` and the current pilot working tree.
+- Audience: The engineer or coding agent implementing the Agency's default memory service.
+- Outcome: A human or authorized agent can recall an old decision, see its source, and recover the last verified project checkpoint from a new conversation. The system keeps real Markdown files and respects private and shared workspace boundaries.
 
 ## 1. Decision and scope
 
@@ -10,7 +10,7 @@ Evolve the existing **Sovereign Mind System (SMS)** into the Agency's one defaul
 
 Preserve **human-maintained Markdown** and **Agency-generated Markdown**. For registered human documents the file is authoritative for its content. For a memory created by Agency, the current approved SQLite revision is authoritative and the service materializes a Markdown file. Users can export a copy, edit it in their own editor, and reimport through an explicit, version-checked operation. Use one retrieval policy across both kinds. Additional metadata systems, independently writable mirrors, and continuous bidirectional sync are outside the first release.
 
-**Build the smallest complete release first.** Prove permission-scoped search, old-turn recall, one project decision and one verified Forge checkpoint, and a Markdown export/import round trip. Reuse existing SQLite, owner authentication, thread storage, audit and evidence stores, and the React UI. The rest of this spec defines compatible extensions. Every new slice requires a passing integration test before it becomes available in the UI.
+Build the smallest complete release first. Prove permission-scoped search, old-turn recall, one project decision and one verified Forge checkpoint, and a Markdown export/import round trip. Reuse existing SQLite, owner authentication, thread storage, audit and evidence stores, and the React UI. The rest of this spec defines compatible extensions. Every new slice requires a passing integration test before it becomes available in the UI.
 
 ## 2. Findings that drive the design
 
@@ -128,9 +128,9 @@ Keep the revision, LF canonical bytes, and SHA-256 in the export manifest or pro
 
 ### 6.2 What becomes durable
 
-- **Explicit memory** comes from an authenticated user's save or an approved rule. Examples are **Save as decision**, **Remember preference**, or **Record verified checkpoint** with permissions. Include source IDs and provenance. Treat dates and claims as data and preserve conflicting candidates for review.
-- **Agent suggestions** require a source and are saved as `proposed` in the eligible scope. Active project memory changes through a human review or a narrowly approved deterministic producer. Ordinary assistant output, a reported belief, a tool result, and inferred personal details do not automatically become durable facts. Limit deduplication to equivalent records within the same scope. A correction creates a new revision or superseding record and removes the old active version from ordinary retrieval.
-- **Verified work** comes from the task or Forge evidence store. Write the memory reference after the source record commits, using its stable event/receipt ID and a durable ingestion cursor. A replay contributes one projection. A search result cannot authorize execution, approvals, release, or escalation.
+- Explicit memory comes from an authenticated user's save or an approved rule. Examples are **Save as decision**, **Remember preference**, or **Record verified checkpoint** with permissions. Include source IDs and provenance. Treat dates and claims as data and preserve conflicting candidates for review.
+- Agent suggestions require a source and are saved as `proposed` in the eligible scope. Active project memory changes through a human review or a narrowly approved deterministic producer. Ordinary assistant output, a reported belief, a tool result, and inferred personal details do not automatically become durable facts. Limit deduplication to equivalent records within the same scope. A correction creates a new revision or superseding record and removes the old active version from ordinary retrieval.
+- Verified work comes from the task or Forge evidence store. Write the memory reference after the source record commits, using its stable event/receipt ID and a durable ingestion cursor. A replay contributes one projection. A search result cannot authorize execution, approvals, release, or escalation.
 
 ## 7. Butler, Forge, agents, and UI integration
 
@@ -171,4 +171,4 @@ Use a shared application service for `search`, `get`, `list`, `propose`, `approv
 
 Use committed synthetic fixtures for correctness and a reviewed redacted set for an operational benchmark. Include exact IDs and paths, paraphrases, early decisions in long transcripts, competing or corrected preferences, sources in more than one language, missing evidence, archived and deleted content, and same names in two workspaces. Log `Recall@5`, source-link accuracy, obsolete-result rate, p95 latency, and scope violations without recording content. Release gates are zero scope violations, full recall of the required exact and verified-checkpoint fixtures, and no superseded/tombstoned result returned as current. Record a p95 baseline for a 10,000-document single-host fixture, then set the latency budget based on the measured machine. Re-run the suite after index, ACL, or ranking changes.
 
-**First end-to-end acceptance scenario** — A human records a decision in Markdown, Butler ingests it under Project A, Forge records a verified build checkpoint, and an authorized Hermes instance asks from a new thread why the decision was made and where to resume. The response cites the original Markdown and links to the actual Forge evidence. Mission Control shows the same facts and real Markdown files. Repeat from Project B and then after revocation. Both denied lookups return no private context. Interrupt the projection worker between file replacement and acknowledgement, restart it, and verify the same file revision is present once.
+First end-to-end acceptance scenario: A human records a decision in Markdown, Butler ingests it under Project A, Forge records a verified build checkpoint, and an authorized Hermes instance asks from a new thread why the decision was made and where to resume. The response cites the original Markdown and links to the actual Forge evidence. Mission Control shows the same facts and real Markdown files. Repeat from Project B and then after revocation. Both denied lookups return no private context. Interrupt the projection worker between file replacement and acknowledgement, restart it, and verify the same file revision is present once.

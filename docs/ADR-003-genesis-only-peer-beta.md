@@ -1,8 +1,8 @@
 # ADR-003: Peer authority remains genesis-validation-only for beta
 
-**Date**: 2026-11-27
-**Status**: accepted (beta scope)
-**Deciders**: owner (ADR-001 accepted; owner infra not yet provisioned)
+Date: 2026-11-27
+Status: accepted (beta scope)
+Deciders: owner (ADR-001 accepted; owner infra not yet provisioned)
 
 ## Context
 
@@ -22,13 +22,13 @@ follow-ups gated on owner infrastructure and decisions D-02..D-05.
 
 ## Alternatives Considered
 
-- **Use the loopback CometBFT lab as authority**: rejected by ADR-001; the lab is
+- Use the loopback CometBFT lab as authority: rejected by ADR-001; the lab is
   harness evidence, not a peer.
-- **Fabricate keys/genesis locally**: rejected; would invent identity.
+- Fabricate keys/genesis locally: rejected; would invent identity.
 
 ## Consequences
 
-Positive: beta has a real, validated configuration contract and honest 503
+Positive: beta has a real, validated configuration contract and 503
 behaviour; no fake authority.
 Negative/risk: consequential peer actions are unavailable; A4/A7 and independent
 host proofs are pending. Mitigation: keep every unmet gate visible in

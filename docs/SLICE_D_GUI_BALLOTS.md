@@ -12,16 +12,16 @@ boundaries that keep every ballot a real human attestation.
 
 ## What was built
 
-- **Backend** (`src/agency/api/routers/governance.py`): `GET /v1/governance/proposals`
+- Backend (`src/agency/api/routers/governance.py`): `GET /v1/governance/proposals`
   now returns, per open proposal, the affected-party set (`eligible_voters`),
   and every recorded lattice vote (`voter_id`, `decision`, `evidence`, `weight`,
   `timestamp`). The route remains behind the router-level `require_peer_authority`
-  grant gate — fail-closed, unchanged.
-- **CLI** (`src/agency/cli/main.py`): new dev helper
+  grant gate, fail-closed, unchanged.
+- CLI (`src/agency/cli/main.py`): new dev helper
   `consensus-sign-grant` builds and signs a task-scoped grant payload for the
   `X-Agency-Grant` header via `GrantLedger.issue` (round-trip verified against
   `grant_from_payload` + `GrantLedger.verify`).
-- **GUI** (`gui/src/routes/Lattice.tsx`, `gui/src/api/governance.ts`,
+- GUI (`gui/src/routes/Lattice.tsx`, `gui/src/api/governance.ts`,
   `gui/src/stores/auth.ts`): the Lattice page replaces its locked placeholder
   with a governance panel that (1) reads proposals through a pasted, owner-minted
   grant and shows affected parties, status, quorum/vote counts, expiry and
@@ -40,17 +40,17 @@ pasted bytes and renders the verdict verbatim.
 
 ## Auth posture (unchanged gates)
 
-- `GET /v1/governance/proposals` — grant-gated read (`READ_SCOPES` in
+- `GET /v1/governance/proposals`: grant-gated read (`READ_SCOPES` in
   `src/agency/api/authority.py`): requires a valid, unexpired, unreplayed
   `X-Agency-Grant` bound to exactly `GET /v1/governance/proposals` (or the
   broader `READ` scope), pinned to the server's membership epoch/root. Without
   a grant: 503. The panel attaches the header the owner pasted; it does not
   mint, extend, or weaken grants.
-- `POST /v1/governance/ballot` — no grant, no bearer: the Ed25519 envelope
+- `POST /v1/governance/ballot`: no grant, no bearer: the Ed25519 envelope
   signature *is* the authority. It is verified against the pinned genesis
   membership (epoch/root binding, duplicate-seq and equivocation rejection).
   Missing authority still fails closed (503).
-- `POST /v1/governance/propose` — stays write-closed by default (needs
+- `POST /v1/governance/propose`: stays write-closed by default (needs
   `AGENCY_V1_OPEN_WRITES=1` + `AGENCY_FINALITY_POLICY` + a write-scope grant +
   `X-Agency-Finality` proof).
 
@@ -59,7 +59,7 @@ pasted bytes and renders the verdict verbatim.
 All commands run from the repo root of the worktree. The CLI invocation used
 everywhere is the console-script entry path (note: `python -m agency.cli.main`
 cannot see the `consensus-*` commands because the `__main__` guard sits before
-they are registered — a pre-existing layout quirk):
+they are registered, a pre-existing layout quirk):
 
 ```bash
 export AGENCY_CLI='PYTHONPATH=src .venv/Scripts/python.exe -c "from agency.cli import main; main()"'
@@ -124,7 +124,7 @@ For the served build instead: `npm run build` (output is the tracked
 
 ### 4. (Optional) create a proposal to vote on
 
-Proposal creation is an owner write — keep the write gates explicit:
+Proposal creation is an owner write: keep the write gates explicit:
 
 ```bash
 export GRANT=$( $AGENCY_CLI consensus-sign-grant \
@@ -157,7 +157,7 @@ Copy the printed `grant_header` (base64) into the Lattice page's "Owner read
 grant" box and press **Use grant**. The panel then shows every open proposal:
 id, type, proposer, status, quorum required, votes recorded, expiry, eligible
 voters, and each recorded vote with its cited evidence. A rejected/expired
-grant surfaces the backend's exact 503 detail — re-mint and re-paste.
+grant surfaces the backend's exact 503 detail, re-mint and re-paste.
 
 ### 6. Cast a real ballot
 
@@ -182,12 +182,12 @@ from the backend's 400 detail. A second ballot from the same voter with a
 different decision is rejected as equivocation.
 
 Note on stores: ballots are tallied by `PeerAuthority` (the consensus record);
-the lattice listing shows lattice-level votes. The panel shows both honestly —
+the lattice listing shows lattice-level votes. The panel shows both,
 verdict inline, listing on refresh.
 
 ## Tests
 
-- `tests/test_governance_proposals_listing.py` — the listing renders
+- `tests/test_governance_proposals_listing.py`: the listing renders
   `eligible_voters` + votes (with evidence/weight/timestamp) from real
   `ConsensusProposal`/`Vote` model data; 503 without a grant; 503 for a
   wrong-scope grant. (2 tests)

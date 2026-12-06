@@ -1,8 +1,9 @@
 # harness/END-TO-END.md — User journeys
 
-Two to five journeys in plain English. Name the value you expect. "The page
-loads" passes against an app that returns an empty body forever, so name real
-value. Journeys describe what the product does TODAY (a PRD is the exception).
+Two to five journeys in plain English. Name the value you expect. A check that
+only verifies that the page loads passes even if the app returns an empty body
+indefinitely. Journeys describe what the product does today (a PRD is the
+exception).
 
 ## Template
 

@@ -1,37 +1,37 @@
 # SPEC_LATTICE.md — Unified Lattice Service
 
-> **Status:** TARGET BOUNDARY RECONCILED; LOCAL PROTOTYPE IS NOT PEER AUTHORITY
-> **Version:** 1.1
-> **Date:** 2026-09-22
-> **Author:** Hermes Agent + Danny Dis
+> Status: TARGET BOUNDARY RECONCILED; LOCAL PROTOTYPE IS NOT PEER AUTHORITY
+> Version: 1.1
+> Date: 2026-09-22
+> Author: Hermes Agent + Danny Dis
 
-> **Architecture correction:** This earlier SQLite-first, *central* single-source-of-truth design describes an implementation phase, not the owner's target. The Agency must be fully decentralized: agents collectively govern through peer proposals, affected-consumer input, attributable votes and accountable outcomes; Butler only connects users to that system. See [SPEC_PEER_LATTICE_GOVERNANCE.md](SPEC_PEER_LATTICE_GOVERNANCE.md). Do not call the current single-process governance engine decentralized consensus.
+> Architecture correction: This earlier SQLite-first, *central* single-source-of-truth design describes an implementation phase, not the owner's target. The Agency must be fully decentralized: agents collectively govern through peer proposals, affected-consumer input, attributable votes and accountable outcomes; Butler only connects users to that system. See [SPEC_PEER_LATTICE_GOVERNANCE.md](SPEC_PEER_LATTICE_GOVERNANCE.md). Do not call the current single-process governance engine decentralized consensus.
 
 ---
 
 ## 1. Purpose & Scope
 
-The **Lattice** is the shared hive-memory, messaging, coordination and orchestration layer for The Agency. It connects independently identified agents and supports collective knowledge about:
+The Lattice is the shared hive-memory, messaging, coordination and orchestration layer for The Agency. It connects independently identified agents and supports collective knowledge about:
 
-- **What agents exist** and their current state
-- **What tasks are running** and their dependencies
-- **What has been delivered** and its evidence
-- **What decisions were made** and by whom
-- **Who trusts whom** (peer scoring, governance)
+- What agents exist and their current state
+- What tasks are running and their dependencies
+- What has been delivered and its evidence
+- What decisions were made and by whom
+- Who trusts whom (peer scoring, governance)
 
 Cross-agent coordination uses the Lattice through reviewed interfaces. Shared memory is permission-scoped; it does not require replicating private content to all peers or one authoritative shared database. Butler is the human gateway, not an agent or validator. Orchestration is a Lattice function, not a separate decision-making boss.
 
 ### 1.1 What the Lattice IS
-- **Hive memory:** permission-scoped knowledge, context, evidence, provenance and work history.
-- **Messaging:** authenticated exchange of requests, findings, proposals and results; durable delivery/replay remains an implementation gap.
-- **Coordination:** dependencies, assignments, peer inputs and independent checks.
-- **Orchestration:** collective task progression under approved rules, using replaceable scheduling roles.
+- Hive memory: permission-scoped knowledge, context, evidence, provenance and work history.
+- Messaging: authenticated exchange of requests, findings, proposals and results; durable delivery/replay remains an implementation gap.
+- Coordination: dependencies, assignments, peer inputs and independent checks.
+- Orchestration: collective task progression under approved rules, using replaceable scheduling roles.
 - Graph/vector/relational APIs and local event logs support these functions; they are not themselves peer consensus.
 
 ### 1.2 What the Lattice is NOT
-- It is not **merely** a message bus: messaging is one of its responsibilities. No particular broker is selected or required by this document.
-- It is NOT a file store (use filesystem/S3 for artifacts)
-- It is NOT an LLM (it provides data TO agents, not reasoning)
+- It is not merely a message bus: messaging is one of its responsibilities. No particular broker is selected or required by this document.
+- It is not a file store (use filesystem/S3 for artifacts)
+- It is not an LLM (it provides data to agents, not reasoning)
 
 ---
 
@@ -49,7 +49,7 @@ Cross-agent coordination uses the Lattice through reviewed interfaces. Shared me
 
 ## Implementation status of the remaining local design
 
-Sections 3–6, configuration and the historical file/test/migration sketches preserve local prototype design material, not an approved peer protocol or a complete implemented-API inventory. Optional indexes do not confer authority. The SQLite backend persists proposal state, the separate GovernanceEngine maintains process-local proposal state with best-effort mirroring, and the in-memory backend has different duplicate-ballot behavior; none is independently replicated peer governance. A local SQL transaction or reputation score cannot grant action authority. See `CURRENT_STATE.md` for implemented scope and `SPEC_LATTICE_FOUNDATION_REPAIRS.md` for the repair boundary.
+Sections 3-6, configuration and the historical file/test/migration sketches preserve local prototype design material, not an approved peer protocol or a complete implemented-API inventory. Optional indexes do not confer authority. The SQLite backend persists proposal state, the separate GovernanceEngine maintains process-local proposal state with best-effort mirroring, and the in-memory backend has different duplicate-ballot behavior; none is independently replicated peer governance. A local SQL transaction or reputation score cannot grant action authority. See `CURRENT_STATE.md` for implemented scope and `SPEC_LATTICE_FOUNDATION_REPAIRS.md` for the repair boundary.
 
 ## 3. Data Model
 
@@ -306,7 +306,7 @@ async def get_active_tasks() -> list[dict]: ...
 
 ### 5.1 SQLite (Default, No External Dependencies)
 
-**Schema:**
+Schema:
 ```sql
 -- Core tables
 CREATE TABLE nodes (
@@ -387,7 +387,7 @@ CREATE INDEX idx_events_timestamp ON events(timestamp);
 CREATE INDEX idx_vectors_collection ON vectors(collection);
 ```
 
-**Traversal implementation:** Recursive CTEs or in-memory BFS (for small graphs).
+Traversal implementation: Recursive CTEs or in-memory BFS (for small graphs).
 
 ### 5.2 Neo4j (Optional, Production Scale)
 
@@ -450,8 +450,8 @@ def create_lattice(config: LatticeConfig) -> LatticeBackend:
 
 ### 6.3 Replay & Audit
 
-- `replay_events(from, to)` — reconstruct state at any point in time
-- `get_audit_trail(node_id)` — full history of a node
+- `replay_events(from, to)`, reconstruct state at any point in time
+- `get_audit_trail(node_id)`, full history of a node
 - Critical for security reviews and debugging
 
 ---
@@ -572,21 +572,21 @@ Task dependencies, assignments, deliverables, capability discovery and peer prop
 ## 10. Testing Strategy
 
 ### 10.1 Unit Tests
-- `test_lattice_crud.py` — Node/edge CRUD operations
-- `test_lattice_traversal.py` — Graph traversal, pathfinding
-- `test_lattice_events.py` — Event sourcing, replay
-- `test_lattice_governance.py` — Voting, quorum, reputation
+- `test_lattice_crud.py`, Node/edge CRUD operations
+- `test_lattice_traversal.py`, Graph traversal, pathfinding
+- `test_lattice_events.py`, Event sourcing, replay
+- `test_lattice_governance.py`, Voting, quorum, reputation
 
 ### 10.2 Integration Tests
-- `test_lattice_butler.py` — Butler integration
-- `test_lattice_orchestrator.py` — Orchestrator integration
-- `test_lattice_agents.py` — Agent wing operations
+- `test_lattice_butler.py`, Butler integration
+- `test_lattice_orchestrator.py`, Orchestrator integration
+- `test_lattice_agents.py`, Agent wing operations
 
 ### 10.3 Backend Parity Tests
-- `test_lattice_parity.py` — Same tests against SQLite and Neo4j backends
+- `test_lattice_parity.py`, Same tests against SQLite and Neo4j backends
 
 ### 10.4 Performance Tests
-- `test_lattice_perf.py` — 10k nodes, traversal latency, concurrent writes
+- `test_lattice_perf.py`, 10k nodes, traversal latency, concurrent writes
 
 ---
 
@@ -662,10 +662,10 @@ tests/test_lattice/
 
 ## 14. Open Questions
 
-1. **SQLite graph traversal performance** — For >10k nodes, recursive CTEs may be slow. Mitigation: maintain a materialized path table or switch to Neo4j.
-2. **Vector embedding model** — Default to local `sentence-transformers/all-MiniLM-L6-v2` (384-dim) to avoid API costs. Allow override.
-3. **Cross-wing queries** — Should agents see other agents' wings? Default: no, unless explicitly shared. Governance proposals are global.
-4. **Event log pruning** — Archive to compressed files before deleting? Or keep forever on disk?
+1. SQLite graph traversal performance. For >10k nodes, recursive CTEs may be slow. Mitigation: maintain a materialized path table or switch to Neo4j.
+2. Vector embedding model. Default to local `sentence-transformers/all-MiniLM-L6-v2` (384-dim) to avoid API costs. Allow override.
+3. Cross-wing queries. Should agents see other agents' wings? Default: no, unless explicitly shared. Governance proposals are global.
+4. Event log pruning. Archive to compressed files before deleting? Or keep forever on disk?
 
 ---
 

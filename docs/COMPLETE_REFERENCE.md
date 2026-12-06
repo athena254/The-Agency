@@ -4,9 +4,7 @@
 
 **The Agency** is a decentralized multi-agent orchestration system where specialized AI agents collaborate autonomously through a shared graph database (the "Lattice"). Agents vote, score each other's work, and govern themselves.
 
-> A lattice of domain agents, governed by peers, healing itself, thinking together.
-
----
+> Domain agents coordinated through the Lattice and governed by peers. Automatic retry handles prior failures.
 
 ## System Architecture
 
@@ -24,8 +22,6 @@
 | **QA Critic** | Quality enforcement with parallel rule execution |
 | **Sandbox** | Isolated code execution (Clean Room + Agency Mirror) |
 | **Bridges** | External AI framework wrappers (Claude Code, Codex, etc.) |
-
----
 
 ## Top-Level Directory Structure
 
@@ -49,8 +45,6 @@ theagency/
 └── scripts/                   # Utility scripts
 ```
 
----
-
 ## Core Services (athena/core/)
 
 ### Foundation Layer (Sprint 1 Complete)
@@ -73,8 +67,6 @@ theagency/
 | `anomaly_monitor/` | Anomaly detection |
 | `capability_registry.py` | Capability tracking |
 | `skills.py` | Skill loading & registry |
-
----
 
 ## Gateway System (Butler)
 
@@ -154,16 +146,14 @@ butler:
   health_check_interval: 30.0
 ```
 
----
-
 ## Buddy — UI Agent
 
 ### What It Is
-Buddy is a fork of agent0ai/space-agent, adapted as a The Agency node. Renders visualizations in the browser.
+Buddy is a fork of agent0ai/space-agent, adapted as a The Agency node. It renders visualizations in the browser.
 
 ### Two Pages
-1. **Mission Control** (default) — Domain agent summaries
-2. **Buddy Page** (floating icon) — Complex visualizations
+1. Mission Control (default): Domain agent summaries
+2. Buddy Page (floating icon): Complex visualizations
 
 ### Component Renderers
 
@@ -210,8 +200,6 @@ Buddy renders pie chart HTML
     ↓
 User sees chart in browser
 ```
-
----
 
 ## Hierarchical Domain Agent System
 
@@ -374,8 +362,6 @@ class PersonalAgent:
    - Notifies domain agents
 ```
 
----
-
 ## QA Critic Addon
 
 ### Quality Dimensions (10)
@@ -428,8 +414,6 @@ theagency qa gaps heal --agent <id>
 theagency qa policy export > policy.yaml
 ```
 
----
-
 ## Sandbox Addon
 
 ### Two Modes
@@ -477,12 +461,10 @@ class AthenaMirrorConfig:
 - ✗ Host process visibility
 - ✗ Device access
 
----
-
 ## Bridges — External AI Frameworks
 
 ### Purpose
-Allow Agency agents to use external AI frameworks and coordinate with them at native speed with full feature access.
+Agency agents use external AI frameworks through bridges.
 
 ### Architecture
 
@@ -635,8 +617,6 @@ class WorkAgent(DomainAgent):
         return result.output
 ```
 
----
-
 ## QA Skill Suite
 
 ### Scanners
@@ -659,8 +639,6 @@ make lint                          # Code style only
 make format                        # Auto-format
 make coverage                      # Test coverage
 ```
-
----
 
 ## Coordination Model
 
@@ -691,8 +669,6 @@ Relationships:
 - Failed agents auto-replaced
 - Reputation tracked in Lattice
 
----
-
 ## First Boot Sequence
 
 ```
@@ -708,8 +684,6 @@ Minute 2: Registration
 Minute 3: Ready
   "All agents healthy, monitoring active"
 ```
-
----
 
 ## Work Tracking System (Jack's Golden Rule)
 
@@ -733,8 +707,6 @@ Minute 3: Ready
 └── state.json
 ```
 
----
-
 ## Research Foundations
 
 | Source | Patterns Adopted |
@@ -742,8 +714,6 @@ Minute 3: Ready
 | **Sparfuchs QA** | Multi-layer adapter, preflight gating, coverage babysitting |
 | **Cisco Skill Scanner** | Pack-based composition, policy knobs, SARIF reporting |
 | **Giskard OSS** | Scenario-based testing, LLM checks, hierarchical scoring |
-
----
 
 ## Competitive Analysis
 
@@ -763,14 +733,14 @@ Minute 3: Ready
 | PAI | - | Persistent learning AI |
 
 ### Where The Agency Wins
-1. Truly decentralized (no central gateway bottleneck)
+1. Decentralized, with no central gateway bottleneck
 2. Domain agents baked in (8 domains)
 3. Local-first by design (all data on machine)
-4. Orthogonal Security layer
-5. Lightweight (runs on 2-core, 4GB)
+4. A separate security layer
+5. Runs on 2-core, 4GB
 6. Python-native (ML/data science)
 7. Structured memory (drawers: wing → room → item)
-8. No lock-in (not tied to Claude, MCP, LangGraph, or VS Code)
+8. Not tied to Claude, MCP, LangGraph, or VS Code
 
 ### Where The Agency Falls Short (Gaps)
 
@@ -788,12 +758,10 @@ Minute 3: Ready
 | P3 | Observability | Tracing, metrics, audit logs |
 | P4 | Cloud Scalability | Kubernetes, distributed Lattice |
 
----
-
 ## Pulse Analysis (Reference Architecture)
 
 ### What It Is
-Pulse is a production-grade AI coding assistant with advanced features worth studying.
+Pulse is an AI coding assistant.
 
 ### Key Innovations to Adopt
 
@@ -810,22 +778,20 @@ Pulse is a production-grade AI coding assistant with advanced features worth stu
 
 ### Integration Strategy
 
-**Phase 1 (1 month):**
+Phase 1 (1 month):
 - AutoDream consolidation daemon → athena/services/consolidation/
 - Task notification protocol → structured subagent responses
 - Scratchpad directories → ~/.theagency/wings/{wing}/scratchpad/
 
-**Phase 2 (2-3 months):**
+Phase 2 (2-3 months):
 - MCP client → athena/mcp/
 - Dynamic tool registration
 - Tool quality upgrades (BashTool, GrepTool, LSPTool)
 
-**Phase 3 (3-4 months):**
+Phase 3 (3-4 months):
 - IDE Bridge → separate theagency-vscode/ repo
 - WebSocket + React webview
 - Code actions: Refactor, Explain, Add Tests
-
----
 
 ## Git Adoption
 
@@ -839,8 +805,6 @@ def git_commit():
     subprocess.run(['git', 'add', '-A', 'theagency/your-section/'])
     subprocess.run(['git', 'commit', '-m', f'Agent YOUR_NAME: update — {datetime.utcnow()}', '--no-verify'])
 ```
-
----
 
 ## Glossary
 
@@ -862,8 +826,6 @@ def git_commit():
 | **Self-Extending** | System creates new agents based on usage |
 | **Jack's Golden Rule** | "If it's not in the wing, it doesn't exist" |
 | **AutoDream** | Background memory consolidation |
-
----
 
 *Last updated: 2026-09-16 by Hermes Agent*
 *All references to previous project names have been updated to "The Agency"*

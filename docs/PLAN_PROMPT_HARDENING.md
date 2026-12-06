@@ -1,19 +1,17 @@
 # PLAN: Prompt Hardening — Audit & Improvement of All Agency System Prompts
 
-**Date:** 2026-11-20 · **Status:** EXECUTED on `prompts` (owner decisions resolved: name is **striker**; apprentice deferred; `{"final":...}` single-sourced in `agents/_prompt_shared.py`)
+Date: 2026-11-20 · **Status:** EXECUTED on `prompts` (owner decisions resolved: name is **striker**; apprentice deferred; `{"final":...}` single-sourced in `agents/_prompt_shared.py`)
 
-**Landed commits:** `f51248d` contract tests + general dedupe · `0ecad70` AGENTS.md global rules + this plan · `e183181` sticker→striker rename · `0993ef7` shared prompt rules · `d3c295e` striker work-order template + `forge code --work-order` · `7e16a83` forge-orchestrator segment pinned on Blacksmith · `579d15f` reviewer rubric/evidence/truncation. Remaining from PLAN_BLACKSMITH_FORGE_ORCHESTRATOR: engine honesty fix, planner routing, management surfaces (Phases 2–6 there).
+Landed commits: `f51248d` contract tests + general dedupe · `0ecad70` AGENTS.md global rules + this plan · `e183181` sticker→striker rename · `0993ef7` shared prompt rules · `d3c295e` striker work-order template + `forge code --work-order` · `7e16a83` forge-orchestrator segment pinned on Blacksmith · `579d15f` reviewer rubric/evidence/truncation. Remaining from PLAN_BLACKSMITH_FORGE_ORCHESTRATOR: engine honesty fix, planner routing, management surfaces (Phases 2–6 there).
 
-**Goal:** Find weaknesses in every system prompt the Agency ships, fix the outright defects,
+Goal: Find weaknesses in every system prompt the Agency ships, fix the outright defects,
 close the two biggest gaps (Blacksmith prompt is dead code; striker workers get no prompt at
-all), and DRY the six domain-agent prompts — without touching REAP upstream content and
+all), and DRY the six domain-agent prompts, without touching REAP upstream content and
 without expanding anyone's authority.
 
-**Non-goals:** No new capabilities for any agent. No changes to gate logic, merge authority,
+Non-goals: No new capabilities for any agent. No changes to gate logic, merge authority,
 or `release_not_authorized`. No REAP pack edits (upstream-synced, MIT, manifest header says
 do not hand-edit). No LLM-driven orchestration decisions.
-
----
 
 ## 1. Role vocabulary (verified against the codebase)
 
@@ -62,7 +60,7 @@ found necessary: **objective, output format, tool guidance, task boundaries**.
 ### W4 — Striker workers have no contract at all
 `run_external_agent` receives a bare string. Cognition's Principle 1 ("share context, share
 full traces") and Principle 2 ("actions carry implicit decisions") say a worker without the
-task's decisions — acceptance criteria, protected paths, isolation rules, deliverable —
+task's decisions, acceptance criteria, protected paths, isolation rules, deliverable,
 will invent its own. The Blacksmith plan's `ForgeJob.acceptance` fields exist precisely to
 feed such a template; the template itself is missing.
 
@@ -92,7 +90,7 @@ carries an escalation, and that "I can't do X because Y (evidence)" is a valid f
 requirement on findings, no uncertainty instruction (an unsure reviewer should lower the
 score and say why), and the 6000-char change-set truncation is silent (reviewer can't know
 context was cut). The missing test-results context is already planned (§3.7 of Blacksmith
-plan) — this plan adds the rubric/uncertainty/truncation-marker fixes.
+plan), this plan adds the rubric/uncertainty/truncation-marker fixes.
 
 ### W9 — Output contract leaks into persona prompts
 `Always end with {"final": "<your reply>"}` is a transport detail of the loop harness,
@@ -103,7 +101,7 @@ rule, not six copies that can drift.
 Nothing tests prompt *content contracts* (required sections, no duplicated rules, all
 `{{SLOT}}` filled at composition). Prompts are the most-editable safety surface in the repo
 and the only one with zero tests. (`gaps.md` #2 also notes self-improvement can rewrite
-purpose prompts — testable invariants reduce that blast radius.)
+purpose prompts, testable invariants reduce that blast radius.)
 
 ## 4. Research checklist applied (sources in §9)
 
@@ -116,7 +114,7 @@ Rules used to judge the prompts above, distilled from the sources:
 5. Hunt conflicting/duplicate instructions; keep one rule per behavior.
 6. Actions need context: give workers every decision made before they act (Cognition).
 7. Prefer single-threaded/serial unless parallel isolation is enforced by harness
-   (worktrees + gates) — The Agency's design satisfies this only via the gates; prompts
+   (worktrees + gates), The Agency's design satisfies this only via the gates; prompts
    must reinforce it (one job in flight, isolated worktrees).
 8. Stop conditions, budget caps, and escalation format stated in the prompt, not just code.
 9. Evidence discipline: claims cite artifacts; verdicts quote report ids/digests.
@@ -137,7 +135,7 @@ OUTPUT_CONTRACT = 'Always end with {"final": "<your reply>"}.'  # single source
 ```
 
 Each `*_SYSTEM_PROMPT` becomes: identity line + Scope line + domain Rules (domain-specific
-only, 3–5 rules) + shared blocks. Text of rules is unchanged where correct — this is a
+only, 3–5 rules) + shared blocks. Text of rules is unchanged where correct, this is a
 dedup refactor, not a rewrite. Behavior change: none intended; existing tests
 (`tests/test_agents_*.py`) must pass untouched.
 
@@ -195,22 +193,22 @@ Metaprompt diagnosis loop (GPT-5.1 guide §metaprompting) is manual practice, no
 ### 5.6 Apprentice (defer — owner decision)
 "Apprentice" has zero footprint in the code. Do not invent a role on spec (YAGNI). If the
 owner wants it, the natural fit is a FOLD-style prep worker (research + notes → spec for a
-slice, never edits code — Claude Code's own subagent pattern), which would need: blueprint
+slice, never edits code, Claude Code's own subagent pattern), which would need: blueprint
 domain, L0 caps, a segment, and a planner strategy. Deferred to its own plan after owner
 confirmation.
 
 ## 6. Phases (TDD, gate per phase: ruff check/format, mypy, focused pytest)
 
-1. **Bug + contract tests**: `test_prompt_contract.py` RED (catches W1) → fix
+1. Bug + contract tests: `test_prompt_contract.py` RED (catches W1) → fix
    `GENERAL_SYSTEM_PROMPT` GREEN → commit `fix(agents): dedupe general prompt rule; add prompt contract tests`
-2. **DRY domain prompts**: `_prompt_shared.py` + 6 constants re-composed; all existing
+2. DRY domain prompts: `_prompt_shared.py` + 6 constants re-composed; all existing
    agent tests pass unchanged → commit `refactor(agents): single-source shared prompt rules`
-3. **Work-order template**: `forge/work_order.py` + tests + `--work-order` CLI →
+3. Work-order template: `forge/work_order.py` + tests + `--work-order` CLI →
    commit `feat(forge): render structured work orders for striker workers`
-4. **Blacksmith prompt body + dead-constant removal**: segment body edits + wiring is
+4. Blacksmith prompt body + dead-constant removal: segment body edits + wiring is
    Blacksmith plan Phase 1 (reference, don't duplicate) → commit
    `feat(forge): forge-orchestrator prompt delegation + escalation clauses`
-5. **Reviewer hardening**: rubric/evidence/uncertainty/truncation-marker + tests →
+5. Reviewer hardening: rubric/evidence/uncertainty/truncation-marker + tests →
    commit `feat(forge): reviewer severity rubric and evidence requirements`
 
 ## 7. Acceptance
@@ -223,12 +221,12 @@ confirmation.
 
 ## 8. Risks / constraints
 
-- `gaps.md` #2: self-improvement can rewrite purpose prompts without a distinct human gate —
+- `gaps.md` #2: self-improvement can rewrite purpose prompts without a distinct human gate,
   this plan's edits go through reviewed commits, not `improve_agent`; contract tests bound
   what a future rewrite can silently break.
 - Domain prompts are import-time constants; behavior-affecting wording changes are additive
   only (Phase 2 is dedup, not rewrite) to keep the ~20-min suite stable.
-- REAP content is upstream-synced; agency-`*` segments are ours and version-pinned —
+- REAP content is upstream-synced; agency-`*` segments are ours and version-pinned,
   bump segment versions (1.0.0 → 1.1.0) only in Phase 4.
 - Concurrent sessions edit the tree; execute in a worktree per repo convention.
 

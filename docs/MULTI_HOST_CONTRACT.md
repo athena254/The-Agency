@@ -34,8 +34,8 @@ Each peer carries:
   advertised `tcp://host:port` form. Loopback status is *derived*, never a claim.
 - `key_path` and `store_path`: absolute paths, each unique across the whole
   configuration, with no key/store overlap. Paths are compared after slash
-  normalization and case folding, so `a/../b` and `A/B` aliases cannot smuggle
-  a second identity onto one path.
+  normalization and case folding, so `a/../b` and `A/B` aliases cannot create
+  a second identity on one path.
 
 Ambiguous configurations raise `MultiHostContractError`. A duplicate peer id,
 duplicate advertised address, shared key path, shared store path, key/store
@@ -60,7 +60,7 @@ accepts these flags. The planner emits strings; it never runs them.
 
 `execute_launch(config, target_peer_id)` always raises `ExecutionRefused` with
 `EXECUTION_REFUSED`. No subprocess, socket or HTTP call can occur through this
-module. Planning a command is not launching a host.
+module. Planning a command does not launch a host.
 
 ## Honest caveats
 

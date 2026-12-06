@@ -1,22 +1,22 @@
 # SPEC_CAPABILITY_CONTRACT_V1.md
 
-Status: **proposed specification, not implemented**. Source: `SOURCE_CONSOLIDATED_BRIEF.md` section 7.3, capability factory research (AWS specification-driven composition, Traverse capability registry, cap-protocol, Invokta capability packages), and Microsoft SkillOpt paper (arXiv:2605.23904).
+Status: proposed specification, not implemented. Source: `SOURCE_CONSOLIDATED_BRIEF.md` section 7.3, capability factory research (AWS specification-driven composition, Traverse capability registry, cap-protocol, Invokta capability packages), and Microsoft SkillOpt paper (arXiv:2605.23904).
 
 ## 1. Purpose and scope
 
-The Agency currently has three separate registries — `AgentFactory`, `SkillRegistry`, and `WorkflowRegistry` — each with its own schema, lifecycle, and approval mechanism. The consolidated brief (section 7.3) calls for a general reusable capability factory that can produce agents, skills, workflows, and potentially tool adapters and evaluation packages.
+The Agency currently has three separate registries, `AgentFactory`, `SkillRegistry`, and `WorkflowRegistry`, each with its own schema, lifecycle, and approval mechanism. The consolidated brief (section 7.3) calls for a general reusable capability factory that can produce agents, skills, workflows, and potentially tool adapters and evaluation packages.
 
-This specification defines **Phase 1: a unified capability contract** that all registries project into. It does not replace the existing registries. It provides a shared schema, a common governance model, and a composition mechanism that lets capabilities reference and build on each other.
+This specification defines Phase 1: a unified capability contract that all registries project into. It does not replace the existing registries. It provides a shared schema, a common governance model, and a composition mechanism that lets capabilities reference and build on each other.
 
 ### In scope
 
-- `CapabilityContract` dataclass — the shared schema for all capability types
-- `CapabilityType` enum — agent, skill, workflow, tool_adapter
-- `CapabilityRef` — a pinned `(capability_id, version)` reference
-- `CapabilityComposer` — validates and assembles composed capabilities
-- `CapabilityIndex` — discovery by metadata, type, and interface
-- Governance integration — how the contract interacts with existing authorizers
-- Migration path — how existing registries adopt the contract
+- `CapabilityContract` dataclass, the shared schema for all capability types
+- `CapabilityType` enum, agent, skill, workflow, tool_adapter
+- `CapabilityRef`, a pinned `(capability_id, version)` reference
+- `CapabilityComposer`, validates and assembles composed capabilities
+- `CapabilityIndex`, discovery by metadata, type, and interface
+- Governance integration, how the contract interacts with existing authorizers
+- Migration path, how existing registries adopt the contract
 
 ### Out of scope (later phases)
 
@@ -28,12 +28,12 @@ This specification defines **Phase 1: a unified capability contract** that all r
 
 ## 2. Design principles
 
-1. **Contract as source of truth.** The `CapabilityContract` is the authoritative record. Registries may store additional fields, but the contract is what composers, indexers, and governance layers consume.
-2. **Immutable publication.** Once a capability version is published, it cannot change. New versions must follow semver rules.
-3. **Atomic and composed are first-class.** A composed capability (e.g., a workflow that references skills) is itself a versioned, governed capability — not an undocumented workflow-only artifact.
-4. **Deterministic validation.** Contract validation is deterministic. No LLM is required to validate structure, references, or interface compatibility.
-5. **Fail closed.** Missing references, incompatible interfaces, and unverifiable claims all fail closed.
-6. **Zero inference-time cost.** The contract is metadata. It adds no model calls at deployment time.
+1. Contract as source of truth. The `CapabilityContract` is the authoritative record. Registries may store additional fields, but the contract is what composers, indexers, and governance layers consume.
+2. Immutable publication. Once a capability version is published, it cannot change. New versions must follow semver rules.
+3. Atomic and composed are first-class. A composed capability (e.g., a workflow that references skills) is itself a versioned, governed capability, not an undocumented workflow-only artifact.
+4. Deterministic validation. Contract validation is deterministic. No LLM is required to validate structure, references, or interface compatibility.
+5. Fail closed. Missing references, incompatible interfaces, and unverifiable claims all fail closed.
+6. Zero inference-time cost. The contract is metadata. It adds no model calls at deployment time.
 
 ## 3. Data model
 
@@ -153,7 +153,7 @@ DRAFT → TESTING → APPROVED → PUBLISHED → DEPRECATED → RETIRED
 
 ### 4.2 Governance integration
 
-The contract does not replace the existing `authorizer` callback. Instead, it adds a **capability governance layer** that:
+The contract does not replace the existing `authorizer` callback. Instead, it adds a capability governance layer that:
 
 1. Validates that all referenced capabilities exist and are PUBLISHED
 2. Checks that input/output interfaces match between connected capabilities
@@ -269,7 +269,7 @@ The index supports semantic search over capability descriptions, input/output sc
 
 ### 7.4 Backward compatibility
 
-Existing registries continue to work. The contract is a **projection** — registries can adopt it incrementally without breaking existing code.
+Existing registries continue to work. The contract is a projection, registries can adopt it incrementally without breaking existing code.
 
 ## 8. Testing strategy
 
@@ -309,7 +309,7 @@ src/agency/capability/
 ## 10. Open questions
 
 1. Should `implementation_ref` be a content-addressed hash (e.g., SHA-256 of the implementation)?
-2. How do we handle capability versioning across registry boundaries? (e.g., a skill references a workflow — if the workflow updates, does the skill need re-approval?)
+2. How do we handle capability versioning across registry boundaries? (e.g., a skill references a workflow, if the workflow updates, does the skill need re-approval?)
 3. Should the index be a separate SQLite table or an in-memory projection of the registries?
 4. How do we handle capability deprecation when there are active dependents?
 

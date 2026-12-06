@@ -32,7 +32,7 @@ intake that the source branch predated):
 - Middleware: health/ballot/scoped-read/scoped-write admission (Tier6) layered ahead
   of main's `ENABLED_AUTHED_PREFIXES` bearer branch; default stays fail-closed 503.
 - Peer-authority genesis wiring moved into the merged lifespan startup (it was
-  absent in both parents — `state.peer_authority` was never set before this).
+  absent in both parents, `state.peer_authority` was never set before this).
 - Tier6 track A (`2dc83cb`, GUI observe panels + forge ship CLI) intentionally NOT
   ported: GUI superseded by feat/mission-control-upgrade's observe pages; CLI is
   tangential to Slice C/D and can be cherry-picked later if wanted.
@@ -41,7 +41,7 @@ intake that the source branch predated):
 
 The resource-side fencing the Boundaries note deferred is now wired for **task
 execution** (bridge execute stays closed and out of scope). Intake verifies the
-§12 grant, consumes its nonce and — grant path only — stamps the verified digest
+§12 grant, consumes its nonce and, grant path only, stamps the verified digest
 server-side on the task record (`input["grant_digest"]`; client-supplied values
 are always stripped). The downstream executor
 (`AgencyOrchestrator._execute_fenced`, the single seam between the RUNNING claim
@@ -58,7 +58,7 @@ and the pipeline) then:
 
 Fail closed: a grant revoked after intake, a fencing-store error, and an
 orchestrator without a fencer all refuse the execution with an honest FAILED
-outcome (`task.grant_fencing_refused`) — a grant-admitted task never runs
+outcome (`task.grant_fencing_refused`), a grant-admitted task never runs
 unfenced. Bearer-admitted and internally created tasks bypass the seam
 byte-for-byte unchanged. The api and butler lifespans both attach the fencer
 (`attach_fencing_commit`): both processes share the task queue, so both fence
@@ -68,8 +68,8 @@ survives the server shutdown); without it the store is per-process in-memory,
 mirroring `AGENCY_GRANT_STORE_DB`. Honest limits: the executor holds only the
 intake-verified digest (re-verification there would be a replay by
 construction, the nonce being consumed at the point of use), and a crash between
-execution and receipt commit leaves the effect without a receipt —
-external-resource reconciliation remains a follow-up, as in
+execution and receipt commit leaves the effect without a receipt.
+External-resource reconciliation remains a follow-up, as in
 `agency.consensus.fencing`. Hermetic coverage: `tests/test_grant_fencing_commit.py`
 (8) + `tests/test_grant_fencing_execution.py` (9), plus the intake regression
 groups.

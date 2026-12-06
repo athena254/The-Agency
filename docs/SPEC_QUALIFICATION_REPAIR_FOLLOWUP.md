@@ -2,7 +2,7 @@
 
 Base: `6e14d07`. No release, deployment, provider call or authority expansion is authorized.
 
-The full offline run did not complete: it emitted failures in the cross-process beta admission test and bridge health test, then spent a long interval formatting a caught Lattice exception. No JUnit summary was produced. Zero totals in the timeout metadata mean missing results, not zero failures. Narrow probes reproduce both failures.
+The full offline run did not complete: it emitted failures in the cross-process beta admission test and bridge health test, then spent a long interval formatting a caught Lattice exception. No JUnit summary was produced. Zero totals in the timeout metadata mean missing results; they do not mean zero failures. Narrow probes reproduce both failures.
 
 ## Hermetic bridge health tests
 

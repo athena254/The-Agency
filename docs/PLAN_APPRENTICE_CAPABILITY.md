@@ -1,32 +1,30 @@
 # PLAN: Apprentice Capability — Bounded Read/Write, Tools, Collaboration
 
-**Date:** 2026-11-20 · **Status:** DRAFT for owner review (spec-first; no runtime enablement implied) · **Branch target:** `feat/apprentice-capability` (off `feat/blacksmith-orchestrator`)
+Date: 2026-11-20 · **Status:** DRAFT for owner review (spec-first; no runtime enablement implied) · **Branch target:** `feat/apprentice-capability` (off `feat/blacksmith-orchestrator`)
 
-**Goal:** Let apprentices — the Agency's own factory-issued agents — grow from L0 observers
+Goal: Let apprentices, the Agency's own factory-issued agents, grow from L0 observers
 into bounded forge workers: read job artifacts, write inside isolated worktrees, use granted
 tools, and collaborate with each other, all under Forge guidance and Blacksmith orchestration.
 
-**Architecture:** Capability growth is a **governed promotion ladder**, never self-granting.
+Architecture: Capability growth is a **governed promotion ladder**, never self-granting.
 Each rung is a new factory blueprint version carrying explicit `Permission` grants
 (`kernel/policies.py`), human-approved, attested through the capability contract
 (`capability/attestation.py`), time-boxed and revocable. The effective action level stays the
 PolicyEngine intersection of capability ceilings and trust level. All work happens inside
 BlacksmithOps jobs; the existing gates judge output; human ship authority is unchanged.
 
-**Tech stack:** Python 3.12, pydantic v2, SQLite, existing kernel (identity/policies/audit),
+Tech stack: Python 3.12, pydantic v2, SQLite, existing kernel (identity/policies/audit),
 ToolDriver + metered-model pattern, SandboxManager, Forge worktree isolation.
-
----
 
 ## 1. Roles and invariants
 
-- **Blacksmith** = manager: assigns roles, dispatches strikers, owns job lifecycle, escalates.
-- **Strikers** = external CLI workers (`striker:<executable>`): heavy editing, dispatched ONLY
+- Blacksmith = manager: assigns roles, dispatches strikers, owns job lifecycle, escalates.
+- Strikers = external CLI workers (`striker:<executable>`): heavy editing, dispatched ONLY
   by the Blacksmith. Apprentices never dispatch strikers.
-- **Apprentices** = factory-issued internal agents (`apprentice-<caps>`): assist and work
+- Apprentices = factory-issued internal agents (`apprentice-<caps>`): assist and work
   under governance. Roles: **researcher** (read/analyze), **implementer** (worktree writes),
   **reviewer** (read + review tooling). A reviewer never edits; an implementer never approves.
-- **Human** = ship authority and the approver of every capability promotion.
+- Human = ship authority and the approver of every capability promotion.
 
 Invariants (do not re-litigate):
 1. No bypass of audit/policy/sandbox; every state change through the kernel.
@@ -54,30 +52,30 @@ ceiling with low trust still intersects down. L3+ is out of scope for apprentice
 
 ## 3. Mechanisms reused (no new authority primitives)
 
-- **Grants:** `Permission` (agent_id, target_scope glob, capabilities, network/filesystem/data
+- Grants: `Permission` (agent_id, target_scope glob, capabilities, network/filesystem/data
   policies, time_limit, resource_limits, expires_at, human_approved) + `PolicyEngine.evaluate`.
   Grants are created by the factory promotion path, never by the apprentice.
-- **Promotion:** `AgentFactory.create/approve/activate/revoke` with prompt_refs pinning an
+- Promotion: `AgentFactory.create/approve/activate/revoke` with prompt_refs pinning an
   `apprentice-<role>` segment (new builtin segments: apprentice-researcher,
   apprentice-implementer, apprentice-reviewer) + the three shared discipline segments.
   Attestation via `CapabilityRef`/`AttestationStore` for each new capability claim.
-- **File access:** new bounded tools `forge_read` / `forge_edit` (names TBD in P0) registered
+- File access: new bounded tools `forge_read` / `forge_edit` (names TBD in P0) registered
   in the ToolRegistry, taking a job-scoped context: absolute worktree root, path allowlist,
   max bytes, protected-path refusal, diff capture. They call PolicyEngine before acting and
   write audit entries. No raw shell, no general filesystem tool.
-- **Test execution:** existing `forge/test_runner.py` isolated runner only.
-- **Code execution (A3 sandbox):** existing `SandboxManager` via the sandbox tool; fresh
+- Test execution: existing `forge/test_runner.py` isolated runner only.
+- Code execution (A3 sandbox): existing `SandboxManager` via the sandbox tool; fresh
   sandbox per call, bounded output; grant required.
-- **Metering/audit:** ToolDriver + request-bound metered binding pattern (attempt caps,
+- Metering/audit: ToolDriver + request-bound metered binding pattern (attempt caps,
   intent/outcome, durable UNCERTAIN) as in `llm/metered.py` / owner pilot.
-- **Isolation:** worktree lease (one writer), `snapshot_changes` guard, absolute paths,
+- Isolation: worktree lease (one writer), `snapshot_changes` guard, absolute paths,
   external `git status` verification in acceptance.
-- **Collaboration bus:** structured handoff records, NOT free-form chat:
+- Collaboration bus: structured handoff records, NOT free-form chat:
   `Handoff { handoff_id, job_id, from_agent, to_agent, kind (request|result|review),
   artifact_refs (path+sha256), note (bounded), created_at }` persisted in the job DB,
   routed by the Blacksmith, audited. Content from other agents is quoted untrusted data
   (same discipline as A1 context repair): never instructions, never authority.
-- **Orchestration:** `BlacksmithOps` gains role assignment per job (researcher → implementer
+- Orchestration: `BlacksmithOps` gains role assignment per job (researcher → implementer
   → reviewer pipeline as subtasks); the engine/planner tags subtasks with apprentice roles;
   handoffs flow through the Blacksmith, which alone talks to strikers and the merge queue.
 
@@ -141,22 +139,22 @@ blueprint version; any escape attempt denied and recorded; ship approval still h
 
 ## 6. Risks / constraints
 
-- **Prompt injection via read/handoff content:** quoted-data discipline everywhere; handoffs
+- Prompt injection via read/handoff content: quoted-data discipline everywhere; handoffs
   never carry authority; regression tests with injection payloads (P4).
-- **Capability creep:** ceiling∩trust intersection; promotion requires human approver ≠
+- Capability creep: ceiling∩trust intersection; promotion requires human approver ≠
   creator; attestation per claim; grants time-boxed and revocable; old versions revoked.
-- **Worktree escape:** absolute paths, protected paths, snapshot guard, external git checks.
-- **RAM:** apprentices use the configured Agency LLM; one active apprentice step at a time
+- Worktree escape: absolute paths, protected paths, snapshot guard, external git checks.
+- RAM: apprentices use the configured Agency LLM; one active apprentice step at a time
   per job; queue the rest (same constraint as strikers).
-- **Deadlock:** lease expiry + Blacksmith escalation; blocked jobs surface in `forge status`.
-- **Concurrent agents:** separate branch/worktree; merge only with owner approval.
+- Deadlock: lease expiry + Blacksmith escalation; blocked jobs surface in `forge status`.
+- Concurrent agents: separate branch/worktree; merge only with owner approval.
 
 ## 7. Open owner decisions
 
 1. Rung order A1→A2→A3 as proposed, or read+write together?
-2. Initial tool allowlist: calculator, utc_time, web_search (read-only) — sandbox_exec
+2. Initial tool allowlist: calculator, utc_time, web_search (read-only): sandbox_exec
    deferred to a separate explicit decision?
-3. Apprentices may NOT dispatch strikers (Blacksmith only) — confirm.
+3. Apprentices may NOT dispatch strikers (Blacksmith only): confirm.
 4. Max concurrent apprentices per job (proposal: 1 active step, 3 roles assigned).
 5. Trust progression policy for apprentices (who/what raises trust, with what evidence).
 6. Grant lifetime default (proposal: job-scoped, lapses at job terminal state + 24h cap).

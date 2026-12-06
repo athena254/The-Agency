@@ -16,7 +16,7 @@ Current gap: `src/agency/telegram/handler.py` hard-codes Butler in `/whoami` and
 
 - Default identity is `Remex`. `/start`, `/help`, and `/whoami` use the requesting user's saved name (or Remex), including a short note that Telegram's visible bot account is shared. Keep service-health facts deterministic and unchanged.
 - `/name` shows current name and syntax. `/name <nickname>` sets it; `/name reset` removes the preference. The literal `reset` is reserved (case-insensitive). Commands are matched as commands, not arbitrary prefix strings (`/nameother` must not mutate a setting). Optionally accept `/name@BotUsername` in groups only if supported by explicit bot targeting; initial MVP is **private chats only**, where `chat.id == from.id` and `chat.type == "private"`. Reject group rename requests clearly; group replies use Remex rather than another person's preference.
-- Validate after trimming surrounding whitespace: 1–32 ASCII characters, first character a letter, remaining letters/digits/spaces/hyphens. Reject newlines, Markdown control characters, emoji, quotes, slashes, control/bidi chars and overlong input before writing. Case and internal spaces are preserved. No nickname becomes an identity/permission token, prompt instruction, filesystem path, or Telegram profile update.
+- Validate after trimming surrounding whitespace: 1-32 ASCII characters, first character a letter, remaining letters/digits/spaces/hyphens. Reject newlines, Markdown control characters, emoji, quotes, slashes, control/bidi chars and overlong input before writing. Case and internal spaces are preserved. No nickname becomes an identity/permission token, prompt instruction, filesystem path, or Telegram profile update.
 - On normal private chat, pass the resolved, validated presentation name through *trusted Telegram-only context* to the orchestrator. Treat it as quoted display data, never as an instruction. Ordinary tool-capable and classic LLM paths should describe the same assistant name without changing the stable internal Butler identity. Group conversations use a separate memory scope for each chat/user pair, never the user's private-chat history; the default group name is Remex. Public anonymous HTTP requests must remain Remex/default and cannot set user preferences through payload context. Do not transform/forge the agent's actual output or disguise failures as successful replies.
 - If storage fails, do not report a successful rename; surface a short user-facing failure. Existing rows from corrupt/older stores must not be rendered unchecked.
 
@@ -28,13 +28,13 @@ Telegram handler accepts an optional injected ProfileStore for tests. Both polli
 
 ## Files and tests
 
-- `docs/SPEC_REMEX_PERSONALIZATION.md` — contract and gap matrix (this document).
-- `src/agency/telegram/profile_store.py` — SQLite persistence and validation.
-- `src/agency/telegram/handler.py` — exact command dispatch, per-user deterministic text, group safety, trusted chat context.
-- `src/telegram_bot.py` — persistent profile-store wiring and Telegram menu.
-- `src/agency/orchestrator.py` — contextual display name in both LLM paths, default Remex; no change to agent routing/governance.
-- `.gitignore` — local database artifacts.
-- `tests/test_remex_personalization.py` — command behavior, invalid inputs, two-user isolation, restart persistence, reset, group rejection, no-ID rejection, store failure, LLM identity context without live provider/network.
+- `docs/SPEC_REMEX_PERSONALIZATION.md`: contract and gap matrix (this document).
+- `src/agency/telegram/profile_store.py`: SQLite persistence and validation.
+- `src/agency/telegram/handler.py`: exact command dispatch, per-user deterministic text, group safety, trusted chat context.
+- `src/telegram_bot.py`: persistent profile-store wiring and Telegram menu.
+- `src/agency/orchestrator.py`: contextual display name in both LLM paths, default Remex; no change to agent routing/governance.
+- `.gitignore`: local database artifacts.
+- `tests/test_remex_personalization.py`: command behavior, invalid inputs, two-user isolation, restart persistence, reset, group rejection, no-ID rejection, store failure, LLM identity context without live provider/network.
 
 ## Acceptance / rollout
 

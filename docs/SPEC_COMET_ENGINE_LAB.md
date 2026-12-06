@@ -67,7 +67,7 @@ quorum evidence only).
 
 `Deadline(whole_timeout)` exposes `remaining()` (`>= 0.0`), `expired()` and
 `bound(cap_s)` = `min(cap_s, remaining())`, raising `LabTimeout` when the result is
-`<= 0`. Every wait loop is bounded by its stage timeout **and** the whole-run deadline.
+`<= 0`. Every wait loop is bounded by its stage timeout and the whole-run deadline.
 Every subprocess call passes `timeout=deadline.bound(...)`; every HTTP call passes
 `timeout=min(RPC_TIMEOUT_S, deadline.bound(RPC_TIMEOUT_S))`. No phase may report
 success after an unchecked timeout or an unhandled RPC error: the first failing phase
@@ -76,39 +76,39 @@ still performs full cleanup and exits nonzero.
 
 ### Scenario phases (fixed order, all recorded in `report["phases"]`)
 
-1. `version` — `<binary> version` (`VERSION_TIMEOUT_S`); stdout must contain
+1. `version`, `<binary> version` (`VERSION_TIMEOUT_S`); stdout must contain
    `EXPECTED_VERSION`; runs before any node state exists.
-2. `testnet` — generate 4 homes, `show-node-id --home <nodeDir>` per node, TOML edits,
+2. `testnet`, generate 4 homes, `show-node-id --home <nodeDir>` per node, TOML edits,
    then re-parse each `config.toml` with `tomllib` and assert the edits landed.
-3. `start4` — start 4 processes, poll `/status` until all 4 report
+3. `start4`, start 4 processes, poll `/status` until all 4 report
    `result.sync_info.latest_block_height >= 1`.
-4. `tx4` — broadcast one probe transaction with `broadcast_tx_sync` (loopback GET,
+4. `tx4`, broadcast one probe transaction with `broadcast_tx_sync` (loopback GET,
    `tx` = URL-encoded `json.dumps("probe=v4")`) and require the top-level
    `result.code == 0`. `broadcast_tx_sync` has no nested `check_tx`; that field exists
    only on `broadcast_tx_commit`. Poll `/tx?hash=0x<64_HEX_CHARS>` until the tx result is found
    with `tx_result.code == 0` and a block height `H4`; require `abci_query` for the
-   probe key on **each** of the 4 peers to return a non-empty `result.response.value`
+   probe key on each of the 4 peers to return a non-empty `result.response.value`
    whose base64 decodes to the expected value; then require the app hash of block
    `H4 + 1` (`/commit?height=H4+1`, `result.signed_header.header.app_hash`) to be equal
    on all 4 nodes. The commit header at height `H` carries the app hash produced by
    executing block `H - 1`, so a post-transaction comparison must use `H4 + 1` (or
    later) and must always be paired with the independent per-peer queries above.
-5. `stop1_commit3` — terminate node3 and wait for process exit, submit a second
+5. `stop1_commit3`, terminate node3 and wait for process exit, submit a second
    transaction (`probe=v5`), require it to commit at height `H5 > H4` with the 3 running
    nodes, require the new value to be readable by query on each running peer, and require
    app hash equality at `H5 + 1` on those 3 nodes.
-6. `restart_catchup` — restart node3, poll until its height reaches `H5 + 1` **and** its
+6. `restart_catchup`, restart node3, poll until its height reaches `H5 + 1` and its
    app hash at `H5 + 1` equals the other nodes' and its independent query returns
-   `probe=v5` (rejoined and converged, not merely listening).
-7. `quorum_loss` — terminate node2 and node3 (2 of 4 running), then wait for a stable
+   `probe=v5` (rejoined and converged).
+7. `quorum_loss`, terminate node2 and node3 (2 of 4 running), then wait for a stable
    post-stop baseline (no running node's height changes for `QUORUM_LOSS_STABLE_S`) so an
    already committed in-flight block cannot be mistaken for a new commit. Submit a third
    transaction: the top-level `result.code` must be `0` (accepted into mempool), then observe for
    `QUORUM_LOSS_OBSERVE_S` (20 s) that no running node's height increases and `/tx` for
    that hash stays absent. The 2 running nodes must stay responsive (`/status` ok) during
-   the window — unchanged height with dead nodes is not evidence. The window is a
+   the window, unchanged height with dead nodes is not evidence. The window is a
    bounded observation, never "no news means pass".
-8. `restore` — restart node2 and node3, then submit a fresh independent-key
+8. `restore`, restart node2 and node3, then submit a fresh independent-key
    `restore-proof=restored` transaction. Require a successful commit above every
    quorum-loss observed height, the expected query value on all four peers, and
    matching app hashes at the new transaction height plus one. Serving old committed

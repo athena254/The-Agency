@@ -16,8 +16,6 @@
 | **Graph** | Cytoscape.js (lattice visualization) |
 | **Drag-drop** | @dnd-kit/core (Kanban) |
 
----
-
 ## Architecture
 
 ```
@@ -74,8 +72,6 @@ mission-control-gui/
 │       └── bridge.ts
 └── package.json
 ```
-
----
 
 ## Page Mockups
 
@@ -268,8 +264,6 @@ Standard layout with domain-specific metrics:
 └─────────────────────────────────────────────────────────────────┘
 ```
 
----
-
 ## Build Order (6 Weeks)
 
 | Week | Deliverable | Pages |
@@ -280,8 +274,6 @@ Standard layout with domain-specific metrics:
 | **Week 4** | Calendar + Tasks + Personal | Calendar view, Kanban board, Personal metrics |
 | **Week 5** | Finance + Learning + Tech + Social + Research | 5 domain pages with specific metrics |
 | **Week 6** | Business + Work + Polish | Paperclip WebView, Multica WebView, themes, packaging |
-
----
 
 ## Design System
 
@@ -313,8 +305,6 @@ Standard layout with domain-specific metrics:
 
 - 4px grid: margins/padding in multiples of 4
 - Components: 8px, 12px, 16px, 24px gaps
-
----
 
 ## State Management
 
@@ -370,8 +360,6 @@ export const useTasks = (agentId?: string) => {
   return useQuery(['tasks', agentId], () => athenaClient.getTasks(agentId));
 };
 ```
-
----
 
 ## Integration Points
 
@@ -433,22 +421,18 @@ const WebViewContainer: React.FC<WebViewContainerProps> = ({ src, jwt, onMessage
 };
 ```
 
----
-
 ## Key Features
 
-1. **Real-time Updates**: WebSocket or polling every 5s for agent/bridge status
-2. **Global Search**: Cmd+K to search across all agents, tasks, memories
-3. **Terminal**: xterm.js with PTY bridge to spawn bridge processes
-4. **Code Editor**: Monaco Editor for viewing/editing code
-5. **Kanban Board**: Drag-and-drop tasks between columns
-6. **Lattice Visualization**: Cytoscape.js graph of agent relationships
-7. **Delta Reports**: Show changes in agent state over time
-8. **Subagent Spawning**: Form + governance workflow for creating subagents
-9. **Multi-platform WebView**: Embed Paperclip and Business UIs seamlessly
-10. **Theme System**: Dark/light mode with GitHub-inspired palette
-
----
+1. Real-time updates: WebSocket or polling every 5s for agent/bridge status
+2. Global search: Cmd+K to search across all agents, tasks, memories
+3. Terminal: xterm.js with PTY bridge to spawn bridge processes
+4. Code editor: Monaco Editor for viewing/editing code
+5. Kanban board: Drag-and-drop tasks between columns
+6. Lattice visualization: Cytoscape.js graph of agent relationships
+7. Delta reports: Show changes in agent state over time
+8. Subagent spawning: Form + governance workflow for creating subagents
+9. Multi-platform WebView: Embed Paperclip and Business UIs
+10. Theme system: Dark/light mode with GitHub-inspired palette
 
 *Signed-off-by: Hermes Agent <hermes@nousresearch.com>*
 *Date: 2026-09-16*

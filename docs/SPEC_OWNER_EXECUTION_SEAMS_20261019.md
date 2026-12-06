@@ -1,6 +1,6 @@
 # Owner execution seams — October19,2026
 
-Actual foundation/model/policy/context/HTTP guard are now integrated atad025ab and earlier. Parent combined model/policy/budget focus125passed, context/HTTP/auth168passed; these are separate focused runs, not summed fullsuite/release evidence. This refines the existing approved daily-driver plan, not permission expansion.
+Actual foundation/model/policy/context/HTTP guard are now integrated atad025ab and earlier. Parent combined model/policy/budget focus125passed, context/HTTP/auth168passed; these are separate focused runs and do not sum to full-suite or release evidence. This refines the existing approved daily-driver plan, not permission expansion.
 
 ## Registry/Driver worker
 

@@ -1,7 +1,7 @@
 # A3.1 — Required gateway audit acknowledgement
 
 Date: October 16, 2026.
-Status: **APPROVED, IMPLEMENTED and locally offline-qualified at `418ab8e`**; see `QUALIFICATION_AUTONOMY_ADMISSION_A3_1_20261016.md`. Original approval follows checkpoint `622e41b` in `research-evidence/autonomy-a3-1-approval.json`. No runtime enablement or deployment approval.
+Status: APPROVED, IMPLEMENTED and locally offline-qualified at `418ab8e`; see `QUALIFICATION_AUTONOMY_ADMISSION_A3_1_20261016.md`. Original approval follows checkpoint `622e41b` in `research-evidence/autonomy-a3-1-approval.json`. No runtime enablement or deployment approval.
 Base: `d9377606de25e7dadbcf85d51480026022068085`.
 Branch: `docs/autonomy-admission-a3-20261016`.
 
@@ -9,7 +9,7 @@ Branch: `docs/autonomy-admission-a3-20261016`.
 
 A gateway must not report a completed turn when a required audit write failed. If logging fails before routing/execution, do not start that work. If logging fails after execution, do not return the generated answer as a successful turn or save a successful conversation transcript. Say that the result could not be confirmed; do not automatically rerun it.
 
-This is an offline maintenance repair, **not completion of A3 or permission for autonomous operation**. The evidence map and remaining gates are in `RESEARCH_AUTONOMY_ADMISSION_A3_20261016.md` and `AUTONOMY_READINESS_20261016.md`.
+This is an offline maintenance repair, not completion of A3 or permission for autonomous operation. The evidence map and remaining gates are in `RESEARCH_AUTONOMY_ADMISSION_A3_20261016.md` and `AUTONOMY_READINESS_20261016.md`.
 
 ## 2. Authority and scope
 
@@ -39,13 +39,13 @@ Logging on this boundary uses fixed event names, fixed phase/action codes and ex
 1. Preserve beta denial before startup and all existing input/owner/thread checks. Initialization is not a model dispatch.
 2. After validation and explicit thread authorization, require a sanitized `butler.request` acknowledgement before deterministic command mutation, recalled-content access, routing or task creation.
 3. Preserve deterministic command routing, owner-scoped active-thread behavior and context assembly. No new model call is added.
-4. Route, require the existing route acknowledgement, execute, and require final `butler.handle_message` acknowledgement **before** saving the conversation turn/thread messages or returning it.
+4. Route, require the existing route acknowledgement, execute, and require final `butler.handle_message` acknowledgement before saving the conversation turn/thread messages or returning it.
 5. `ButlerAuditError`, `MeteredDenied` and `MeteredError` propagate as blocking errors before ordinary execution-error rendering. Never turn them into a completed reply or a deterministic routing fallback that starts further work.
 6. Preserve ordinary non-audit/non-metered failure rendering as failed/timeout diagnostics. No new claim that a timeout means no remote effect. Failure logs contain exception class, not private bodies/tracebacks.
 
 ### `route` and `execute` direct callers
 
-`route` requires a sanitized `butler.route_intent` acknowledgement before invoking a configured/injected routing model or deterministic router. This also protects direct callers, not just `handle_message`. Metered denial/uncertainty and audit failures do not trigger its legacy fallback. Ordinary legacy routing failures may still select the deterministic router; record only exception class.
+`route` requires a sanitized `butler.route_intent` acknowledgement before invoking a configured/injected routing model or deterministic router. This also protects direct callers as well as `handle_message`. Metered denial/uncertainty and audit failures do not trigger its legacy fallback. Ordinary legacy routing failures may still select the deterministic router; record only exception class.
 
 `execute` retains typed beta denial, then requires `butler.execute_intent` acknowledgement before submitting a task. Its existing terminal audit must acknowledge before returning output. Propagate audit failures without a success-shaped response. The caller must not accept an exception string as generated output.
 
@@ -55,7 +55,7 @@ After existing input checks, require a sanitized `butler.isolated_request` ackno
 
 ### Deterministic thread commands
 
-The request preflight must acknowledge before command mutation; the command outcome audit must acknowledge before success is returned. A post-mutation audit failure is an uncertain acknowledgement, **not rollback**. Do not retry the command within this request. Direct use of private helpers is not an exposed authenticated ingress.
+The request preflight must acknowledge before command mutation; the command outcome audit must acknowledge before success is returned. A post-mutation audit failure is an uncertain acknowledgement, not rollback. Do not retry the command within this request. Direct use of private helpers is not an exposed authenticated ingress.
 
 ## 6. Consumers
 

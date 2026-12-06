@@ -1,6 +1,6 @@
 # AuditLog Initialize/Close Lifecycle Spec (Same-Instance)
 
-Status: SPEC — Wave A approved scope. No deployment or production-authority claim.
+Status: SPEC, Wave A approved scope. No deployment or production-authority claim.
 Base: `18b9717` branch `feat/free-audit-lifecycle`. License: MIT (`pyproject.toml`).
 Owner: `src/agency/kernel/audit.py`, `tests/test_audit_lifecycle.py` (new),
 `docs/SPEC_AUDIT_LIFECYCLE.md` (this file). No other edits. No governance additions.
@@ -13,32 +13,32 @@ Owner: `src/agency/kernel/audit.py`, `tests/test_audit_lifecycle.py` (new),
   installs, bots, provider changes, push/merge/deploy.
 - P-3: green tests are not deployment proof. Exact red/green outputs only.
 
-- CHECK-1 `src/agency/kernel/audit.py:AuditLog.__init__` — stores `_db_path`,
+- CHECK-1 `src/agency/kernel/audit.py:AuditLog.__init__`, stores `_db_path`,
   `_table`, `_synchronous NORMAL|FULL`, `_conn=None`, structlog `_log`. No lock.
-- CHECK-2 `AuditLog.initialize` — `if _conn is not None: return`; `mkdir`,
+- CHECK-2 `AuditLog.initialize`, `if _conn is not None: return`; `mkdir`,
   `aiosqlite.connect`, WAL 4-attempt locked-retry with sleep backoff,
   `PRAGMA synchronous`, `CREATE TABLE/INDEX IF NOT EXISTS`, `commit`;
   `except BaseException: await conn.close(); raise`; publish `self._conn=conn`.
-- CHECK-3 `AuditLog.close/__aenter__/__aexit__` — `close`: if `_conn` commit,
+- CHECK-3 `AuditLog.close/__aenter__/__aexit__`, `close`: if `_conn` commit,
   close, clear to None. Enter calls init, exit calls close.
-- CHECK-4 `append/query/count/_require_ready` — raises RuntimeError when
+- CHECK-4 `append/query/count/_require_ready`, raises RuntimeError when
   `_conn is None`. Append INSERT+commit, ValueError on PK collision.
-- CHECK-5 `BetaAuditLog` — rejects empty/`":memory:"`/`file:` paths, forces FULL.
+- CHECK-5 `BetaAuditLog`, rejects empty/`":memory:"`/`file:` paths, forces FULL.
   Inherits lifecycle. `claim_intent` uses separate BEGIN IMMEDIATE connection;
   `append_beta` verifies WAL+FULL+disk plus read-back ack. Preserve FULL.
-- CHECK-6 `tests/test_audit.py` — 7 tests: roundtrip, filters, immutable,
+- CHECK-6 `tests/test_audit.py`, 7 tests: roundtrip, filters, immutable,
   duplicate-id, reopen, not-initialized, action roundtrips.
-- CHECK-7 `tests/test_kernel_audit.py` — 9 tests incl. context-manager and
+- CHECK-7 `tests/test_kernel_audit.py`, 9 tests incl. context-manager and
   `test_beta_initialize_recovers_from_transient_wal_lock` (one locked WAL retry).
-- CHECK-8 program `docs/SPEC_FREE_ONLY_DECENTRALIZED_PROGRAM.md` — research only.
-- CHECK-9 `pyproject.toml` — MIT, py>=3.11, asyncio_mode=auto, ruff py311/100,
+- CHECK-8 program `docs/SPEC_FREE_ONLY_DECENTRALIZED_PROGRAM.md`, research only.
+- CHECK-9 `pyproject.toml`, MIT, py>=3.11, asyncio_mode=auto, ruff py311/100,
   mypy strict.
 - CHECK-10 `tests/test_audit_lifecycle.py` + this spec did not exist pre-task.
 
 ## 2. Same-instance races in current code (base 18b9717)
 
 - R-1 concurrent `initialize`: both see `_conn is None`, each opens own
-  connection, loser never closed/published — leaked unpublished connection.
+  connection, loser never closed/published, leaked unpublished connection.
 - R-2 `initialize`-vs-`close`: close can clear/close mid-setup, or init can
   publish after close returned, leaving live `_conn` after close.
 - R-3 concurrent `close`: both pass `is not None`, double commit/close same object.
@@ -82,19 +82,19 @@ Owner: `src/agency/kernel/audit.py`, `tests/test_audit_lifecycle.py` (new),
 Deterministic, no sleeps as correctness mechanisms; Barrier/Event + monkeypatched
 `aiosqlite.connect` / `Connection.execute` to force interleavings:
 
-1. concurrent-initialize single connection — N inits at once; one live `_conn`,
+1. concurrent-initialize single connection, N inits at once; one live `_conn`,
    opener count 1 (losers closed); usable append/query; clean close. RED on base.
-2. initialize-vs-close serialized — init blocked mid-setup while close runs;
+2. initialize-vs-close serialized, init blocked mid-setup while close runs;
    terminal state clean-closed or fully-ready, never half-published.
-3. repeated close idempotent — init, close, close -> None no raise; concurrent
+3. repeated close idempotent, init, close, close -> None no raise; concurrent
    double-close serializes without double-close error.
-4. failed init closes unpublished — forced schema failure; raises, `_conn None`,
+4. failed init closes unpublished, forced schema failure; raises, `_conn None`,
    unpublished closed, later init can succeed.
-5. close failure not acked — forced commit (then close) failure; raises,
+5. close failure not acked, forced commit (then close) failure; raises,
    `_conn` retained, retry can succeed; beta failed close not a durable ack.
-6. cancel init no leak — cancel mid-setup; CancelledError, `_conn None`,
+6. cancel init no leak, cancel mid-setup; CancelledError, `_conn None`,
    unpublished closed.
-7. beta preservation — existing WAL-retry + FULL/read-back ack tests stay green.
+7. beta preservation, existing WAL-retry + FULL/read-back ack tests stay green.
 
 Then focused `test_audit.py + test_kernel_audit.py + test_audit_lifecycle.py`,
 `ruff check`, `ruff format --check`, `mypy` strict. Exact outputs reported.

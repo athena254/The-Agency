@@ -33,10 +33,10 @@ leg only runs when a second provider is configured (task LLM ≠ review LLM).
 
 ## Deferred backlog (needs Phase-4 data first; YAGNI now)
 
-- Bounded parallel dispatch (N workers) — note the known factory/forge
+- Bounded parallel dispatch (N workers): note the known factory/forge
   contention flakes; needs the single-writer discipline re-checked.
 - PR bounding per backlog source + open-branch overlap check (humanlayer /
-  rstack patterns) — matters once dispatch volume grows.
+  rstack patterns), matters once dispatch volume grows.
 - Risk-lane routing (complexity-adaptive review depth; dispatch ceilings on
   migration/perf/refactor keywords).
 - Holdout upgrades: exact hand-computed figures (not properties), planted
@@ -56,5 +56,5 @@ loop is the trigger), token metering fabrication for external CLI agents.
 ## Test evidence
 
 34 forge test files + consumers (`test_autonomy_engine_honesty`,
-`test_loop_gates`, `test_protected_paths`, `test_blacksmith*`) — final sweep
+`test_loop_gates`, `test_protected_paths`, `test_blacksmith*`), final sweep
 result recorded in the landing commit message.

@@ -1,6 +1,6 @@
 # First release evidence — Unified Agency capability layer (2026-11-29)
 
-**Scope.** Tasks 1–4 of [the unified capability plan](plans/2026-11-29-unified-agency-capability-layer.md) ship as one working slice; Task 0 is the baseline. Task 5 (Tools, Workflows, Skill packs, Forge profiles, Agent teams) had **not** started when this was recorded. Build branch `feat/unified-capability-layer`, worktree `C:/Users/PC/The-Agency-worktrees/unified-capability-layer`. All runs used the repo `.venv` interpreter and local fixtures/temporary databases; no live provider or deployment.
+Scope. Tasks 1-4 of [the unified capability plan](plans/2026-11-29-unified-agency-capability-layer.md) ship as one working slice; Task 0 is the baseline. Task 5 (Tools, Workflows, Skill packs, Forge profiles, Agent teams) had **not** started when this was recorded. Build branch `feat/unified-capability-layer`, worktree `C:/Users/PC/The-Agency-worktrees/unified-capability-layer`. All runs used the repo `.venv` interpreter and local fixtures/temporary databases; no live provider or deployment.
 
 ## Commits and gates
 
@@ -31,13 +31,13 @@ $env:AGENCY_PYTHON = 'C:/Users/PC/The-Agency/.venv/Scripts/python.exe'
 npm.cmd --prefix gui run test:e2e -- e2e/butler.spec.ts e2e/collaboration.spec.ts                                                                                                                                       # 30 passed (desktop + mobile)
 ```
 
-**Final gate re-run at `92943d2`** (after every release-gate commit): Task 0 201 passed,
+Final gate re-run at `92943d2` (after every release-gate commit): Task 0 201 passed,
 Task 1 172 passed, Task 2 159 passed, Task 3 85 passed, Task 4 UI 23 passed, release-gate
 tests 5 passed, Playwright 30/30; Ruff check/format clean on all 27 changed Python files;
 `git diff --check` clean. The larger Python totals than the per-commit rows above are due to
 the regression tests added by the release gate.
 
-Mypy reports **9 pre-existing errors** in memory-service wiring (`memory/service/store.py`, `orchestrator.py`, `butler/service.py`, `api/server.py`) — identical to the baseline at `92a5634`; no new mypy error was introduced.
+Mypy reports **9 pre-existing errors** in memory-service wiring (`memory/service/store.py`, `orchestrator.py`, `butler/service.py`, `api/server.py`): identical to the baseline at `92a5634`; no new mypy error was introduced.
 
 ## Saved journey evidence (controlled echo provider + temporary DBs)
 
@@ -53,9 +53,9 @@ Mypy reports **9 pre-existing errors** in memory-service wiring (`memory/service
 Dry-run at `9f8b844` via Hermes one-shot (`hermes -z`, explicit read-only prompt) and `audit_active_identities(..., quarantine=False)`:
 
 - Three-store audit (kernel/runtime/router): `admitted=[]`, `quarantined=[]`, `orphans=[]`
-- Factory `data/factory.db`: **0 blueprints / 0 events** — no stored manifest digests to reconcile
+- Factory `data/factory.db`: **0 blueprints / 0 events**: no stored manifest digests to reconcile
 - Installed manifests (`data/agents/agents.yaml`): `coding-agent`, `auto-71b41d6dd48dc58e`; both untyped; the second was aliased to canonical `blacksmith` in `df5db0c`
-- Lattice agent nodes at inventory: **1149 active** — research 706, work 117, coding 77, personal 77, business 77, general 53, memory 36, test 3, forge 3
+- Lattice agent nodes at inventory: **1149 active**: research 706, work 117, coding 77, personal 77, business 77, general 53, memory 36, test 3, forge 3
 
 `AgentFactory.classify()` was hardened (`c1e8b5d`): an ACTIVE typed blueprint cannot be reclassified, duplicate singletons per owner are refused, revoked/expired parents are refused, a stale live kernel/runtime identity is reconciled in place, and actor/evidence/`agent.classify` authorizer remain mandatory. The production caller is `POST /v1/agents/classify` (actor bound to the bearer principal) plus `agency agent classify`.
 

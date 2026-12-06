@@ -1,7 +1,7 @@
 # Factory workflow (4 steps)
 
 A software factory is a workflow of skills and domain knowledge. It runs with
-any model and any harness. The whole system lives in a handful of markdown
+any model and any harness. The whole system is a handful of markdown
 files, so it stays portable.
 
 ## 1. Isolate
@@ -11,7 +11,7 @@ agent keeps its own station. Never edit main directly. See
 
 ## 2. Build
 Write service-layer code with explicit inputs and structured returns. A human
-developer must be able to read it. No cleverness.
+developer must be able to read it without cleverness.
 
 ## 3. Prove
 Record a before state and an after state as video, screenshots, or numbers.

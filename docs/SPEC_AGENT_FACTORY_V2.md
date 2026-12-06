@@ -1,13 +1,13 @@
 # Agent Factory v2 — Governed Capability Lifecycle and Composition
 
-**Status:** Proposed implementation specification. This document is a build plan, not a claim that the described functionality exists.
+Status: Proposed implementation specification. This document is a build plan, not a claim that the described functionality exists.
 
-**Target repository:** `athena254/The-Agency`
-**Target base:** `main`
-**Inspected base commit:** `4c9e9ea38ebfa2395624e0cee3b66a0bb366912a` (`feat: add owner-scoped search service`, 2026-11-09)
-**Intended PR scope:** Documentation only. No runtime code, schema, API, UI, permissions, or deployment behavior is changed by the PR that introduces this specification.
+Target repository: `athena254/The-Agency`
+Target base: `main`
+Inspected base commit: `4c9e9ea38ebfa2395624e0cee3b66a0bb366912a` (`feat: add owner-scoped search service`, 2026-11-09)
+Intended PR scope: Documentation only. No runtime code, schema, API, UI, permissions, or deployment behavior is changed by the PR that introduces this specification.
 
-> **Instruction to the implementation agent:** Start from the current `main` branch and its current source/tests, not from a stale checkout, a historical branch, this document alone, or a prior architectural sketch. Re-read the files listed in §3 before changing code. Treat this specification as the target design, but preserve the existing security boundaries and fail closed whenever the implementation cannot prove a required condition.
+> Instruction to the implementation agent: Start from the current `main` branch and its current source/tests, not from a stale checkout, a historical branch, this document alone, or a prior architectural sketch. Re-read the files listed in §3 before changing code. Treat this specification as the target design, but preserve the existing security boundaries and fail closed whenever the implementation cannot prove a required condition.
 
 ---
 
@@ -120,7 +120,7 @@ The Factory must never issue `agency.kernel.policies.Permission` merely because 
 - Actor identity must arrive from a trusted caller. Never accept an agent-provided, prompt-provided, or body-provided `approver` as proof of authority.
 - Approval must be attributable, evidence-backed, and separate from creation. A creator cannot approve their own object.
 - Unknown or failed authorizer outcomes deny the transition.
-- High-impact and production operations remain governed by existing L0–L5 action classes and human approval boundaries.
+- High-impact and production operations remain governed by existing L0-L5 action classes and human approval boundaries.
 
 ---
 
@@ -148,7 +148,7 @@ Check the current branch head again when implementation begins. The inspected co
 
 ### 3.2 Existing behavior to preserve
 
-**Agent Factory v1** (`src/agency/factory/service.py`):
+Agent Factory v1 (`src/agency/factory/service.py`):
 
 - SQLite-backed immutable blueprint versions keyed by `(blueprint_id, version)`.
 - Current blueprint states: `DRAFT`, `APPROVED`, `ACTIVE`, `REVOKED`.
@@ -159,31 +159,31 @@ Check the current branch head again when implementation begins. The inspected co
 - Revocation retains provenance and revokes/removes the runtime identity through existing registries.
 - Runtime registries are process-local. The persisted `ACTIVE` record is not automatically rehydrated after restart; Factory currently fails closed instead of silently recreating an agent.
 
-**Prompt library** (`src/agency/factory/prompts.py`, `compose.py`):
+Prompt library (`src/agency/factory/prompts.py`, `compose.py`):
 
 - Prompt records are immutable and versioned, with lifecycle `DRAFT → TESTING → APPROVED → PUBLISHED → DEPRECATED → RETIRED`. Current transition/event records retain evidence and timestamps but do not retain an actor ID or enforce a trusted authorizer callback. Native `PUBLISHED` status alone is therefore not proof of attributable, independently authorized publication.
 - Prompt composition is deterministic from exact pinned references and bounded slot parameters; the rendered result has a SHA-256 digest.
 - Prompt bodies are inert data. Preserve the REAP safety-pairing rule already enforced by the Factory.
 
-**Skills** (`src/agency/skills/`):
+Skills (`src/agency/skills/`):
 
 - `SkillRegistry` stores immutable, versioned metadata, inputs/outputs, requested permissions, logical implementation name and provenance.
 - Skill records are not executable code. `SkillExecutor` resolves a published skill's logical operation through an explicitly registered `OperationRegistry`, checks permissions, and fails closed.
 
-**Workflows** (`src/agency/workflows/`):
+Workflows (`src/agency/workflows/`):
 
 - `WorkflowRegistry` stores immutable versioned DAG definitions and run records.
 - Definitions are validated for bounded size, unique step IDs, known dependencies and cycles.
 - `WorkflowExecutor` runs registered deterministic callables in stable topological order, checking permissions at execution.
 - The recoverable-run library APIs preserve explicit state and operation/version/actor binding. They do not promise exactly-once external side effects or generic agent-process recovery.
 
-**Kernel identity and policy**:
+Kernel identity and policy:
 
 - `agency.kernel.identity.Agent` is the runtime identity model. Do not create `CapabilityAgent`, `FactoryAgent`, or another parallel runtime identity class.
 - `Capability` names and levels on an Agent are claims/ceilings; actual permission is separate.
 - `PolicyEngine` remains the deterministic authority for action authorization.
 
-**Current system status**:
+Current system status:
 
 - `docs/CURRENT_STATE.md` describes Factory, skills, workflows, and Forge as partial bounded foundations, not a completed autonomous factory or production-ready deployment platform.
 - The status document records its test evidence against a prior checkpoint (`c0a1de9`), not necessarily this exact `main` SHA. Re-run the required suite against the implementation branch and report the exact tested SHA.
@@ -191,7 +191,7 @@ Check the current branch head again when implementation begins. The inspected co
 
 ### 3.3 Important gap: workflow publication semantics
 
-The current `WorkflowDefinition` / `WorkflowRegistry` does not provide the same explicit `DRAFT → TESTING → APPROVED → PUBLISHED` lifecycle as the skill and prompt registries. Existing Factory callback wiring must not silently treat “definition exists in the registry” as equivalent to “approved and published for reuse”.
+The current `WorkflowDefinition` / `WorkflowRegistry` does not provide the same explicit `DRAFT → TESTING → APPROVED → PUBLISHED` lifecycle as the skill and prompt registries. Existing Factory callback wiring must not silently treat "definition exists in the registry" as equivalent to "approved and published for reuse".
 
 The implementation agent must make this a first-class design decision before wiring WorkflowRegistry into the shared capability projection:
 
@@ -208,7 +208,7 @@ Do not invent a `published` property, infer approval from existence, or loosen c
 
 ### 4.1 Canonical ownership
 
-Use a **shared contract as the common interface and read model**, not as a second competing database for every native object.
+Use a shared contract as the common interface and read model, not as a second competing database for every native object.
 
 ```text
  AgentFactory / blueprints ─────┐
@@ -244,7 +244,7 @@ Rules:
 
 ### 4.2 Lifecycle states are not one universal enum
 
-Do **not** merge agent identity activation and reusable capability publication into one state machine.
+Do not merge agent identity activation and reusable capability publication into one state machine.
 
 | Native object | Current lifecycle | v2 rule |
 |---|---|---|
@@ -255,7 +255,7 @@ Do **not** merge agent identity activation and reusable capability publication i
 | Evaluation suite | New object, versioned | Its own lifecycle must distinguish draft, approved-for-testing, and retired; a suite cannot approve itself |
 | Live runtime Agent | Runtime identity state/revocation | Keep in existing kernel/runtime registries; never conflate with a reusable definition |
 
-A common `CapabilityLifecycleState` may be used for normalized filtering only if it is explicitly a **projection**, preserves native source status, and never drives a native transition by itself. For example, `ACTIVE` blueprint must not be rewritten as `PUBLISHED`. A native `PUBLISHED` label without a valid v2 publication attestation must project as `PUBLISHED_UNATTESTED` (or an equivalent explicit unverified state), not as governed/publish-eligible.
+A common `CapabilityLifecycleState` may be used for normalized filtering only if it is explicitly a projection, preserves native source status, and never drives a native transition by itself. For example, `ACTIVE` blueprint must not be rewritten as `PUBLISHED`. A native `PUBLISHED` label without a valid v2 publication attestation must project as `PUBLISHED_UNATTESTED` (or an equivalent explicit unverified state), not as governed/publish-eligible.
 
 ---
 
@@ -267,10 +267,10 @@ Implement the smallest typed model that can represent the current Agency primiti
 
 Initial supported projections:
 
-- `AGENT` — an Agent Factory blueprint version; never a live runtime identity.
-- `SKILL` — a `SkillSpec` version.
-- `WORKFLOW` — a `WorkflowDefinition` version plus verified publication/lifecycle state (or `REGISTERED_UNVERIFIED`).
-- `PROMPT` — a `PromptSpec` version.
+- `AGENT`, an Agent Factory blueprint version; never a live runtime identity.
+- `SKILL`, a `SkillSpec` version.
+- `WORKFLOW`, a `WorkflowDefinition` version plus verified publication/lifecycle state (or `REGISTERED_UNVERIFIED`).
+- `PROMPT`, a `PromptSpec` version.
 
 Reserved future types (not executable in this phase): `TOOL_ADAPTER`, `EVALUATION_SUITE`, `AGENT_TEAM`, `KNOWLEDGE_PACK`.
 
@@ -386,7 +386,7 @@ class CapabilityAdapter(Protocol):
 The adapter must:
 
 1. Read the exact native immutable version.
-2. Map only fields actually present in that native record.
+2. Map only fields present in that native record.
 3. Return the exact native lifecycle status.
 4. Attach the trusted lifecycle/approval evidence reference if one exists.
 5. Compute or verify the canonical definition digest.
@@ -397,10 +397,10 @@ The adapter must:
 
 Implement in this order:
 
-1. `SkillCapabilityAdapter` — project `SkillSpec`; a native `PUBLISHED` skill is eligible for governed composition only when a trusted v2 publication attestation is bound to its exact digest. Without that attestation, project it as `PUBLISHED_UNATTESTED`.
-2. `PromptCapabilityAdapter` — project `PromptSpec`; apply the same attestation rule to ordinary prompts. Built-in prompt seeds may use a separately defined, code-controlled built-in trust policy bound to exact content digests; a caller-supplied `builtin:` provenance string is not sufficient. Preserve REAP safety-pairing validation in Factory.
-3. `WorkflowCapabilityAdapter` — project `WorkflowDefinition`; report `REGISTERED_UNVERIFIED` until a trusted publication record exists. Do not make existence equivalent to publication.
-4. `AgentBlueprintCapabilityAdapter` — project an exact blueprint definition. A blueprint may be referenced as an agent component only if the consuming operation explicitly supports agent references and the state policy allows it. `ACTIVE` runtime identity remains distinct from this projection.
+1. `SkillCapabilityAdapter`, project `SkillSpec`; a native `PUBLISHED` skill is eligible for governed composition only when a trusted v2 publication attestation is bound to its exact digest. Without that attestation, project it as `PUBLISHED_UNATTESTED`.
+2. `PromptCapabilityAdapter`, project `PromptSpec`; apply the same attestation rule to ordinary prompts. Built-in prompt seeds may use a separately defined, code-controlled built-in trust policy bound to exact content digests; a caller-supplied `builtin:` provenance string is not sufficient. Preserve REAP safety-pairing validation in Factory.
+3. `WorkflowCapabilityAdapter`, project `WorkflowDefinition`; report `REGISTERED_UNVERIFIED` until a trusted publication record exists. Do not make existence equivalent to publication.
+4. `AgentBlueprintCapabilityAdapter`, project an exact blueprint definition. A blueprint may be referenced as an agent component only if the consuming operation explicitly supports agent references and the state policy allows it. `ACTIVE` runtime identity remains distinct from this projection.
 
 Do not build a second SQLite capability database that duplicates all native records. The first phase may have its own small metadata tables for dependency locks, evaluation artifacts, or index rows, but every such row must point back to native authoritative records and be rebuildable or verifiable.
 
@@ -476,7 +476,7 @@ class ResolvedCapabilityGraph:
     resolved_at: str
 ```
 
-A released blueprint/composition stores the exact graph digest and the exact resolved refs. It must never re-resolve a released version to “whatever is latest”. New versions require a new draft, revalidation, evaluation as required, approval, and a new lock.
+A released blueprint/composition stores the exact graph digest and the exact resolved refs. It must never re-resolve a released version to "whatever is latest". New versions require a new draft, revalidation, evaluation as required, approval, and a new lock.
 
 ### 7.3 Compatibility semantics
 
@@ -489,12 +489,12 @@ Compatibility outcomes must be explicit:
 
 For an edge that is required for execution/activation, `UNKNOWN` is not compatible. A caller may allow a human-reviewed `UNKNOWN` for non-executable documentation or exploratory drafts, but that exception must be explicit, scoped, and recorded as evidence. Never silently coerce unknown to compatible.
 
-Initial JSON Schema compatibility should be a deliberately small supported subset. Document supported keywords and reject unsupported constructs. Prefer conservative assignability: producer output must be demonstrably accepted by consumer input. Do not attempt “best effort” semantic inference.
+Initial JSON Schema compatibility should be a deliberately small supported subset. Document supported keywords and reject unsupported constructs. Prefer conservative assignability: producer output must be demonstrably accepted by consumer input. Do not attempt "best effort" semantic inference.
 
 ### 7.4 Cycle, conflict and version rules
 
 - Reject dependency cycles, self-dependencies, duplicate edges, dangling refs, malformed versions, unsupported relation/type combinations, and digest mismatch.
-- `CONFLICTS_WITH` must be checked across the entire resolved graph, not just direct siblings.
+- `CONFLICTS_WITH` must be checked across the entire resolved graph.
 - `SUPERSEDES` is not an automatic replacement instruction. It informs deprecation/upgrade analysis; do not rewrite existing pins.
 - `COMPATIBLE_WITH` claims require evidence bound to both exact digests and the compatibility-checker version.
 - Version ranges, floating tags, dynamic aliases, and automatic upgrades are out of scope for released graphs.
@@ -545,12 +545,12 @@ Do not persist unbounded raw customer/personal inputs in evaluation artifacts. P
 
 ### 9.2 Evaluation stages
 
-1. **Structural gates** — contract serialization, bounds, references, dependency graph, interface checks, policy metadata, schema validation.
-2. **Deterministic tests** — unit and integration cases against registered operations and fixed fixtures.
-3. **Security tests** — prompt injection/untrusted metadata, permission escalation attempts, malformed inputs, dependency substitution, digest tampering, privilege boundary checks, resource limits.
-4. **Behavioral tests** — only where the capability has an agent/model step; use fixed scenarios, rubric definitions, baselines, repeated trials where necessary, and record exact model/runtime versions.
-5. **Regression comparison** — compare candidate against the prior approved version and relevant baselines.
-6. **Held-out validation** — cases not used to draft or optimize the candidate. Keep the split identity/digest fixed for a given evaluation release.
+1. Structural gates, contract serialization, bounds, references, dependency graph, interface checks, policy metadata, schema validation.
+2. Deterministic tests, unit and integration cases against registered operations and fixed fixtures.
+3. Security tests, prompt injection/untrusted metadata, permission escalation attempts, malformed inputs, dependency substitution, digest tampering, privilege boundary checks, resource limits.
+4. Behavioral tests, only where the capability has an agent/model step; use fixed scenarios, rubric definitions, baselines, repeated trials where necessary, and record exact model/runtime versions.
+5. Regression comparison, compare candidate against the prior approved version and relevant baselines.
+6. Held-out validation, cases not used to draft or optimize the candidate. Keep the split identity/digest fixed for a given evaluation release.
 
 ### 9.3 Hard gates versus quality metrics
 
@@ -649,8 +649,8 @@ A team blueprint is not a running team. A role is not an agent identity. A tempo
 
 - Existing versions are immutable after registration/publication.
 - Changes create new versions.
-- Published/approved history must not be rewritten in place to “fix” an old artifact.
-- Lifecycle/evidence records are append-only where the native registry supports events. Verify not only whether an event exists, but whether it records a trusted actor and authorization decision. Current skill/prompt events do not record actors; legacy `PUBLISHED` rows therefore require an explicit v2 publication attestation before they can be treated as governed dependencies. Never retroactively invent actors or approvals. Additive actor fields may use `actor_unknown` for historical records.
+- Published/approved history must not be rewritten in place to "fix" an old artifact.
+- Lifecycle/evidence records are append-only where the native registry supports events. Verify whether an event exists and whether it records a trusted actor and authorization decision. Current skill/prompt events do not record actors; legacy `PUBLISHED` rows therefore require an explicit v2 publication attestation before they can be treated as governed dependencies. Never retroactively invent actors or approvals. Additive actor fields may use `actor_unknown` for historical records.
 
 ### 11.2 Deprecation impact analysis
 
@@ -664,7 +664,7 @@ Before deprecating/retiring a reusable capability, compute:
 - a proposed migration target, if one exists;
 - whether the target has proven compatibility or remains unknown.
 
-Do not block or rewrite historical records. New resolutions should follow an explicit policy for deprecated or revoked versions. Revocation must stop new use; runtime/active consumer invalidation requires an explicit enforcement integration, not only a registry status flag.
+Do not block or rewrite historical records. New resolutions should follow an explicit policy for deprecated or revoked versions. Revocation must stop new use; runtime/active consumer invalidation requires an explicit enforcement integration beyond a registry status flag.
 
 ### 11.3 Rollback semantics
 
@@ -715,7 +715,7 @@ Use existing `kernel.audit` and `agency.evidence` where the contracts fit. Do no
 
 - A SHA-256 digest can identify content and detect accidental or malicious content substitution when compared against a trusted expected digest.
 - A digest by itself does not identify an author, prove a review occurred, prove source origin, or make a mutable SQLite database tamper-proof.
-- If signing is added in a future supply-chain phase, define signer identity, trust roots, key custody/rotation, verification policy, revocation, and transparency/audit behavior. Never accept “signature present” without checking the signer identity against policy.
+- If signing is added in a future supply-chain phase, define signer identity, trust roots, key custody/rotation, verification policy, revocation, and transparency/audit behavior. Never accept "signature present" without checking the signer identity against policy.
 - Do not add Sigstore, OCI registries, or a remote artifact service as an MVP runtime dependency. The first phase borrows their content-addressing/provenance principles only.
 
 ### 12.3 Untrusted imports
@@ -744,12 +744,12 @@ These sets are not equivalent. `requested_permissions` may inform review but can
 - `CompositionEngine` may calculate a permission requirement summary, but must label it `REQUESTED_ONLY`.
 - `AgentFactory.activate` continues to create UNKNOWN/L0 identity claims only unless separate governance explicitly changes that contract.
 - `SkillExecutor` and `WorkflowExecutor` remain enforcement points for their respective operations and must re-check current permission on execution.
-- Every external actuator must check the relevant scoped permission itself; no upstream “the Factory approved it” boolean is sufficient.
+- Every external actuator must check the relevant scoped permission itself; no upstream "the Factory approved it" boolean is sufficient.
 - Unknown capability names, unsupported operation names, missing authorizer, exceptions, stale/expired permission, and scope mismatch deny by default.
 
 ### 13.3 Risk classification
 
-Capability metadata may declare a minimum/expected action class, but only Agency policy determines the actual authorized class. A manifest cannot self-assign trust level. Raising action class or granting permissions requires a separate governance process and human authority where current L0–L5 policy requires it.
+Capability metadata may declare a minimum/expected action class, but only Agency policy determines the actual authorized class. A manifest cannot self-assign trust level. Raising action class or granting permissions requires a separate governance process and human authority where current L0-L5 policy requires it.
 
 ---
 
@@ -838,7 +838,7 @@ Possible shared constants/utilities should be extracted only if they have two or
 - Store only new data: evaluation suites/runs/results, resolved graph lock snapshots, dependency index rows/cache, and any explicit workflow lifecycle events if the workflow publication decision is implemented.
 - Use transactions for multi-row writes and compare-and-swap state transitions.
 - Add indexes only for demonstrated lookup paths.
-- No new infrastructure service or cloud dependency.
+- Add no new infrastructure service or cloud dependency.
 - Use explicit schema versions and forward-only migrations. Test opening all preexisting DB schemas with the new code. Never drop or rewrite existing blueprint/skill/workflow/prompt history.
 
 ### 15.2 Hashing/canonicalization
@@ -859,7 +859,7 @@ Implement as small independently reviewable changes. The coding agent must not i
 - Identify any implementation changes on `main` since the inspected baseline.
 - Make no code changes until a short design checklist confirms source-of-truth and lifecycle decisions.
 
-**Exit:** baseline matrix lists real contracts, test locations, migrations and known failures; no stale doc was treated as implementation evidence.
+Exit: baseline matrix lists real contracts, test locations, migrations and known failures; no stale doc was treated as implementation evidence.
 
 ### Phase 1 — Shared typed contract and digest (first coding PR)
 
@@ -868,7 +868,7 @@ Implement as small independently reviewable changes. The coding agent must not i
 - No new writeable shadow registry and no execution path; do not make legacy published rows appear governance-attested.
 - Add golden digest vectors, round-trip and invalid-input tests.
 
-**Exit:** every current native record type can be projected without inventing absent metadata; digests stable and verified; native data unchanged.
+Exit: every current native record type can be projected without inventing absent metadata; digests stable and verified; native data unchanged.
 
 ### Phase 2 — Resolver and rebuildable index
 
@@ -877,7 +877,7 @@ Implement as small independently reviewable changes. The coding agent must not i
 - Add dependency lock snapshots and exact pin enforcement.
 - Do not add semantic search or floating version constraints.
 
-**Exit:** all invalid, unpublished/unverified, retired/revoked, incompatible, cyclic, missing or tampered references fail closed; a valid lockfile reproduces exact same graph/digest.
+Exit: all invalid, unpublished/unverified, retired/revoked, incompatible, cyclic, missing or tampered references fail closed; a valid lockfile reproduces exact same graph/digest.
 
 ### Phase 3 — Permission and lifecycle integration
 
@@ -887,7 +887,7 @@ Implement as small independently reviewable changes. The coding agent must not i
 - Add impact-analysis queries for deprecation/revocation.
 - If workflow publication is in scope, implement its lifecycle as an independently tested migration-backed change; otherwise keep workflow projections unverified for publication purposes.
 
-**Exit:** no manifest/contract/approval path can grant authority; runtime checks remain authoritative; lifecycle events have attributable actors/evidence.
+Exit: no manifest/contract/approval path can grant authority; runtime checks remain authoritative; lifecycle events have attributable actors/evidence.
 
 ### Phase 4 — Evaluation Lab, offline first
 
@@ -897,7 +897,7 @@ Implement as small independently reviewable changes. The coding agent must not i
 - Require hard-gate pass before an evaluation can be marked `ELIGIBLE_FOR_REVIEW`.
 - Keep any model-graded evaluator behind a separate explicit adapter, disabled by default.
 
-**Exit:** offline evaluation is hermetic and reproducible; evidence is immutable; pass is not approval or permission.
+Exit: offline evaluation is hermetic and reproducible; evidence is immutable; pass is not approval or permission.
 
 ### Phase 5 — Agent composition
 
@@ -906,7 +906,7 @@ Implement as small independently reviewable changes. The coding agent must not i
 - Preserve existing AgentFactory approval/activation flow and prompt composition hash.
 - Add exact pin, conflict, interface, dependency impact and regression tests.
 
-**Exit:** composed draft is reproducible from same inputs; all dependencies pinned; standard approval/evaluation gates still apply.
+Exit: composed draft is reproducible from same inputs; all dependencies pinned; standard approval/evaluation gates still apply.
 
 ### Phase 6 — Runtime deployment and recovery (separate gated project slice)
 
@@ -915,7 +915,7 @@ Implement as small independently reviewable changes. The coding agent must not i
 - Do not silently rehydrate `ACTIVE` blueprint rows or infer runtime presence from SQLite.
 - No production deployment claims without OS-isolation and target-host tests.
 
-**Exit:** restart/reconciliation guarantees are backed by failure injection and independent review; existing fail-closed behavior retained until then.
+Exit: restart/reconciliation guarantees are backed by failure injection and independent review; existing fail-closed behavior retained until then.
 
 ### Phase 7 — Later extensions
 

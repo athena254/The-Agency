@@ -37,9 +37,9 @@ result:
 
 Every emitted `session/update` is built through the pydantic
 `SessionUpdateNotification` model (`extra="forbid"` at every layer) before it
-reaches the transport, so the frame is wire-valid at the emission point rather
-than by convention. Notifications are delivered ahead of the prompt result on
-the same stdout stream.
+reaches the transport, so the frame is wire-valid at the emission point.
+Notifications are delivered ahead of the prompt result on the same stdout
+stream.
 
 `initialize` advertises `prompt.text`, `session.new/prompt/cancel` and
 `updates.session/update`. Unknown methods return `-32601`; invalid requests
@@ -59,7 +59,7 @@ keeps `created_by="acp"`. The default outcome is tagged `queued_not_executed`
 and `peer_execution_disabled`; actual execution stays with the governed
 dispatcher.
 
-Agent resolution is a lookup, not an authorization. An unknown, revoked or
+Agent resolution is a lookup only. An unknown, revoked or
 absent agent is refused with `-32602` so a session cannot inherit a privileged
 identity by omission. No fault bound, membership rule, quorum threshold or
 finality rule (all UNDECIDED in the peer specs) is selected here, and no peer
@@ -69,7 +69,7 @@ Per `docs/SPEC_KNOWN_PEER_PROTOCOL.md` and
 `docs/SPEC_BETA_BOUNDARY_AND_PEER_EXECUTION.md`, no actuation authority,
 peer grant, quorum rule or execution authorization is invented here. All
 spec-UNDECIDED choices (fault bounds, membership, thresholds, finality) are
-left unimplemented rather than guessed. Prompt text is never persisted to a
+left unimplemented. Prompt text is never persisted to a
 peer-protocol log; only the derived kernel task id is in the result metadata.
 
 Evidence: `tests/test_acp_server.py` (server core),

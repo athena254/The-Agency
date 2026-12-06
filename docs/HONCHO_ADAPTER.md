@@ -1,6 +1,6 @@
 # Honcho memory adapter
 
-Honcho is **optional and off by default**. The default SMS memory is unchanged.
+Honcho is optional and off by default. The default SMS memory is unchanged.
 
 ## Enable
 

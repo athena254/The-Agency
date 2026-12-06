@@ -1,6 +1,6 @@
 # Forge v1 — read-only patch inspection gate
 
-Status: bounded design, not the full Forge in `SOURCE_CONSOLIDATED_BRIEF.md` §§ 11–12. Reuse `agency.workflows` for versioned orchestration later; v1 is a deterministic, non-LLM inspector. The existing `addons/dark_factory` remains a legacy generator, not Forge.
+Status: bounded design, not the full Forge in `SOURCE_CONSOLIDATED_BRIEF.md` §§ 11-12. Reuse `agency.workflows` for versioned orchestration later; v1 is a deterministic, non-LLM inspector. The existing `addons/dark_factory` remains a legacy generator, not Forge.
 
 ## Contract
 

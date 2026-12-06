@@ -1,12 +1,12 @@
 # Forge → ideal software factory migration plan
 
-**Goal:** take Forge from a governed builder to the dim, self-maintaining factory described in `docs/IDEAL_SOFTWARE_FACTORY.md`, without weakening any human gate.
+Goal: take Forge from a governed builder to the dim, self-maintaining factory described in `docs/IDEAL_SOFTWARE_FACTORY.md`, without weakening any human gate.
 
-**Architecture:** keep the engine product-agnostic. All target-repo knowledge moves into `.factory/adapter.yaml` and hooks. Every new capability is a deep module behind a small interface, wired at one seam in the CLI or worker. Tests first, evidence after. No secrets, no silently installed tools, no worker-side push/merge/deploy.
+Architecture: keep the engine product-agnostic. All target-repo knowledge moves into `.factory/adapter.yaml` and hooks. Every new capability is a deep module behind a small interface, wired at one seam in the CLI or worker. Tests first, evidence after. No secrets, no silently installed tools, no worker-side push/merge/deploy.
 
-**Tech stack:** Python 3.12, Pydantic v2, pytest, Ruff, Mypy, YAML adapters, SQLite-backed Blacksmith queue, git worktrees.
+Tech stack: Python 3.12, Pydantic v2, pytest, Ruff, Mypy, YAML adapters, SQLite-backed Blacksmith queue, git worktrees.
 
-**Dependency order:** Phase 0 → 1 → 2 → 3 → 4 → 5. Phase 6 (governance) runs throughout. Do not start a later phase with an earlier phase's gate red.
+Dependency order: Phase 0, then 1, then 2, then 3, then 4, then 5. Phase 6 (governance) runs throughout. Do not start a later phase with an earlier phase's gate red.
 
 ## Current state vs ideal
 
@@ -83,8 +83,8 @@ The [Forge Repository Map plan](2026-11-29-forge-repository-map.md) adds optiona
 - No worker-side push, merge, tag, release or deploy.
 - No secrets in files, logs or evidence.
 - No self-approval, generic approvers or invented cost/token numbers.
-- No unattended scheduler before the Phase 2–4 gates have been green for a sustained period.
+- No unattended scheduler before the Phase 2-4 gates have been green for a sustained period.
 
 ## Whole-plan definition of done
 
-The migration is complete when Forge can take a repo plus an approved PRD, onboard it through an adapter, produce a spec and task waves, build in isolated worktrees, verify with held-out tests and two real critic families, ship through staging/canary/prod with human approval, maintain itself from real telemetry, and prove all of it with auditable evidence — while a human still owns goals, approvals and the factory's own guardrails.
+The migration is complete when Forge can take a repo plus an approved PRD, onboard it through an adapter, produce a spec and task waves, build in isolated worktrees, verify with held-out tests and two real critic families, ship through staging/canary/prod with human approval, maintain itself from real telemetry, and prove all of it with auditable evidence, while a human still owns goals, approvals and the factory's own guardrails.

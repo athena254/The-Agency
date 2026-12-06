@@ -1,6 +1,6 @@
 # Owner core integration slice (F2a)
 
-October 19, 2026. Additive implementation refinement of SPEC_OWNER_PILOT_M2_M3_20261019.md, not a permission expansion. Foundation81dfdfa has been parent-integrated as98aa278 and parent165focused tests passed (foundation plus immutable provider snapshot). The parent caught and corrected three test-import Ruff violations; independent release review remains open. Scope authorization and original safe-tool/provider/ingress limits unchanged.
+October 19, 2026. Additive implementation refinement of SPEC_OWNER_PILOT_M2_M3_20261019.md. Foundation81dfdfa has been parent-integrated as98aa278 and parent165focused tests passed (foundation plus immutable provider snapshot). The parent caught and corrected three test-import Ruff violations; independent release review remains open. Scope authorization and original safe-tool/provider/ingress limits unchanged.
 
 ## Ownership and order
 
