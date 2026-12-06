@@ -210,7 +210,7 @@ class ToolRegistry:
         path = str(ledger_path) if ledger_path is not None else ":memory:"
         if path != ":memory:" and not Path(path).parent.exists():
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self._ledger = sqlite3.connect(path)
+        self._ledger: sqlite3.Connection | None = sqlite3.connect(path)
         if path != ":memory:":
             self._ledger.execute("PRAGMA journal_mode=WAL")
         self._ledger.execute("PRAGMA synchronous=FULL")
@@ -297,7 +297,7 @@ class ToolRegistry:
         if not isinstance(name, str) or not name or not self._valid_digest(digest):
             raise ValueError("invalid tool revision name or digest")
         if not isinstance(version, str):
-            raise ValueError("invalid tool revision version")
+            raise TypeError("invalid tool revision version")
         conn = self._ledger_conn()
         row = conn.execute(
             "SELECT digest FROM tool_revisions WHERE name = ?", (name,)
