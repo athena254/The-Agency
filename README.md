@@ -58,7 +58,7 @@ node --test tests/*.test.mjs
   isolated test runs and review run as one pipeline with SQLite evidence. Forge
   never authorizes its own merge or release. Shipping requires human approval.
 - Versioned agent, skill and workflow registries.
-- Scoped memory (SMS) with an optional pinned Honcho mirror.
+- Scoped memory (AMS, the Agency Memory Service) with an optional pinned Honcho mirror.
 - Two terminal UIs (`agency tui` and `forge`) and a bounded autonomous loop.
 
 Isolation and security are implemented. They have not been independently

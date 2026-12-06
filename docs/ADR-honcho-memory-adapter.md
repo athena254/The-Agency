@@ -1,6 +1,9 @@
 # ADR: Optional Honcho memory mirror
 
 - Status: accepted; merged into `main` at `e44fab2` (2026-11-20)
+- Superseded in default wiring: the memory factory now always builds the AMS
+  adapter (`src/agency/memory/service/`) and SMS has been removed. This ADR
+  records the original optional-mirror decision.
 - Date: 2026-11-20
 
 ## Context

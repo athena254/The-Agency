@@ -102,7 +102,7 @@ patterns for future Forge/skills work: not a dependency, not auto-imported
 | General / demo / planner / executor / verifier | Exists, partial | `src/agency/agents/` |
 | Tools (registry, driver, builtin web/memory/sandbox) | Partial | `src/agency/tools/` |
 | Lattice + governance + reputation | Partial | `src/agency/lattice/api.py`, `backends/sqlite.py`, `models.py`, `governance.py`, `reputation.py`, `factory.py` |
-| Memory (SMS store, retrieval, lifecycle, secrets, CPR) | Partial | `src/agency/memory/sms/` |
+| Memory (AMS store, retrieval, lifecycle, secrets, CPR) | Partial | `src/agency/memory/service/` |
 | Sandbox / security / audit / evidence / risk | Partial | `src/agency/security/sandbox/`, `security/red|blue|purple/`, `kernel/audit.py`, `kernel/policies.py`, `evidence/`, `risk/`; isolation guarantees unaudited |
 | API server + CLI | Partial | `src/agency/api/server.py`, `api/routers/`, `src/agency/cli/main.py` (`agency` entry point) |
 | CI workflow | Exists, outcome unverified | `.github/workflows/ci.yml`, `cd.yml` exist; success/live operation not verified here |

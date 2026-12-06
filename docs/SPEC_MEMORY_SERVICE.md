@@ -1,6 +1,6 @@
 # The Agency memory service specification
 
-- Status: Proposed implementation contract. Inspected November 28, 2026 against local `68be516` and the current pilot working tree.
+- Status: Implemented as AMS in `src/agency/memory/service/` and the default memory backend; SMS has been removed. Originally inspected November 28, 2026 against local `68be516`.
 - Audience: The engineer or coding agent implementing the Agency's default memory service.
 - Outcome: A human or authorized agent can recall an old decision, see its source, and recover the last verified project checkpoint from a new conversation. The system keeps real Markdown files and respects private and shared workspace boundaries.
 

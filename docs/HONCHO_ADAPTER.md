@@ -1,6 +1,10 @@
 # Honcho memory adapter
 
-Honcho is optional and off by default. The default SMS memory is unchanged.
+> Superseded: the Honcho adapter has been removed. The memory factory always
+> builds AMS (`src/agency/memory/service/`) and never imports Honcho. This
+> document records the original optional-mirror design.
+
+Honcho was optional and off by default. The default memory is now AMS.
 
 ## Enable
 
