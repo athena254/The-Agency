@@ -328,17 +328,19 @@ def test_new_version_with_different_digest_conflicts_until_approved(tmp_path: Pa
     assert len(reviewer.scanned) == 2  # re-vetted: never a shortcut
     assert registry.get("mini_add") is first_tool
     assert first_tool.import_provenance["manifest_version"] == "1.0.0"
-    assert registry.active_digest("mini_add") == "sha256:" + hashlib.sha256(
-        files["tool.py"]
-    ).hexdigest()
+    assert (
+        registry.active_digest("mini_add")
+        == "sha256:" + hashlib.sha256(files["tool.py"]).hexdigest()
+    )
     approved = _import(
         tmp_path, data2, files2, reviewer=reviewer, registry=registry, approve_revision=True
     )
     assert approved.state == "REGISTERED"
     assert registry.get("mini_add") is not first_tool
-    assert registry.active_digest("mini_add") == "sha256:" + hashlib.sha256(
-        files2["tool.py"]
-    ).hexdigest()
+    assert (
+        registry.active_digest("mini_add")
+        == "sha256:" + hashlib.sha256(files2["tool.py"]).hexdigest()
+    )
     assert registry.get("mini_add").import_provenance["manifest_version"] == "1.0.1"
 
 
@@ -402,9 +404,10 @@ def test_different_digest_keeps_old_artifact_and_provenance_until_approved(
     approved = _import(tmp_path, data2, files2, registry=registry, approve_revision=True)
     assert approved.state == "REGISTERED"
     assert registry.get("mini_add") is not old_tool
-    assert registry.active_digest("mini_add") == "sha256:" + hashlib.sha256(
-        files2["tool.py"]
-    ).hexdigest()
+    assert (
+        registry.active_digest("mini_add")
+        == "sha256:" + hashlib.sha256(files2["tool.py"]).hexdigest()
+    )
     assert registry.active_provenance("mini_add")["manifest_version"] == "1.0.1"
     assert _call(registry, 5, 2) == {"result": 9}
 

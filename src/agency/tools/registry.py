@@ -38,9 +38,7 @@ _TYPE_NAMES = ("string", "integer", "number", "boolean", "array", "object")
 _BETA_AUDIT_ERROR = "beta audit unavailable"
 
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-_LEDGER_STATES = frozenset(
-    {"REGISTERED", "APPROVED", "PUBLISHED", "ACTIVE", "REVOKED", "RETIRED"}
-)
+_LEDGER_STATES = frozenset({"REGISTERED", "APPROVED", "PUBLISHED", "ACTIVE", "REVOKED", "RETIRED"})
 
 # Fixed error vocabulary for per-agent allowlist denials (PLAN §3.5): the
 # caller gets a stable message, never the allowlist or its own input.
@@ -299,9 +297,7 @@ class ToolRegistry:
         if not isinstance(version, str):
             raise TypeError("invalid tool revision version")
         conn = self._ledger_conn()
-        row = conn.execute(
-            "SELECT digest FROM tool_revisions WHERE name = ?", (name,)
-        ).fetchone()
+        row = conn.execute("SELECT digest FROM tool_revisions WHERE name = ?", (name,)).fetchone()
         if row is not None:
             if str(row[0]) == digest:
                 if tool is not None and (name not in self._tools or approved):

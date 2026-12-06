@@ -302,9 +302,9 @@ def build_tool(
         registered=True,
         replayed=replayed,
         tool=tool if not register else None,
-        detail="already registered (idempotent)" if replayed else (
-            "approved revision activated" if active is not None else "registered"
-        ),
+        detail="already registered (idempotent)"
+        if replayed
+        else ("approved revision activated" if active is not None else "registered"),
     )
 
 
