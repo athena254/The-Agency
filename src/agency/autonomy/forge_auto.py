@@ -32,6 +32,7 @@ import hashlib
 import inspect
 import re
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,15 @@ class ToolBuildResult:
     report_id: str = ""
     registered: bool = False
     detail: str = ""
+    digest: str = ""
+    replayed: bool = False
+    digest_conflict: bool = False
+    tool: Any = None  # resolved Tool when registration is deferred by the caller
+
+
+def _registry_method(registry: Any, method: str) -> Callable[..., Any] | None:
+    candidate = getattr(registry, method, None)
+    return candidate if callable(candidate) else None
 
 
 def _check_name(name: str) -> str:
@@ -141,13 +151,18 @@ def build_tool(
     registry: Any = None,
     *,
     timeout_s: int = 120,
+    version: str = "",
+    approve_revision: bool = False,
+    register: bool = True,
 ) -> ToolBuildResult:
     """Build a tool through Forge gates; register iff PASS + self-publish.
 
     ``registry`` is an optional :class:`ToolRegistry`. When omitted, the
     tool is only verified (nothing is registered). Registration is
-    idempotent: if ``name`` is already registered, no duplicate is
-    attempted.
+    idempotent only for the same artifact digest: a different digest under
+    an existing name is a conflict unless ``approve_revision`` is explicit.
+    With ``register=False`` the revision is recorded but the tool is returned
+    on the result for the caller to activate after its own checks succeed.
     """
     _check_name(name)
     _check_source(code, "code", MAX_CODE_BYTES)
@@ -185,37 +200,111 @@ def build_tool(
             registered=False,
             detail="sha mismatch; self-publish refused",
         )
+    digest = f"sha256:{artifact_sha}"
     if registry is None:
         return ToolBuildResult(
             name=name,
             gate=report.gate,
             sha256=artifact_sha,
+            digest=digest,
             report_id=report.report_id,
             registered=False,
             detail="verified; no registry supplied",
+        )
+    active_lookup = _registry_method(registry, "active_digest")
+    active: str | None = None
+    if active_lookup is not None:
+        try:
+            active = active_lookup(name)
+        except Exception:  # noqa: BLE001 - an unreadable ledger cannot authorize registration
+            return ToolBuildResult(
+                name=name,
+                gate=report.gate,
+                sha256=artifact_sha,
+                digest=digest,
+                report_id=report.report_id,
+                registered=False,
+                digest_conflict=True,
+                detail="tool revision ledger unavailable; registration refused",
+            )
+    replayed = active == digest
+    conflict = active is not None and not replayed and approve_revision is not True
+    if conflict:
+        return ToolBuildResult(
+            name=name,
+            gate=report.gate,
+            sha256=artifact_sha,
+            digest=digest,
+            report_id=report.report_id,
+            registered=False,
+            digest_conflict=True,
+            detail=(
+                f"digest conflict for {name}: active {active} != {digest}; "
+                "an approved revision is required"
+            ),
         )
     try:
         existing = {spec.name for spec in registry.list_specs()}
     except Exception:  # noqa: BLE001 - idempotency probe must not crash builds
         existing = set()
-    if name in existing:
+    if active is None and name in existing:
         return ToolBuildResult(
             name=name,
             gate=report.gate,
             sha256=artifact_sha,
+            digest=digest,
             report_id=report.report_id,
             registered=True,
+            replayed=True,
             detail="already registered (idempotent)",
         )
     tool = _resolve_tool(code, name)
-    registry.register(tool)
+    record = _registry_method(registry, "record_revision")
+    if record is not None:
+        try:
+            outcome = record(
+                name,
+                digest,
+                version=version,
+                approved=approve_revision,
+                tool=tool if register else None,
+            )
+        except Exception as exc:  # noqa: BLE001 - never register past a ledger failure
+            return ToolBuildResult(
+                name=name,
+                gate=report.gate,
+                sha256=artifact_sha,
+                digest=digest,
+                report_id=report.report_id,
+                registered=False,
+                digest_conflict=True,
+                detail=f"tool revision ledger refused registration: {type(exc).__name__}",
+            )
+        if outcome == "CONFLICT":
+            return ToolBuildResult(
+                name=name,
+                gate=report.gate,
+                sha256=artifact_sha,
+                digest=digest,
+                report_id=report.report_id,
+                registered=False,
+                digest_conflict=True,
+                detail=f"digest conflict for {name}: approved revision required",
+            )
+    elif name not in existing and register:
+        registry.register(tool)
     return ToolBuildResult(
         name=name,
         gate=report.gate,
         sha256=artifact_sha,
+        digest=digest,
         report_id=report.report_id,
         registered=True,
-        detail="registered",
+        replayed=replayed,
+        tool=tool if not register else None,
+        detail="already registered (idempotent)" if replayed else (
+            "approved revision activated" if active is not None else "registered"
+        ),
     )
 
 

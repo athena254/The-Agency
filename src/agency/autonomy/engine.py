@@ -313,9 +313,10 @@ def run_autonomous(
                 "self_publish",
                 {
                     "tool": t,
-                    "published": result.gate == "PASS",
+                    "published": result.gate == "PASS" and not result.digest_conflict,
                     "registered": result.registered,
                     "gate": result.gate,
+                    "digest_conflict": result.digest_conflict,
                     "report_id": result.report_id,
                     "sha256": result.sha256,
                 },

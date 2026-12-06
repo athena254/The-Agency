@@ -10,12 +10,15 @@ registration with provenance metadata. Fetch is always injected; the default
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agency.tools.base import ToolContext
 from agency.tools.importing import compute_content_hash, import_tool
 from agency.tools.registry import ToolRegistry
 from agency.tools.reviewer import ToolReviewVerdict
@@ -306,13 +309,14 @@ def test_reimport_same_version_reruns_everything_idempotently(tmp_path: Path) ->
     assert "idempotent" in second.detail
 
 
-def test_new_version_with_new_code_reruns_gates_and_review(tmp_path: Path) -> None:
+def test_new_version_with_different_digest_conflicts_until_approved(tmp_path: Path) -> None:
     data, files = _manifest_data()
     registry = ToolRegistry()
     reviewer = FakeReviewer()
     assert (
         _import(tmp_path, data, files, reviewer=reviewer, registry=registry).state == "REGISTERED"
     )
+    first_tool = registry.get("mini_add")
     new_tool = TOOL_PY.replace(
         'return {"result": int(args.get("a", 0)) + int(args.get("b", 0))}',
         'return {"result": int(args.get("a", 0)) - int(args.get("b", 0))}',
@@ -320,8 +324,162 @@ def test_new_version_with_new_code_reruns_gates_and_review(tmp_path: Path) -> No
     new_test = TEST_PY.replace('== {"result": 5}', '== {"result": -1}')
     data2, files2 = _manifest_data(version="1.0.1", tool_py=new_tool, test_py=new_test)
     result = _import(tmp_path, data2, files2, reviewer=reviewer, registry=registry)
-    assert result.state == "REGISTERED"
+    assert result.state == "DIGEST_CONFLICT"
     assert len(reviewer.scanned) == 2  # re-vetted: never a shortcut
-    assert [s.name for s in registry.list_specs()] == ["mini_add"]
+    assert registry.get("mini_add") is first_tool
+    assert first_tool.import_provenance["manifest_version"] == "1.0.0"
+    assert registry.active_digest("mini_add") == "sha256:" + hashlib.sha256(
+        files["tool.py"]
+    ).hexdigest()
+    approved = _import(
+        tmp_path, data2, files2, reviewer=reviewer, registry=registry, approve_revision=True
+    )
+    assert approved.state == "REGISTERED"
+    assert registry.get("mini_add") is not first_tool
+    assert registry.active_digest("mini_add") == "sha256:" + hashlib.sha256(
+        files2["tool.py"]
+    ).hexdigest()
+    assert registry.get("mini_add").import_provenance["manifest_version"] == "1.0.1"
+
+
+# --- digest ledger: replay, conflict, restart ---------------------------------
+
+
+def _call(registry: ToolRegistry, a: int, b: int) -> dict[str, Any]:
+    ctx = ToolContext(agent_id="tester", task_id="t1")
+    result = asyncio.run(registry.call("mini_add", {"a": a, "b": b}, ctx))
+    assert result.ok, result.error
+    assert result.tool == "mini_add"
+    return result.output
+
+
+def test_same_digest_replay_returns_existing_tool_without_overwriting_provenance(
+    tmp_path: Path,
+) -> None:
+    data, files = _manifest_data()
+    registry = ToolRegistry()
+    first = _import(tmp_path, data, files, registry=registry)
+    assert first.state == "REGISTERED"
     tool = registry.get("mini_add")
-    assert tool.import_provenance["manifest_version"] == "1.0.1"
+    provenance = tool.import_provenance
+    ledger_provenance = registry.active_provenance("mini_add")
+    digest = "sha256:" + hashlib.sha256(files["tool.py"]).hexdigest()
+    assert registry.active_digest("mini_add") == digest
+
+    second = _import(tmp_path, data, files, registry=registry)
+
+    assert second.state == "REGISTERED"
+    assert registry.get("mini_add") is tool
+    assert tool.import_provenance is provenance
+    assert registry.active_provenance("mini_add") == ledger_provenance
+    assert registry.active_digest("mini_add") == digest
+
+
+def test_different_digest_keeps_old_artifact_and_provenance_until_approved(
+    tmp_path: Path,
+) -> None:
+    data, files = _manifest_data()
+    registry = ToolRegistry()
+    assert _import(tmp_path, data, files, registry=registry).state == "REGISTERED"
+    old_tool = registry.get("mini_add")
+    old_digest = registry.active_digest("mini_add")
+    old_provenance = registry.active_provenance("mini_add")
+    assert old_provenance is not None
+
+    new_tool_py = TOOL_PY.replace('args.get("b", 0))}', 'args.get("b", 0)) * 2}')
+    new_test_py = TEST_PY.replace('== {"result": 5}', '== {"result": 8}')
+    data2, files2 = _manifest_data(version="1.0.1", tool_py=new_tool_py, test_py=new_test_py)
+    conflict = _import(tmp_path, data2, files2, registry=registry)
+
+    assert conflict.state == "DIGEST_CONFLICT"
+    assert "conflict" in conflict.detail.lower()
+    assert registry.get("mini_add") is old_tool
+    assert old_tool.import_provenance["manifest_version"] == "1.0.0"
+    assert registry.active_digest("mini_add") == old_digest
+    assert registry.active_provenance("mini_add") == old_provenance
+    assert _call(registry, 5, 2) == {"result": 7}
+
+    approved = _import(tmp_path, data2, files2, registry=registry, approve_revision=True)
+    assert approved.state == "REGISTERED"
+    assert registry.get("mini_add") is not old_tool
+    assert registry.active_digest("mini_add") == "sha256:" + hashlib.sha256(
+        files2["tool.py"]
+    ).hexdigest()
+    assert registry.active_provenance("mini_add")["manifest_version"] == "1.0.1"
+    assert _call(registry, 5, 2) == {"result": 9}
+
+
+def test_restart_over_same_ledger_agrees_on_behavior_digest_and_provenance(
+    tmp_path: Path,
+) -> None:
+    ledger = tmp_path / "tool-ledger.db"
+    data, files = _manifest_data()
+    first = ToolRegistry(ledger_path=ledger)
+    assert _import(tmp_path, data, files, registry=first).state == "REGISTERED"
+    digest = first.active_digest("mini_add")
+    provenance = first.active_provenance("mini_add")
+    executed = _call(first, 4, 6)
+    assert executed == {"result": 10}
+    first.close()
+
+    restarted = ToolRegistry(ledger_path=ledger)
+    assert _import(tmp_path, data, files, registry=restarted).state == "REGISTERED"
+    assert restarted.active_digest("mini_add") == digest
+    assert "sha256:" + hashlib.sha256(files["tool.py"]).hexdigest() == digest
+    assert restarted.active_provenance("mini_add") == provenance
+    assert restarted.active_provenance("mini_add")["content_hash"] == provenance["content_hash"]
+    assert _call(restarted, 4, 6) == executed
+    restarted.close()
+
+
+def test_provenance_refusal_leaves_no_live_tool(tmp_path: Path) -> None:
+    class FlakyProvenanceRegistry(ToolRegistry):
+        refuse = True
+
+        def record_provenance(self, name: str, digest: str, payload: dict[str, Any]) -> bool:
+            if self.refuse:
+                return False
+            return super().record_provenance(name, digest, payload)
+
+    data, files = _manifest_data()
+    registry = FlakyProvenanceRegistry()
+    refused = _import(tmp_path, data, files, registry=registry)
+    assert refused.state == "DIGEST_CONFLICT"
+    assert registry.list_specs() == []
+    assert registry.active_provenance("mini_add") is None
+
+    registry.refuse = False
+    retried = _import(tmp_path, data, files, registry=registry)
+    assert retried.state == "REGISTERED"
+    assert [spec.name for spec in registry.list_specs()] == ["mini_add"]
+    assert registry.active_provenance("mini_add") is not None
+
+
+def test_activation_conflict_fails_closed(tmp_path: Path) -> None:
+    class ConflictingActivationRegistry(ToolRegistry):
+        def __init__(self) -> None:
+            super().__init__()
+            self.calls = 0
+
+        def record_revision(
+            self,
+            name: str,
+            digest: str,
+            *,
+            version: str = "",
+            tool: Any = None,
+            approved: bool = False,
+        ) -> str:
+            self.calls += 1
+            if self.calls > 1:  # build_tool's staging call succeeds; activation loses the race
+                return "CONFLICT"
+            return super().record_revision(
+                name, digest, version=version, tool=tool, approved=approved
+            )
+
+    data, files = _manifest_data()
+    registry = ConflictingActivationRegistry()
+    result = _import(tmp_path, data, files, registry=registry)
+    assert result.state == "DIGEST_CONFLICT"
+    assert "not activated" in result.detail
+    assert registry.list_specs() == []

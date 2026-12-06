@@ -319,6 +319,7 @@ ImportState = Literal[
     "REVIEW_FAILED",
     "REVIEWER_UNAVAILABLE",
     "HASH_MISMATCH",
+    "DIGEST_CONFLICT",
 ]
 
 
@@ -354,6 +355,16 @@ def _attach_provenance(tool: Any, payload: dict[str, Any]) -> bool:
     return True
 
 
+def _is_live(registry: Any, name: str) -> bool:
+    specs = getattr(registry, "list_specs", None)
+    if not callable(specs):
+        return False
+    try:
+        return any(spec.name == name for spec in specs())
+    except Exception:  # noqa: BLE001 - a liveness probe never authorizes activation
+        return False
+
+
 def import_tool(
     manifest_path: str | Path,
     *,
@@ -361,6 +372,7 @@ def import_tool(
     registry: Any = None,
     fetch: Callable[[str, str], Mapping[str, bytes]] | None = None,
     tests_timeout_s: int = DEFAULT_TESTS_TIMEOUT_S,
+    approve_revision: bool = False,
 ) -> ToolImportResult:
     """Import a pinned Python tool package through the Forge gates + review.
 
@@ -376,7 +388,10 @@ def import_tool(
     ``registry`` (optional) receives the tool via the same idempotent
     ``build_tool`` path used for Forge-built tools; provenance metadata is
     attached as ``import_provenance`` on each registered tool object, or
-    carried in the result detail when attachment is impossible.
+    carried in the result detail when attachment is impossible. A replay of
+    the same artifact digest keeps the registered tool and its provenance;
+    a different digest under the same name is a ``DIGEST_CONFLICT`` unless
+    ``approve_revision=True`` explicitly activates the new revision.
     """
     if fetch is None:
         raise ValueError(
@@ -486,10 +501,25 @@ def import_tool(
     if registry is not None:
         for entry in manifest.tools:
             result = build_tool(
-                entry.name, tool_code, test_code, registry, timeout_s=tests_timeout_s
+                entry.name,
+                tool_code,
+                test_code,
+                registry,
+                timeout_s=tests_timeout_s,
+                version=manifest.version,
+                approve_revision=approve_revision,
+                register=False,  # activate only after provenance succeeds
             )
             if result.report_id:
                 report_ids_list.append(result.report_id)
+            if result.digest_conflict:
+                return ToolImportResult(
+                    name=manifest.name,
+                    state="DIGEST_CONFLICT",
+                    report_ids=tuple(report_ids_list),
+                    review=verdict,
+                    detail=result.detail,
+                )
             if result.gate != "PASS":
                 return ToolImportResult(
                     name=manifest.name,
@@ -501,7 +531,6 @@ def import_tool(
                         f"({result.gate}); import stays quarantined"
                     ),
                 )
-            registered.append(f"{entry.name} ({result.detail})")
             payload = {
                 **manifest.provenance.model_dump(),
                 "manifest_name": manifest.name,
@@ -513,6 +542,52 @@ def import_tool(
                 },
                 "review": review_summary,
             }
+            if result.replayed and _is_live(registry, entry.name):
+                registered.append(f"{entry.name} (idempotent replay; provenance preserved)")
+                continue
+            record = getattr(registry, "record_provenance", None)
+            if callable(record):
+                try:
+                    agreed = record(entry.name, result.digest, payload)
+                except Exception:  # noqa: BLE001 - provenance never outruns a digest check
+                    agreed = False
+                if agreed is not True:
+                    return ToolImportResult(
+                        name=manifest.name,
+                        state="DIGEST_CONFLICT",
+                        report_ids=tuple(report_ids_list),
+                        review=verdict,
+                        detail=(
+                            f"provenance for {entry.name} was not recorded: active digest "
+                            "disagrees with the built artifact; import stays quarantined"
+                        ),
+                    )
+            # Only now make the tool live: a provenance refusal must leave no
+            # live tool behind, even though the revision was already recorded.
+            revisions = getattr(registry, "record_revision", None)
+            if callable(revisions):
+                outcome = revisions(
+                    entry.name,
+                    result.digest,
+                    version=manifest.version,
+                    approved=approve_revision,
+                    tool=result.tool,
+                )
+                if outcome not in ("REPLAY", "ACTIVATED", "REGISTERED"):
+                    return ToolImportResult(
+                        name=manifest.name,
+                        state="DIGEST_CONFLICT",
+                        report_ids=tuple(report_ids_list),
+                        review=verdict,
+                        detail=(
+                            f"revision for {entry.name} was not activated ({outcome}): "
+                            "active digest disagrees with the built artifact; "
+                            "import stays quarantined"
+                        ),
+                    )
+            else:
+                registry.register(result.tool)
+            registered.append(f"{entry.name} ({result.detail})")
             if not _attach_provenance(registry.get(entry.name), payload):
                 unattached.append(entry.name)
         detail = "registered " + ", ".join(registered)

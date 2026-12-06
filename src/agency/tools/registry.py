@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import re
+import sqlite3
 import time
 from collections.abc import Iterable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -32,6 +36,11 @@ logger = structlog.get_logger(__name__)
 _TYPE_NAMES = ("string", "integer", "number", "boolean", "array", "object")
 
 _BETA_AUDIT_ERROR = "beta audit unavailable"
+
+_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_LEDGER_STATES = frozenset(
+    {"REGISTERED", "APPROVED", "PUBLISHED", "ACTIVE", "REVOKED", "RETIRED"}
+)
 
 # Fixed error vocabulary for per-agent allowlist denials (PLAN §3.5): the
 # caller gets a stable message, never the allowlist or its own input.
@@ -176,6 +185,7 @@ class ToolRegistry:
         owner_policy: OwnerToolPolicy | None = None,
         owner_memory_scope: Any | None = None,
         owner_recovery: OwnerRecovery | None = None,
+        ledger_path: str | Path | None = None,
     ) -> None:
         from agency.admission.policy import OwnerToolPolicy
 
@@ -197,10 +207,151 @@ class ToolRegistry:
         self._beta_policy = beta_policy
         self._beta_suspended = False
         self._log = structlog.get_logger(__name__)
+        path = str(ledger_path) if ledger_path is not None else ":memory:"
+        if path != ":memory:" and not Path(path).parent.exists():
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._ledger = sqlite3.connect(path)
+        if path != ":memory:":
+            self._ledger.execute("PRAGMA journal_mode=WAL")
+        self._ledger.execute("PRAGMA synchronous=FULL")
+        self._ledger.execute(
+            "CREATE TABLE IF NOT EXISTS tool_revisions ("
+            "name TEXT PRIMARY KEY, digest TEXT NOT NULL, version TEXT NOT NULL, "
+            "provenance TEXT NOT NULL, state TEXT NOT NULL)"
+        )
+        self._ledger.commit()
 
     @property
     def _strict(self) -> bool:
         return self._beta_policy is not None or self._owner_policy is not None
+
+    def close(self) -> None:
+        """Close the revision ledger (idempotent)."""
+        conn, self._ledger = self._ledger, None
+        if conn is not None:
+            conn.close()
+
+    def _ledger_conn(self) -> sqlite3.Connection:
+        if self._ledger is None:
+            raise RuntimeError("tool revision ledger is closed")
+        return self._ledger
+
+    @staticmethod
+    def _valid_digest(digest: Any) -> bool:
+        return isinstance(digest, str) and _DIGEST_RE.match(digest) is not None
+
+    def active_digest(self, name: str) -> str | None:
+        """Return the digest of the active revision, or None if unrevisioned."""
+        if not isinstance(name, str):
+            return None
+        row = (
+            self._ledger_conn()
+            .execute("SELECT digest FROM tool_revisions WHERE name = ?", (name,))
+            .fetchone()
+        )
+        return str(row[0]) if row is not None else None
+
+    def active_provenance(self, name: str) -> dict[str, Any] | None:
+        """Return the recorded provenance of the active revision, if any."""
+        if not isinstance(name, str):
+            return None
+        row = (
+            self._ledger_conn()
+            .execute("SELECT provenance FROM tool_revisions WHERE name = ?", (name,))
+            .fetchone()
+        )
+        if row is None or not row[0]:
+            return None
+        try:
+            payload = json.loads(str(row[0]))
+        except (TypeError, ValueError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def active_state(self, name: str) -> str:
+        """Return the active lifecycle state for capability projection."""
+        row = (
+            self._ledger_conn()
+            .execute("SELECT state FROM tool_revisions WHERE name = ?", (name,))
+            .fetchone()
+            if isinstance(name, str)
+            else None
+        )
+        return str(row[0]) if row is not None else "REGISTERED"
+
+    def record_revision(
+        self,
+        name: str,
+        digest: str,
+        *,
+        version: str = "",
+        tool: Tool | None = None,
+        approved: bool = False,
+    ) -> str:
+        """Record a built artifact; return REGISTERED/REPLAY/CONFLICT/ACTIVATED.
+
+        A replay never replaces a live tool or its provenance. A different
+        digest only activates with an explicit approval, and activation clears
+        provenance so it cannot describe the superseded artifact.
+        """
+        if not isinstance(name, str) or not name or not self._valid_digest(digest):
+            raise ValueError("invalid tool revision name or digest")
+        if not isinstance(version, str):
+            raise ValueError("invalid tool revision version")
+        conn = self._ledger_conn()
+        row = conn.execute(
+            "SELECT digest FROM tool_revisions WHERE name = ?", (name,)
+        ).fetchone()
+        if row is not None:
+            if str(row[0]) == digest:
+                if tool is not None and (name not in self._tools or approved):
+                    self._tools[name] = tool
+                return "REPLAY"
+            if approved is not True:
+                return "CONFLICT"
+            with conn:
+                conn.execute(
+                    "UPDATE tool_revisions SET digest = ?, version = ?, "
+                    "provenance = '', state = 'REGISTERED' WHERE name = ?",
+                    (digest, version, name),
+                )
+            if tool is not None:
+                self._tools[name] = tool
+            return "ACTIVATED"
+        with conn:
+            conn.execute(
+                "INSERT INTO tool_revisions "
+                "(name, digest, version, provenance, state) VALUES (?, ?, ?, '', 'REGISTERED')",
+                (name, digest, version),
+            )
+        if tool is not None:
+            self._tools[name] = tool
+        return "REGISTERED"
+
+    def record_provenance(self, name: str, digest: str, payload: dict[str, Any]) -> bool:
+        """Attach provenance only when it describes the active artifact."""
+        if not isinstance(payload, dict) or self.active_digest(name) != digest:
+            return False
+        conn = self._ledger_conn()
+        with conn:
+            conn.execute(
+                "UPDATE tool_revisions SET provenance = ? WHERE name = ?",
+                (
+                    json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str),
+                    name,
+                ),
+            )
+        return True
+
+    def set_state(self, name: str, state: str) -> None:
+        """Set the publication state of a revisioned tool (fail closed)."""
+        if state not in _LEDGER_STATES:
+            raise ValueError(f"invalid tool state: {state!r}")
+        if self.active_digest(name) is None:
+            raise ToolError(f"unknown tool revision: {name}", tool=name)
+        conn = self._ledger_conn()
+        with conn:
+            conn.execute("UPDATE tool_revisions SET state = ? WHERE name = ?", (state, name))
 
     def register(self, tool: Tool) -> None:
         """Register a tool; raises ToolError on duplicate name."""

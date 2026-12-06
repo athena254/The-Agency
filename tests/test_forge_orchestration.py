@@ -259,6 +259,30 @@ def test_import_orders_do_not_cycle() -> None:
         assert proc.returncode == 0, proc.stderr[-800:]
 
 
+def test_build_tool_job_refused_revision_is_failed(tmp_path, monkeypatch) -> None:
+    from agency.autonomy import forge_auto
+    from agency.autonomy.forge_auto import ToolBuildResult
+
+    refused = ToolBuildResult(
+        name="mini_add",
+        gate="PASS",
+        sha256="abc",
+        report_id="report-refused",
+        digest_conflict=True,
+        detail="digest conflict for mini_add: approved revision required",
+    )
+    monkeypatch.setattr(forge_auto, "build_tool", lambda *a, **k: refused)
+    ops = BlacksmithOps(str(tmp_path / "jobs.db"))
+    try:
+        ops.build_tool_job("mini_add", MINI_ADD_CODE, MINI_ADD_TESTS, ToolRegistry())
+        jobs = [j for j in ops.status().recent if j.report_id == "report-refused"]
+        assert len(jobs) == 1
+        assert jobs[0].state is JobState.FAILED
+        assert "digest conflict" in jobs[0].failure_detail
+    finally:
+        ops.close()
+
+
 def test_build_tool_job_uses_real_gates(tmp_path) -> None:
     ops, events = _ops(tmp_path, lambda *a, **k: _report())
     registry = ToolRegistry()

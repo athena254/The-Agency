@@ -1272,16 +1272,17 @@ class BlacksmithOps:
 
         result = build_tool(name, code, tests, registry)
         now = _now()
+        passed = result.gate == "PASS" and not result.digest_conflict
         job = ForgeJob(
             job_id=str(uuid4()),
             title=f"tool:{name}"[:MAX_TITLE_CHARS],
             task=f"build tool {name}",
-            state=JobState.PASSED if result.gate == "PASS" else JobState.FAILED,
+            state=JobState.PASSED if passed else JobState.FAILED,
             attempts=1,
             report_id=result.report_id,
             gate=result.gate,
             artifact_sha256=result.sha256,
-            failure_detail="" if result.gate == "PASS" else result.detail[:MAX_DETAIL_CHARS],
+            failure_detail="" if passed else result.detail[:MAX_DETAIL_CHARS],
             created_at=now,
             updated_at=now,
         )

@@ -7,6 +7,7 @@ import hashlib
 from agency.agents.planner import AgentPlanner
 from agency.agents.registry import AgentRegistry
 from agency.autonomy.engine import run_autonomous
+from agency.autonomy.forge_auto import ToolBuildResult
 from agency.forge.orchestration import BlacksmithOps
 from agency.tools.registry import ToolRegistry
 
@@ -91,6 +92,29 @@ def test_real_pass_publishes_real_evidence(tmp_path) -> None:
         assert payload["sha256"] != hashlib.sha256(b"mini_add").hexdigest()
     finally:
         ops.close()
+
+
+def test_refused_revision_never_claims_publication() -> None:
+    refused = ToolBuildResult(
+        name="mini_add",
+        gate="PASS",
+        sha256=hashlib.sha256(MINI_ADD_CODE.encode("utf-8")).hexdigest(),
+        registered=False,
+        detail="digest conflict for mini_add: approved revision required",
+        digest_conflict=True,
+    )
+
+    class RefusingOps:
+        def build_tool_job(self, *args, **kwargs):
+            return refused
+
+    res = _run(ops=RefusingOps(), specs={"mini_add": (MINI_ADD_CODE, MINI_ADD_TESTS)})
+    events = [e for e in _forge(res) if e.action == "self_publish"]
+    assert len(events) == 1
+    payload = events[0].payload
+    assert payload["published"] is False
+    assert payload["digest_conflict"] is True
+    assert payload["registered"] is False
 
 
 def test_real_fail_never_publishes(tmp_path) -> None:
