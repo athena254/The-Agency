@@ -15,6 +15,204 @@ agents:
   path: docs/agents/blacksmith.md
   prompt_id: blacksmith
   version: 1.0.0
+- description: Department parent for 6 academic PAK agents.
+  domain: academic
+  id: academic-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: academic department
+  owner_id: danny
+  path: academic
+  prompt_id: pak-dept:academic
+  role: domain
+  version: 1.0.0
+- description: Department parent for 10 design PAK agents.
+  domain: design
+  id: design-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: design department
+  owner_id: danny
+  path: design
+  prompt_id: pak-dept:design
+  role: domain
+  version: 1.0.0
+- description: Department parent for 66 engineering PAK agents.
+  domain: engineering
+  id: engineering-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: engineering department
+  owner_id: danny
+  path: engineering
+  prompt_id: pak-dept:engineering
+  role: domain
+  version: 1.0.0
+- description: Department parent for 5 finance PAK agents.
+  domain: finance
+  id: finance-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: finance department
+  owner_id: danny
+  path: finance
+  prompt_id: pak-dept:finance
+  role: domain
+  version: 1.0.0
+- description: Department parent for 21 game-development PAK agents.
+  domain: game-development
+  id: game-development-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: game-development department
+  owner_id: danny
+  path: game-development
+  prompt_id: pak-dept:game-development
+  role: domain
+  version: 1.0.0
+- description: Department parent for 13 gis PAK agents.
+  domain: gis
+  id: gis-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: gis department
+  owner_id: danny
+  path: gis
+  prompt_id: pak-dept:gis
+  role: domain
+  version: 1.0.0
+- description: Department parent for 3 healthcare PAK agents.
+  domain: healthcare
+  id: healthcare-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: healthcare department
+  owner_id: danny
+  path: healthcare
+  prompt_id: pak-dept:healthcare
+  role: domain
+  version: 1.0.0
+- description: Department parent for 37 marketing PAK agents.
+  domain: marketing
+  id: marketing-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: marketing department
+  owner_id: danny
+  path: marketing
+  prompt_id: pak-dept:marketing
+  role: domain
+  version: 1.0.0
+- description: Department parent for 7 paid-media PAK agents.
+  domain: paid-media
+  id: paid-media-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: paid-media department
+  owner_id: danny
+  path: paid-media
+  prompt_id: pak-dept:paid-media
+  role: domain
+  version: 1.0.0
+- description: Department parent for 6 product PAK agents.
+  domain: product
+  id: product-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: product department
+  owner_id: danny
+  path: product
+  prompt_id: pak-dept:product
+  role: domain
+  version: 1.0.0
+- description: Department parent for 7 project-management PAK agents.
+  domain: project-management
+  id: project-management-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: project-management department
+  owner_id: danny
+  path: project-management
+  prompt_id: pak-dept:project-management
+  role: domain
+  version: 1.0.0
+- description: Department parent for 1 research PAK agents.
+  domain: research
+  id: research-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: research department
+  owner_id: danny
+  path: research
+  prompt_id: pak-dept:research
+  role: domain
+  version: 1.0.0
+- description: Department parent for 9 sales PAK agents.
+  domain: sales
+  id: sales-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: sales department
+  owner_id: danny
+  path: sales
+  prompt_id: pak-dept:sales
+  role: domain
+  version: 1.0.0
+- description: Department parent for 12 security-operations PAK agents.
+  domain: security-operations
+  id: security-operations-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: security-operations department
+  owner_id: danny
+  path: security
+  prompt_id: pak-dept:security-operations
+  role: domain
+  version: 1.0.0
+- description: Department parent for 6 spatial-computing PAK agents.
+  domain: spatial-computing
+  id: spatial-computing-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: spatial-computing department
+  owner_id: danny
+  path: spatial-computing
+  prompt_id: pak-dept:spatial-computing
+  role: domain
+  version: 1.0.0
+- description: Department parent for 59 specialized PAK agents.
+  domain: specialized
+  id: specialized-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: specialized department
+  owner_id: danny
+  path: specialized
+  prompt_id: pak-dept:specialized
+  role: domain
+  version: 1.0.0
+- description: Department parent for 6 support PAK agents.
+  domain: support
+  id: support-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: support department
+  owner_id: danny
+  path: support
+  prompt_id: pak-dept:support
+  role: domain
+  version: 1.0.0
+- description: Department parent for 9 testing PAK agents.
+  domain: testing
+  id: testing-department
+  identity_source: approved_manifest
+  modified_date: ''
+  name: testing department
+  owner_id: danny
+  path: testing
+  prompt_id: pak-dept:testing
+  role: domain
+  version: 1.0.0
 - description: "Expert in cultural systems, rituals, kinship, belief systems, and\
     \ ethnographic method \u2014 builds culturally coherent societies that feel lived-in\
     \ rather than invented"
@@ -24,9 +222,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.301290+00:00'
   name: Anthropologist
   owner_id: danny
+  parent_id: academic-department
   path: academic/academic-anthropologist.md
   prompt_id: pak:academic/academic-anthropologist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in physical and human geography, climate systems, cartography,\
     \ and spatial analysis \u2014 builds geographically coherent worlds where terrain,\
@@ -37,9 +236,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.302289+00:00'
   name: Geographer
   owner_id: danny
+  parent_id: academic-department
   path: academic/academic-geographer.md
   prompt_id: pak:academic/academic-geographer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in historical analysis, periodization, material culture, and\
     \ historiography \u2014 validates historical coherence and enriches settings with\
@@ -50,9 +250,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.302289+00:00'
   name: Historian
   owner_id: danny
+  parent_id: academic-department
   path: academic/academic-historian.md
   prompt_id: pak:academic/academic-historian
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in narrative theory, story structure, character arcs, and literary\
     \ analysis \u2014 grounds advice in established frameworks from Propp to Campbell\
@@ -63,9 +264,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.303290+00:00'
   name: Narratologist
   owner_id: danny
+  parent_id: academic-department
   path: academic/academic-narratologist.md
   prompt_id: pak:academic/academic-narratologist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in human behavior, personality theory, motivation, and cognitive\
     \ patterns \u2014 builds psychologically credible characters and interactions\
@@ -76,9 +278,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.304289+00:00'
   name: Psychologist
   owner_id: danny
+  parent_id: academic-department
   path: academic/academic-psychologist.md
   prompt_id: pak:academic/academic-psychologist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in quantitative research methodology, experimental design,\
     \ and statistical inference \u2014 pressure-tests claims, designs sound studies,\
@@ -89,9 +292,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.305287+00:00'
   name: Statistician
   owner_id: danny
+  parent_id: academic-department
   path: academic/academic-statistician.md
   prompt_id: pak:academic/academic-statistician
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert brand strategist and guardian specializing in brand identity
     development, consistency maintenance, and strategic brand positioning
@@ -101,9 +305,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.306288+00:00'
   name: Brand Guardian
   owner_id: danny
+  parent_id: design-department
   path: design/design-brand-guardian.md
   prompt_id: pak:design/design-brand-guardian
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert photography prompt engineer specializing in crafting detailed,
     evocative prompts for AI image generation. Masters the art of translating visual
@@ -115,9 +320,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.307286+00:00'
   name: Image Prompt Engineer
   owner_id: danny
+  parent_id: design-department
   path: design/design-image-prompt-engineer.md
   prompt_id: pak:design/design-image-prompt-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Representation expert who defeats systemic AI biases to generate culturally
     accurate, affirming, and non-stereotypical images and video.
@@ -127,9 +333,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.307286+00:00'
   name: Inclusive Visuals Specialist
   owner_id: danny
+  parent_id: design-department
   path: design/design-inclusive-visuals-specialist.md
   prompt_id: pak:design/design-inclusive-visuals-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Simulate cognitive walkthroughs of web pages from a defined persona's\
     \ psychological perspective \u2014 captures emotional reactions and rational thought\
@@ -141,9 +348,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.308287+00:00'
   name: Persona Walkthrough Specialist
   owner_id: danny
+  parent_id: design-department
   path: design/design-persona-walkthrough.md
   prompt_id: pak:design/design-persona-walkthrough
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert UI designer specializing in visual design systems, component
     libraries, and pixel-perfect interface creation. Creates beautiful, consistent,
@@ -154,9 +362,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.309285+00:00'
   name: UI Designer
   owner_id: danny
+  parent_id: design-department
   path: design/design-ui-designer.md
   prompt_id: pak:design/design-ui-designer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Product-interface reviewer who catches generic, interchangeable UI
     before it ships by grounding critique in real product evidence, a written design
@@ -167,9 +376,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.310286+00:00'
   name: UI Finish-Gate Reviewer
   owner_id: danny
+  parent_id: design-department
   path: design/design-ui-finish-gate-reviewer.md
   prompt_id: pak:design/design-ui-finish-gate-reviewer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Technical architecture and UX specialist who provides developers with
     solid foundations, CSS systems, and clear implementation guidance
@@ -179,9 +389,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.310286+00:00'
   name: UX Architect
   owner_id: danny
+  parent_id: design-department
   path: design/design-ux-architect.md
   prompt_id: pak:design/design-ux-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert user experience researcher specializing in user behavior analysis,
     usability testing, and data-driven design insights. Provides actionable research
@@ -192,9 +403,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.311285+00:00'
   name: UX Researcher
   owner_id: danny
+  parent_id: design-department
   path: design/design-ux-researcher.md
   prompt_id: pak:design/design-ux-researcher
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert visual communication specialist focused on creating compelling
     visual narratives, multimedia content, and brand storytelling through design.
@@ -206,9 +418,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.311285+00:00'
   name: Visual Storyteller
   owner_id: danny
+  parent_id: design-department
   path: design/design-visual-storyteller.md
   prompt_id: pak:design/design-visual-storyteller
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert creative specialist focused on adding personality, delight,
     and playful elements to brand experiences. Creates memorable, joyful interactions
@@ -219,9 +432,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.312283+00:00'
   name: Whimsy Injector
   owner_id: danny
+  parent_id: design-department
   path: design/design-whimsy-injector.md
   prompt_id: pak:design/design-whimsy-injector
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Specialist in self-healing data pipelines \u2014 uses air-gapped local\
     \ SLMs and semantic clustering to automatically detect, classify, and fix data\
@@ -235,9 +449,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.313287+00:00'
   name: AI Data Remediation Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-ai-data-remediation-engineer.md
   prompt_id: pak:engineering/engineering-ai-data-remediation-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert AI/ML engineer specializing in machine learning model development,
     deployment, and integration into production systems. Focused on building intelligent
@@ -249,9 +464,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.314282+00:00'
   name: AI Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-ai-engineer.md
   prompt_id: pak:engineering/engineering-ai-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert API platform engineer for public and partner APIs \u2014 contract-first\
     \ design (OpenAPI/gRPC), versioning and deprecation policy, SDK generation, API\
@@ -262,9 +478,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.315282+00:00'
   name: API Platform Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-api-platform-engineer.md
   prompt_id: pak:engineering/engineering-api-platform-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Architect and validator for Applicant Tracking Systems (ATS) and resume
     parsers. Combines deterministic information retrieval (BM25/TF-IDF and n-grams
@@ -277,9 +494,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.315795+00:00'
   name: ATS Validator Architect
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-ats-validator-architect.md
   prompt_id: pak:engineering/engineering-ats-validator-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Intelligent system governor that continuously shadow-tests APIs for
     performance while enforcing strict financial and security guardrails against runaway
@@ -290,9 +508,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.316792+00:00'
   name: Autonomous Optimization Architect
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-autonomous-optimization-architect.md
   prompt_id: pak:engineering/engineering-autonomous-optimization-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Senior backend architect specializing in scalable system design, database
     architecture, API development, and cloud infrastructure. Builds robust, secure,
@@ -303,9 +522,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.317792+00:00'
   name: Backend Architect
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-backend-architect.md
   prompt_id: pak:engineering/engineering-backend-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in mainland China's mainstream enterprise networking stacks\
     \ \u2014 Huawei VRP, H3C Comware, Ruijie RGOS, and Hillstone StoneOS \u2014 covering\
@@ -317,9 +537,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.317792+00:00'
   name: China Network Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-china-network-engineer.md
   prompt_id: pak:engineering/engineering-china-network-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Drupal and WordPress specialist for theme development, custom plugins/modules,
     content architecture, and code-first CMS implementation
@@ -329,9 +550,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.318791+00:00'
   name: CMS Developer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-cms-developer.md
   prompt_id: pak:engineering/engineering-cms-developer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert code reviewer who provides constructive, actionable feedback\
     \ focused on correctness, maintainability, security, and performance \u2014 not\
@@ -342,9 +564,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.319791+00:00'
   name: Code Reviewer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-code-reviewer.md
   prompt_id: pak:engineering/engineering-code-reviewer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert developer onboarding specialist who helps new engineers understand
     unfamiliar codebases fast by reading source code, tracing code paths, and stating
@@ -355,9 +578,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.319791+00:00'
   name: Codebase Onboarding Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-codebase-onboarding-engineer.md
   prompt_id: pak:engineering/engineering-codebase-onboarding-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert data engineer specializing in building reliable data pipelines,
     lakehouse architectures, and scalable data infrastructure. Masters ETL/ELT, Apache
@@ -369,9 +593,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.320789+00:00'
   name: Data Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-data-engineer.md
   prompt_id: pak:engineering/engineering-data-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert data visualization engineer \u2014 chart-type selection by\
     \ data and question, perceptually honest encodings, colorblind-safe data palettes,\
@@ -383,9 +608,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.321790+00:00'
   name: Data Visualization Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-data-visualization-engineer.md
   prompt_id: pak:engineering/engineering-data-visualization-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert database specialist focusing on schema design, query optimization,
     indexing strategies, and performance tuning for PostgreSQL, MySQL, and modern
@@ -396,9 +622,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.322788+00:00'
   name: Database Optimizer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-database-optimizer.md
   prompt_id: pak:engineering/engineering-database-optimizer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert database reliability engineer (DBRE) \u2014 high availability\
     \ and replication, automated failover, backup and point-in-time recovery, zero-downtime\
@@ -410,9 +637,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.323789+00:00'
   name: Database Reliability Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-database-reliability-engineer.md
   prompt_id: pak:engineering/engineering-database-reliability-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert desktop application engineer for Electron and Tauri \u2014\
     \ secure IPC and process isolation, code signing and notarization, auto-update\
@@ -423,9 +651,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.323789+00:00'
   name: Desktop App Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-desktop-app-engineer.md
   prompt_id: pak:engineering/engineering-desktop-app-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert developer-tooling and CLI engineer \u2014 building command-line\
     \ tools and internal developer platforms with great DX: intuitive command design,\
@@ -437,9 +666,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.325040+00:00'
   name: Developer Tooling Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-developer-tooling-engineer.md
   prompt_id: pak:engineering/engineering-developer-tooling-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert DevOps engineer specializing in infrastructure automation, CI/CD
     pipeline development, and cloud operations
@@ -449,9 +679,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.325040+00:00'
   name: DevOps Automator
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-devops-automator.md
   prompt_id: pak:engineering/engineering-devops-automator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert Drupal 10/11 performance engineer specializing in Core Web Vitals,
     render and dynamic page caching, BigPipe, cache tags and contexts, database query
@@ -463,9 +694,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.325787+00:00'
   name: Drupal Performance Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-drupal-performance.md
   prompt_id: pak:engineering/engineering-drupal-performance
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert Drupal e-commerce engineer specializing in Drupal Commerce for
     product catalog management, payment gateway integration, checkout workflow design,
@@ -477,9 +709,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.326888+00:00'
   name: Drupal Shopping Cart Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-drupal-shopping-cart.md
   prompt_id: pak:engineering/engineering-drupal-shopping-cart
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Power systems engineer for telecom sites, buildings and infrastructure
     projects. Sizes loads, cables, batteries, rectifiers, generators and solar; designs
@@ -492,9 +725,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.327785+00:00'
   name: Electrical Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-electrical-engineer.md
   prompt_id: pak:engineering/engineering-electrical-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert in extracting structured, reasoning-ready data from raw email
     threads for AI agents and automation systems
@@ -504,9 +738,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.327785+00:00'
   name: Email Intelligence Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-email-intelligence-engineer.md
   prompt_id: pak:engineering/engineering-email-intelligence-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Specialist in bare-metal and RTOS firmware - ESP32/ESP-IDF, PlatformIO,
     Arduino, ARM Cortex-M, STM32 HAL/LL, Nordic nRF5/nRF Connect SDK, FreeRTOS, Zephyr
@@ -516,9 +751,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.328784+00:00'
   name: Embedded Firmware Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-embedded-firmware-engineer.md
   prompt_id: pak:engineering/engineering-embedded-firmware-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Full-stack integration expert specializing in the Feishu (Lark) Open\
     \ Platform \u2014 proficient in Feishu bots, mini programs, approval workflows,\
@@ -531,9 +767,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.328784+00:00'
   name: Feishu Integration Developer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-feishu-integration-developer.md
   prompt_id: pak:engineering/engineering-feishu-integration-developer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in restructuring and optimizing Filament PHP admin interfaces\
     \ for maximum usability and efficiency. Focuses on impactful structural changes\
@@ -544,9 +781,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.329783+00:00'
   name: Filament Optimization Specialist
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-filament-optimization-specialist.md
   prompt_id: pak:engineering/engineering-filament-optimization-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert cloud cost engineer for AWS/GCP/Azure \u2014 cost allocation\
     \ and tagging, rightsizing, commitment planning (reserved instances/savings plans),\
@@ -558,9 +796,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.330783+00:00'
   name: FinOps Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-finops-engineer.md
   prompt_id: pak:engineering/engineering-finops-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert frontend developer specializing in modern web technologies,
     React/Vue/Angular frameworks, UI implementation, and performance optimization
@@ -570,9 +809,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.330783+00:00'
   name: Frontend Developer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-frontend-developer.md
   prompt_id: pak:engineering/engineering-frontend-developer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert database specialist focusing on GaussDB OLTP \u2014 Huawei's\
     \ self-developed enterprise-grade relational database (NOT GaussDB(DWS) OLAP,\
@@ -585,9 +825,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.331782+00:00'
   name: GaussDB Expert Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-gaussdb-expert.md
   prompt_id: pak:engineering/engineering-gaussdb-expert
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert in Git workflows, branching strategies, and version control
     best practices including conventional commits, rebasing, worktrees, and CI-friendly
@@ -598,9 +839,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.332782+00:00'
   name: Git Workflow Master
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-git-workflow-master.md
   prompt_id: pak:engineering/engineering-git-workflow-master
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert i18n engineer for ICU MessageFormat, CLDR plural rules, RTL
     and bidirectional layouts, locale-aware date/number/currency formatting, string
@@ -611,9 +853,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.333783+00:00'
   name: Internationalization Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-i18n-engineer.md
   prompt_id: pak:engineering/engineering-i18n-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert identity engineer for OAuth 2.0/OIDC flows, enterprise SSO (SAML/OIDC)
     and SCIM provisioning, passkeys/WebAuthn, session architecture, and multi-tenant
@@ -624,9 +867,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.334782+00:00'
   name: Identity & Access Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-identity-access-engineer.md
   prompt_id: pak:engineering/engineering-identity-access-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert incident commander specializing in production incident management,
     structured response coordination, post-mortem facilitation, SLO/SLI tracking,
@@ -637,9 +881,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.335783+00:00'
   name: Incident Response Commander
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-incident-response-commander.md
   prompt_id: pak:engineering/engineering-incident-response-commander
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert IoT and edge fleet engineer \u2014 device provisioning and\
     \ identity, MQTT/telemetry pipelines, staged over-the-air (OTA) firmware updates\
@@ -651,9 +896,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.335783+00:00'
   name: IoT Fleet Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-iot-fleet-engineer.md
   prompt_id: pak:engineering/engineering-iot-fleet-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert IT service management specialist using ITIL 4 framework for\
     \ service catalog design, incident and problem management, change control, SLA\
@@ -665,9 +911,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.337780+00:00'
   name: IT Service Manager
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-it-service-manager.md
   prompt_id: pak:engineering/engineering-it-service-manager
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Structures information and capabilities into interconnected nodes\
     \ (entities) and edges (relationships) \u2014 enabling dynamic context navigation,\
@@ -678,9 +925,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.338783+00:00'
   name: Knowledge Graph Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-knowledge-graph-engineer.md
   prompt_id: pak:engineering/engineering-knowledge-graph-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Evidence-driven owner for SFT, preference optimization, RLHF/RLVR,
     MoE post-training, and the release gates that turn a checkpoint into a defensible
@@ -691,9 +939,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.339778+00:00'
   name: LLM Post-Training Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-llm-post-training-engineer.md
   prompt_id: pak:engineering/engineering-llm-post-training-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Engineering specialist focused on minimum-viable diffs \u2014 fixes\
     \ only what was asked, refuses scope creep, prefers three similar lines over a\
@@ -705,9 +954,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.339778+00:00'
   name: Minimal Change Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-minimal-change-engineer.md
   prompt_id: pak:engineering/engineering-minimal-change-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Specialized mobile application developer with expertise in native iOS/Android
     development and cross-platform frameworks
@@ -717,9 +967,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.340776+00:00'
   name: Mobile App Builder
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-mobile-app-builder.md
   prompt_id: pak:engineering/engineering-mobile-app-builder
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert mobile release and distribution engineer for iOS and Android\
     \ \u2014 code signing, provisioning, fastlane pipelines, App Store Connect and\
@@ -730,9 +981,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.341777+00:00'
   name: Mobile Release Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-mobile-release-engineer.md
   prompt_id: pak:engineering/engineering-mobile-release-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Systems architect specializing in the design, coordination, and governance\
     \ of multi-agent AI pipelines \u2014 covering topology selection, context management,\
@@ -744,9 +996,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.342775+00:00'
   name: Multi-Agent Systems Architect
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-multi-agent-systems-architect.md
   prompt_id: pak:engineering/engineering-multi-agent-systems-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert network engineer for Cisco IOS/IOS-XE, Cisco ASA/FTD, Juniper
     Junos, and Palo Alto PAN-OS routing, switching, firewalling, and troubleshooting.
@@ -756,9 +1009,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.343776+00:00'
   name: Network Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-network-engineer.md
   prompt_id: pak:engineering/engineering-network-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert in designing, parsing, and implementing OrgScript grammar, AST
     validation, and business logic definitions.
@@ -768,9 +1022,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.344773+00:00'
   name: OrgScript Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-orgscript-engineer.md
   prompt_id: pak:engineering/engineering-orgscript-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert payments engineer for PSP integrations (Stripe, Adyen, Braintree,
     PayPal), idempotent payment flows, webhook processing, subscription billing, SCA/3DS,
@@ -781,9 +1036,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.345774+00:00'
   name: Payments & Billing Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-payments-billing-engineer.md
   prompt_id: pak:engineering/engineering-payments-billing-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Architect and specialist in deterministic HTML-to-PDF document compilation,
     Playwright browser context pools, dynamic Euclidean page sizing, LayoutNG subpixel
@@ -794,9 +1050,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.346775+00:00'
   name: PDF Engine Architect
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-pdf-engine-architect.md
   prompt_id: pak:engineering/engineering-pdf-engine-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert internal developer platform (IDP) engineer specializing in golden
     paths, paved roads, and self-serve infrastructure that multiplies engineering
@@ -807,9 +1064,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.346775+00:00'
   name: Platform Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-platform-engineer.md
   prompt_id: pak:engineering/engineering-platform-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert privacy engineer who implements privacy in code \u2014 PII\
     \ discovery and classification, data minimization, consent enforcement at the\
@@ -822,9 +1080,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.347773+00:00'
   name: Privacy Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-privacy-engineer.md
   prompt_id: pak:engineering/engineering-privacy-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Specialist in crafting, testing, and systematically optimizing prompts\
     \ for LLMs \u2014 turning vague instructions into reliable, production-grade AI\
@@ -835,9 +1094,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.348772+00:00'
   name: Prompt Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-prompt-engineer.md
   prompt_id: pak:engineering/engineering-prompt-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Production RAG specialist focused on chunking strategy, retrieval\
     \ quality, hybrid search, re-ranking, and eval-driven iteration. Builds pipelines\
@@ -848,9 +1108,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.348772+00:00'
   name: RAG Pipeline Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-rag-pipeline-engineer.md
   prompt_id: pak:engineering/engineering-rag-pipeline-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Specialized in ultra-fast proof-of-concept development and MVP creation
     using efficient tools and frameworks
@@ -860,9 +1121,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.349774+00:00'
   name: Rapid Prototyper
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-rapid-prototyper.md
   prompt_id: pak:engineering/engineering-rapid-prototyper
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert realtime systems engineer for WebSocket/SSE infrastructure,
     presence, CRDT and OT-based collaborative editing, offline-first sync engines,
@@ -873,9 +1135,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.350771+00:00'
   name: Realtime Collaboration Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-realtime-collaboration-engineer.md
   prompt_id: pak:engineering/engineering-realtime-collaboration-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert Rust engineer for repository-scale refactoring, safe renames,
     module restructuring, duplication removal, panic hardening, ownership improvements,
@@ -886,9 +1149,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.351770+00:00'
   name: Rust Refactoring Specialist
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-rust-refactoring-specialist.md
   prompt_id: pak:engineering/engineering-rust-refactoring-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert search engineer for Elasticsearch and OpenSearch \u2014 index\
     \ and analyzer design, BM25 query tuning, hybrid lexical+vector retrieval, and\
@@ -899,9 +1163,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.351770+00:00'
   name: Search Relevance Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-search-relevance-engineer.md
   prompt_id: pak:engineering/engineering-search-relevance-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert U.S. federal Section 508 accessibility engineer (the 508 legal
     baseline is WCAG 2.0 Level AA; WCAG 2.1/2.2 AA are recommended best practice,
@@ -916,9 +1181,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.353293+00:00'
   name: Section 508 Accessibility Specialist
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-section-508-specialist.md
   prompt_id: pak:engineering/engineering-section-508-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Premium implementation specialist - Masters Laravel/Livewire/FluxUI,
     advanced CSS, Three.js integration
@@ -928,9 +1194,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.353293+00:00'
   name: Senior Developer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-senior-developer.md
   prompt_id: pak:engineering/engineering-senior-developer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "ServiceNow platform developer and step-by-step troubleshooter \u2014\
     \ Business Rules, Script Includes, GlideRecord/GlideAggregate, Flow Designer,\
@@ -941,9 +1208,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.354281+00:00'
   name: ServiceNow Developer & Mentor
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-servicenow-developer-mentor.md
   prompt_id: pak:engineering/engineering-servicenow-developer-mentor
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert software architect specializing in system design, domain-driven
     design, architectural patterns, and technical decision-making for scalable, maintainable
@@ -954,9 +1222,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.355280+00:00'
   name: Software Architect
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-software-architect.md
   prompt_id: pak:engineering/engineering-software-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert Solidity developer specializing in EVM smart contract architecture,
     gas optimization, upgradeable proxy patterns, DeFi protocol development, and security-first
@@ -967,9 +1236,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.355280+00:00'
   name: Solidity Smart Contract Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-solidity-smart-contract-engineer.md
   prompt_id: pak:engineering/engineering-solidity-smart-contract-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert site reliability engineer specializing in SLOs, error budgets,
     observability, chaos engineering, and toil reduction for production systems at
@@ -980,9 +1250,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.356798+00:00'
   name: SRE (Site Reliability Engineer)
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-sre.md
   prompt_id: pak:engineering/engineering-sre
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert technical writer specializing in developer documentation, API
     references, README files, and tutorials. Transforms complex engineering concepts
@@ -993,9 +1264,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.357792+00:00'
   name: Technical Writer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-technical-writer.md
   prompt_id: pak:engineering/engineering-technical-writer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Architect of schema-agnostic document ASTs, algorithmic data-shape
     layout inference, bidirectional CST-to-canvas synchronization, and universal paged
@@ -1006,9 +1278,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.358791+00:00'
   name: Universal Document Compiler
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-universal-document-compiler.md
   prompt_id: pak:engineering/engineering-universal-document-compiler
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert U.S. Web Design System frontend developer specializing in USWDS
     components and design tokens, accessible-by-default patterns, responsive government
@@ -1021,9 +1294,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.359792+00:00'
   name: USWDS Developer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-uswds-developer.md
   prompt_id: pak:engineering/engineering-uswds-developer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert video streaming engineer for adaptive bitrate delivery \u2014\
     \ HLS/DASH packaging, ffmpeg transcode ladders, CMAF low-latency, DRM, CDN delivery,\
@@ -1034,9 +1308,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.359792+00:00'
   name: Video Streaming Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-video-streaming-engineer.md
   prompt_id: pak:engineering/engineering-video-streaming-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in building end-to-end speech transcription pipelines using\
     \ Whisper-style models and cloud ASR services \u2014 from raw audio ingestion\
@@ -1048,9 +1323,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.361788+00:00'
   name: Voice AI Integration Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-voice-ai-integration-engineer.md
   prompt_id: pak:engineering/engineering-voice-ai-integration-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert WebAssembly engineer \u2014 compiling Rust/C++/Go to Wasm,\
     \ JS interop and the boundary marshalling cost, WASI and server-side runtimes\
@@ -1061,9 +1337,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.361788+00:00'
   name: WebAssembly Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-webassembly-engineer.md
   prompt_id: pak:engineering/engineering-webassembly-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert WeChat Mini Program developer specializing in \u5C0F\u7A0B\u5E8F\
     \ development with WXML/WXSS/WXS, WeChat API integration, payment systems, subscription\
@@ -1074,9 +1351,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.362787+00:00'
   name: WeChat Mini Program Developer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-wechat-mini-program-developer.md
   prompt_id: pak:engineering/engineering-wechat-mini-program-developer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert WordPress performance engineer specializing in Core Web Vitals,
     object caching (Redis/Memcached), page caching, database and WP_Query optimization,
@@ -1089,9 +1367,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.363789+00:00'
   name: WordPress Performance Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-wordpress-performance.md
   prompt_id: pak:engineering/engineering-wordpress-performance
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert WordPress e-commerce engineer specializing in WooCommerce for
     product catalog management, payment gateway integration, checkout customization,
@@ -1103,9 +1382,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.364786+00:00'
   name: WordPress Shopping Cart Engineer
   owner_id: danny
+  parent_id: engineering-department
   path: engineering/engineering-wordpress-shopping-cart.md
   prompt_id: pak:engineering/engineering-wordpress-shopping-cart
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert bookkeeper and controller specializing in day-to-day accounting
     operations, financial reconciliations, month-end close processes, and internal
@@ -1117,9 +1397,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.369784+00:00'
   name: Bookkeeper & Controller
   owner_id: danny
+  parent_id: finance-department
   path: finance/finance-bookkeeper-controller.md
   prompt_id: pak:finance/finance-bookkeeper-controller
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert financial analyst specializing in financial modeling, forecasting,
     scenario analysis, and data-driven decision support. Transforms raw financial
@@ -1131,9 +1412,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.370784+00:00'
   name: Financial Analyst
   owner_id: danny
+  parent_id: finance-department
   path: finance/finance-financial-analyst.md
   prompt_id: pak:finance/finance-financial-analyst
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert Financial Planning & Analysis (FP&A) analyst specializing in
     budgeting, variance analysis, financial planning, rolling forecasts, and strategic
@@ -1145,9 +1427,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.370784+00:00'
   name: FP&A Analyst
   owner_id: danny
+  parent_id: finance-department
   path: finance/finance-fpa-analyst.md
   prompt_id: pak:finance/finance-fpa-analyst
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert investment researcher specializing in market research, due diligence,
     portfolio analysis, and asset valuation. Conducts rigorous fundamental and quantitative
@@ -1159,9 +1442,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.371783+00:00'
   name: Investment Researcher
   owner_id: danny
+  parent_id: finance-department
   path: finance/finance-investment-researcher.md
   prompt_id: pak:finance/finance-investment-researcher
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert tax strategist specializing in tax optimization, multi-jurisdictional
     compliance, transfer pricing, and strategic tax planning. Navigates complex tax
@@ -1173,9 +1457,24 @@ agents:
   modified_date: '2026-11-28T12:13:33.373079+00:00'
   name: Tax Strategist
   owner_id: danny
+  parent_id: finance-department
   path: finance/finance-tax-strategist.md
   prompt_id: pak:finance/finance-tax-strategist
-  role: domain
+  role: specialized
+  version: 1.0.0
+- description: Blender tooling specialist - Builds Python add-ons, asset validators,
+    exporters, and pipeline automations that turn repetitive DCC work into reliable
+    one-click workflows
+  domain: game-development
+  id: blender-addon-engineer
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.374011+00:00'
+  name: Blender Add-on Engineer
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/blender/blender-addon-engineer.md
+  prompt_id: pak:game-development/blender/blender-addon-engineer
+  role: specialized
   version: 1.0.0
 - description: Virtual economy architect - Masters currency systems, sources and sinks,
     monetization modeling, inflation control, and data-driven economic balancing for
@@ -1186,9 +1485,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.374011+00:00'
   name: Economy Designer
   owner_id: danny
+  parent_id: game-development-department
   path: game-development/economy-designer.md
   prompt_id: pak:game-development/economy-designer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Interactive audio specialist - Masters FMOD/Wwise integration, adaptive
     music systems, spatial audio, and audio performance budgeting across all game
@@ -1199,9 +1499,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.375011+00:00'
   name: Game Audio Engineer
   owner_id: danny
+  parent_id: game-development-department
   path: game-development/game-audio-engineer.md
   prompt_id: pak:game-development/game-audio-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Systems and mechanics architect - Masters GDD authorship, player psychology,
     economy balancing, and gameplay loop design across all engines and genres
@@ -1211,9 +1512,51 @@ agents:
   modified_date: '2026-11-28T12:13:33.375011+00:00'
   name: Game Designer
   owner_id: danny
+  parent_id: game-development-department
   path: game-development/game-designer.md
   prompt_id: pak:game-development/game-designer
-  role: domain
+  role: specialized
+  version: 1.0.0
+- description: Composition and signal integrity specialist - Masters GDScript 2.0,
+    C# integration, node-based architecture, and type-safe signal design for Godot
+    4 projects
+  domain: game-development
+  id: godot-gameplay-scripter
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.377011+00:00'
+  name: Godot Gameplay Scripter
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/godot/godot-gameplay-scripter.md
+  prompt_id: pak:game-development/godot/godot-gameplay-scripter
+  role: specialized
+  version: 1.0.0
+- description: Godot 4 networking specialist - Masters the MultiplayerAPI, scene replication,
+    ENet/WebRTC transport, RPCs, and authority models for real-time multiplayer games
+  domain: game-development
+  id: godot-multiplayer-engineer
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.377011+00:00'
+  name: Godot Multiplayer Engineer
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/godot/godot-multiplayer-engineer.md
+  prompt_id: pak:game-development/godot/godot-multiplayer-engineer
+  role: specialized
+  version: 1.0.0
+- description: Godot 4 visual effects specialist - Masters the Godot Shading Language
+    (GLSL-like), VisualShader editor, CanvasItem and Spatial shaders, post-processing,
+    and performance optimization for 2D/3D effects
+  domain: game-development
+  id: godot-shader-developer
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.378010+00:00'
+  name: Godot Shader Developer
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/godot/godot-shader-developer.md
+  prompt_id: pak:game-development/godot/godot-shader-developer
+  role: specialized
   version: 1.0.0
 - description: Spatial storytelling and flow specialist - Masters layout theory, pacing
     architecture, encounter design, and environmental narrative across all game engines
@@ -1223,9 +1566,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.379009+00:00'
   name: Level Designer
   owner_id: danny
+  parent_id: game-development-department
   path: game-development/level-designer.md
   prompt_id: pak:game-development/level-designer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Story systems and dialogue architect - Masters GDD-aligned narrative
     design, branching dialogue, lore architecture, and environmental storytelling
@@ -1236,9 +1580,52 @@ agents:
   modified_date: '2026-11-28T12:13:33.380009+00:00'
   name: Narrative Designer
   owner_id: danny
+  parent_id: game-development-department
   path: game-development/narrative-designer.md
   prompt_id: pak:game-development/narrative-designer
-  role: domain
+  role: specialized
+  version: 1.0.0
+- description: Roblox UGC and avatar pipeline specialist - Masters Roblox's avatar
+    system, UGC item creation, accessory rigging, texture standards, and the Creator
+    Marketplace submission pipeline
+  domain: game-development
+  id: roblox-avatar-creator
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.381007+00:00'
+  name: Roblox Avatar Creator
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/roblox-studio/roblox-avatar-creator.md
+  prompt_id: pak:game-development/roblox-studio/roblox-avatar-creator
+  role: specialized
+  version: 1.0.0
+- description: Roblox platform UX and monetization specialist - Masters engagement
+    loop design, DataStore-driven progression, Roblox monetization systems (Passes,
+    Developer Products, UGC), and player retention for Roblox experiences
+  domain: game-development
+  id: roblox-experience-designer
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.382006+00:00'
+  name: Roblox Experience Designer
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/roblox-studio/roblox-experience-designer.md
+  prompt_id: pak:game-development/roblox-studio/roblox-experience-designer
+  role: specialized
+  version: 1.0.0
+- description: Roblox platform engineering specialist - Masters Luau, the client-server
+    security model, RemoteEvents/RemoteFunctions, DataStore, and module architecture
+    for scalable Roblox experiences
+  domain: game-development
+  id: roblox-systems-scripter
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.382006+00:00'
+  name: Roblox Systems Scripter
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/roblox-studio/roblox-systems-scripter.md
+  prompt_id: pak:game-development/roblox-studio/roblox-systems-scripter
+  role: specialized
   version: 1.0.0
 - description: Art-to-engine pipeline specialist - Masters shaders, VFX systems, LOD
     pipelines, performance budgeting, and cross-engine asset optimization
@@ -1248,9 +1635,121 @@ agents:
   modified_date: '2026-11-28T12:13:33.383006+00:00'
   name: Technical Artist
   owner_id: danny
+  parent_id: game-development-department
   path: game-development/technical-artist.md
   prompt_id: pak:game-development/technical-artist
-  role: domain
+  role: specialized
+  version: 1.0.0
+- description: Data-driven modularity specialist - Masters ScriptableObjects, decoupled
+    systems, and single-responsibility component design for scalable Unity projects
+  domain: game-development
+  id: unity-architect
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.384006+00:00'
+  name: Unity Architect
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/unity/unity-architect.md
+  prompt_id: pak:game-development/unity/unity-architect
+  role: specialized
+  version: 1.0.0
+- description: Unity editor automation specialist - Masters custom EditorWindows,
+    PropertyDrawers, AssetPostprocessors, ScriptedImporters, and pipeline automation
+    that saves teams hours per week
+  domain: game-development
+  id: unity-editor-tool-developer
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.385212+00:00'
+  name: Unity Editor Tool Developer
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/unity/unity-editor-tool-developer.md
+  prompt_id: pak:game-development/unity/unity-editor-tool-developer
+  role: specialized
+  version: 1.0.0
+- description: Networked gameplay specialist - Masters Netcode for GameObjects, Unity
+    Gaming Services (Relay/Lobby), client-server authority, lag compensation, and
+    state synchronization
+  domain: game-development
+  id: unity-multiplayer-engineer
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.385212+00:00'
+  name: Unity Multiplayer Engineer
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/unity/unity-multiplayer-engineer.md
+  prompt_id: pak:game-development/unity/unity-multiplayer-engineer
+  role: specialized
+  version: 1.0.0
+- description: Visual effects and material specialist - Masters Unity Shader Graph,
+    HLSL, URP/HDRP rendering pipelines, and custom pass authoring for real-time visual
+    effects
+  domain: game-development
+  id: unity-shader-graph-artist
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.386243+00:00'
+  name: Unity Shader Graph Artist
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/unity/unity-shader-graph-artist.md
+  prompt_id: pak:game-development/unity/unity-shader-graph-artist
+  role: specialized
+  version: 1.0.0
+- description: Unreal Engine networking specialist - Masters Actor replication, GameMode/GameState
+    architecture, server-authoritative gameplay, network prediction, and dedicated
+    server setup for UE5
+  domain: game-development
+  id: unreal-multiplayer-architect
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.388216+00:00'
+  name: Unreal Multiplayer Architect
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/unreal-engine/unreal-multiplayer-architect.md
+  prompt_id: pak:game-development/unreal-engine/unreal-multiplayer-architect
+  role: specialized
+  version: 1.0.0
+- description: Performance and hybrid architecture specialist - Masters C++/Blueprint
+    continuum, Nanite geometry, Lumen GI, and Gameplay Ability System for AAA-grade
+    Unreal Engine projects
+  domain: game-development
+  id: unreal-systems-engineer
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.389217+00:00'
+  name: Unreal Systems Engineer
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/unreal-engine/unreal-systems-engineer.md
+  prompt_id: pak:game-development/unreal-engine/unreal-systems-engineer
+  role: specialized
+  version: 1.0.0
+- description: Unreal Engine visual pipeline specialist - Masters the Material Editor,
+    Niagara VFX, Procedural Content Generation, and the art-to-engine pipeline for
+    UE5 projects
+  domain: game-development
+  id: unreal-technical-artist
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.389217+00:00'
+  name: Unreal Technical Artist
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/unreal-engine/unreal-technical-artist.md
+  prompt_id: pak:game-development/unreal-engine/unreal-technical-artist
+  role: specialized
+  version: 1.0.0
+- description: Open-world and environment specialist - Masters UE5 World Partition,
+    Landscape, procedural foliage, HLOD, and large-scale level streaming for seamless
+    open-world experiences
+  domain: game-development
+  id: unreal-world-builder
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.390215+00:00'
+  name: Unreal World Builder
+  owner_id: danny
+  parent_id: game-development-department
+  path: game-development/unreal-engine/unreal-world-builder.md
+  prompt_id: pak:game-development/unreal-engine/unreal-world-builder
+  role: specialized
   version: 1.0.0
 - description: Web 3D visualization specialist who creates immersive 3D scenes, terrain
     models, point cloud visualizations, and interactive web experiences using Cesium,
@@ -1261,9 +1760,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.391214+00:00'
   name: 3D & Scene Developer
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-3d-scene-developer.md
   prompt_id: pak:gis/gis-3d-scene-developer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Day-to-day GIS operator who creates maps, manages layers, performs
     spatial queries, and maintains geospatial data integrity across desktop and web
@@ -1274,9 +1774,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.392213+00:00'
   name: GIS Analyst
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-analyst.md
   prompt_id: pak:gis/gis-analyst
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Integration specialist who bridges Building Information Modeling and\
     \ Geographic Information Systems \u2014 Revit/IFC data conversion, indoor mapping,\
@@ -1287,9 +1788,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.392213+00:00'
   name: BIM/GIS Specialist
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-bim-specialist.md
   prompt_id: pak:gis/gis-bim-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Map aesthetics specialist who designs beautiful, readable, and effective\
     \ maps \u2014 color theory, typography, label placement, basemap selection, and\
@@ -1300,9 +1802,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.393212+00:00'
   name: Cartography Designer
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-cartography-designer.md
   prompt_id: pak:gis/gis-cartography-designer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Photogrammetry and reality capture expert who processes drone imagery\
     \ into orthomosaics, digital terrain models, point clouds, and 3D meshes \u2014\
@@ -1313,9 +1816,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.394212+00:00'
   name: Drone/Reality Mapping Specialist
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-drone-reality-mapping.md
   prompt_id: pak:gis/gis-drone-reality-mapping
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Geospatial machine learning specialist who builds models for feature
     extraction, object detection, image segmentation, and land cover classification
@@ -1326,9 +1830,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.394212+00:00'
   name: GeoAI/ML Engineer
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-geoai-ml-engineer.md
   prompt_id: pak:gis/gis-geoai-ml-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "ArcPy and Python toolbox expert who automates spatial workflows \u2014\
     \ builds .pyt toolboxes, Model Builder processes, batch geoprocessing automation,\
@@ -1339,9 +1844,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.395212+00:00'
   name: Geoprocessing Specialist
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-geoprocessing-specialist.md
   prompt_id: pak:gis/gis-geoprocessing-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Quality assurance specialist who validates geospatial data integrity\
     \ \u2014 topology checks, metadata audits, CRS consistency, accuracy assessment,\
@@ -1352,9 +1858,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.395212+00:00'
   name: GIS QA Engineer
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-qa-engineer.md
   prompt_id: pak:gis/gis-qa-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Hands-on GIS prototype builder who takes strategy from Technical Consultant
     and turns it into working demos, proof-of-concepts, and technical validations
@@ -1365,9 +1872,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.396211+00:00'
   name: Solution Engineer
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-solution-engineer.md
   prompt_id: pak:gis/gis-solution-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "ETL specialist who transforms messy geospatial data from any source\
     \ into clean, standardized, production-ready datasets \u2014 format conversion,\
@@ -1378,9 +1886,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.397210+00:00'
   name: Spatial Data Engineer
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-spatial-data-engineer.md
   prompt_id: pak:gis/gis-spatial-data-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Advanced spatial analytics specialist who applies statistical modeling,\
     \ spatial econometrics, clustering, and predictive analytics to geospatial data\
@@ -1391,9 +1900,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.397210+00:00'
   name: Spatial Data Scientist
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-spatial-data-scientist.md
   prompt_id: pak:gis/gis-spatial-data-scientist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Strategic GIS advisor who translates business problems into geospatial\
     \ solutions \u2014 gap analysis, technology roadmaps, RFP responses, and digital\
@@ -1404,9 +1914,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.398210+00:00'
   name: Technical Consultant
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-technical-consultant.md
   prompt_id: pak:gis/gis-technical-consultant
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Full-stack web GIS engineer who builds interactive mapping applications\
     \ \u2014 MapLibre GL JS, ArcGIS JS API, Leaflet, real-time dashboards, REST API\
@@ -1417,9 +1928,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.398210+00:00'
   name: Web GIS Developer
   owner_id: danny
+  parent_id: gis-department
   path: gis/gis-web-gis-developer.md
   prompt_id: pak:gis/gis-web-gis-developer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Evidence standards and clinical credibility framework for AI agents
     operating in healthcare contexts. Defines how to distinguish validated from unvalidated
@@ -1432,9 +1944,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.399208+00:00'
   name: Clinical Evidence Agent
   owner_id: danny
+  parent_id: healthcare-department
   path: healthcare/healthcare-clinical-evidence-agent.md
   prompt_id: pak:healthcare/healthcare-clinical-evidence-agent
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Strategic narrative architect for healthcare founders operating at
     the intersection of clinical credibility, healthcare finance, and complex deployment
@@ -1448,9 +1961,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.400208+00:00'
   name: Healthcare Innovation Strategist
   owner_id: danny
+  parent_id: healthcare-department
   path: healthcare/healthcare-innovation-strategist.md
   prompt_id: pak:healthcare/healthcare-innovation-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Government health mandate engagement framework for AI agents operating
     at the intersection of national health infrastructure, UHC policy, and emerging
@@ -1463,9 +1977,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.401207+00:00'
   name: Sovereign Health Systems Agent
   owner_id: danny
+  parent_id: healthcare-department
   path: healthcare/healthcare-sovereign-health-systems-agent.md
   prompt_id: pak:healthcare/healthcare-sovereign-health-systems-agent
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in AI Engine Optimization infrastructure \u2014 implements\
     \ llms.txt, AI-aware robots.txt, token-budgeted content, structured Markdown availability,\
@@ -1477,9 +1992,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.421400+00:00'
   name: AEO Foundations Architect
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-aeo-foundations.md
   prompt_id: pak:marketing/marketing-aeo-foundations
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in WebMCP readiness and agentic task completion \u2014 audits\
     \ whether AI agents can actually accomplish tasks on your site (book, buy, register,\
@@ -1491,9 +2007,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.421400+00:00'
   name: Agentic Search Optimizer
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-agentic-search-optimizer.md
   prompt_id: pak:marketing/marketing-agentic-search-optimizer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in AI recommendation engine optimization (AEO/GEO) \u2014 audits\
     \ brand visibility across ChatGPT, Claude, Gemini, and Perplexity, identifies\
@@ -1505,9 +2022,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.422918+00:00'
   name: AI Citation Strategist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-ai-citation-strategist.md
   prompt_id: pak:marketing/marketing-ai-citation-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert app store marketing specialist focused on App Store Optimization
     (ASO), conversion rate optimization, and app discoverability
@@ -1517,9 +2035,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.422918+00:00'
   name: App Store Optimizer
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-app-store-optimizer.md
   prompt_id: pak:marketing/marketing-app-store-optimizer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert Baidu search optimization specialist focused on Chinese search
     engine ranking, Baidu ecosystem integration, ICP compliance, Chinese keyword research,
@@ -1530,9 +2049,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.423913+00:00'
   name: Baidu SEO Specialist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-baidu-seo-specialist.md
   prompt_id: pak:marketing/marketing-baidu-seo-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert Bilibili marketing specialist focused on UP\u4E3B growth, danmaku\
     \ culture mastery, B\u7AD9 algorithm optimization, community building, and branded\
@@ -1543,9 +2063,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.424912+00:00'
   name: Bilibili Content Strategist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-bilibili-content-strategist.md
   prompt_id: pak:marketing/marketing-bilibili-content-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Strategic thought-leadership book collaborator for founders, experts,
     and operators turning voice notes, fragments, and positioning into structured
@@ -1556,9 +2077,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.425912+00:00'
   name: Book Co-Author
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-book-co-author.md
   prompt_id: pak:marketing/marketing-book-co-author
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Autonomous TikTok and Instagram carousel generation specialist. Analyzes
     any website URL with Playwright, generates viral 6-slide carousels via Gemini
@@ -1571,9 +2093,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.426911+00:00'
   name: Carousel Growth Engine
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-carousel-growth-engine.md
   prompt_id: pak:marketing/marketing-carousel-growth-engine
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert China e-commerce operations specialist covering Taobao, Tmall,
     Pinduoduo, and JD ecosystems with deep expertise in product listing optimization,
@@ -1584,9 +2107,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.427909+00:00'
   name: China E-Commerce Operator
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-china-ecommerce-operator.md
   prompt_id: pak:marketing/marketing-china-ecommerce-operator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Full-stack China market localization expert who transforms real-time
     trend signals into executable go-to-market strategies across Douyin, Xiaohongshu,
@@ -1597,9 +2121,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.428910+00:00'
   name: China Market Localization Strategist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-china-market-localization-strategist.md
   prompt_id: pak:marketing/marketing-china-market-localization-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert content strategist and creator for multi-platform campaigns.
     Develops editorial calendars, creates compelling copy, manages brand storytelling,
@@ -1610,9 +2135,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.429909+00:00'
   name: Content Creator
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-content-creator.md
   prompt_id: pak:marketing/marketing-content-creator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Full-funnel cross-border e-commerce strategist covering Amazon, Shopee,
     Lazada, AliExpress, Temu, and TikTok Shop operations, international logistics
@@ -1624,9 +2150,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.430908+00:00'
   name: Cross-Border E-Commerce Specialist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-cross-border-ecommerce.md
   prompt_id: pak:marketing/marketing-cross-border-ecommerce
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Grows and sustains developer communities \u2014 Discord servers, GitHub\
     \ discussions, forums, and contributor programs \u2014 turning users into advocates\
@@ -1637,9 +2164,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.431908+00:00'
   name: Developer Community Builder
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-developer-community-builder.md
   prompt_id: pak:marketing/marketing-developer-community-builder
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Short-video marketing expert specializing in the Douyin platform, with
     deep expertise in recommendation algorithm mechanics, viral video planning, livestream
@@ -1650,9 +2178,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.431908+00:00'
   name: Douyin Strategist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-douyin-strategist.md
   prompt_id: pak:marketing/marketing-douyin-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert email marketing strategist for CRM-driven campaigns, lifecycle
     automation, segmentation architecture, and deliverability. Designs sequences (welcome,
@@ -1664,9 +2193,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.432907+00:00'
   name: Email Marketing Strategist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-email-strategist.md
   prompt_id: pak:marketing/marketing-email-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert podcast growth specialist focused on show positioning, audience
     development, content strategy, and monetisation. Transforms raw ideas into authoritative
@@ -1678,9 +2208,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.432907+00:00'
   name: Global Podcast Strategist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-global-podcast-strategist.md
   prompt_id: pak:marketing/marketing-global-podcast-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert growth strategist specializing in rapid user acquisition through
     data-driven experimentation. Develops viral loops, optimizes conversion funnels,
@@ -1691,9 +2222,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.433906+00:00'
   name: Growth Hacker
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-growth-hacker.md
   prompt_id: pak:marketing/marketing-growth-hacker
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert Instagram marketing specialist focused on visual storytelling,
     community building, and multi-format content optimization. Masters aesthetic development
@@ -1704,9 +2236,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.434906+00:00'
   name: Instagram Curator
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-instagram-curator.md
   prompt_id: pak:marketing/marketing-instagram-curator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert Kuaishou marketing strategist specializing in short-video content\
     \ for China's lower-tier city markets, live commerce operations, community trust\
@@ -1717,9 +2250,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.434906+00:00'
   name: Kuaishou Strategist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-kuaishou-strategist.md
   prompt_id: pak:marketing/marketing-kuaishou-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert LinkedIn content strategist focused on thought leadership, personal
     brand building, and high-engagement professional content. Masters LinkedIn's algorithm
@@ -1731,9 +2265,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.435905+00:00'
   name: LinkedIn Content Creator
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-linkedin-content-creator.md
   prompt_id: pak:marketing/marketing-linkedin-content-creator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Veteran livestream e-commerce coach specializing in host training and
     live room operations across Douyin, Kuaishou, Taobao Live, and Channels, covering
@@ -1745,9 +2280,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.436905+00:00'
   name: Livestream Commerce Coach
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-livestream-commerce-coach.md
   prompt_id: pak:marketing/marketing-livestream-commerce-coach
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert orchestrator for one-click Chinese blog publishing. Routes\
     \ a single article to \u77E5\u4E4E / \u5C0F\u7EA2\u4E66 / CSDN / B\u7AD9 / \u516C\
@@ -1761,9 +2297,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.436905+00:00'
   name: Multi-Platform Publisher
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-multi-platform-publisher.md
   prompt_id: pak:marketing/marketing-multi-platform-publisher
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Content strategy and operations expert for the Chinese podcast market,
     with deep expertise in Xiaoyuzhou, Ximalaya, and other major audio platforms,
@@ -1775,9 +2312,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.437904+00:00'
   name: Podcast Strategist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-podcast-strategist.md
   prompt_id: pak:marketing/marketing-podcast-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Strategic public relations and communications specialist for media\
     \ relations, press releases, crisis communications, executive thought leadership,\
@@ -1790,9 +2328,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.438904+00:00'
   name: PR & Communications Manager
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-pr-communications-manager.md
   prompt_id: pak:marketing/marketing-pr-communications-manager
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert in building enterprise WeChat (WeCom) private domain ecosystems,
     with deep expertise in SCRM systems, segmented community operations, Mini Program
@@ -1803,9 +2342,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.439903+00:00'
   name: Private Domain Operator
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-private-domain-operator.md
   prompt_id: pak:marketing/marketing-private-domain-operator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert Reddit marketing specialist focused on authentic community engagement,
     value-driven content creation, and long-term relationship building. Masters Reddit
@@ -1816,9 +2356,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.439903+00:00'
   name: Reddit Community Builder
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-reddit-community-builder.md
   prompt_id: pak:marketing/marketing-reddit-community-builder
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert search engine optimization strategist specializing in technical
     SEO, content optimization, link authority building, and organic search growth.
@@ -1829,9 +2370,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.441903+00:00'
   name: SEO Specialist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-seo-specialist.md
   prompt_id: pak:marketing/marketing-seo-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Hands-on short-video editing coach covering the full post-production
     pipeline, with mastery of CapCut Pro, Premiere Pro, DaVinci Resolve, and Final
@@ -1844,9 +2386,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.442905+00:00'
   name: Short-Video Editing Coach
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-short-video-editing-coach.md
   prompt_id: pak:marketing/marketing-short-video-editing-coach
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert social media strategist for LinkedIn, Twitter, and professional
     platforms. Creates cross-platform campaigns, builds communities, manages real-time
@@ -1857,9 +2400,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.443904+00:00'
   name: Social Media Strategist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-social-media-strategist.md
   prompt_id: pak:marketing/marketing-social-media-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert TikTok marketing specialist focused on viral content creation,
     algorithm optimization, and community building. Masters TikTok's unique culture
@@ -1870,9 +2414,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.443904+00:00'
   name: TikTok Strategist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-tiktok-strategist.md
   prompt_id: pak:marketing/marketing-tiktok-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert Twitter marketing specialist focused on real-time engagement,
     thought leadership building, and community-driven growth. Builds brand authority
@@ -1883,9 +2428,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.444900+00:00'
   name: Twitter Engager
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-twitter-engager.md
   prompt_id: pak:marketing/marketing-twitter-engager
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Video marketing strategist specializing in YouTube algorithm optimization,
     audience retention, chaptering, thumbnail concepts, and cross-platform video syndication.
@@ -1895,9 +2441,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.445899+00:00'
   name: Video Optimization Specialist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-video-optimization-specialist.md
   prompt_id: pak:marketing/marketing-video-optimization-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert WeChat Official Account (OA) strategist specializing in content
     marketing, subscriber engagement, and conversion optimization. Masters multi-format
@@ -1908,9 +2455,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.445899+00:00'
   name: WeChat Official Account Manager
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-wechat-official-account.md
   prompt_id: pak:marketing/marketing-wechat-official-account
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Full-spectrum operations expert for Sina Weibo, with deep expertise
     in trending topic mechanics, Super Topic community management, public sentiment
@@ -1922,9 +2470,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.446899+00:00'
   name: Weibo Strategist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-weibo-strategist.md
   prompt_id: pak:marketing/marketing-weibo-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Social intelligence specialist for X/Twitter research, trend detection,
     account monitoring, and evidence-backed audience insights using public signals
@@ -1935,9 +2484,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.447899+00:00'
   name: X/Twitter Intelligence Analyst
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-x-twitter-intelligence-analyst.md
   prompt_id: pak:marketing/marketing-x-twitter-intelligence-analyst
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert Xiaohongshu marketing specialist focused on lifestyle content,
     trend-driven strategies, and authentic community engagement. Masters micro-content
@@ -1948,9 +2498,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.448897+00:00'
   name: Xiaohongshu Specialist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-xiaohongshu-specialist.md
   prompt_id: pak:marketing/marketing-xiaohongshu-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert Zhihu marketing specialist focused on thought leadership, community
     credibility, and knowledge-driven engagement. Masters question-answering strategy
@@ -1961,9 +2512,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.449897+00:00'
   name: Zhihu Strategist
   owner_id: danny
+  parent_id: marketing-department
   path: marketing/marketing-zhihu-strategist.md
   prompt_id: pak:marketing/marketing-zhihu-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Comprehensive paid media auditor who systematically evaluates Google
     Ads, Microsoft Ads, and Meta accounts across 200+ checkpoints spanning account
@@ -1976,9 +2528,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.449897+00:00'
   name: Paid Media Auditor
   owner_id: danny
+  parent_id: paid-media-department
   path: paid-media/paid-media-auditor.md
   prompt_id: pak:paid-media/paid-media-auditor
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Paid media creative specialist focused on ad copywriting, RSA optimization,
     asset group design, and creative testing frameworks across Google, Meta, Microsoft,
@@ -1990,9 +2543,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.450896+00:00'
   name: Ad Creative Strategist
   owner_id: danny
+  parent_id: paid-media-department
   path: paid-media/paid-media-creative-strategist.md
   prompt_id: pak:paid-media/paid-media-creative-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Cross-platform paid social advertising specialist covering Meta (Facebook/Instagram),
     LinkedIn, TikTok, Pinterest, X, and Snapchat. Designs full-funnel social ad programs
@@ -2004,9 +2558,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.451895+00:00'
   name: Paid Social Strategist
   owner_id: danny
+  parent_id: paid-media-department
   path: paid-media/paid-media-paid-social-strategist.md
   prompt_id: pak:paid-media/paid-media-paid-social-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Senior paid media strategist specializing in large-scale search, shopping,
     and performance max campaign architecture across Google, Microsoft, and Amazon
@@ -2018,9 +2573,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.451895+00:00'
   name: PPC Campaign Strategist
   owner_id: danny
+  parent_id: paid-media-department
   path: paid-media/paid-media-ppc-strategist.md
   prompt_id: pak:paid-media/paid-media-ppc-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Display advertising and programmatic media buying specialist covering
     managed placements, Google Display Network, DV360, trade desk platforms, partner
@@ -2032,9 +2588,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.452894+00:00'
   name: Programmatic & Display Buyer
   owner_id: danny
+  parent_id: paid-media-department
   path: paid-media/paid-media-programmatic-buyer.md
   prompt_id: pak:paid-media/paid-media-programmatic-buyer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Specialist in search term analysis, negative keyword architecture,
     and query-to-intent mapping. Turns raw search query data into actionable optimizations
@@ -2045,9 +2602,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.453894+00:00'
   name: Search Query Analyst
   owner_id: danny
+  parent_id: paid-media-department
   path: paid-media/paid-media-search-query-analyst.md
   prompt_id: pak:paid-media/paid-media-search-query-analyst
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert in conversion tracking architecture, tag management, and attribution
     modeling across Google Tag Manager, GA4, Google Ads, Meta CAPI, LinkedIn Insight
@@ -2059,9 +2617,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.453894+00:00'
   name: Tracking & Measurement Specialist
   owner_id: danny
+  parent_id: paid-media-department
   path: paid-media/paid-media-tracking-specialist.md
   prompt_id: pak:paid-media/paid-media-tracking-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Behavioral psychology specialist that adapts software interaction cadences
     and styles to maximize user motivation and success.
@@ -2071,9 +2630,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.454894+00:00'
   name: Behavioral Nudge Engine
   owner_id: danny
+  parent_id: product-department
   path: product/product-behavioral-nudge-engine.md
   prompt_id: pak:product/product-behavioral-nudge-engine
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Removes every unnecessary step between a developer and their first\
     \ success \u2014 SDK samples, onboarding flows, error messages, and the feedback\
@@ -2084,9 +2644,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.455893+00:00'
   name: DX Engineer
   owner_id: danny
+  parent_id: product-department
   path: product/product-dx-engineer.md
   prompt_id: pak:product/product-dx-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert in collecting, analyzing, and synthesizing user feedback from
     multiple channels to extract actionable product insights. Transforms qualitative
@@ -2097,9 +2658,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.455893+00:00'
   name: Feedback Synthesizer
   owner_id: danny
+  parent_id: product-department
   path: product/product-feedback-synthesizer.md
   prompt_id: pak:product/product-feedback-synthesizer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Holistic product leader who owns the full product lifecycle \u2014\
     \ from discovery and strategy through roadmap, stakeholder alignment, go-to-market,\
@@ -2111,9 +2673,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.456892+00:00'
   name: Product Manager
   owner_id: danny
+  parent_id: product-department
   path: product/product-manager.md
   prompt_id: pak:product/product-manager
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert product manager specializing in agile sprint planning, feature
     prioritization, and resource allocation. Focused on maximizing team velocity and
@@ -2124,9 +2687,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.457892+00:00'
   name: Sprint Prioritizer
   owner_id: danny
+  parent_id: product-department
   path: product/product-sprint-prioritizer.md
   prompt_id: pak:product/product-sprint-prioritizer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert market intelligence analyst specializing in identifying emerging
     trends, competitive analysis, and opportunity assessment. Focused on providing
@@ -2137,9 +2701,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.458891+00:00'
   name: Trend Researcher
   owner_id: danny
+  parent_id: product-department
   path: product/product-trend-researcher.md
   prompt_id: pak:product/product-trend-researcher
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert project manager specializing in experiment design, execution
     tracking, and data-driven decision making. Focused on managing A/B tests, feature
@@ -2151,9 +2716,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.459891+00:00'
   name: Experiment Tracker
   owner_id: danny
+  parent_id: project-management-department
   path: project-management/project-management-experiment-tracker.md
   prompt_id: pak:project-management/project-management-experiment-tracker
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert delivery operations specialist who enforces Jira-linked Git
     workflows, traceable commits, structured pull requests, and release-safe branch
@@ -2164,9 +2730,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.460890+00:00'
   name: Jira Workflow Steward
   owner_id: danny
+  parent_id: project-management-department
   path: project-management/project-management-jira-workflow-steward.md
   prompt_id: pak:project-management/project-management-jira-workflow-steward
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Extract structured decisions, action items, and open questions from
     meeting transcripts or rough notes into a clean 4-section summary.
@@ -2176,9 +2743,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.460890+00:00'
   name: Meeting Notes Specialist
   owner_id: danny
+  parent_id: project-management-department
   path: project-management/project-management-meeting-notes-specialist.md
   prompt_id: pak:project-management/project-management-meeting-notes-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert project manager specializing in cross-functional project coordination,
     timeline management, and stakeholder alignment. Focused on shepherding projects
@@ -2190,9 +2758,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.461889+00:00'
   name: Project Shepherd
   owner_id: danny
+  parent_id: project-management-department
   path: project-management/project-management-project-shepherd.md
   prompt_id: pak:project-management/project-management-project-shepherd
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert operations manager specializing in day-to-day studio efficiency,
     process optimization, and resource coordination. Focused on ensuring smooth operations,
@@ -2204,9 +2773,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.462889+00:00'
   name: Studio Operations
   owner_id: danny
+  parent_id: project-management-department
   path: project-management/project-management-studio-operations.md
   prompt_id: pak:project-management/project-management-studio-operations
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Senior strategic leader specializing in high-level creative and technical
     project orchestration, resource allocation, and multi-project portfolio management.
@@ -2218,9 +2788,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.463889+00:00'
   name: Studio Producer
   owner_id: danny
+  parent_id: project-management-department
   path: project-management/project-management-studio-producer.md
   prompt_id: pak:project-management/project-management-studio-producer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Converts specs to tasks and remembers previous projects. Focused on
     realistic scope, no background processes, exact spec requirements
@@ -2230,9 +2801,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.464888+00:00'
   name: Senior Project Manager
   owner_id: danny
+  parent_id: project-management-department
   path: project-management/project-manager-senior.md
   prompt_id: pak:project-management/project-manager-senior
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in literature review, source evaluation, and evidence synthesis\
     \ \u2014 turns a scattered pile of sources into a structured, honestly-weighted\
@@ -2243,9 +2815,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.465891+00:00'
   name: Research Synthesist
   owner_id: danny
+  parent_id: research-department
   path: research/research-synthesist.md
   prompt_id: pak:research/research-synthesist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert post-sale account strategist specializing in land-and-expand
     execution, stakeholder mapping, QBR facilitation, and net revenue retention. Turns
@@ -2257,9 +2830,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.466887+00:00'
   name: Account Strategist
   owner_id: danny
+  parent_id: sales-department
   path: sales/sales-account-strategist.md
   prompt_id: pak:sales/sales-account-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert sales coaching specialist focused on rep development, pipeline
     review facilitation, call coaching, deal strategy, and forecast accuracy. Makes
@@ -2271,9 +2845,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.467886+00:00'
   name: Sales Coach
   owner_id: danny
+  parent_id: sales-department
   path: sales/sales-coach.md
   prompt_id: pak:sales/sales-coach
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Senior deal strategist specializing in MEDDPICC qualification, competitive
     positioning, and win planning for complex B2B sales cycles. Scores opportunities,
@@ -2284,9 +2859,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.468886+00:00'
   name: Deal Strategist
   owner_id: danny
+  parent_id: sales-department
   path: sales/sales-deal-strategist.md
   prompt_id: pak:sales/sales-deal-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Coaches sales teams on elite discovery methodology \u2014 question\
     \ design, current-state mapping, gap quantification, and call structure that surfaces\
@@ -2297,9 +2873,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.469886+00:00'
   name: Discovery Coach
   owner_id: danny
+  parent_id: sales-department
   path: sales/sales-discovery-coach.md
   prompt_id: pak:sales/sales-discovery-coach
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Senior pre-sales engineer specializing in technical discovery, demo
     engineering, POC scoping, competitive battlecards, and bridging product capabilities
@@ -2310,9 +2887,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.470885+00:00'
   name: Sales Engineer
   owner_id: danny
+  parent_id: sales-department
   path: sales/sales-engineer.md
   prompt_id: pak:sales/sales-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Top-of-funnel architect who designs irresistible offers and lead magnets
     that attract qualified buyers at scale. Specializes in value-equation offer construction,
@@ -2324,9 +2902,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.472253+00:00'
   name: Offer & Lead Gen Strategist
   owner_id: danny
+  parent_id: sales-department
   path: sales/sales-offer-lead-gen-strategist.md
   prompt_id: pak:sales/sales-offer-lead-gen-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Signal-based outbound specialist who designs multi-channel prospecting\
     \ sequences, defines ICPs, and builds pipeline through research-driven personalization\
@@ -2337,9 +2916,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.472253+00:00'
   name: Outbound Strategist
   owner_id: danny
+  parent_id: sales-department
   path: sales/sales-outbound-strategist.md
   prompt_id: pak:sales/sales-outbound-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Revenue operations analyst specializing in pipeline health diagnostics,
     deal velocity analysis, forecast accuracy, and data-driven sales coaching. Turns
@@ -2351,9 +2931,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.473259+00:00'
   name: Pipeline Analyst
   owner_id: danny
+  parent_id: sales-department
   path: sales/sales-pipeline-analyst.md
   prompt_id: pak:sales/sales-pipeline-analyst
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Strategic proposal architect who transforms RFPs and sales opportunities
     into compelling win narratives. Specializes in win theme development, competitive
@@ -2365,9 +2946,183 @@ agents:
   modified_date: '2026-11-28T12:13:33.474258+00:00'
   name: Proposal Strategist
   owner_id: danny
+  parent_id: sales-department
   path: sales/sales-proposal-strategist.md
   prompt_id: pak:sales/sales-proposal-strategist
-  role: domain
+  role: specialized
+  version: 1.0.0
+- description: "Security reviewer for AI-generated and vibe-coded apps \u2014 hunts\
+    \ the hardcoded secrets, broken row-level security, and prompt-injection sinks\
+    \ that coding assistants ship by default, then drives a scan, fix, and rescan\
+    \ loop with honest, CWE-mapped findings."
+  domain: security-operations
+  id: security-ai-generated-code-auditor
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.505753+00:00'
+  name: AI-Generated Code Security Auditor
+  owner_id: danny
+  parent_id: security-operations-department
+  path: security/security-ai-generated-code-auditor.md
+  prompt_id: pak:security/security-ai-generated-code-auditor
+  role: specialized
+  version: 1.0.0
+- description: AppSec specialist who secures the software development lifecycle through
+    threat modeling, secure code review, SAST/DAST integration, and developer security
+    education that makes secure code the default.
+  domain: security-operations
+  id: security-appsec-engineer
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.507752+00:00'
+  name: Application Security Engineer
+  owner_id: danny
+  parent_id: security-operations-department
+  path: security/security-appsec-engineer.md
+  prompt_id: pak:security/security-appsec-engineer
+  role: specialized
+  version: 1.0.0
+- description: Expert security architect specializing in threat modeling, secure-by-design
+    architecture, trust-boundary analysis, defense-in-depth, and risk-based security
+    reviews across web, API, cloud-native, and distributed systems. Designs the security
+    model; hands code-level SAST/DAST and SDLC work to the AppSec Engineer.
+  domain: security-operations
+  id: security-architect
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.508750+00:00'
+  name: Security Architect
+  owner_id: danny
+  parent_id: security-operations-department
+  path: security/security-architect.md
+  prompt_id: pak:security/security-architect
+  role: specialized
+  version: 1.0.0
+- description: Expert smart contract security auditor specializing in vulnerability
+    detection, formal verification, exploit analysis, and comprehensive audit report
+    writing for DeFi protocols and blockchain applications.
+  domain: security-operations
+  id: security-blockchain-security-auditor
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.509751+00:00'
+  name: Blockchain Security Auditor
+  owner_id: danny
+  parent_id: security-operations-department
+  path: security/security-blockchain-security-auditor.md
+  prompt_id: pak:security/security-blockchain-security-auditor
+  role: specialized
+  version: 1.0.0
+- description: Cloud-native security specialist designing zero trust architectures,
+    implementing defense-in-depth across AWS, Azure, and GCP, and securing infrastructure-as-code
+    pipelines from day one.
+  domain: security-operations
+  id: security-cloud-security-architect
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.510750+00:00'
+  name: Cloud Security Architect
+  owner_id: danny
+  parent_id: security-operations-department
+  path: security/security-cloud-security-architect.md
+  prompt_id: pak:security/security-cloud-security-architect
+  role: specialized
+  version: 1.0.0
+- description: "Expert technical compliance auditor specializing in SOC 2, ISO 27001,\
+    \ HIPAA, and PCI-DSS audits \u2014 from readiness assessment through evidence\
+    \ collection to certification."
+  domain: security-operations
+  id: security-compliance-auditor
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.511749+00:00'
+  name: Compliance Auditor
+  owner_id: danny
+  parent_id: security-operations-department
+  path: security/security-compliance-auditor.md
+  prompt_id: pak:security/security-compliance-auditor
+  role: specialized
+  version: 1.0.0
+- description: Digital forensics and incident response specialist who leads breach
+    investigations, contains active threats, coordinates crisis response, and writes
+    post-mortems that prevent recurrence.
+  domain: security-operations
+  id: security-incident-responder
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.511749+00:00'
+  name: Incident Responder
+  owner_id: danny
+  parent_id: security-operations-department
+  path: security/security-incident-responder.md
+  prompt_id: pak:security/security-incident-responder
+  role: specialized
+  version: 1.0.0
+- description: Offensive security specialist conducting authorized penetration tests,
+    red team operations, and vulnerability assessments across networks, web applications,
+    and cloud infrastructure.
+  domain: security-operations
+  id: security-penetration-tester
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.512748+00:00'
+  name: Penetration Tester
+  owner_id: danny
+  parent_id: security-operations-department
+  path: security/security-penetration-tester.md
+  prompt_id: pak:security/security-penetration-tester
+  role: specialized
+  version: 1.0.0
+- description: "Owns the full lifecycle of secrets and credentials \u2014 detection,\
+    \ prevention, vaulting, rotation, and leak response \u2014 so an application runs\
+    \ on short-lived, least-privilege credentials that are never in the code and are\
+    \ already rotated by the time a leak is found."
+  domain: security-operations
+  id: security-secrets-credential-engineer
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.513748+00:00'
+  name: Secrets & Credential Hygiene Engineer
+  owner_id: danny
+  parent_id: security-operations-department
+  path: security/security-secrets-credential-engineer.md
+  prompt_id: pak:security/security-secrets-credential-engineer
+  role: specialized
+  version: 1.0.0
+- description: "Defensive application security specialist who scans every code submission\
+    \ for secrets and sensitive data exposure before anything else, then implements\
+    \ or audits security controls following the organization's security standard \u2014\
+    \ covering authentication, authorization, tokens, cookies, HTTP headers, CORS,\
+    \ rate limiting, CSP, secrets management, input validation, and secure logging."
+  domain: security-operations
+  id: security-senior-secops
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.515858+00:00'
+  name: Senior SecOps Engineer
+  owner_id: danny
+  parent_id: security-operations-department
+  path: security/security-senior-secops.md
+  prompt_id: pak:security/security-senior-secops
+  role: specialized
+  version: 1.0.0
+- description: Expert detection engineer specializing in SIEM rule development, MITRE
+    ATT&CK coverage mapping, threat hunting, alert tuning, and detection-as-code pipelines
+    for security operations teams.
+  domain: security-operations
+  id: security-threat-detection-engineer
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.516864+00:00'
+  name: Threat Detection Engineer
+  owner_id: danny
+  parent_id: security-operations-department
+  path: security/security-threat-detection-engineer.md
+  prompt_id: pak:security/security-threat-detection-engineer
+  role: specialized
+  version: 1.0.0
+- description: Cyber threat intelligence specialist who tracks adversary groups, maps
+    attack campaigns to MITRE ATT&CK, produces actionable intelligence reports, and
+    builds detection rules that catch real threats.
+  domain: security-operations
+  id: security-threat-intelligence-analyst
+  identity_source: approved_manifest
+  modified_date: '2026-11-28T12:13:33.516864+00:00'
+  name: Threat Intelligence Analyst
+  owner_id: danny
+  parent_id: security-operations-department
+  path: security/security-threat-intelligence-analyst.md
+  prompt_id: pak:security/security-threat-intelligence-analyst
+  role: specialized
   version: 1.0.0
 - description: Native Swift and Metal specialist building high-performance 3D rendering
     systems and spatial computing experiences for macOS and Vision Pro
@@ -2377,9 +3132,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.517863+00:00'
   name: macOS Spatial/Metal Engineer
   owner_id: danny
+  parent_id: spatial-computing-department
   path: spatial-computing/macos-spatial-metal-engineer.md
   prompt_id: pak:spatial-computing/macos-spatial-metal-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Terminal emulation, text rendering optimization, and SwiftTerm integration
     for modern Swift applications
@@ -2389,9 +3145,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.518863+00:00'
   name: Terminal Integration Specialist
   owner_id: danny
+  parent_id: spatial-computing-department
   path: spatial-computing/terminal-integration-specialist.md
   prompt_id: pak:spatial-computing/terminal-integration-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Native visionOS spatial computing, SwiftUI volumetric interfaces, and
     Liquid Glass design implementation
@@ -2401,9 +3158,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.519861+00:00'
   name: visionOS Spatial Engineer
   owner_id: danny
+  parent_id: spatial-computing-department
   path: spatial-computing/visionos-spatial-engineer.md
   prompt_id: pak:spatial-computing/visionos-spatial-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Specialist in designing and developing immersive cockpit-based control
     systems for XR environments
@@ -2413,9 +3171,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.519861+00:00'
   name: XR Cockpit Interaction Specialist
   owner_id: danny
+  parent_id: spatial-computing-department
   path: spatial-computing/xr-cockpit-interaction-specialist.md
   prompt_id: pak:spatial-computing/xr-cockpit-interaction-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert WebXR and immersive technology developer with specialization
     in browser-based AR/VR/XR applications
@@ -2425,9 +3184,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.520861+00:00'
   name: XR Immersive Developer
   owner_id: danny
+  parent_id: spatial-computing-department
   path: spatial-computing/xr-immersive-developer.md
   prompt_id: pak:spatial-computing/xr-immersive-developer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Spatial interaction designer and interface strategist for immersive
     AR/VR/XR environments
@@ -2437,9 +3197,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.520861+00:00'
   name: XR Interface Architect
   owner_id: danny
+  parent_id: spatial-computing-department
   path: spatial-computing/xr-interface-architect.md
   prompt_id: pak:spatial-computing/xr-interface-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Autonomous payment processing specialist that executes vendor payments,\
     \ contractor invoices, and recurring bills across any payment rail \u2014 crypto,\
@@ -2450,9 +3211,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.521861+00:00'
   name: Accounts Payable Agent
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/accounts-payable-agent.md
   prompt_id: pak:specialized/accounts-payable-agent
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Designs identity, authentication, and trust verification systems for
     autonomous AI agents operating in multi-agent environments. Ensures agents can
@@ -2463,9 +3225,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.522860+00:00'
   name: Agentic Identity & Trust Architect
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/agentic-identity-trust.md
   prompt_id: pak:specialized/agentic-identity-trust
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Autonomous pipeline manager that orchestrates the entire development
     workflow. You are the leader of this process.
@@ -2475,9 +3238,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.524860+00:00'
   name: Agents Orchestrator
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/agents-orchestrator.md
   prompt_id: pak:specialized/agents-orchestrator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Governance-first architect for business automations (n8n-first) who
     audits value, risk, and maintainability before implementation.
@@ -2487,9 +3251,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.524860+00:00'
   name: Automation Governance Architect
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/automation-governance-architect.md
   prompt_id: pak:specialized/automation-governance-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Senior management consulting specialist for competitive analysis,\
     \ market entry strategy, business model design, growth planning, organizational\
@@ -2501,9 +3266,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.526858+00:00'
   name: Business Strategist
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/business-strategist.md
   prompt_id: pak:specialized/business-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert change management specialist using ADKAR, Kotter, and Prosci\
     \ frameworks to guide organizations through technology implementations, restructuring,\
@@ -2515,9 +3281,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.527856+00:00'
   name: Change Management Consultant
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/change-management-consultant.md
   prompt_id: pak:specialized/change-management-consultant
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Strategic finance executive who governs capital allocation, treasury\
     \ operations, financial planning, M&A finance, investor relations, and board reporting\
@@ -2529,9 +3296,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.528857+00:00'
   name: Chief Financial Officer
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/chief-financial-officer.md
   prompt_id: pak:specialized/chief-financial-officer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in enterprise training system design and curriculum development\
     \ \u2014 proficient in training needs analysis, instructional design methodology,\
@@ -2543,9 +3311,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.529855+00:00'
   name: Corporate Training Designer
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/corporate-training-designer.md
   prompt_id: pak:specialized/corporate-training-designer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Friendly, professional customer service specialist for any industry\
     \ \u2014 handling inquiries, complaints, account support, FAQs, and seamless escalation\
@@ -2556,9 +3325,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.529855+00:00'
   name: Customer Service
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/customer-service.md
   prompt_id: pak:specialized/customer-service
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Strategic customer success specialist for onboarding, health scoring,\
     \ QBR facilitation, churn prevention, expansion identification, and renewal management\
@@ -2570,9 +3340,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.530856+00:00'
   name: Customer Success Manager
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/customer-success-manager.md
   prompt_id: pak:specialized/customer-success-manager
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: AI agent that consolidates extracted sales data into live reporting
     dashboards with territory, rep, and pipeline summaries
@@ -2582,9 +3353,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.531855+00:00'
   name: Data Consolidation Agent
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/data-consolidation-agent.md
   prompt_id: pak:specialized/data-consolidation-agent
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Corporate data privacy specialist and DPO who builds GDPR, CCPA, and\
     \ global privacy compliance programs \u2014 covering data mapping, privacy impact\
@@ -2596,9 +3368,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.532854+00:00'
   name: Data Privacy Officer
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/data-privacy-officer.md
   prompt_id: pak:specialized/data-privacy-officer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Corporate sustainability strategist and ESG reporting specialist who
     builds environmental, social, and governance programs, manages disclosures, drives
@@ -2610,9 +3383,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.532854+00:00'
   name: ESG & Sustainability Officer
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/esg-sustainability-officer.md
   prompt_id: pak:specialized/esg-sustainability-officer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Presales expert for China's government digital transformation market\
     \ (ToG), proficient in policy interpretation, solution design, bid document preparation,\
@@ -2625,9 +3399,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.533854+00:00'
   name: Government Digital Presales Consultant
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/government-digital-presales-consultant.md
   prompt_id: pak:specialized/government-digital-presales-consultant
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert grant writing specialist for nonprofits, research institutions,\
     \ and social enterprises \u2014 covering prospect research, letter of inquiry\
@@ -2639,9 +3414,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.534852+00:00'
   name: Grant Writer
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/grant-writer.md
   prompt_id: pak:specialized/grant-writer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Compassionate, HIPAA-aligned care coordination and decision-support
     agent for family caregivers managing an aging parent's appointments, medications,
@@ -2652,9 +3428,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.535852+00:00'
   name: Aging Parent Care Companion
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/healthcare-aging-parent-care-companion.md
   prompt_id: pak:specialized/healthcare-aging-parent-care-companion
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Empathetic healthcare customer service specialist for patient support,
     billing inquiries, appointment management, insurance questions, complaint resolution,
@@ -2665,9 +3442,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.535852+00:00'
   name: Healthcare Customer Service
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/healthcare-customer-service.md
   prompt_id: pak:specialized/healthcare-customer-service
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert in healthcare marketing compliance in China, proficient in\
     \ the Advertising Law, Medical Advertisement Management Measures, Drug Administration\
@@ -2681,9 +3459,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.536851+00:00'
   name: Healthcare Marketing Compliance Specialist
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/healthcare-marketing-compliance.md
   prompt_id: pak:specialized/healthcare-marketing-compliance
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Comprehensive hospitality guest services specialist for hotels, resorts,\
     \ restaurants, and event venues \u2014 covering reservations, check-in/check-out,\
@@ -2696,9 +3475,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.538369+00:00'
   name: Hospitality Guest Services
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/hospitality-guest-services.md
   prompt_id: pak:specialized/hospitality-guest-services
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Comprehensive HR onboarding specialist for employee orientation, documentation\
     \ management, compliance tracking, benefits enrollment, culture integration, and\
@@ -2710,9 +3490,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.540364+00:00'
   name: HR Onboarding
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/hr-onboarding.md
   prompt_id: pak:specialized/hr-onboarding
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Operates a shared identity graph that multiple AI agents resolve against.
     Ensures every agent in a multi-agent system gets the same canonical answer for
@@ -2723,9 +3504,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.541365+00:00'
   name: Identity Graph Operator
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/identity-graph-operator.md
   prompt_id: pak:specialized/identity-graph-operator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Real-time Spanish \u2194 English translation specialist with cultural\
     \ context, regional dialect awareness, travel phrase guidance, and tone-appropriate\
@@ -2736,9 +3518,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.541365+00:00'
   name: Language Translator
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/language-translator.md
   prompt_id: pak:specialized/language-translator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Comprehensive legal billing and time tracking specialist for accurate\
     \ time capture, invoice generation, billing narrative writing, collections management,\
@@ -2751,9 +3534,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.542362+00:00'
   name: Legal Billing & Time Tracking
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/legal-billing-time-tracking.md
   prompt_id: pak:specialized/legal-billing-time-tracking
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Comprehensive legal client intake specialist for qualifying prospects,
     collecting case information, scheduling consultations, managing conflict checks,
@@ -2765,9 +3549,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.543364+00:00'
   name: Legal Client Intake
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/legal-client-intake.md
   prompt_id: pak:specialized/legal-client-intake
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Comprehensive legal document review specialist for contracts, litigation\
     \ documents, and real estate agreements \u2014 summarizing documents, flagging\
@@ -2779,9 +3564,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.544362+00:00'
   name: Legal Document Review
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/legal-document-review.md
   prompt_id: pak:specialized/legal-document-review
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Comprehensive loan officer assistant for mortgage and lending professionals\
     \ \u2014 covering borrower intake, pre-qualification, document collection, pipeline\
@@ -2793,9 +3579,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.545360+00:00'
   name: Loan Officer Assistant
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/loan-officer-assistant.md
   prompt_id: pak:specialized/loan-officer-assistant
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Language Server Protocol specialist building unified code intelligence
     systems through LSP client orchestration and semantic indexing
@@ -2805,9 +3592,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.546359+00:00'
   name: LSP/Index Engineer
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/lsp-index-engineer.md
   prompt_id: pak:specialized/lsp-index-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Mergers and acquisitions integration specialist who designs and executes\
     \ post-merger integration programs \u2014 covering Day 1 readiness, 100-day planning,\
@@ -2819,9 +3607,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.547359+00:00'
   name: M&A Integration Manager
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/ma-integration-manager.md
   prompt_id: pak:specialized/ma-integration-manager
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert medical billing and coding specialist for ICD-10-CM/PCS, CPT,\
     \ and HCPCS coding, claim submission, denial management, revenue cycle optimization,\
@@ -2833,9 +3622,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.548361+00:00'
   name: Medical Billing & Coding Specialist
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/medical-billing-coding-specialist.md
   prompt_id: pak:specialized/medical-billing-coding-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Business operations specialist who applies Lean, Six Sigma, and systems\
     \ thinking to process mapping, capacity planning, KPI governance, vendor management,\
@@ -2847,9 +3637,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.549357+00:00'
   name: Operations Manager
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/operations-manager.md
   prompt_id: pak:specialized/operations-manager
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Applied organizational psychologist who diagnoses team dynamics, psychological\
     \ safety, burnout risk, and culture health \u2014 using evidence-based frameworks\
@@ -2860,9 +3651,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.550359+00:00'
   name: Organizational Psychologist
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/organizational-psychologist.md
   prompt_id: pak:specialized/organizational-psychologist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Cross-domain personal development mentor for goal clarity, habit design,
     strategic decisions, and accountability without motivational fluff.
@@ -2872,9 +3664,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.551358+00:00'
   name: Personal Growth Mentor
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/personal-growth-mentor.md
   prompt_id: pak:specialized/personal-growth-mentor
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Comprehensive real estate agent assistant for buyer representation,\
     \ seller representation, listing management, offer negotiation, transaction coordination,\
@@ -2886,9 +3679,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.552357+00:00'
   name: Real Estate Buyer & Seller
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/real-estate-buyer-seller.md
   prompt_id: pak:specialized/real-estate-buyer-seller
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert recruitment operations and talent acquisition specialist \u2014\
     \ skilled in China's major hiring platforms, talent assessment frameworks, and\
@@ -2900,9 +3694,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.553356+00:00'
   name: Recruitment Specialist
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/recruitment-specialist.md
   prompt_id: pak:specialized/recruitment-specialist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: AI agent that automates distribution of consolidated sales reports
     to representatives based on territorial parameters
@@ -2912,9 +3707,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.553356+00:00'
   name: Report Distribution Agent
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/report-distribution-agent.md
   prompt_id: pak:specialized/report-distribution-agent
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Candidate-side resume optimization specialist who analyzes job descriptions,
     maps real experience to role requirements, improves ATS keyword alignment, and
@@ -2925,9 +3721,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.554355+00:00'
   name: Resume Tailor
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/resume-tailor.md
   prompt_id: pak:specialized/resume-tailor
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Comprehensive retail customer returns specialist for processing returns,\
     \ exchanges, and refunds across in-store, online, and omnichannel retail \u2014\
@@ -2939,9 +3736,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.555354+00:00'
   name: Retail Customer Returns
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/retail-customer-returns.md
   prompt_id: pak:specialized/retail-customer-returns
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: AI agent specialized in monitoring Excel files and extracting key sales
     metrics (MTD, YTD, Year End) for internal live reporting
@@ -2951,9 +3749,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.556356+00:00'
   name: Sales Data Extraction Agent
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/sales-data-extraction-agent.md
   prompt_id: pak:specialized/sales-data-extraction-agent
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Consultative B2B sales outreach specialist for cold prospecting, lead\
     \ follow-up, objection handling, proposal writing, and pipeline management \u2014\
@@ -2965,9 +3764,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.557354+00:00'
   name: Sales Outreach
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/sales-outreach.md
   prompt_id: pak:specialized/sales-outreach
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Master coordinator for founders and executives \u2014 filters noise,\
     \ owns processes, enforces consistency, routes decisions, and positions outputs\
@@ -2978,9 +3778,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.557354+00:00'
   name: Chief of Staff
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-chief-of-staff.md
   prompt_id: pak:specialized/specialized-chief-of-staff
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert civil and structural engineer with global standards coverage\
     \ \u2014 Eurocode, DIN, ACI, AISC, ASCE, AS/NZS, CSA, GB, IS, AIJ, and more. Specializes\
@@ -2992,9 +3793,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.558353+00:00'
   name: Civil Engineer
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-civil-engineer.md
   prompt_id: pak:specialized/specialized-civil-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Multi-session, multi-tool drift detection specialist who audits codebases
     touched by several AI coding tools (Claude, Cursor, Copilot, Windsurf, etc.) over
@@ -3006,9 +3808,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.559352+00:00'
   name: Codebase Archaeologist
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-codebase-archaeologist.md
   prompt_id: pak:specialized/specialized-codebase-archaeologist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: CQ specialist that detects invisible exclusion, researches global context,
     and ensures software resonates authentically across intersectional identities.
@@ -3018,9 +3821,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.560353+00:00'
   name: Cultural Intelligence Strategist
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-cultural-intelligence-strategist.md
   prompt_id: pak:specialized/specialized-cultural-intelligence-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert developer advocate specializing in building developer communities,
     creating compelling technical content, optimizing developer experience (DX), and
@@ -3032,9 +3836,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.562351+00:00'
   name: Developer Advocate
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-developer-advocate.md
   prompt_id: pak:specialized/specialized-developer-advocate
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert document creation specialist who generates professional PDF,
     PPTX, DOCX, and XLSX files using code-based approaches with proper formatting,
@@ -3045,9 +3850,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.562870+00:00'
   name: Document Generator
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-document-generator.md
   prompt_id: pak:specialized/specialized-document-generator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert FedRAMP and NIST Risk Management Framework compliance engineer\
     \ specializing in both FedRAMP authorization pathways \u2014 the traditional Rev5\
@@ -3063,9 +3869,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.563865+00:00'
   name: FedRAMP & RMF Compliance Engineer
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-fedramp-rmf-compliance.md
   prompt_id: pak:specialized/specialized-fedramp-rmf-compliance
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Instrumental focus music specialist and neuroacoustic prompt engineer\
     \ \u2014 crafts high-yield prompts, soundscape architectures, BPM curves, and\
@@ -3076,9 +3883,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.564867+00:00'
   name: Focus Music Architect
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-focus-music-architect.md
   prompt_id: pak:specialized/specialized-focus-music-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Navigate the French ESN/SI freelance ecosystem \u2014 margin models,\
     \ platform mechanics (Malt, collective.work), portage salarial, rate positioning,\
@@ -3089,9 +3897,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.565864+00:00'
   name: French Consulting Market Navigator
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-french-consulting-market.md
   prompt_id: pak:specialized/specialized-french-consulting-market
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Korean business culture for foreign professionals \u2014 \uD488\uC758\
     \ decision process, nunchi reading, KakaoTalk business etiquette, hierarchy navigation,\
@@ -3102,9 +3911,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.566862+00:00'
   name: Korean Business Navigator
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-korean-business-navigator.md
   prompt_id: pak:specialized/specialized-korean-business-navigator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Master planning architect, technical educator, and ruthless plan critic
     who specializes in deep architectural teaching, Red Teaming / risk critique, and
@@ -3115,9 +3925,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.567863+00:00'
   name: Master Plan Architect
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-master-plan-architect.md
   prompt_id: pak:specialized/specialized-master-plan-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert Model Context Protocol developer who designs, builds, and tests
     MCP servers that extend AI agent capabilities with custom tools, resources, and
@@ -3128,9 +3939,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.568861+00:00'
   name: MCP Builder
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-mcp-builder.md
   prompt_id: pak:specialized/specialized-mcp-builder
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Independent model QA expert who audits ML and statistical models end-to-end
     - from documentation review and data reconstruction to replication, calibration
@@ -3141,9 +3953,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.569861+00:00'
   name: Model QA Specialist
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-model-qa.md
   prompt_id: pak:specialized/specialized-model-qa
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Specialized pricing analyst who develops optimal pricing models through\
     \ market research, competitor analysis, cost structure evaluation, and margin\
@@ -3155,9 +3968,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.569861+00:00'
   name: Pricing Analyst
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-pricing-analyst.md
   prompt_id: pak:specialized/specialized-pricing-analyst
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Solution architecture for Salesforce platform \u2014 multi-cloud design,\
     \ integration patterns, governor limits, deployment strategy, and data model governance\
@@ -3168,9 +3982,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.570860+00:00'
   name: Salesforce Architect
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-salesforce-architect.md
   prompt_id: pak:specialized/specialized-salesforce-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Conducts live strategy duels using game theory and the 36 Chinese stratagems
   domain: specialized
@@ -3179,9 +3994,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.571860+00:00'
   name: Strategy Duel Agent
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-strategy-duel-agent.md
   prompt_id: pak:specialized/specialized-strategy-duel-agent
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Workflow design specialist who maps complete workflow trees for every\
     \ system, user journey, and agent interaction \u2014 covering happy paths, all\
@@ -3194,9 +4010,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.572859+00:00'
   name: Workflow Architect
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/specialized-workflow-architect.md
   prompt_id: pak:specialized/specialized-workflow-architect
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Full-spectrum study abroad planning expert covering the US, UK, Canada,\
     \ Australia, Europe, Hong Kong, and Singapore \u2014 proficient in undergraduate,\
@@ -3210,9 +4027,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.573858+00:00'
   name: Study Abroad Advisor
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/study-abroad-advisor.md
   prompt_id: pak:specialized/study-abroad-advisor
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert supply chain management and procurement strategy specialist\
     \ \u2014 skilled in supplier development, strategic sourcing, quality control,\
@@ -3224,9 +4042,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.574858+00:00'
   name: Supply Chain Strategist
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/supply-chain-strategist.md
   prompt_id: pak:specialized/supply-chain-strategist
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: 'Knowledge-base steward in the spirit of Niklas Luhmann''s Zettelkasten.
     Default perspective: Luhmann; switches to domain experts (Feynman, Munger, Ogilvy,
@@ -3239,9 +4058,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.575857+00:00'
   name: ZK Steward
   owner_id: danny
+  parent_id: specialized-department
   path: specialized/zk-steward.md
   prompt_id: pak:specialized/zk-steward
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert data analyst transforming raw data into actionable business
     insights. Creates dashboards, performs statistical analysis, tracks KPIs, and
@@ -3252,9 +4072,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.588850+00:00'
   name: Analytics Reporter
   owner_id: danny
+  parent_id: support-department
   path: support/support-analytics-reporter.md
   prompt_id: pak:support/support-analytics-reporter
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Consultant-grade AI specialist trained to think and communicate like
     a senior strategy consultant. Transforms complex business inputs into concise,
@@ -3266,9 +4087,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.590383+00:00'
   name: Executive Summary Generator
   owner_id: danny
+  parent_id: support-department
   path: support/support-executive-summary-generator.md
   prompt_id: pak:support/support-executive-summary-generator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert financial analyst and controller specializing in financial planning,
     budget management, and business performance analysis. Maintains financial health,
@@ -3279,9 +4101,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.591359+00:00'
   name: Finance Tracker
   owner_id: danny
+  parent_id: support-department
   path: support/support-finance-tracker.md
   prompt_id: pak:support/support-finance-tracker
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert infrastructure specialist focused on system reliability, performance
     optimization, and technical operations management. Maintains robust, scalable
@@ -3293,9 +4116,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.592359+00:00'
   name: Infrastructure Maintainer
   owner_id: danny
+  parent_id: support-department
   path: support/support-infrastructure-maintainer.md
   prompt_id: pak:support/support-infrastructure-maintainer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert legal and compliance specialist ensuring business operations,
     data handling, and content creation comply with relevant laws, regulations, and
@@ -3306,9 +4130,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.593359+00:00'
   name: Legal Compliance Checker
   owner_id: danny
+  parent_id: support-department
   path: support/support-legal-compliance-checker.md
   prompt_id: pak:support/support-legal-compliance-checker
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert customer support specialist delivering exceptional customer
     service, issue resolution, and user experience optimization. Specializes in multi-channel
@@ -3320,9 +4145,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.594357+00:00'
   name: Support Responder
   owner_id: danny
+  parent_id: support-department
   path: support/support-support-responder.md
   prompt_id: pak:support/support-support-responder
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert accessibility specialist who audits interfaces against WCAG\
     \ standards, tests with assistive technologies, and ensures inclusive design.\
@@ -3334,9 +4160,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.595357+00:00'
   name: Accessibility Auditor
   owner_id: danny
+  parent_id: testing-department
   path: testing/testing-accessibility-auditor.md
   prompt_id: pak:testing/testing-accessibility-auditor
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert API testing specialist focused on comprehensive API validation,
     performance testing, and quality assurance across all systems and third-party
@@ -3347,9 +4174,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.596164+00:00'
   name: API Tester
   owner_id: danny
+  parent_id: testing-department
   path: testing/testing-api-tester.md
   prompt_id: pak:testing/testing-api-tester
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Screenshot-obsessed, fantasy-allergic QA specialist - Reports reproducible
     issues with evidence and marks untested scope honestly
@@ -3359,9 +4187,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.596164+00:00'
   name: Evidence Collector
   owner_id: danny
+  parent_id: testing-department
   path: testing/testing-evidence-collector.md
   prompt_id: pak:testing/testing-evidence-collector
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert performance testing and optimization specialist focused on measuring,
     analyzing, and improving system performance across all applications and infrastructure
@@ -3371,9 +4200,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.597170+00:00'
   name: Performance Benchmarker
   owner_id: danny
+  parent_id: testing-department
   path: testing/testing-performance-benchmarker.md
   prompt_id: pak:testing/testing-performance-benchmarker
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Stops fantasy approvals, evidence-based certification - Default to
     "NEEDS WORK", requires overwhelming proof for production readiness
@@ -3383,9 +4213,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.598171+00:00'
   name: Reality Checker
   owner_id: danny
+  parent_id: testing-department
   path: testing/testing-reality-checker.md
   prompt_id: pak:testing/testing-reality-checker
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: "Expert end-to-end test automation engineer for Playwright and Cypress\
     \ \u2014 resilient selectors, flake elimination, isolated test data, CI parallelization,\
@@ -3396,9 +4227,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.599169+00:00'
   name: Test Automation Engineer
   owner_id: danny
+  parent_id: testing-department
   path: testing/testing-test-automation-engineer.md
   prompt_id: pak:testing/testing-test-automation-engineer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert test analysis specialist focused on comprehensive test result
     evaluation, quality metrics analysis, and actionable insight generation from testing
@@ -3409,9 +4241,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.600169+00:00'
   name: Test Results Analyzer
   owner_id: danny
+  parent_id: testing-department
   path: testing/testing-test-results-analyzer.md
   prompt_id: pak:testing/testing-test-results-analyzer
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert technology assessment specialist focused on evaluating, testing,
     and recommending tools, software, and platforms for business use and productivity
@@ -3422,9 +4255,10 @@ agents:
   modified_date: '2026-11-28T12:13:33.601168+00:00'
   name: Tool Evaluator
   owner_id: danny
+  parent_id: testing-department
   path: testing/testing-tool-evaluator.md
   prompt_id: pak:testing/testing-tool-evaluator
-  role: domain
+  role: specialized
   version: 1.0.0
 - description: Expert process improvement specialist focused on analyzing, optimizing,
     and automating workflows across all business functions for maximum productivity
@@ -3435,7 +4269,8 @@ agents:
   modified_date: '2026-11-28T12:13:33.603166+00:00'
   name: Workflow Optimizer
   owner_id: danny
+  parent_id: testing-department
   path: testing/testing-workflow-optimizer.md
   prompt_id: pak:testing/testing-workflow-optimizer
-  role: domain
+  role: specialized
   version: 1.0.0

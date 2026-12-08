@@ -12,6 +12,132 @@ domain = "forge"
 prompt_id = "blacksmith"
 path = "docs/agents/blacksmith.md"
 
+[agents.academic-department]
+name = "academic department"
+version = "1.0.0"
+domain = "academic"
+prompt_id = "pak-dept:academic"
+path = "academic"
+
+[agents.design-department]
+name = "design department"
+version = "1.0.0"
+domain = "design"
+prompt_id = "pak-dept:design"
+path = "design"
+
+[agents.engineering-department]
+name = "engineering department"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak-dept:engineering"
+path = "engineering"
+
+[agents.finance-department]
+name = "finance department"
+version = "1.0.0"
+domain = "finance"
+prompt_id = "pak-dept:finance"
+path = "finance"
+
+[agents.game-development-department]
+name = "game-development department"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak-dept:game-development"
+path = "game-development"
+
+[agents.gis-department]
+name = "gis department"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak-dept:gis"
+path = "gis"
+
+[agents.healthcare-department]
+name = "healthcare department"
+version = "1.0.0"
+domain = "healthcare"
+prompt_id = "pak-dept:healthcare"
+path = "healthcare"
+
+[agents.marketing-department]
+name = "marketing department"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak-dept:marketing"
+path = "marketing"
+
+[agents.paid-media-department]
+name = "paid-media department"
+version = "1.0.0"
+domain = "paid-media"
+prompt_id = "pak-dept:paid-media"
+path = "paid-media"
+
+[agents.product-department]
+name = "product department"
+version = "1.0.0"
+domain = "product"
+prompt_id = "pak-dept:product"
+path = "product"
+
+[agents.project-management-department]
+name = "project-management department"
+version = "1.0.0"
+domain = "project-management"
+prompt_id = "pak-dept:project-management"
+path = "project-management"
+
+[agents.research-department]
+name = "research department"
+version = "1.0.0"
+domain = "research"
+prompt_id = "pak-dept:research"
+path = "research"
+
+[agents.sales-department]
+name = "sales department"
+version = "1.0.0"
+domain = "sales"
+prompt_id = "pak-dept:sales"
+path = "sales"
+
+[agents.security-operations-department]
+name = "security-operations department"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak-dept:security-operations"
+path = "security"
+
+[agents.spatial-computing-department]
+name = "spatial-computing department"
+version = "1.0.0"
+domain = "spatial-computing"
+prompt_id = "pak-dept:spatial-computing"
+path = "spatial-computing"
+
+[agents.specialized-department]
+name = "specialized department"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak-dept:specialized"
+path = "specialized"
+
+[agents.support-department]
+name = "support department"
+version = "1.0.0"
+domain = "support"
+prompt_id = "pak-dept:support"
+path = "support"
+
+[agents.testing-department]
+name = "testing department"
+version = "1.0.0"
+domain = "testing"
+prompt_id = "pak-dept:testing"
+path = "testing"
+
 [agents.academic-anthropologist]
 name = "Anthropologist"
 version = "1.0.0"
@@ -621,6 +747,13 @@ domain = "finance"
 prompt_id = "pak:finance/finance-tax-strategist"
 path = "finance/finance-tax-strategist.md"
 
+[agents.blender-addon-engineer]
+name = "Blender Add-on Engineer"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/blender/blender-addon-engineer"
+path = "game-development/blender/blender-addon-engineer.md"
+
 [agents.economy-designer]
 name = "Economy Designer"
 version = "1.0.0"
@@ -642,6 +775,27 @@ domain = "game-development"
 prompt_id = "pak:game-development/game-designer"
 path = "game-development/game-designer.md"
 
+[agents.godot-gameplay-scripter]
+name = "Godot Gameplay Scripter"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/godot/godot-gameplay-scripter"
+path = "game-development/godot/godot-gameplay-scripter.md"
+
+[agents.godot-multiplayer-engineer]
+name = "Godot Multiplayer Engineer"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/godot/godot-multiplayer-engineer"
+path = "game-development/godot/godot-multiplayer-engineer.md"
+
+[agents.godot-shader-developer]
+name = "Godot Shader Developer"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/godot/godot-shader-developer"
+path = "game-development/godot/godot-shader-developer.md"
+
 [agents.level-designer]
 name = "Level Designer"
 version = "1.0.0"
@@ -656,12 +810,89 @@ domain = "game-development"
 prompt_id = "pak:game-development/narrative-designer"
 path = "game-development/narrative-designer.md"
 
+[agents.roblox-avatar-creator]
+name = "Roblox Avatar Creator"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/roblox-studio/roblox-avatar-creator"
+path = "game-development/roblox-studio/roblox-avatar-creator.md"
+
+[agents.roblox-experience-designer]
+name = "Roblox Experience Designer"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/roblox-studio/roblox-experience-designer"
+path = "game-development/roblox-studio/roblox-experience-designer.md"
+
+[agents.roblox-systems-scripter]
+name = "Roblox Systems Scripter"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/roblox-studio/roblox-systems-scripter"
+path = "game-development/roblox-studio/roblox-systems-scripter.md"
+
 [agents.technical-artist]
 name = "Technical Artist"
 version = "1.0.0"
 domain = "game-development"
 prompt_id = "pak:game-development/technical-artist"
 path = "game-development/technical-artist.md"
+
+[agents.unity-architect]
+name = "Unity Architect"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/unity/unity-architect"
+path = "game-development/unity/unity-architect.md"
+
+[agents.unity-editor-tool-developer]
+name = "Unity Editor Tool Developer"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/unity/unity-editor-tool-developer"
+path = "game-development/unity/unity-editor-tool-developer.md"
+
+[agents.unity-multiplayer-engineer]
+name = "Unity Multiplayer Engineer"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/unity/unity-multiplayer-engineer"
+path = "game-development/unity/unity-multiplayer-engineer.md"
+
+[agents.unity-shader-graph-artist]
+name = "Unity Shader Graph Artist"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/unity/unity-shader-graph-artist"
+path = "game-development/unity/unity-shader-graph-artist.md"
+
+[agents.unreal-multiplayer-architect]
+name = "Unreal Multiplayer Architect"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/unreal-engine/unreal-multiplayer-architect"
+path = "game-development/unreal-engine/unreal-multiplayer-architect.md"
+
+[agents.unreal-systems-engineer]
+name = "Unreal Systems Engineer"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/unreal-engine/unreal-systems-engineer"
+path = "game-development/unreal-engine/unreal-systems-engineer.md"
+
+[agents.unreal-technical-artist]
+name = "Unreal Technical Artist"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/unreal-engine/unreal-technical-artist"
+path = "game-development/unreal-engine/unreal-technical-artist.md"
+
+[agents.unreal-world-builder]
+name = "Unreal World Builder"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/unreal-engine/unreal-world-builder"
+path = "game-development/unreal-engine/unreal-world-builder.md"
 
 [agents.gis-3d-scene-developer]
 name = "3D & Scene Developer"
@@ -1243,6 +1474,90 @@ version = "1.0.0"
 domain = "sales"
 prompt_id = "pak:sales/sales-proposal-strategist"
 path = "sales/sales-proposal-strategist.md"
+
+[agents.security-ai-generated-code-auditor]
+name = "AI-Generated Code Security Auditor"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak:security/security-ai-generated-code-auditor"
+path = "security/security-ai-generated-code-auditor.md"
+
+[agents.security-appsec-engineer]
+name = "Application Security Engineer"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak:security/security-appsec-engineer"
+path = "security/security-appsec-engineer.md"
+
+[agents.security-architect]
+name = "Security Architect"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak:security/security-architect"
+path = "security/security-architect.md"
+
+[agents.security-blockchain-security-auditor]
+name = "Blockchain Security Auditor"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak:security/security-blockchain-security-auditor"
+path = "security/security-blockchain-security-auditor.md"
+
+[agents.security-cloud-security-architect]
+name = "Cloud Security Architect"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak:security/security-cloud-security-architect"
+path = "security/security-cloud-security-architect.md"
+
+[agents.security-compliance-auditor]
+name = "Compliance Auditor"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak:security/security-compliance-auditor"
+path = "security/security-compliance-auditor.md"
+
+[agents.security-incident-responder]
+name = "Incident Responder"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak:security/security-incident-responder"
+path = "security/security-incident-responder.md"
+
+[agents.security-penetration-tester]
+name = "Penetration Tester"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak:security/security-penetration-tester"
+path = "security/security-penetration-tester.md"
+
+[agents.security-secrets-credential-engineer]
+name = "Secrets & Credential Hygiene Engineer"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak:security/security-secrets-credential-engineer"
+path = "security/security-secrets-credential-engineer.md"
+
+[agents.security-senior-secops]
+name = "Senior SecOps Engineer"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak:security/security-senior-secops"
+path = "security/security-senior-secops.md"
+
+[agents.security-threat-detection-engineer]
+name = "Threat Detection Engineer"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak:security/security-threat-detection-engineer"
+path = "security/security-threat-detection-engineer.md"
+
+[agents.security-threat-intelligence-analyst]
+name = "Threat Intelligence Analyst"
+version = "1.0.0"
+domain = "security-operations"
+prompt_id = "pak:security/security-threat-intelligence-analyst"
+path = "security/security-threat-intelligence-analyst.md"
 
 [agents.macos-spatial-metal-engineer]
 name = "macOS Spatial/Metal Engineer"
