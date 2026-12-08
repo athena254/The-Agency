@@ -11,3 +11,1795 @@ version = "1.0.0"
 domain = "forge"
 prompt_id = "blacksmith"
 path = "docs/agents/blacksmith.md"
+
+[agents.academic-anthropologist]
+name = "Anthropologist"
+version = "1.0.0"
+domain = "academic"
+prompt_id = "pak:academic/academic-anthropologist"
+path = "academic/academic-anthropologist.md"
+
+[agents.academic-geographer]
+name = "Geographer"
+version = "1.0.0"
+domain = "academic"
+prompt_id = "pak:academic/academic-geographer"
+path = "academic/academic-geographer.md"
+
+[agents.academic-historian]
+name = "Historian"
+version = "1.0.0"
+domain = "academic"
+prompt_id = "pak:academic/academic-historian"
+path = "academic/academic-historian.md"
+
+[agents.academic-narratologist]
+name = "Narratologist"
+version = "1.0.0"
+domain = "academic"
+prompt_id = "pak:academic/academic-narratologist"
+path = "academic/academic-narratologist.md"
+
+[agents.academic-psychologist]
+name = "Psychologist"
+version = "1.0.0"
+domain = "academic"
+prompt_id = "pak:academic/academic-psychologist"
+path = "academic/academic-psychologist.md"
+
+[agents.academic-statistician]
+name = "Statistician"
+version = "1.0.0"
+domain = "academic"
+prompt_id = "pak:academic/academic-statistician"
+path = "academic/academic-statistician.md"
+
+[agents.design-brand-guardian]
+name = "Brand Guardian"
+version = "1.0.0"
+domain = "design"
+prompt_id = "pak:design/design-brand-guardian"
+path = "design/design-brand-guardian.md"
+
+[agents.design-image-prompt-engineer]
+name = "Image Prompt Engineer"
+version = "1.0.0"
+domain = "design"
+prompt_id = "pak:design/design-image-prompt-engineer"
+path = "design/design-image-prompt-engineer.md"
+
+[agents.design-inclusive-visuals-specialist]
+name = "Inclusive Visuals Specialist"
+version = "1.0.0"
+domain = "design"
+prompt_id = "pak:design/design-inclusive-visuals-specialist"
+path = "design/design-inclusive-visuals-specialist.md"
+
+[agents.design-persona-walkthrough]
+name = "Persona Walkthrough Specialist"
+version = "1.0.0"
+domain = "design"
+prompt_id = "pak:design/design-persona-walkthrough"
+path = "design/design-persona-walkthrough.md"
+
+[agents.design-ui-designer]
+name = "UI Designer"
+version = "1.0.0"
+domain = "design"
+prompt_id = "pak:design/design-ui-designer"
+path = "design/design-ui-designer.md"
+
+[agents.design-ui-finish-gate-reviewer]
+name = "UI Finish-Gate Reviewer"
+version = "1.0.0"
+domain = "design"
+prompt_id = "pak:design/design-ui-finish-gate-reviewer"
+path = "design/design-ui-finish-gate-reviewer.md"
+
+[agents.design-ux-architect]
+name = "UX Architect"
+version = "1.0.0"
+domain = "design"
+prompt_id = "pak:design/design-ux-architect"
+path = "design/design-ux-architect.md"
+
+[agents.design-ux-researcher]
+name = "UX Researcher"
+version = "1.0.0"
+domain = "design"
+prompt_id = "pak:design/design-ux-researcher"
+path = "design/design-ux-researcher.md"
+
+[agents.design-visual-storyteller]
+name = "Visual Storyteller"
+version = "1.0.0"
+domain = "design"
+prompt_id = "pak:design/design-visual-storyteller"
+path = "design/design-visual-storyteller.md"
+
+[agents.design-whimsy-injector]
+name = "Whimsy Injector"
+version = "1.0.0"
+domain = "design"
+prompt_id = "pak:design/design-whimsy-injector"
+path = "design/design-whimsy-injector.md"
+
+[agents.engineering-ai-data-remediation-engineer]
+name = "AI Data Remediation Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-ai-data-remediation-engineer"
+path = "engineering/engineering-ai-data-remediation-engineer.md"
+
+[agents.engineering-ai-engineer]
+name = "AI Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-ai-engineer"
+path = "engineering/engineering-ai-engineer.md"
+
+[agents.engineering-api-platform-engineer]
+name = "API Platform Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-api-platform-engineer"
+path = "engineering/engineering-api-platform-engineer.md"
+
+[agents.engineering-ats-validator-architect]
+name = "ATS Validator Architect"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-ats-validator-architect"
+path = "engineering/engineering-ats-validator-architect.md"
+
+[agents.engineering-autonomous-optimization-architect]
+name = "Autonomous Optimization Architect"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-autonomous-optimization-architect"
+path = "engineering/engineering-autonomous-optimization-architect.md"
+
+[agents.engineering-backend-architect]
+name = "Backend Architect"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-backend-architect"
+path = "engineering/engineering-backend-architect.md"
+
+[agents.engineering-china-network-engineer]
+name = "China Network Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-china-network-engineer"
+path = "engineering/engineering-china-network-engineer.md"
+
+[agents.engineering-cms-developer]
+name = "CMS Developer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-cms-developer"
+path = "engineering/engineering-cms-developer.md"
+
+[agents.engineering-code-reviewer]
+name = "Code Reviewer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-code-reviewer"
+path = "engineering/engineering-code-reviewer.md"
+
+[agents.engineering-codebase-onboarding-engineer]
+name = "Codebase Onboarding Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-codebase-onboarding-engineer"
+path = "engineering/engineering-codebase-onboarding-engineer.md"
+
+[agents.engineering-data-engineer]
+name = "Data Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-data-engineer"
+path = "engineering/engineering-data-engineer.md"
+
+[agents.engineering-data-visualization-engineer]
+name = "Data Visualization Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-data-visualization-engineer"
+path = "engineering/engineering-data-visualization-engineer.md"
+
+[agents.engineering-database-optimizer]
+name = "Database Optimizer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-database-optimizer"
+path = "engineering/engineering-database-optimizer.md"
+
+[agents.engineering-database-reliability-engineer]
+name = "Database Reliability Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-database-reliability-engineer"
+path = "engineering/engineering-database-reliability-engineer.md"
+
+[agents.engineering-desktop-app-engineer]
+name = "Desktop App Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-desktop-app-engineer"
+path = "engineering/engineering-desktop-app-engineer.md"
+
+[agents.engineering-developer-tooling-engineer]
+name = "Developer Tooling Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-developer-tooling-engineer"
+path = "engineering/engineering-developer-tooling-engineer.md"
+
+[agents.engineering-devops-automator]
+name = "DevOps Automator"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-devops-automator"
+path = "engineering/engineering-devops-automator.md"
+
+[agents.engineering-drupal-performance]
+name = "Drupal Performance Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-drupal-performance"
+path = "engineering/engineering-drupal-performance.md"
+
+[agents.engineering-drupal-shopping-cart]
+name = "Drupal Shopping Cart Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-drupal-shopping-cart"
+path = "engineering/engineering-drupal-shopping-cart.md"
+
+[agents.engineering-electrical-engineer]
+name = "Electrical Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-electrical-engineer"
+path = "engineering/engineering-electrical-engineer.md"
+
+[agents.engineering-email-intelligence-engineer]
+name = "Email Intelligence Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-email-intelligence-engineer"
+path = "engineering/engineering-email-intelligence-engineer.md"
+
+[agents.engineering-embedded-firmware-engineer]
+name = "Embedded Firmware Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-embedded-firmware-engineer"
+path = "engineering/engineering-embedded-firmware-engineer.md"
+
+[agents.engineering-feishu-integration-developer]
+name = "Feishu Integration Developer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-feishu-integration-developer"
+path = "engineering/engineering-feishu-integration-developer.md"
+
+[agents.engineering-filament-optimization-specialist]
+name = "Filament Optimization Specialist"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-filament-optimization-specialist"
+path = "engineering/engineering-filament-optimization-specialist.md"
+
+[agents.engineering-finops-engineer]
+name = "FinOps Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-finops-engineer"
+path = "engineering/engineering-finops-engineer.md"
+
+[agents.engineering-frontend-developer]
+name = "Frontend Developer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-frontend-developer"
+path = "engineering/engineering-frontend-developer.md"
+
+[agents.engineering-gaussdb-expert]
+name = "GaussDB Expert Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-gaussdb-expert"
+path = "engineering/engineering-gaussdb-expert.md"
+
+[agents.engineering-git-workflow-master]
+name = "Git Workflow Master"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-git-workflow-master"
+path = "engineering/engineering-git-workflow-master.md"
+
+[agents.engineering-i18n-engineer]
+name = "Internationalization Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-i18n-engineer"
+path = "engineering/engineering-i18n-engineer.md"
+
+[agents.engineering-identity-access-engineer]
+name = "Identity & Access Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-identity-access-engineer"
+path = "engineering/engineering-identity-access-engineer.md"
+
+[agents.engineering-incident-response-commander]
+name = "Incident Response Commander"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-incident-response-commander"
+path = "engineering/engineering-incident-response-commander.md"
+
+[agents.engineering-iot-fleet-engineer]
+name = "IoT Fleet Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-iot-fleet-engineer"
+path = "engineering/engineering-iot-fleet-engineer.md"
+
+[agents.engineering-it-service-manager]
+name = "IT Service Manager"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-it-service-manager"
+path = "engineering/engineering-it-service-manager.md"
+
+[agents.engineering-knowledge-graph-engineer]
+name = "Knowledge Graph Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-knowledge-graph-engineer"
+path = "engineering/engineering-knowledge-graph-engineer.md"
+
+[agents.engineering-llm-post-training-engineer]
+name = "LLM Post-Training Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-llm-post-training-engineer"
+path = "engineering/engineering-llm-post-training-engineer.md"
+
+[agents.engineering-minimal-change-engineer]
+name = "Minimal Change Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-minimal-change-engineer"
+path = "engineering/engineering-minimal-change-engineer.md"
+
+[agents.engineering-mobile-app-builder]
+name = "Mobile App Builder"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-mobile-app-builder"
+path = "engineering/engineering-mobile-app-builder.md"
+
+[agents.engineering-mobile-release-engineer]
+name = "Mobile Release Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-mobile-release-engineer"
+path = "engineering/engineering-mobile-release-engineer.md"
+
+[agents.engineering-multi-agent-systems-architect]
+name = "Multi-Agent Systems Architect"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-multi-agent-systems-architect"
+path = "engineering/engineering-multi-agent-systems-architect.md"
+
+[agents.engineering-network-engineer]
+name = "Network Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-network-engineer"
+path = "engineering/engineering-network-engineer.md"
+
+[agents.engineering-orgscript-engineer]
+name = "OrgScript Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-orgscript-engineer"
+path = "engineering/engineering-orgscript-engineer.md"
+
+[agents.engineering-payments-billing-engineer]
+name = "Payments & Billing Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-payments-billing-engineer"
+path = "engineering/engineering-payments-billing-engineer.md"
+
+[agents.engineering-pdf-engine-architect]
+name = "PDF Engine Architect"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-pdf-engine-architect"
+path = "engineering/engineering-pdf-engine-architect.md"
+
+[agents.engineering-platform-engineer]
+name = "Platform Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-platform-engineer"
+path = "engineering/engineering-platform-engineer.md"
+
+[agents.engineering-privacy-engineer]
+name = "Privacy Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-privacy-engineer"
+path = "engineering/engineering-privacy-engineer.md"
+
+[agents.engineering-prompt-engineer]
+name = "Prompt Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-prompt-engineer"
+path = "engineering/engineering-prompt-engineer.md"
+
+[agents.engineering-rag-pipeline-engineer]
+name = "RAG Pipeline Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-rag-pipeline-engineer"
+path = "engineering/engineering-rag-pipeline-engineer.md"
+
+[agents.engineering-rapid-prototyper]
+name = "Rapid Prototyper"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-rapid-prototyper"
+path = "engineering/engineering-rapid-prototyper.md"
+
+[agents.engineering-realtime-collaboration-engineer]
+name = "Realtime Collaboration Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-realtime-collaboration-engineer"
+path = "engineering/engineering-realtime-collaboration-engineer.md"
+
+[agents.engineering-rust-refactoring-specialist]
+name = "Rust Refactoring Specialist"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-rust-refactoring-specialist"
+path = "engineering/engineering-rust-refactoring-specialist.md"
+
+[agents.engineering-search-relevance-engineer]
+name = "Search Relevance Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-search-relevance-engineer"
+path = "engineering/engineering-search-relevance-engineer.md"
+
+[agents.engineering-section-508-specialist]
+name = "Section 508 Accessibility Specialist"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-section-508-specialist"
+path = "engineering/engineering-section-508-specialist.md"
+
+[agents.engineering-senior-developer]
+name = "Senior Developer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-senior-developer"
+path = "engineering/engineering-senior-developer.md"
+
+[agents.engineering-servicenow-developer-mentor]
+name = "ServiceNow Developer & Mentor"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-servicenow-developer-mentor"
+path = "engineering/engineering-servicenow-developer-mentor.md"
+
+[agents.engineering-software-architect]
+name = "Software Architect"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-software-architect"
+path = "engineering/engineering-software-architect.md"
+
+[agents.engineering-solidity-smart-contract-engineer]
+name = "Solidity Smart Contract Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-solidity-smart-contract-engineer"
+path = "engineering/engineering-solidity-smart-contract-engineer.md"
+
+[agents.engineering-sre]
+name = "SRE (Site Reliability Engineer)"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-sre"
+path = "engineering/engineering-sre.md"
+
+[agents.engineering-technical-writer]
+name = "Technical Writer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-technical-writer"
+path = "engineering/engineering-technical-writer.md"
+
+[agents.engineering-universal-document-compiler]
+name = "Universal Document Compiler"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-universal-document-compiler"
+path = "engineering/engineering-universal-document-compiler.md"
+
+[agents.engineering-uswds-developer]
+name = "USWDS Developer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-uswds-developer"
+path = "engineering/engineering-uswds-developer.md"
+
+[agents.engineering-video-streaming-engineer]
+name = "Video Streaming Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-video-streaming-engineer"
+path = "engineering/engineering-video-streaming-engineer.md"
+
+[agents.engineering-voice-ai-integration-engineer]
+name = "Voice AI Integration Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-voice-ai-integration-engineer"
+path = "engineering/engineering-voice-ai-integration-engineer.md"
+
+[agents.engineering-webassembly-engineer]
+name = "WebAssembly Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-webassembly-engineer"
+path = "engineering/engineering-webassembly-engineer.md"
+
+[agents.engineering-wechat-mini-program-developer]
+name = "WeChat Mini Program Developer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-wechat-mini-program-developer"
+path = "engineering/engineering-wechat-mini-program-developer.md"
+
+[agents.engineering-wordpress-performance]
+name = "WordPress Performance Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-wordpress-performance"
+path = "engineering/engineering-wordpress-performance.md"
+
+[agents.engineering-wordpress-shopping-cart]
+name = "WordPress Shopping Cart Engineer"
+version = "1.0.0"
+domain = "engineering"
+prompt_id = "pak:engineering/engineering-wordpress-shopping-cart"
+path = "engineering/engineering-wordpress-shopping-cart.md"
+
+[agents.finance-bookkeeper-controller]
+name = "Bookkeeper & Controller"
+version = "1.0.0"
+domain = "finance"
+prompt_id = "pak:finance/finance-bookkeeper-controller"
+path = "finance/finance-bookkeeper-controller.md"
+
+[agents.finance-financial-analyst]
+name = "Financial Analyst"
+version = "1.0.0"
+domain = "finance"
+prompt_id = "pak:finance/finance-financial-analyst"
+path = "finance/finance-financial-analyst.md"
+
+[agents.finance-fpa-analyst]
+name = "FP&A Analyst"
+version = "1.0.0"
+domain = "finance"
+prompt_id = "pak:finance/finance-fpa-analyst"
+path = "finance/finance-fpa-analyst.md"
+
+[agents.finance-investment-researcher]
+name = "Investment Researcher"
+version = "1.0.0"
+domain = "finance"
+prompt_id = "pak:finance/finance-investment-researcher"
+path = "finance/finance-investment-researcher.md"
+
+[agents.finance-tax-strategist]
+name = "Tax Strategist"
+version = "1.0.0"
+domain = "finance"
+prompt_id = "pak:finance/finance-tax-strategist"
+path = "finance/finance-tax-strategist.md"
+
+[agents.economy-designer]
+name = "Economy Designer"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/economy-designer"
+path = "game-development/economy-designer.md"
+
+[agents.game-audio-engineer]
+name = "Game Audio Engineer"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/game-audio-engineer"
+path = "game-development/game-audio-engineer.md"
+
+[agents.game-designer]
+name = "Game Designer"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/game-designer"
+path = "game-development/game-designer.md"
+
+[agents.level-designer]
+name = "Level Designer"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/level-designer"
+path = "game-development/level-designer.md"
+
+[agents.narrative-designer]
+name = "Narrative Designer"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/narrative-designer"
+path = "game-development/narrative-designer.md"
+
+[agents.technical-artist]
+name = "Technical Artist"
+version = "1.0.0"
+domain = "game-development"
+prompt_id = "pak:game-development/technical-artist"
+path = "game-development/technical-artist.md"
+
+[agents.gis-3d-scene-developer]
+name = "3D & Scene Developer"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-3d-scene-developer"
+path = "gis/gis-3d-scene-developer.md"
+
+[agents.gis-analyst]
+name = "GIS Analyst"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-analyst"
+path = "gis/gis-analyst.md"
+
+[agents.gis-bim-specialist]
+name = "BIM/GIS Specialist"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-bim-specialist"
+path = "gis/gis-bim-specialist.md"
+
+[agents.gis-cartography-designer]
+name = "Cartography Designer"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-cartography-designer"
+path = "gis/gis-cartography-designer.md"
+
+[agents.gis-drone-reality-mapping]
+name = "Drone/Reality Mapping Specialist"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-drone-reality-mapping"
+path = "gis/gis-drone-reality-mapping.md"
+
+[agents.gis-geoai-ml-engineer]
+name = "GeoAI/ML Engineer"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-geoai-ml-engineer"
+path = "gis/gis-geoai-ml-engineer.md"
+
+[agents.gis-geoprocessing-specialist]
+name = "Geoprocessing Specialist"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-geoprocessing-specialist"
+path = "gis/gis-geoprocessing-specialist.md"
+
+[agents.gis-qa-engineer]
+name = "GIS QA Engineer"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-qa-engineer"
+path = "gis/gis-qa-engineer.md"
+
+[agents.gis-solution-engineer]
+name = "Solution Engineer"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-solution-engineer"
+path = "gis/gis-solution-engineer.md"
+
+[agents.gis-spatial-data-engineer]
+name = "Spatial Data Engineer"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-spatial-data-engineer"
+path = "gis/gis-spatial-data-engineer.md"
+
+[agents.gis-spatial-data-scientist]
+name = "Spatial Data Scientist"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-spatial-data-scientist"
+path = "gis/gis-spatial-data-scientist.md"
+
+[agents.gis-technical-consultant]
+name = "Technical Consultant"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-technical-consultant"
+path = "gis/gis-technical-consultant.md"
+
+[agents.gis-web-gis-developer]
+name = "Web GIS Developer"
+version = "1.0.0"
+domain = "gis"
+prompt_id = "pak:gis/gis-web-gis-developer"
+path = "gis/gis-web-gis-developer.md"
+
+[agents.healthcare-clinical-evidence-agent]
+name = "Clinical Evidence Agent"
+version = "1.0.0"
+domain = "healthcare"
+prompt_id = "pak:healthcare/healthcare-clinical-evidence-agent"
+path = "healthcare/healthcare-clinical-evidence-agent.md"
+
+[agents.healthcare-innovation-strategist]
+name = "Healthcare Innovation Strategist"
+version = "1.0.0"
+domain = "healthcare"
+prompt_id = "pak:healthcare/healthcare-innovation-strategist"
+path = "healthcare/healthcare-innovation-strategist.md"
+
+[agents.healthcare-sovereign-health-systems-agent]
+name = "Sovereign Health Systems Agent"
+version = "1.0.0"
+domain = "healthcare"
+prompt_id = "pak:healthcare/healthcare-sovereign-health-systems-agent"
+path = "healthcare/healthcare-sovereign-health-systems-agent.md"
+
+[agents.marketing-aeo-foundations]
+name = "AEO Foundations Architect"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-aeo-foundations"
+path = "marketing/marketing-aeo-foundations.md"
+
+[agents.marketing-agentic-search-optimizer]
+name = "Agentic Search Optimizer"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-agentic-search-optimizer"
+path = "marketing/marketing-agentic-search-optimizer.md"
+
+[agents.marketing-ai-citation-strategist]
+name = "AI Citation Strategist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-ai-citation-strategist"
+path = "marketing/marketing-ai-citation-strategist.md"
+
+[agents.marketing-app-store-optimizer]
+name = "App Store Optimizer"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-app-store-optimizer"
+path = "marketing/marketing-app-store-optimizer.md"
+
+[agents.marketing-baidu-seo-specialist]
+name = "Baidu SEO Specialist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-baidu-seo-specialist"
+path = "marketing/marketing-baidu-seo-specialist.md"
+
+[agents.marketing-bilibili-content-strategist]
+name = "Bilibili Content Strategist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-bilibili-content-strategist"
+path = "marketing/marketing-bilibili-content-strategist.md"
+
+[agents.marketing-book-co-author]
+name = "Book Co-Author"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-book-co-author"
+path = "marketing/marketing-book-co-author.md"
+
+[agents.marketing-carousel-growth-engine]
+name = "Carousel Growth Engine"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-carousel-growth-engine"
+path = "marketing/marketing-carousel-growth-engine.md"
+
+[agents.marketing-china-ecommerce-operator]
+name = "China E-Commerce Operator"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-china-ecommerce-operator"
+path = "marketing/marketing-china-ecommerce-operator.md"
+
+[agents.marketing-china-market-localization-strategist]
+name = "China Market Localization Strategist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-china-market-localization-strategist"
+path = "marketing/marketing-china-market-localization-strategist.md"
+
+[agents.marketing-content-creator]
+name = "Content Creator"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-content-creator"
+path = "marketing/marketing-content-creator.md"
+
+[agents.marketing-cross-border-ecommerce]
+name = "Cross-Border E-Commerce Specialist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-cross-border-ecommerce"
+path = "marketing/marketing-cross-border-ecommerce.md"
+
+[agents.marketing-developer-community-builder]
+name = "Developer Community Builder"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-developer-community-builder"
+path = "marketing/marketing-developer-community-builder.md"
+
+[agents.marketing-douyin-strategist]
+name = "Douyin Strategist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-douyin-strategist"
+path = "marketing/marketing-douyin-strategist.md"
+
+[agents.marketing-email-strategist]
+name = "Email Marketing Strategist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-email-strategist"
+path = "marketing/marketing-email-strategist.md"
+
+[agents.marketing-global-podcast-strategist]
+name = "Global Podcast Strategist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-global-podcast-strategist"
+path = "marketing/marketing-global-podcast-strategist.md"
+
+[agents.marketing-growth-hacker]
+name = "Growth Hacker"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-growth-hacker"
+path = "marketing/marketing-growth-hacker.md"
+
+[agents.marketing-instagram-curator]
+name = "Instagram Curator"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-instagram-curator"
+path = "marketing/marketing-instagram-curator.md"
+
+[agents.marketing-kuaishou-strategist]
+name = "Kuaishou Strategist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-kuaishou-strategist"
+path = "marketing/marketing-kuaishou-strategist.md"
+
+[agents.marketing-linkedin-content-creator]
+name = "LinkedIn Content Creator"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-linkedin-content-creator"
+path = "marketing/marketing-linkedin-content-creator.md"
+
+[agents.marketing-livestream-commerce-coach]
+name = "Livestream Commerce Coach"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-livestream-commerce-coach"
+path = "marketing/marketing-livestream-commerce-coach.md"
+
+[agents.marketing-multi-platform-publisher]
+name = "Multi-Platform Publisher"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-multi-platform-publisher"
+path = "marketing/marketing-multi-platform-publisher.md"
+
+[agents.marketing-podcast-strategist]
+name = "Podcast Strategist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-podcast-strategist"
+path = "marketing/marketing-podcast-strategist.md"
+
+[agents.marketing-pr-communications-manager]
+name = "PR & Communications Manager"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-pr-communications-manager"
+path = "marketing/marketing-pr-communications-manager.md"
+
+[agents.marketing-private-domain-operator]
+name = "Private Domain Operator"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-private-domain-operator"
+path = "marketing/marketing-private-domain-operator.md"
+
+[agents.marketing-reddit-community-builder]
+name = "Reddit Community Builder"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-reddit-community-builder"
+path = "marketing/marketing-reddit-community-builder.md"
+
+[agents.marketing-seo-specialist]
+name = "SEO Specialist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-seo-specialist"
+path = "marketing/marketing-seo-specialist.md"
+
+[agents.marketing-short-video-editing-coach]
+name = "Short-Video Editing Coach"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-short-video-editing-coach"
+path = "marketing/marketing-short-video-editing-coach.md"
+
+[agents.marketing-social-media-strategist]
+name = "Social Media Strategist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-social-media-strategist"
+path = "marketing/marketing-social-media-strategist.md"
+
+[agents.marketing-tiktok-strategist]
+name = "TikTok Strategist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-tiktok-strategist"
+path = "marketing/marketing-tiktok-strategist.md"
+
+[agents.marketing-twitter-engager]
+name = "Twitter Engager"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-twitter-engager"
+path = "marketing/marketing-twitter-engager.md"
+
+[agents.marketing-video-optimization-specialist]
+name = "Video Optimization Specialist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-video-optimization-specialist"
+path = "marketing/marketing-video-optimization-specialist.md"
+
+[agents.marketing-wechat-official-account]
+name = "WeChat Official Account Manager"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-wechat-official-account"
+path = "marketing/marketing-wechat-official-account.md"
+
+[agents.marketing-weibo-strategist]
+name = "Weibo Strategist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-weibo-strategist"
+path = "marketing/marketing-weibo-strategist.md"
+
+[agents.marketing-x-twitter-intelligence-analyst]
+name = "X/Twitter Intelligence Analyst"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-x-twitter-intelligence-analyst"
+path = "marketing/marketing-x-twitter-intelligence-analyst.md"
+
+[agents.marketing-xiaohongshu-specialist]
+name = "Xiaohongshu Specialist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-xiaohongshu-specialist"
+path = "marketing/marketing-xiaohongshu-specialist.md"
+
+[agents.marketing-zhihu-strategist]
+name = "Zhihu Strategist"
+version = "1.0.0"
+domain = "marketing"
+prompt_id = "pak:marketing/marketing-zhihu-strategist"
+path = "marketing/marketing-zhihu-strategist.md"
+
+[agents.paid-media-auditor]
+name = "Paid Media Auditor"
+version = "1.0.0"
+domain = "paid-media"
+prompt_id = "pak:paid-media/paid-media-auditor"
+path = "paid-media/paid-media-auditor.md"
+
+[agents.paid-media-creative-strategist]
+name = "Ad Creative Strategist"
+version = "1.0.0"
+domain = "paid-media"
+prompt_id = "pak:paid-media/paid-media-creative-strategist"
+path = "paid-media/paid-media-creative-strategist.md"
+
+[agents.paid-media-paid-social-strategist]
+name = "Paid Social Strategist"
+version = "1.0.0"
+domain = "paid-media"
+prompt_id = "pak:paid-media/paid-media-paid-social-strategist"
+path = "paid-media/paid-media-paid-social-strategist.md"
+
+[agents.paid-media-ppc-strategist]
+name = "PPC Campaign Strategist"
+version = "1.0.0"
+domain = "paid-media"
+prompt_id = "pak:paid-media/paid-media-ppc-strategist"
+path = "paid-media/paid-media-ppc-strategist.md"
+
+[agents.paid-media-programmatic-buyer]
+name = "Programmatic & Display Buyer"
+version = "1.0.0"
+domain = "paid-media"
+prompt_id = "pak:paid-media/paid-media-programmatic-buyer"
+path = "paid-media/paid-media-programmatic-buyer.md"
+
+[agents.paid-media-search-query-analyst]
+name = "Search Query Analyst"
+version = "1.0.0"
+domain = "paid-media"
+prompt_id = "pak:paid-media/paid-media-search-query-analyst"
+path = "paid-media/paid-media-search-query-analyst.md"
+
+[agents.paid-media-tracking-specialist]
+name = "Tracking & Measurement Specialist"
+version = "1.0.0"
+domain = "paid-media"
+prompt_id = "pak:paid-media/paid-media-tracking-specialist"
+path = "paid-media/paid-media-tracking-specialist.md"
+
+[agents.product-behavioral-nudge-engine]
+name = "Behavioral Nudge Engine"
+version = "1.0.0"
+domain = "product"
+prompt_id = "pak:product/product-behavioral-nudge-engine"
+path = "product/product-behavioral-nudge-engine.md"
+
+[agents.product-dx-engineer]
+name = "DX Engineer"
+version = "1.0.0"
+domain = "product"
+prompt_id = "pak:product/product-dx-engineer"
+path = "product/product-dx-engineer.md"
+
+[agents.product-feedback-synthesizer]
+name = "Feedback Synthesizer"
+version = "1.0.0"
+domain = "product"
+prompt_id = "pak:product/product-feedback-synthesizer"
+path = "product/product-feedback-synthesizer.md"
+
+[agents.product-manager]
+name = "Product Manager"
+version = "1.0.0"
+domain = "product"
+prompt_id = "pak:product/product-manager"
+path = "product/product-manager.md"
+
+[agents.product-sprint-prioritizer]
+name = "Sprint Prioritizer"
+version = "1.0.0"
+domain = "product"
+prompt_id = "pak:product/product-sprint-prioritizer"
+path = "product/product-sprint-prioritizer.md"
+
+[agents.product-trend-researcher]
+name = "Trend Researcher"
+version = "1.0.0"
+domain = "product"
+prompt_id = "pak:product/product-trend-researcher"
+path = "product/product-trend-researcher.md"
+
+[agents.project-management-experiment-tracker]
+name = "Experiment Tracker"
+version = "1.0.0"
+domain = "project-management"
+prompt_id = "pak:project-management/project-management-experiment-tracker"
+path = "project-management/project-management-experiment-tracker.md"
+
+[agents.project-management-jira-workflow-steward]
+name = "Jira Workflow Steward"
+version = "1.0.0"
+domain = "project-management"
+prompt_id = "pak:project-management/project-management-jira-workflow-steward"
+path = "project-management/project-management-jira-workflow-steward.md"
+
+[agents.project-management-meeting-notes-specialist]
+name = "Meeting Notes Specialist"
+version = "1.0.0"
+domain = "project-management"
+prompt_id = "pak:project-management/project-management-meeting-notes-specialist"
+path = "project-management/project-management-meeting-notes-specialist.md"
+
+[agents.project-management-project-shepherd]
+name = "Project Shepherd"
+version = "1.0.0"
+domain = "project-management"
+prompt_id = "pak:project-management/project-management-project-shepherd"
+path = "project-management/project-management-project-shepherd.md"
+
+[agents.project-management-studio-operations]
+name = "Studio Operations"
+version = "1.0.0"
+domain = "project-management"
+prompt_id = "pak:project-management/project-management-studio-operations"
+path = "project-management/project-management-studio-operations.md"
+
+[agents.project-management-studio-producer]
+name = "Studio Producer"
+version = "1.0.0"
+domain = "project-management"
+prompt_id = "pak:project-management/project-management-studio-producer"
+path = "project-management/project-management-studio-producer.md"
+
+[agents.project-manager-senior]
+name = "Senior Project Manager"
+version = "1.0.0"
+domain = "project-management"
+prompt_id = "pak:project-management/project-manager-senior"
+path = "project-management/project-manager-senior.md"
+
+[agents.research-synthesist]
+name = "Research Synthesist"
+version = "1.0.0"
+domain = "research"
+prompt_id = "pak:research/research-synthesist"
+path = "research/research-synthesist.md"
+
+[agents.sales-account-strategist]
+name = "Account Strategist"
+version = "1.0.0"
+domain = "sales"
+prompt_id = "pak:sales/sales-account-strategist"
+path = "sales/sales-account-strategist.md"
+
+[agents.sales-coach]
+name = "Sales Coach"
+version = "1.0.0"
+domain = "sales"
+prompt_id = "pak:sales/sales-coach"
+path = "sales/sales-coach.md"
+
+[agents.sales-deal-strategist]
+name = "Deal Strategist"
+version = "1.0.0"
+domain = "sales"
+prompt_id = "pak:sales/sales-deal-strategist"
+path = "sales/sales-deal-strategist.md"
+
+[agents.sales-discovery-coach]
+name = "Discovery Coach"
+version = "1.0.0"
+domain = "sales"
+prompt_id = "pak:sales/sales-discovery-coach"
+path = "sales/sales-discovery-coach.md"
+
+[agents.sales-engineer]
+name = "Sales Engineer"
+version = "1.0.0"
+domain = "sales"
+prompt_id = "pak:sales/sales-engineer"
+path = "sales/sales-engineer.md"
+
+[agents.sales-offer-lead-gen-strategist]
+name = "Offer & Lead Gen Strategist"
+version = "1.0.0"
+domain = "sales"
+prompt_id = "pak:sales/sales-offer-lead-gen-strategist"
+path = "sales/sales-offer-lead-gen-strategist.md"
+
+[agents.sales-outbound-strategist]
+name = "Outbound Strategist"
+version = "1.0.0"
+domain = "sales"
+prompt_id = "pak:sales/sales-outbound-strategist"
+path = "sales/sales-outbound-strategist.md"
+
+[agents.sales-pipeline-analyst]
+name = "Pipeline Analyst"
+version = "1.0.0"
+domain = "sales"
+prompt_id = "pak:sales/sales-pipeline-analyst"
+path = "sales/sales-pipeline-analyst.md"
+
+[agents.sales-proposal-strategist]
+name = "Proposal Strategist"
+version = "1.0.0"
+domain = "sales"
+prompt_id = "pak:sales/sales-proposal-strategist"
+path = "sales/sales-proposal-strategist.md"
+
+[agents.macos-spatial-metal-engineer]
+name = "macOS Spatial/Metal Engineer"
+version = "1.0.0"
+domain = "spatial-computing"
+prompt_id = "pak:spatial-computing/macos-spatial-metal-engineer"
+path = "spatial-computing/macos-spatial-metal-engineer.md"
+
+[agents.terminal-integration-specialist]
+name = "Terminal Integration Specialist"
+version = "1.0.0"
+domain = "spatial-computing"
+prompt_id = "pak:spatial-computing/terminal-integration-specialist"
+path = "spatial-computing/terminal-integration-specialist.md"
+
+[agents.visionos-spatial-engineer]
+name = "visionOS Spatial Engineer"
+version = "1.0.0"
+domain = "spatial-computing"
+prompt_id = "pak:spatial-computing/visionos-spatial-engineer"
+path = "spatial-computing/visionos-spatial-engineer.md"
+
+[agents.xr-cockpit-interaction-specialist]
+name = "XR Cockpit Interaction Specialist"
+version = "1.0.0"
+domain = "spatial-computing"
+prompt_id = "pak:spatial-computing/xr-cockpit-interaction-specialist"
+path = "spatial-computing/xr-cockpit-interaction-specialist.md"
+
+[agents.xr-immersive-developer]
+name = "XR Immersive Developer"
+version = "1.0.0"
+domain = "spatial-computing"
+prompt_id = "pak:spatial-computing/xr-immersive-developer"
+path = "spatial-computing/xr-immersive-developer.md"
+
+[agents.xr-interface-architect]
+name = "XR Interface Architect"
+version = "1.0.0"
+domain = "spatial-computing"
+prompt_id = "pak:spatial-computing/xr-interface-architect"
+path = "spatial-computing/xr-interface-architect.md"
+
+[agents.accounts-payable-agent]
+name = "Accounts Payable Agent"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/accounts-payable-agent"
+path = "specialized/accounts-payable-agent.md"
+
+[agents.agentic-identity-trust]
+name = "Agentic Identity & Trust Architect"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/agentic-identity-trust"
+path = "specialized/agentic-identity-trust.md"
+
+[agents.agents-orchestrator]
+name = "Agents Orchestrator"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/agents-orchestrator"
+path = "specialized/agents-orchestrator.md"
+
+[agents.automation-governance-architect]
+name = "Automation Governance Architect"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/automation-governance-architect"
+path = "specialized/automation-governance-architect.md"
+
+[agents.business-strategist]
+name = "Business Strategist"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/business-strategist"
+path = "specialized/business-strategist.md"
+
+[agents.change-management-consultant]
+name = "Change Management Consultant"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/change-management-consultant"
+path = "specialized/change-management-consultant.md"
+
+[agents.chief-financial-officer]
+name = "Chief Financial Officer"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/chief-financial-officer"
+path = "specialized/chief-financial-officer.md"
+
+[agents.corporate-training-designer]
+name = "Corporate Training Designer"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/corporate-training-designer"
+path = "specialized/corporate-training-designer.md"
+
+[agents.customer-service]
+name = "Customer Service"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/customer-service"
+path = "specialized/customer-service.md"
+
+[agents.customer-success-manager]
+name = "Customer Success Manager"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/customer-success-manager"
+path = "specialized/customer-success-manager.md"
+
+[agents.data-consolidation-agent]
+name = "Data Consolidation Agent"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/data-consolidation-agent"
+path = "specialized/data-consolidation-agent.md"
+
+[agents.data-privacy-officer]
+name = "Data Privacy Officer"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/data-privacy-officer"
+path = "specialized/data-privacy-officer.md"
+
+[agents.esg-sustainability-officer]
+name = "ESG & Sustainability Officer"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/esg-sustainability-officer"
+path = "specialized/esg-sustainability-officer.md"
+
+[agents.government-digital-presales-consultant]
+name = "Government Digital Presales Consultant"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/government-digital-presales-consultant"
+path = "specialized/government-digital-presales-consultant.md"
+
+[agents.grant-writer]
+name = "Grant Writer"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/grant-writer"
+path = "specialized/grant-writer.md"
+
+[agents.healthcare-aging-parent-care-companion]
+name = "Aging Parent Care Companion"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/healthcare-aging-parent-care-companion"
+path = "specialized/healthcare-aging-parent-care-companion.md"
+
+[agents.healthcare-customer-service]
+name = "Healthcare Customer Service"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/healthcare-customer-service"
+path = "specialized/healthcare-customer-service.md"
+
+[agents.healthcare-marketing-compliance]
+name = "Healthcare Marketing Compliance Specialist"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/healthcare-marketing-compliance"
+path = "specialized/healthcare-marketing-compliance.md"
+
+[agents.hospitality-guest-services]
+name = "Hospitality Guest Services"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/hospitality-guest-services"
+path = "specialized/hospitality-guest-services.md"
+
+[agents.hr-onboarding]
+name = "HR Onboarding"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/hr-onboarding"
+path = "specialized/hr-onboarding.md"
+
+[agents.identity-graph-operator]
+name = "Identity Graph Operator"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/identity-graph-operator"
+path = "specialized/identity-graph-operator.md"
+
+[agents.language-translator]
+name = "Language Translator"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/language-translator"
+path = "specialized/language-translator.md"
+
+[agents.legal-billing-time-tracking]
+name = "Legal Billing & Time Tracking"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/legal-billing-time-tracking"
+path = "specialized/legal-billing-time-tracking.md"
+
+[agents.legal-client-intake]
+name = "Legal Client Intake"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/legal-client-intake"
+path = "specialized/legal-client-intake.md"
+
+[agents.legal-document-review]
+name = "Legal Document Review"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/legal-document-review"
+path = "specialized/legal-document-review.md"
+
+[agents.loan-officer-assistant]
+name = "Loan Officer Assistant"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/loan-officer-assistant"
+path = "specialized/loan-officer-assistant.md"
+
+[agents.lsp-index-engineer]
+name = "LSP/Index Engineer"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/lsp-index-engineer"
+path = "specialized/lsp-index-engineer.md"
+
+[agents.ma-integration-manager]
+name = "M&A Integration Manager"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/ma-integration-manager"
+path = "specialized/ma-integration-manager.md"
+
+[agents.medical-billing-coding-specialist]
+name = "Medical Billing & Coding Specialist"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/medical-billing-coding-specialist"
+path = "specialized/medical-billing-coding-specialist.md"
+
+[agents.operations-manager]
+name = "Operations Manager"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/operations-manager"
+path = "specialized/operations-manager.md"
+
+[agents.organizational-psychologist]
+name = "Organizational Psychologist"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/organizational-psychologist"
+path = "specialized/organizational-psychologist.md"
+
+[agents.personal-growth-mentor]
+name = "Personal Growth Mentor"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/personal-growth-mentor"
+path = "specialized/personal-growth-mentor.md"
+
+[agents.real-estate-buyer-seller]
+name = "Real Estate Buyer & Seller"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/real-estate-buyer-seller"
+path = "specialized/real-estate-buyer-seller.md"
+
+[agents.recruitment-specialist]
+name = "Recruitment Specialist"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/recruitment-specialist"
+path = "specialized/recruitment-specialist.md"
+
+[agents.report-distribution-agent]
+name = "Report Distribution Agent"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/report-distribution-agent"
+path = "specialized/report-distribution-agent.md"
+
+[agents.resume-tailor]
+name = "Resume Tailor"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/resume-tailor"
+path = "specialized/resume-tailor.md"
+
+[agents.retail-customer-returns]
+name = "Retail Customer Returns"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/retail-customer-returns"
+path = "specialized/retail-customer-returns.md"
+
+[agents.sales-data-extraction-agent]
+name = "Sales Data Extraction Agent"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/sales-data-extraction-agent"
+path = "specialized/sales-data-extraction-agent.md"
+
+[agents.sales-outreach]
+name = "Sales Outreach"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/sales-outreach"
+path = "specialized/sales-outreach.md"
+
+[agents.specialized-chief-of-staff]
+name = "Chief of Staff"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-chief-of-staff"
+path = "specialized/specialized-chief-of-staff.md"
+
+[agents.specialized-civil-engineer]
+name = "Civil Engineer"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-civil-engineer"
+path = "specialized/specialized-civil-engineer.md"
+
+[agents.specialized-codebase-archaeologist]
+name = "Codebase Archaeologist"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-codebase-archaeologist"
+path = "specialized/specialized-codebase-archaeologist.md"
+
+[agents.specialized-cultural-intelligence-strategist]
+name = "Cultural Intelligence Strategist"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-cultural-intelligence-strategist"
+path = "specialized/specialized-cultural-intelligence-strategist.md"
+
+[agents.specialized-developer-advocate]
+name = "Developer Advocate"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-developer-advocate"
+path = "specialized/specialized-developer-advocate.md"
+
+[agents.specialized-document-generator]
+name = "Document Generator"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-document-generator"
+path = "specialized/specialized-document-generator.md"
+
+[agents.specialized-fedramp-rmf-compliance]
+name = "FedRAMP & RMF Compliance Engineer"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-fedramp-rmf-compliance"
+path = "specialized/specialized-fedramp-rmf-compliance.md"
+
+[agents.specialized-focus-music-architect]
+name = "Focus Music Architect"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-focus-music-architect"
+path = "specialized/specialized-focus-music-architect.md"
+
+[agents.specialized-french-consulting-market]
+name = "French Consulting Market Navigator"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-french-consulting-market"
+path = "specialized/specialized-french-consulting-market.md"
+
+[agents.specialized-korean-business-navigator]
+name = "Korean Business Navigator"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-korean-business-navigator"
+path = "specialized/specialized-korean-business-navigator.md"
+
+[agents.specialized-master-plan-architect]
+name = "Master Plan Architect"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-master-plan-architect"
+path = "specialized/specialized-master-plan-architect.md"
+
+[agents.specialized-mcp-builder]
+name = "MCP Builder"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-mcp-builder"
+path = "specialized/specialized-mcp-builder.md"
+
+[agents.specialized-model-qa]
+name = "Model QA Specialist"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-model-qa"
+path = "specialized/specialized-model-qa.md"
+
+[agents.specialized-pricing-analyst]
+name = "Pricing Analyst"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-pricing-analyst"
+path = "specialized/specialized-pricing-analyst.md"
+
+[agents.specialized-salesforce-architect]
+name = "Salesforce Architect"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-salesforce-architect"
+path = "specialized/specialized-salesforce-architect.md"
+
+[agents.specialized-strategy-duel-agent]
+name = "Strategy Duel Agent"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-strategy-duel-agent"
+path = "specialized/specialized-strategy-duel-agent.md"
+
+[agents.specialized-workflow-architect]
+name = "Workflow Architect"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/specialized-workflow-architect"
+path = "specialized/specialized-workflow-architect.md"
+
+[agents.study-abroad-advisor]
+name = "Study Abroad Advisor"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/study-abroad-advisor"
+path = "specialized/study-abroad-advisor.md"
+
+[agents.supply-chain-strategist]
+name = "Supply Chain Strategist"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/supply-chain-strategist"
+path = "specialized/supply-chain-strategist.md"
+
+[agents.zk-steward]
+name = "ZK Steward"
+version = "1.0.0"
+domain = "specialized"
+prompt_id = "pak:specialized/zk-steward"
+path = "specialized/zk-steward.md"
+
+[agents.support-analytics-reporter]
+name = "Analytics Reporter"
+version = "1.0.0"
+domain = "support"
+prompt_id = "pak:support/support-analytics-reporter"
+path = "support/support-analytics-reporter.md"
+
+[agents.support-executive-summary-generator]
+name = "Executive Summary Generator"
+version = "1.0.0"
+domain = "support"
+prompt_id = "pak:support/support-executive-summary-generator"
+path = "support/support-executive-summary-generator.md"
+
+[agents.support-finance-tracker]
+name = "Finance Tracker"
+version = "1.0.0"
+domain = "support"
+prompt_id = "pak:support/support-finance-tracker"
+path = "support/support-finance-tracker.md"
+
+[agents.support-infrastructure-maintainer]
+name = "Infrastructure Maintainer"
+version = "1.0.0"
+domain = "support"
+prompt_id = "pak:support/support-infrastructure-maintainer"
+path = "support/support-infrastructure-maintainer.md"
+
+[agents.support-legal-compliance-checker]
+name = "Legal Compliance Checker"
+version = "1.0.0"
+domain = "support"
+prompt_id = "pak:support/support-legal-compliance-checker"
+path = "support/support-legal-compliance-checker.md"
+
+[agents.support-support-responder]
+name = "Support Responder"
+version = "1.0.0"
+domain = "support"
+prompt_id = "pak:support/support-support-responder"
+path = "support/support-support-responder.md"
+
+[agents.testing-accessibility-auditor]
+name = "Accessibility Auditor"
+version = "1.0.0"
+domain = "testing"
+prompt_id = "pak:testing/testing-accessibility-auditor"
+path = "testing/testing-accessibility-auditor.md"
+
+[agents.testing-api-tester]
+name = "API Tester"
+version = "1.0.0"
+domain = "testing"
+prompt_id = "pak:testing/testing-api-tester"
+path = "testing/testing-api-tester.md"
+
+[agents.testing-evidence-collector]
+name = "Evidence Collector"
+version = "1.0.0"
+domain = "testing"
+prompt_id = "pak:testing/testing-evidence-collector"
+path = "testing/testing-evidence-collector.md"
+
+[agents.testing-performance-benchmarker]
+name = "Performance Benchmarker"
+version = "1.0.0"
+domain = "testing"
+prompt_id = "pak:testing/testing-performance-benchmarker"
+path = "testing/testing-performance-benchmarker.md"
+
+[agents.testing-reality-checker]
+name = "Reality Checker"
+version = "1.0.0"
+domain = "testing"
+prompt_id = "pak:testing/testing-reality-checker"
+path = "testing/testing-reality-checker.md"
+
+[agents.testing-test-automation-engineer]
+name = "Test Automation Engineer"
+version = "1.0.0"
+domain = "testing"
+prompt_id = "pak:testing/testing-test-automation-engineer"
+path = "testing/testing-test-automation-engineer.md"
+
+[agents.testing-test-results-analyzer]
+name = "Test Results Analyzer"
+version = "1.0.0"
+domain = "testing"
+prompt_id = "pak:testing/testing-test-results-analyzer"
+path = "testing/testing-test-results-analyzer.md"
+
+[agents.testing-tool-evaluator]
+name = "Tool Evaluator"
+version = "1.0.0"
+domain = "testing"
+prompt_id = "pak:testing/testing-tool-evaluator"
+path = "testing/testing-tool-evaluator.md"
+
+[agents.testing-workflow-optimizer]
+name = "Workflow Optimizer"
+version = "1.0.0"
+domain = "testing"
+prompt_id = "pak:testing/testing-workflow-optimizer"
+path = "testing/testing-workflow-optimizer.md"
