@@ -15,6 +15,7 @@ never hand-edited.
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -170,7 +171,9 @@ class AgentManager:
     def save(self, agents: Iterable[InstalledAgent]) -> None:
         payload = {"agents": [agent.to_dict() for agent in agents]}
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(yaml.safe_dump(payload, sort_keys=True), encoding="utf-8")
+        tmp_path = self.path.with_name(self.path.name + ".tmp")
+        tmp_path.write_text(yaml.safe_dump(payload, sort_keys=True), encoding="utf-8")
+        os.replace(tmp_path, self.path)
 
     def get_agent_by_id(self, agent_id: str) -> InstalledAgent | None:
         return next((agent for agent in self.load() if agent.id == agent_id), None)

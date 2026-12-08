@@ -2004,11 +2004,42 @@ def forge_pak_sync(
     repo: str = typer.Option(
         "", "--repo", help="Optional catalog path; defaults to AGENCY_PAK_CATALOG."
     ),
+    apply: bool = typer.Option(False, "--apply"),
+    approver: str = typer.Option("", "--approver"),
 ) -> None:
     """Preview a bring-your-own PAK catalog. Never installs anything."""
     from agency.factory.pak_catalog import configured_catalog_root, load_pak_catalog
 
     root = repo.strip() or configured_catalog_root()
+    if apply:
+        if root is None:
+            console.print(
+                "[red]PAK catalog is not configured; cannot apply "
+                "(set AGENCY_PAK_CATALOG or pass --repo).[/red]"
+            )
+            raise typer.Exit(code=1)
+        from agency.factory.manager import AGENTS_FILE, AGENTS_TOML_FILE, AgentManager
+        from agency.factory.pak_catalog import apply_pak_catalog
+
+        try:
+            result = apply_pak_catalog(
+                root,
+                approver=approver,
+                manager=AgentManager(path=AGENTS_FILE),
+                toml_path=AGENTS_TOML_FILE,
+            )
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(code=1) from exc
+        console.print(
+            f"applied: {len(result.applied)} | already_present: {len(result.already_present)} "
+            f"| skipped: {len(result.skipped)} | catalog_skipped: {len(result.catalog_skipped)}"
+        )
+        for agent_id, code in result.skipped:
+            console.print(f"skipped: {agent_id} ({code})")
+        console.print(f"manifest: {AGENTS_FILE}", soft_wrap=True)
+        console.print("restart the service to pick up the newly applied agents")
+        return
     if root is None:
         console.print(
             "PAK catalog is not configured; nothing to do (set AGENCY_PAK_CATALOG or pass --repo)."
