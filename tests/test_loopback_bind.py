@@ -192,3 +192,95 @@ def test_agency_start_cli_accepts_loopback_bind(monkeypatch: pytest.MonkeyPatch)
 
     assert result.exit_code == 0
     assert called == ["uvicorn"]
+
+
+def test_agency_stop_removes_stale_pidfile_on_windows_winerror_87(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+    import signal
+
+    from typer.testing import CliRunner
+
+    cli_main = importlib.import_module("agency.cli.main")
+
+    pidfile = tmp_path / "agency.pid"
+    pidfile.write_text("5136", encoding="utf-8")
+    monkeypatch.setattr(cli_main, "PID_FILE", pidfile)
+
+    calls: list[tuple[int, int]] = []
+
+    def _fake_kill(pid: int, sig: int) -> None:
+        calls.append((pid, sig))
+        err = OSError(87, "The parameter is incorrect")
+        err.winerror = 87
+        raise err
+
+    monkeypatch.setattr(cli_main.os, "kill", _fake_kill)
+
+    result = CliRunner().invoke(cli_main.app, ["stop"])
+
+    assert result.exit_code == 0
+    assert "No process 5136" in result.output
+    assert not pidfile.exists()
+    assert calls == [(5136, signal.SIGTERM)]
+
+
+def test_agency_stop_poll_loop_removes_pidfile_on_windows_winerror_87(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+    import signal
+
+    from typer.testing import CliRunner
+
+    cli_main = importlib.import_module("agency.cli.main")
+
+    pidfile = tmp_path / "agency.pid"
+    pidfile.write_text("5136", encoding="utf-8")
+    monkeypatch.setattr(cli_main, "PID_FILE", pidfile)
+
+    calls: list[tuple[int, int]] = []
+
+    def _fake_kill(pid: int, sig: int) -> None:
+        calls.append((pid, sig))
+        if sig == signal.SIGTERM:
+            return
+        err = OSError(87, "The parameter is incorrect")
+        err.winerror = 87
+        raise err
+
+    monkeypatch.setattr(cli_main.os, "kill", _fake_kill)
+
+    result = CliRunner().invoke(cli_main.app, ["stop"])
+
+    assert result.exit_code == 0
+    assert "Stopped Agency server" in result.output
+    assert not pidfile.exists()
+    assert calls == [(5136, signal.SIGTERM), (5136, 0)]
+
+
+def test_agency_stop_keeps_pidfile_on_windows_winerror_5(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+
+    from typer.testing import CliRunner
+
+    cli_main = importlib.import_module("agency.cli.main")
+
+    pidfile = tmp_path / "agency.pid"
+    pidfile.write_text("5136", encoding="utf-8")
+    monkeypatch.setattr(cli_main, "PID_FILE", pidfile)
+
+    def _fake_kill(pid: int, sig: int) -> None:
+        err = OSError(5, "Access is denied")
+        err.winerror = 5
+        raise err
+
+    monkeypatch.setattr(cli_main.os, "kill", _fake_kill)
+
+    result = CliRunner().invoke(cli_main.app, ["stop"])
+
+    assert result.exit_code != 0
+    assert pidfile.exists()
