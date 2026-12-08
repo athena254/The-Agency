@@ -192,6 +192,10 @@ def stop() -> None:
         PID_FILE.unlink(missing_ok=True)
         return
     except OSError as exc:
+        if getattr(exc, "winerror", None) == 87:
+            console.print(f"[yellow]No process {pid}; removing stale pid file.[/yellow]")
+            PID_FILE.unlink(missing_ok=True)
+            return
         _fail(f"could not signal pid {pid}: {exc}")
         return
     for _ in range(50):
@@ -199,6 +203,10 @@ def stop() -> None:
             os.kill(pid, 0)
         except ProcessLookupError:
             break
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 87:
+                break
+            raise
         time.sleep(0.1)
     PID_FILE.unlink(missing_ok=True)
     console.print(f"[green]Stopped Butler[/green] (pid {pid})")
