@@ -124,7 +124,7 @@ def _page(request: Request) -> tuple[int, str | None]:
     raw = limits[0] if limits else "20"
     if re.fullmatch(r"[0-9]{1,3}", raw) is None or not 1 <= int(raw) <= 100:
         raise PilotError("invalid_request")
-    return int(raw), cursors[0] if cursors else None
+    return int(raw), cursors[0] if cursors and cursors[0] else None
 
 
 def _resource_id(value: str) -> str:

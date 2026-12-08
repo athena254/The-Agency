@@ -936,7 +936,7 @@ test('capabilities data is validated: disabled or malformed capabilities do not 
     capabilities({ enabled: false }),
     capabilities({ ready: 'yes' }),
     capabilities({ mode: 'peer' }),
-    { ...capabilities(), extra: true },
+    capabilities({ limits: { ...capabilities().limits, extra: 1 } }),
   ]) {
     const routes = baseRoutes({ [ENDPOINTS.capabilities]: jsonResponse(payload) });
     const { byId, controller } = setup(routes);
@@ -945,6 +945,70 @@ test('capabilities data is validated: disabled or malformed capabilities do not 
     assert.equal(controller.state().locked, true);
     assert.equal(byId.get('pilot-workspace').hidden, true);
   }
+});
+
+// B1 (RED): current server shape from pilot.py:216-238 capabilities().
+// Base 8 keys come from PilotCapabilities (admission/models.py:180-188,
+// limits unchanged at 171-177); pilot.py then additively adds direct_chat/
+// group_chat/collaboration_runs/subsystems (220-226, subsystem entries are
+// {available, reason} per _subsystem_map at 164-213), channels state
+// available/channels/verified_bindings/reason (231-236; channels_api.py
+// state() at 295-340), and agent_capabilities {available, reason} (237;
+// agent_capabilities_api.py:22,874-883). A top-level additive superset must
+// unlock; normalizeCapabilities is not exported on __pilotUI, so this drives
+// the same controller.unlock path as the capabilities test above.
+function currentServerCapabilities() {
+  return {
+    ...capabilities(),
+    direct_chat: true,
+    group_chat: true,
+    collaboration_runs: true,
+    subsystems: {
+      butler: { available: true, reason: 'owner_pilot' },
+      channels: { available: false, reason: 'no_verified_channel_owner_mapping' },
+      tools: { available: true, reason: 'owner_tool_policy' },
+      forge: { available: true, reason: 'forge_database' },
+      collaboration: { available: true, reason: 'bounded_run_engine' },
+      collaboration_runs: { available: true, reason: 'bounded_run_engine' },
+    },
+    available: false,
+    channels: {
+      browser: {
+        channel: 'browser', available: false, verified: false,
+        reason: 'no_verified_channel_owner_mapping',
+      },
+      telegram: {
+        channel: 'telegram', available: false, verified: false,
+        reason: 'no_verified_channel_owner_mapping',
+      },
+    },
+    verified_bindings: [],
+    reason: 'no_verified_channel_owner_mapping',
+    agent_capabilities: { available: true, reason: 'owner_scoped_read_only_projection' },
+  };
+}
+
+test('B1 current server capabilities payload with additive top-level keys unlocks (not malformed)', async () => {
+  const routes = baseRoutes({
+    [ENDPOINTS.capabilities]: jsonResponse(currentServerCapabilities()),
+  });
+  const { byId, controller } = setup(routes);
+  await controller.init();
+  assert.equal(await controller.unlock('owner-secret-token'), true);
+  assert.equal(controller.state().locked, false);
+  assert.equal(byId.get('pilot-workspace').hidden, false);
+  assert.doesNotMatch(byId.get('pilot-unlock-note').textContent, /malformed/i);
+});
+
+test('B1 guard: capabilities payload missing a required key (tools) stays locked', async () => {
+  const payload = currentServerCapabilities();
+  delete payload.tools;
+  const routes = baseRoutes({ [ENDPOINTS.capabilities]: jsonResponse(payload) });
+  const { byId, controller } = setup(routes);
+  await controller.init();
+  assert.equal(await controller.unlock('owner-secret-token'), false);
+  assert.equal(controller.state().locked, true);
+  assert.equal(byId.get('pilot-workspace').hidden, true);
 });
 
 test('401 during any pilot request locks, clears credentials/sensitive DOM and stops polling', async () => {

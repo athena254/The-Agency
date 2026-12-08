@@ -387,6 +387,25 @@ async def test_history_pagination_and_cursor_scope(
         assert bad.status_code == 422, (query, bad.text)
 
 
+async def test_forge_jobs_empty_cursor_is_first_page(
+    api: tuple[AsyncClient, FastAPI, ForgeGateway, Path],
+) -> None:
+    """B4 (RED): the Forge page's first load sends ``cursor=`` (empty).
+
+    An empty cursor must mean first page (200), not 422.
+    """
+    client, _app, gateway, _tmp_path = api
+    job_id, _report = await _seed(gateway, "job-empty-cursor", verdict=False)
+
+    response = await client.get("/api/pilot/forge/jobs?cursor=&limit=50")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {"jobs", "next_cursor"}
+    assert isinstance(body["jobs"], list)
+    assert [row["job_id"] for row in body["jobs"]] == [job_id]
+
+
 async def test_auth_scope_and_missing_resources(
     api: tuple[AsyncClient, FastAPI, ForgeGateway, Path],
 ) -> None:

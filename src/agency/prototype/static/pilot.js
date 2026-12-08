@@ -103,6 +103,14 @@
     return true;
   }
 
+  function hasKeys(value, keys) {
+    if (!isObject(value)) return false;
+    for (var i = 0; i < keys.length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(value, keys[i])) return false;
+    }
+    return true;
+  }
+
   function nonEmptyString(value) {
     return typeof value === 'string' && value.length > 0;
   }
@@ -397,11 +405,13 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * Wire model validation (extra='forbid' mirrors the frozen Pydantic models)
+   * Wire model validation (extra='forbid' mirrors the frozen Pydantic models;
+   * capabilities top-level additive keys tolerated, required keys/types still
+   * enforced, limits remains exact)
    * ------------------------------------------------------------------ */
 
   function normalizeCapabilities(payload) {
-    if (!exactKeys(payload, ['enabled', 'ready', 'mode', 'tools', 'disabled', 'limits',
+    if (!hasKeys(payload, ['enabled', 'ready', 'mode', 'tools', 'disabled', 'limits',
         'provider_ready', 'uncertainty_blocked'])) return null;
     if (typeof payload.enabled !== 'boolean' || typeof payload.ready !== 'boolean' ||
         payload.mode !== 'single_owner_pilot' || typeof payload.provider_ready !== 'boolean' ||
