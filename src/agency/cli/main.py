@@ -2007,7 +2007,7 @@ def forge_pak_sync(
     apply: bool = typer.Option(False, "--apply"),
     approver: str = typer.Option("", "--approver"),
 ) -> None:
-    """Preview a bring-your-own PAK catalog. Never installs anything."""
+    """Preview a bring-your-own PAK catalog; --apply installs under a named approver."""
     from agency.factory.pak_catalog import configured_catalog_root, load_pak_catalog
 
     root = repo.strip() or configured_catalog_root()
@@ -2035,8 +2035,14 @@ def forge_pak_sync(
             f"applied: {len(result.applied)} | already_present: {len(result.already_present)} "
             f"| skipped: {len(result.skipped)} | catalog_skipped: {len(result.catalog_skipped)}"
         )
+        console.print(
+            f"departments: {len(result.departments)} | updated: {len(result.updated)} "
+            f"| remapped: {len(result.remapped)}"
+        )
         for agent_id, code in result.skipped:
             console.print(f"skipped: {agent_id} ({code})")
+        for agent_id, note in result.remapped:
+            console.print(f"remapped: {agent_id} ({note})")
         console.print(f"manifest: {AGENTS_FILE}", soft_wrap=True)
         console.print("restart the service to pick up the newly applied agents")
         return

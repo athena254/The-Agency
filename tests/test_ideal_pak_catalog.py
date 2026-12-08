@@ -188,23 +188,39 @@ def test_apply_happy_path_registers_in_tmp_manifest(
     assert str(manager.path) in result.output or str(manager.path.resolve()) in result.output
 
     rows = {agent.id: agent for agent in manager.load()}
-    for agent_id in ("researcher", "designer"):
+    for dept_id, domain in (("research-department", "research"), ("design-department", "design")):
+        dept = rows[dept_id]
+        assert dept.role is Role.DOMAIN
+        assert dept.parent_id is None
+        assert dept.domain == domain
+        assert dept.owner_id == "Alice Approver"
+    for agent_id, dept_id, domain in (
+        ("researcher", "research-department", "research"),
+        ("designer", "design-department", "design"),
+    ):
         agent = rows[agent_id]
-        assert agent.role is Role.DOMAIN
-        assert agent.role.value == "domain"
+        assert agent.role is Role.SPECIALIZED
+        assert agent.role.value == "specialized"
+        assert agent.parent_id == dept_id
+        assert agent.domain == domain
         assert agent.identity_source is IdentitySource.APPROVED_MANIFEST
         assert agent.identity_source.value == "approved_manifest"
         assert agent.owner_id == "Alice Approver"
-        assert agent.parent_id is None
         assert agent.source_digest == ""
     assert "researcher" in toml_path.read_text(encoding="utf-8")
     assert "designer" in toml_path.read_text(encoding="utf-8")
+
+    # Parents must be registered before their children (install plan order).
+    order = [agent.id for agent in manager.load()]
+    assert order.index("design-department") < order.index("designer")
+    assert order.index("research-department") < order.index("researcher")
 
     # Bootstrap proof is scoped to the newly applied rows: the seeded legacy
     # entries are UNCLASSIFIED/UNKNOWN and admission refuses them (existing
     # behavior, unrelated to pak-sync apply), so bootstrapping the whole
     # seeded manifest would fail on the legacy rows before reaching new ones.
-    new_rows = [rows[agent_id] for agent_id in ("researcher", "designer")]
+    legacy_ids = {entry["id"] for entry in _LEGACY_AGENTS}
+    new_rows = [rows[agent_id] for agent_id in order if agent_id not in legacy_ids]
     bootstrap_manager = AgentManager(path=tmp_path / "bootstrap-agents.yaml")
     bootstrap_manager.save(new_rows)
     registry = AgentRegistry()
@@ -213,8 +229,9 @@ def test_apply_happy_path_registers_in_tmp_manifest(
         manager=bootstrap_manager,
         manifest_path=str(tmp_path / "missing-attachments.json"),
     )
-    assert set(bootstrapped.installed_agents) == {"researcher", "designer"}
-    for agent_id in ("researcher", "designer"):
+    expected = {"research-department", "design-department", "researcher", "designer"}
+    assert set(bootstrapped.installed_agents) == expected
+    for agent_id in expected:
         registered = registry.get_required(agent_id)
         assert any(
             capability.name == agent_id and capability.max_level is ActionClass.L0_OBSERVATION
@@ -280,7 +297,14 @@ def test_apply_is_idempotent_no_dupes(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setattr(AgentManager, "save", counting_save)
     second = _apply(root, "Bob Approver", manager)
     assert second.applied == ()
-    assert set(second.already_present) == {"researcher", "designer"}
+    assert second.updated == ()
+    assert second.departments == ()
+    assert set(second.already_present) == {
+        "researcher",
+        "designer",
+        "research-department",
+        "design-department",
+    }
     assert save_calls == []
     assert len(manager.load()) == count_before
     assert manager.path.read_bytes() == before
@@ -299,7 +323,7 @@ def test_apply_preserves_legacy_entries(tmp_path: Path) -> None:
     assert len(ids) == len(set(ids))
 
 
-def test_apply_skips_retired_security_division(tmp_path: Path) -> None:
+def test_apply_remaps_security_division(tmp_path: Path) -> None:
     root, manager = _apply_repo(tmp_path)
     divisions = json.loads((root / "divisions.json").read_text(encoding="utf-8"))
     divisions["divisions"]["security"] = {}
@@ -311,9 +335,84 @@ def test_apply_skips_retired_security_division(tmp_path: Path) -> None:
     assert "agents: 3" in preview.output
 
     report = _apply(root, "Alice Approver", manager)
-    assert ("auditor", "retired_domain") in report.skipped
-    assert set(report.applied) == {"researcher", "designer"}
-    assert "auditor" not in {agent.id for agent in manager.load()}
+    assert report.skipped == ()
+    rows = {agent.id: agent for agent in manager.load()}
+    # "security" is retired from live routing (kernel policy), so the routing
+    # domain is remapped; the catalog folder stays in prompt_id/path.
+    assert "auditor" in rows
+    assert rows["auditor"].domain == "security-operations"
+    assert rows["auditor"].prompt_id == "pak:security/auditor"
+    assert rows["auditor"].parent_id == "security-operations-department"
+    assert rows["security-operations-department"].domain == "security-operations"
+    assert ("auditor", "security->security-operations") in report.remapped
+    assert ("security-operations-department", "security->security-operations") in report.remapped
+
+
+def test_catalog_walks_nested_department_folders(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    nested = root / "research" / "sub"
+    nested.mkdir()
+    (nested / "deep.md").write_text(
+        "---\nname: Deep\ndescription: Deep specialist\n---\nBody\n", encoding="utf-8"
+    )
+    report = load_pak_catalog(root)
+    deep = next(agent for agent in report.agents if agent.id == "deep")
+    assert deep.domain == "research"
+    assert deep.prompt_id == "pak:research/sub/deep"
+    assert deep.path == "research/sub/deep.md"
+    preview = CliRunner().invoke(app, ["forge", "pak-sync", "--repo", str(root)])
+    assert "agents: 3" in preview.output
+
+
+def test_apply_migrates_flat_pak_rows(tmp_path: Path) -> None:
+    root, manager = _apply_repo(tmp_path)
+    legacy = [InstalledAgent.from_dict(dict(entry)) for entry in _LEGACY_AGENTS]
+    flat = InstalledAgent(
+        name="Researcher",
+        id="researcher",
+        version="1.0.0",
+        domain="research",
+        prompt_id="pak:research/researcher",
+        description="Researcher specialist",
+        path="research/researcher.md",
+        modified_date="2026-01-01T00:00:00+00:00",
+        role=Role.DOMAIN,
+        owner_id="original-owner",
+        identity_source=IdentitySource.APPROVED_MANIFEST,
+    )
+    manager.save(legacy + [flat])
+
+    report = _apply(root, "Bob Approver", manager)
+
+    assert "researcher" in report.updated
+    assert "research-department" in report.departments
+    rows = {agent.id: agent for agent in manager.load()}
+    assert rows["researcher"].role is Role.SPECIALIZED
+    assert rows["researcher"].parent_id == "research-department"
+    # Existing ownership is preserved on migration; the new department
+    # inherits it so the parent/child owner contract holds.
+    assert rows["researcher"].owner_id == "original-owner"
+    assert rows["research-department"].owner_id == "original-owner"
+    legacy_ids = {entry["id"] for entry in _LEGACY_AGENTS}
+    assert [agent.to_dict() for agent in manager.load() if agent.id in legacy_ids] == [
+        dict(entry) for entry in _LEGACY_AGENTS
+    ]
+
+
+def test_apply_department_id_collision_fallback(tmp_path: Path) -> None:
+    root, manager = _apply_repo(tmp_path)
+    _write_agent(root, "research", "research-department", "Dept Agent")
+
+    report = _apply(root, "Alice Approver", manager)
+
+    rows = {agent.id: agent for agent in manager.load()}
+    # The catalog agent keeps its stem id; the department takes a suffix and
+    # every child of that division points at the resolved department id.
+    assert rows["research-department"].prompt_id == "pak:research/research-department"
+    assert rows["research-department"].parent_id == "research-department-2"
+    assert rows["research-department-2"].role is Role.DOMAIN
+    assert rows["researcher"].parent_id == "research-department-2"
+    assert "research-department-2" in report.departments
 
 
 def test_apply_skips_bad_version_and_preserves_catalog_skips(tmp_path: Path) -> None:

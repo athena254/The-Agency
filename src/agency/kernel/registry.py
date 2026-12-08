@@ -78,12 +78,18 @@ class AgentRegistry:
                         f"{collision.owner_id!r} (cross-owner collision)."
                     )
             if instance.role is not Role.UNCLASSIFIED:
+                # Parent linkage mirrors identity_admission._resolve_parent:
+                # a factory-issued parent is found by blueprint id, a plain
+                # registered parent by its agent id.
                 parent = next(
                     (
                         candidate
                         for candidate in self._agents.values()
                         if instance.parent_id
-                        and candidate.metadata.get("blueprint_id") == instance.parent_id
+                        and (
+                            candidate.id == instance.parent_id
+                            or candidate.metadata.get("blueprint_id") == instance.parent_id
+                        )
                     ),
                     None,
                 )

@@ -74,6 +74,62 @@ def test_register_from_kwargs():
     assert "z" in reg
 
 
+def test_register_specialized_child_by_parent_id():
+    from agency.kernel.identity import IdentitySource, Role
+
+    reg = AgentRegistry()
+    reg.register(
+        Agent(
+            id="research-department",
+            name="Research Department",
+            domain="research",
+            role=Role.DOMAIN,
+            owner_id="owner",
+            identity_source=IdentitySource.APPROVED_MANIFEST,
+        )
+    )
+    child = reg.register(
+        Agent(
+            id="researcher",
+            name="Researcher",
+            domain="research",
+            role=Role.SPECIALIZED,
+            owner_id="owner",
+            parent_id="research-department",
+            identity_source=IdentitySource.APPROVED_MANIFEST,
+        )
+    )
+    assert child.parent_id == "research-department"
+
+
+def test_register_specialized_child_rejects_cross_owner_parent():
+    from agency.kernel.identity import IdentitySource, Role
+
+    reg = AgentRegistry()
+    reg.register(
+        Agent(
+            id="research-department",
+            name="Research Department",
+            domain="research",
+            role=Role.DOMAIN,
+            owner_id="other-owner",
+            identity_source=IdentitySource.APPROVED_MANIFEST,
+        )
+    )
+    with pytest.raises(ValueError, match="cross-owner"):
+        reg.register(
+            Agent(
+                id="researcher",
+                name="Researcher",
+                domain="research",
+                role=Role.SPECIALIZED,
+                owner_id="owner",
+                parent_id="research-department",
+                identity_source=IdentitySource.APPROVED_MANIFEST,
+            )
+        )
+
+
 def test_modified_since(tmp_path_factory):
     reg = AgentRegistry()
     from datetime import UTC, datetime, timedelta
