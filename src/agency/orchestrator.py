@@ -2184,7 +2184,7 @@ class AgencyOrchestrator:
         if not audit_ok:
             all_completed = False
         final_status = TaskStatus.COMPLETED if all_completed else TaskStatus.FAILED
-        final_output = "\n\n".join(output for output in outputs if output)
+        final_output = "\n\n".join(dict.fromkeys(output for output in outputs if output))
         if not audit_ok:
             final_output = "Beta audit persistence failed; no success claim."
         report = build_assessment(

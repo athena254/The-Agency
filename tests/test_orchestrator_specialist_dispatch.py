@@ -389,3 +389,38 @@ async def test_audit_entry_names_the_agent_that_executed_each_subtask(
         assert by_action[f"subtask_{sub2.subtask_id}"].agent == worker.id
     finally:
         await orch.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "replies, expected_summary",
+    [
+        pytest.param(["ok-dup", "ok-dup"], "ok-dup", id="duplicate-outputs"),
+        pytest.param(["first", "second"], "first\n\nsecond", id="distinct-outputs-guard"),
+    ],
+)
+async def test_classic_final_output_dedupes_exact_duplicate_subtask_outputs(
+    monkeypatch: pytest.MonkeyPatch,
+    replies: list[str],
+    expected_summary: str,
+) -> None:
+    """Final classic summary dedupes exact-duplicate outputs; distinct outputs join."""
+    orch = _orchestrator()
+    await orch.start()
+    try:
+        worker = await orch.register_agent("worker", "test", [])
+        sub1 = Subtask(title="First: gather", description="Collect the alpha inputs.")
+        sub2 = Subtask(title="Second: summarize", description="Summarize the beta results.")
+        _install_plan(orch, monkeypatch, TaskGraph(task="parent work", subtasks=[sub1, sub2]))
+        llm = _RecordingLLM(replies=replies)
+        monkeypatch.setattr(orch._executor, "_llm", llm)
+        task = await _submit_classic_task(orch, worker.id)
+
+        result = await orch.execute_task(task.task_id)
+
+        assert result.status.value == "completed"
+        assert len(llm.calls) == 2
+        updated_task = await orch.get_task(task.task_id)
+        assert updated_task.output.get("summary") == expected_summary
+    finally:
+        await orch.stop()
