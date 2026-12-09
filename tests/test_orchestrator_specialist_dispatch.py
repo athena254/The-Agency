@@ -10,6 +10,7 @@ otherwise, and (d) audits the agent that actually executed each subtask.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any
@@ -628,5 +629,62 @@ async def test_classic_task_still_calls_planner_once(
 
         assert result.status.value == "completed"
         assert planner_calls == ["parent work"]
+    finally:
+        await orch.stop()
+
+
+@pytest.mark.asyncio
+async def test_classic_planning_does_not_block_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow sync plan must not stall the event loop (run it off-loop)."""
+    orch = _orchestrator()
+    await orch.start()
+    try:
+        worker = await orch.register_agent("worker", "test", [])
+        planner_calls: list[str] = []
+
+        def slow_plan(description: str) -> TaskGraph:
+            planner_calls.append(description)
+            time.sleep(0.2)  # blocks the calling thread, as the real bridge does
+            return TaskGraph(
+                task="parent work",
+                subtasks=[Subtask(title="Work", description="Do work.")],
+            )
+
+        monkeypatch.setattr(orch._planner, "plan", slow_plan)
+        monkeypatch.setattr(orch._executor, "_llm", _RecordingLLM())
+        task = await _submit_classic_task(orch, worker.id)
+
+        ticks: list[float] = []
+
+        async def ticker() -> None:
+            while True:
+                ticks.append(time.monotonic())
+                await asyncio.sleep(0.01)
+
+        ticker_task = asyncio.create_task(ticker())
+        await asyncio.sleep(0.03)  # let the ticker start before the work runs
+        started = time.monotonic()
+        try:
+            result = await orch.execute_task(task.task_id)
+        finally:
+            elapsed = time.monotonic() - started
+            ticker_task.cancel()
+            try:
+                await ticker_task
+            except asyncio.CancelledError:
+                pass
+
+        assert len(ticks) >= 5
+        gaps = [ticks[i] - ticks[i - 1] for i in range(1, len(ticks))]
+        max_gap = max(gaps)
+        # The sync block is ~0.2s; 0.15 keeps a 2x margin against scheduler
+        # noise while still failing on any real on-loop block.
+        assert max_gap < 0.15, (
+            f"event loop blocked for {max_gap:.3f}s during planning (total {elapsed:.3f}s)"
+        )
+        assert planner_calls == ["parent work"]
+        assert result.status.value == "completed"
     finally:
         await orch.stop()

@@ -507,18 +507,25 @@ class AgentPlanner:
 
     def _try_auto_assign(self, graph: TaskGraph, subtask: Subtask) -> None:
         for capability in subtask.required_capabilities:
-            candidates = self._registry.find_agents_by_capability(capability)
-            if candidates:
-                try:
-                    self.assign_subtask(candidates[0].agent_id, subtask, plan_id=graph.plan_id)
-                except ValueError:
-                    continue
-                return
+            for candidate in self._registry.find_agents_by_capability(capability):
+                if self._assign_if_claimed(candidate.agent_id, subtask, graph):
+                    return
         # No capability constraint (or no match): pick any available agent.
         if not subtask.required_capabilities:
-            candidates = [r for r in self._registry.list_agents() if r.available]
-            if candidates:
-                self.assign_subtask(candidates[0].agent_id, subtask, plan_id=graph.plan_id)
+            for candidate in self._registry.list_agents():
+                if self._assign_if_claimed(candidate.agent_id, subtask, graph):
+                    return
+
+    def _assign_if_claimed(self, agent_id: str, subtask: Subtask, graph: TaskGraph) -> bool:
+        """Claim the agent atomically, then assign; release the claim on refusal."""
+        if not self._registry.try_claim_agent(agent_id, current_task_id=subtask.subtask_id):
+            return False
+        try:
+            self.assign_subtask(agent_id, subtask, plan_id=graph.plan_id)
+        except ValueError:
+            self._registry.update_agent_status(agent_id, AgentStatus.IDLE)
+            return False
+        return True
 
     def _resolve_subtask(self, subtask: Subtask | str, plan_id: str | None) -> Subtask:
         if isinstance(subtask, Subtask):

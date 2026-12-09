@@ -2090,8 +2090,13 @@ class AgencyOrchestrator:
             )
 
         # Plan subtasks on the classic path only: the planner bridge blocks
-        # the event loop, and the tool path never consumes the graph.
-        classic_subtasks = [] if tool_capable else list(self._planner.plan(description).subtasks)
+        # the event loop, so it runs in a worker thread; the tool path never
+        # consumes the graph.
+        classic_subtasks = (
+            []
+            if tool_capable
+            else list((await asyncio.to_thread(self._planner.plan, description)).subtasks)
+        )
         total_subtasks = len(classic_subtasks)
         for position, subtask in enumerate(classic_subtasks, start=1):
             # R-02 specialist routing: prefer the planner's capability-based

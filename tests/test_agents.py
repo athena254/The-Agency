@@ -35,6 +35,27 @@ def test_runtime_find_by_capability(test_runtime_registry: AgentRegistry):
     assert test_runtime_registry.find_agents_by_capability("inspect", available_only=False)
 
 
+def test_runtime_try_claim_agent_is_atomic():
+    import threading
+
+    reg = AgentRegistry()
+    reg.register(Agent(id="worker", name="Worker", domain="general"))
+    outcomes: list[bool] = []
+
+    def claim() -> None:
+        outcomes.append(reg.try_claim_agent("worker", current_task_id="task-1"))
+
+    threads = [threading.Thread(target=claim) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    # Exactly one claimant wins; the record carries the winning task.
+    assert sorted(outcomes) == [False, True]
+    assert reg.get_required("worker").status is AgentStatus.BUSY
+    assert reg.try_claim_agent("missing", current_task_id="task-2") is False
+
+
 def test_runtime_heartbeat_and_failure(test_runtime_registry: AgentRegistry):
     before = test_runtime_registry.get_required("worker-1").last_heartbeat
     touched = test_runtime_registry.heartbeat("worker-1")

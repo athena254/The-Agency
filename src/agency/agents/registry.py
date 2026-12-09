@@ -211,6 +211,23 @@ class AgentRegistry:
         self._log.info("agents.status", agent_id=agent_id, status=status.value)
         return record
 
+    def try_claim_agent(self, agent_id: str, *, current_task_id: str) -> bool:
+        """Atomically claim an available agent for ``current_task_id``.
+
+        Returns ``True`` when the agent moved IDLE -> BUSY; ``False`` when it
+        is unknown, revoked or already busy. Concurrent claimants can never
+        both succeed (single lock acquisition around check and update).
+        """
+        with self._lock:
+            record = self._records.get(agent_id)
+            if record is None or not record.available:
+                return False
+            record.status = AgentStatus.BUSY
+            record.current_task_id = current_task_id
+            record.touch()
+        self._log.info("agents.claimed", agent_id=agent_id, task_id=current_task_id)
+        return True
+
     def heartbeat(self, agent_id: str) -> AgentRecord:
         """Refresh an agent's liveness timestamp."""
         with self._lock:
