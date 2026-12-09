@@ -255,9 +255,16 @@ async def test_owner_surface_csp_allows_self_hosted_favicon(forge_api: Any) -> N
 async def test_public_agent_roster_is_read_only(forge_api: Any) -> None:
     client, c, _app, _tmp_path = forge_api
     client.headers.pop("Authorization")
+    # LT-46: the roster is owner-surface data — unauthenticated reads are
+    # 401 like every sibling route (authenticated reads stay read-only).
     roster = await client.get("/api/agents")
-    assert roster.status_code == 200, roster.text
-    assert set(roster.json()) == {"agents"}
+    assert roster.status_code == 401, roster.text
+    assert roster.json()["code"] == "unauthorized"
+    client.headers["Authorization"] = f"Bearer {_TOKEN}"
+    authed_roster = await client.get("/api/agents")
+    assert authed_roster.status_code == 200, authed_roster.text
+    assert set(authed_roster.json()) == {"agents"}
+    client.headers.pop("Authorization")
     for method, path in (
         ("POST", "/api/agents"),
         ("GET", "/api/health"),

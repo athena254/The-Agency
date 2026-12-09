@@ -164,7 +164,9 @@ async def test_persona_framing_preserves_structured_receipt(
     monkeypatch.setattr(service, "_execute_result", complete)
     monkeypatch.setattr(service, "_ensure_persona", lambda: Framer())
     try:
-        turn = await service.handle_message_turn("hello", "owner", {})
+        # Non-fast prompt: greetings take the fast path, which skips persona
+        # framing by design (service fast-direct branch).
+        turn = await service.handle_message_turn("hello there", "owner", {})
         # Framing rewrites only presentation text, never the structured link.
         assert turn.text.startswith("framed:")
         assert turn.task_id == "task-789"

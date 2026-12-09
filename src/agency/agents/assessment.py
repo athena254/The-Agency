@@ -50,6 +50,7 @@ class CheckAssessment(_Snapshot):
         "legacy_keyword_coverage/v1",
         "legacy_denylist/v1",
         "requester_exact_match/v1",
+        "deterministic_arithmetic/v1",
     ]
     reason: Literal[
         "tool_path_unchecked",
@@ -60,6 +61,8 @@ class CheckAssessment(_Snapshot):
         "heuristic_failed",
         "requester_oracle_passed",
         "requester_oracle_failed",
+        "deterministic_arithmetic_passed",
+        "deterministic_arithmetic_failed",
     ]
     score: _Score | None
 
@@ -77,21 +80,26 @@ class CheckAssessment(_Snapshot):
             if self.reason == "no_trusted_accuracy_oracle" and self.criterion != "accuracy":
                 raise ValueError("only accuracy omits a trusted oracle")
         else:
-            method = {
-                "completeness": "legacy_keyword_coverage/v1",
-                "safety": "legacy_denylist/v1",
-                "accuracy": "requester_exact_match/v1",
+            methods = {
+                "completeness": ("legacy_keyword_coverage/v1",),
+                "safety": ("legacy_denylist/v1",),
+                "accuracy": ("requester_exact_match/v1", "deterministic_arithmetic/v1"),
             }.get(self.criterion)
-            if method is None or self.method != method or self.score is None:
+            if methods is None or self.method not in methods or self.score is None:
                 raise ValueError("performed check must identify its actual heuristic")
             if self.status not in (AssessmentStatus.PASSED, AssessmentStatus.FAILED):
                 raise ValueError("heuristics report passed or failed")
             passed = self.status is AssessmentStatus.PASSED
-            reason = (
-                ("requester_oracle_passed" if passed else "requester_oracle_failed")
-                if self.criterion == "accuracy"
-                else ("heuristic_passed" if passed else "heuristic_failed")
-            )
+            if self.criterion == "accuracy" and self.method == "deterministic_arithmetic/v1":
+                reason = (
+                    "deterministic_arithmetic_passed"
+                    if passed
+                    else "deterministic_arithmetic_failed"
+                )
+            elif self.criterion == "accuracy":
+                reason = "requester_oracle_passed" if passed else "requester_oracle_failed"
+            else:
+                reason = "heuristic_passed" if passed else "heuristic_failed"
             if self.reason != reason:
                 raise ValueError("heuristic reason contradicts status")
             passed = self.status is AssessmentStatus.PASSED
@@ -161,12 +169,17 @@ class SubtaskAssessment(_Artifact):
             for check in self.checks:
                 if check.criterion == "accuracy":
                     # Accuracy is either honestly unperformed (no oracle) or
-                    # performed against the requester's own pinned literal.
+                    # performed against a trusted oracle: the requester's own
+                    # pinned literal, or a locally computed deterministic
+                    # arithmetic answer.
                     if check.status is AssessmentStatus.NOT_PERFORMED:
                         if check.reason != "no_trusted_accuracy_oracle":
                             raise ValueError("A2 has no trusted accuracy oracle")
-                    elif check.method != "requester_exact_match/v1":
-                        raise ValueError("accuracy requires the requester oracle method")
+                    elif check.method not in (
+                        "requester_exact_match/v1",
+                        "deterministic_arithmetic/v1",
+                    ):
+                        raise ValueError("accuracy requires a trusted oracle method")
                 elif check.status not in (AssessmentStatus.PASSED, AssessmentStatus.FAILED):
                     raise ValueError("completed classic execution requires actual heuristic checks")
         else:
@@ -298,6 +311,9 @@ def classic_subtask(
     verification: VerificationResult,
     category: RiskCategory,
     finding_id: str,
+    accuracy_method: Literal[
+        "requester_exact_match/v1", "deterministic_arithmetic/v1"
+    ] = "requester_exact_match/v1",
 ) -> SubtaskAssessment:
     if execution_status != "completed" or not render_output(output).strip():
         raise ValueError("classic checks require completed nonblank execution")
@@ -317,13 +333,23 @@ def classic_subtask(
                 )
             else:
                 # Exact-match oracle: only a byte-exact (ratio 1.0) match passes.
+                # The label names the oracle actually used: the requester's
+                # pinned literal, or the locally computed arithmetic answer.
                 exact = oracle.score == 1.0
                 checks.append(
                     CheckAssessment(
                         criterion="accuracy",
                         status=AssessmentStatus.PASSED if exact else AssessmentStatus.FAILED,
-                        method="requester_exact_match/v1",
-                        reason="requester_oracle_passed" if exact else "requester_oracle_failed",
+                        method=accuracy_method,
+                        reason=(
+                            "deterministic_arithmetic_passed"
+                            if accuracy_method == "deterministic_arithmetic/v1" and exact
+                            else "deterministic_arithmetic_failed"
+                            if accuracy_method == "deterministic_arithmetic/v1"
+                            else "requester_oracle_passed"
+                            if exact
+                            else "requester_oracle_failed"
+                        ),
                         score=oracle.score,
                     )
                 )
