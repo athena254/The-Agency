@@ -85,6 +85,10 @@ KNOWLEDGE_DOCS: dict[str, tuple[str, ...]] = {
         "audit",
         "how do tasks",
     ),
+    "SKILL_FELOAPI": (
+        "felo",
+        "feloapi",
+    ),
     "SKILL_MISSION_CONTROL": (
         "mission control",
         "dashboard",

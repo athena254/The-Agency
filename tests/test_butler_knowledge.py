@@ -38,6 +38,11 @@ def test_glossary_question_selects_glossary() -> None:
     assert "GLOSSARY" in block
 
 
+def test_felo_question_selects_felo_doc() -> None:
+    block = select_knowledge("How do I use felo for web search?")
+    assert "SKILL_FELOAPI" in block
+
+
 def test_no_match_returns_empty() -> None:
     assert select_knowledge("compute the square root of 144 please") == ""
     assert select_knowledge("") == ""
@@ -80,6 +85,7 @@ def test_registry_covers_expected_docs() -> None:
         "SKILL_LATTICE",
         "SKILL_INTAKE",
         "SKILL_SKILLS_REGISTRY",
+        "SKILL_FELOAPI",
     ):
         assert name in KNOWLEDGE_DOCS
 

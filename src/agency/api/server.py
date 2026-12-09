@@ -340,6 +340,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 .strip()
                 .lower()
                 in {"1", "true", "yes", "on"},
+                "tools_enable_optin_external": os.environ.get(
+                    "AGENCY_TOOLS_ENABLE_OPTIN_EXTERNAL", ""
+                )
+                .strip()
+                .lower()
+                in {"1", "true", "yes", "on"},
             },
         )
         application.state.orchestrator = orchestrator

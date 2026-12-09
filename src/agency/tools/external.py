@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import subprocess
+import time
 from typing import Any
 
 import httpx
@@ -275,6 +277,108 @@ class ComputerUseTool:
         )
 
 
+FELO_API_KEY_ENV = "FELO_API_KEY"
+_FELO_DATA_BASE_URL = "https://openapi.felo.ai/api/v1/data"
+
+
+class FeloSearchTool:
+    """Web search through the Felo Data API (requires ``FELO_API_KEY``)."""
+
+    spec = ToolSpec(
+        name="felo_search",
+        description=(
+            "Search the web through the Felo Data API and return titles, links and "
+            "snippets. Requires the FELO_API_KEY environment variable."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "count": {"type": "integer", "minimum": 1, "maximum": 20},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        risk=ToolRisk.READ_ONLY,
+    )
+
+    def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self._transport = transport
+
+    async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        del ctx
+        started = time.perf_counter()
+        query = args.get("query")
+        if not isinstance(query, str) or not query.strip():
+            return ToolResult(tool="felo_search", ok=False, error="missing required param: 'query'")
+        key = os.environ.get(FELO_API_KEY_ENV, "").strip()
+        if not key:
+            return ToolResult(
+                tool="felo_search",
+                ok=False,
+                error=f"{FELO_API_KEY_ENV} is not configured",
+            )
+        count = args.get("count", 5)
+        if type(count) is not int or not 1 <= count <= 20:
+            count = 5
+        try:
+            async with httpx.AsyncClient(timeout=20.0, transport=self._transport) as client:
+                resp = await client.post(
+                    f"{_FELO_DATA_BASE_URL}/web/search",
+                    headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                    json={"query": query.strip(), "count": count},
+                )
+        except Exception:
+            logger.debug("felo_search.request_failed", exc_info=True)
+            return ToolResult(
+                tool="felo_search",
+                ok=False,
+                error="felo search request failed",
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
+        duration = int((time.perf_counter() - started) * 1000)
+        if resp.status_code >= 400:
+            return ToolResult(
+                tool="felo_search",
+                ok=False,
+                error=f"felo search returned HTTP {resp.status_code}",
+                duration_ms=duration,
+            )
+        try:
+            payload = resp.json()
+        except ValueError:
+            return ToolResult(
+                tool="felo_search",
+                ok=False,
+                error="felo search returned invalid JSON",
+                duration_ms=duration,
+            )
+        resources = payload.get("resources") if isinstance(payload, dict) else None
+        if not isinstance(resources, list):
+            return ToolResult(
+                tool="felo_search",
+                ok=False,
+                error="felo search returned no resources",
+                duration_ms=duration,
+            )
+        results = [
+            {
+                "title": str(item.get("title", "")),
+                "link": str(item.get("link", "")),
+                "snippet": str(item.get("snippet", ""))[:400],
+            }
+            for item in resources[:count]
+            if isinstance(item, dict)
+        ]
+        return ToolResult(
+            tool="felo_search",
+            ok=True,
+            output={"query": query.strip(), "results": results, "total": payload.get("total")},
+            duration_ms=duration,
+            evidence={"engine": "felo", "query": query.strip()},
+        )
+
+
 def register_external_tools(registry: Any) -> list[Any]:
     """Register the imported external tools (opt-in)."""
     tools: list[Any] = [
@@ -282,6 +386,7 @@ def register_external_tools(registry: Any) -> list[Any]:
         GoogleWorkspaceTool(),
         Last30DaysTool(),
         ComputerUseTool(),
+        FeloSearchTool(),
     ]
     for tool in tools:
         try:
@@ -292,7 +397,9 @@ def register_external_tools(registry: Any) -> list[Any]:
 
 
 __all__ = [
+    "FELO_API_KEY_ENV",
     "ComputerUseTool",
+    "FeloSearchTool",
     "GoogleWorkspaceTool",
     "Last30DaysTool",
     "WebScrapeTool",

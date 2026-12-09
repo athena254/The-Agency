@@ -17,9 +17,57 @@ class _FakeLLM:
 def test_external_tools_register() -> None:
     reg = ToolRegistry()
     tools = register_external_tools(reg)
-    assert len(tools) == 4
+    assert len(tools) == 5
     specs = {s.name for s in reg.list_specs()}
-    assert {"web_scrape", "google_workspace", "last30days", "computer_use"} <= specs
+    assert {"web_scrape", "google_workspace", "last30days", "computer_use", "felo_search"} <= specs
+
+
+@pytest.mark.asyncio
+async def test_felo_search_requires_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agency.tools.external import FeloSearchTool
+
+    monkeypatch.delenv("FELO_API_KEY", raising=False)
+    res = await FeloSearchTool().run({"query": "x"}, ToolContext(agent_id="a", task_id="t"))
+    assert res.ok is False
+    assert "FELO_API_KEY" in (res.error or "")
+
+
+@pytest.mark.asyncio
+async def test_felo_search_parses_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    from agency.tools.external import FeloSearchTool
+
+    monkeypatch.setenv("FELO_API_KEY", "test-key-not-real")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/data/web/search"
+        assert request.headers["authorization"] == "Bearer test-key-not-real"
+        return httpx.Response(
+            200,
+            json={
+                "resources": [{"title": "T", "link": "https://e.x", "snippet": "S"}],
+                "total": 1,
+            },
+        )
+
+    tool = FeloSearchTool(transport=httpx.MockTransport(handler))
+    res = await tool.run({"query": "rag", "count": 3}, ToolContext(agent_id="a", task_id="t"))
+    assert res.ok is True
+    assert res.output["results"] == [{"title": "T", "link": "https://e.x", "snippet": "S"}]
+
+
+@pytest.mark.asyncio
+async def test_felo_search_http_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    from agency.tools.external import FeloSearchTool
+
+    monkeypatch.setenv("FELO_API_KEY", "test-key-not-real")
+    tool = FeloSearchTool(transport=httpx.MockTransport(lambda _r: httpx.Response(500)))
+    res = await tool.run({"query": "rag"}, ToolContext(agent_id="a", task_id="t"))
+    assert res.ok is False
+    assert "HTTP 500" in (res.error or "")
 
 
 @pytest.mark.asyncio
