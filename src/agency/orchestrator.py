@@ -128,10 +128,11 @@ _TOOL_ALWAYS_ON = frozenset(
 )
 
 # The orchestrator's governed seams registered for every tool-capable agent
-# (see _build_tool_layer): pinned-skill invocation and depth-guarded
-# delegation. Factory allowlists include them, otherwise a pinned skill
-# could never execute — the requested-agent loop depends on agency_skill.
-_TOOL_ORCHESTRATOR_SEAMS = frozenset({"agency_skill", "delegate_task"})
+# (see _build_tool_layer): pinned-skill invocation, read-only peer discovery
+# and depth-guarded delegation. Factory allowlists include them, otherwise a
+# pinned skill could never execute — the requested-agent loop depends on
+# agency_skill.
+_TOOL_ORCHESTRATOR_SEAMS = frozenset({"agency_skill", "list_agents", "delegate_task"})
 
 # Server-built assignment facts persisted on the task record (Task.input). The
 # same digest-bound selection is resolved at assignment, checked at dispatch
@@ -215,6 +216,24 @@ _DEPENDENCY_OUTPUT_MAX = 1200
 # for the improvement hook (gaps.md #7). Tool-loop chat answers are exempt:
 # concise final answers are legitimate there.
 _SHORT_CLASSIC_OUTPUT_CHARS = 64
+
+
+#: The requester's own explicit oracle: "Reply with exactly: X". Only the
+#: colon form is trusted; looser phrasings ("exactly the number 42") are not
+#: parsed into a criterion, because guessing the expected literal would
+#: fabricate one.
+_EXACT_REPLY_RE = re.compile(
+    r"reply\s+with\s+exactly:\s*(.+?)(?:\s+and\s+nothing\s+else)?\.?\s*$", re.IGNORECASE
+)
+
+
+def _expected_exact_output(description: str) -> str | None:
+    """Return the literal the requester pinned, or None when they did not."""
+    match = _EXACT_REPLY_RE.search(description.strip())
+    if match is None:
+        return None
+    expected = match.group(1).strip().strip("\"'").strip()
+    return expected or None
 
 
 def _render_dependency_outputs(dependencies: list[tuple[str, str | None]]) -> str:
@@ -589,8 +608,11 @@ class AgencyOrchestrator:
 
             register_opt_in_external_tools(registry)
         registry.register(SkillInvokeTool(self.execute_skill))
-        # Agent-to-agent delegation: available to every tool-capable agent;
-        # depth/cycle guards live in delegate_task itself.
+        # Agent-to-agent discovery + delegation: available to every
+        # tool-capable agent; depth/cycle guards live in delegate_task itself.
+        from agency.tools.builtin.discovery import ListAgentsTool
+
+        registry.register(ListAgentsTool(self._identity_registry))
         registry.register(DelegateTaskTool(self.delegate_task))
         self._tool_registry = registry
         self._tool_driver = ToolDriver(registry=registry, llm=self._llm_adapter)
@@ -2131,7 +2153,15 @@ class AgencyOrchestrator:
             # fabricated: check-category names are not task requirements, and
             # passing them made any answer that lacked the meta-words (e.g. "42")
             # fail completeness — the gap-10 independent-checker strictness bug.
-            verification = self._verifier.verify(result=output)
+            # When the requester pinned the expected literal ("Reply with
+            # exactly: X"), their instruction is the accuracy oracle; without
+            # one, accuracy stays honestly unperformed.
+            expected = _expected_exact_output(description)
+            verification = self._verifier.verify(
+                result={"output": output, "ground_truth": expected}
+                if expected is not None
+                else output
+            )
 
             # Store evidence
             finding = Finding(
@@ -2209,7 +2239,10 @@ class AgencyOrchestrator:
                     subtask_outputs=list(outputs),
                     tool_steps=skill_tool_steps,
                 )
-                self._self_improvement.distill(trace)
+                if self._config.get("skill_auto_publish") is True:
+                    self._self_improvement.distill_and_publish(trace)
+                else:
+                    self._self_improvement.distill(trace)
                 for step in skill_tool_steps:
                     if step.get("ok") is True:
                         skill_id = step.get("skill_id")

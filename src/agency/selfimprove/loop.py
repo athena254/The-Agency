@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import structlog
+
 from agency.selfimprove.distiller import TaskTrace, distill_skill, evolve_skill
 from agency.skills.registry import SkillRegistry, SkillSpec, SkillStatus
+
+_log = structlog.get_logger(__name__)
 
 
 class SelfImprovementLoop:
@@ -23,6 +27,43 @@ class SelfImprovementLoop:
     def evolve(self, skill_id: str, trace: TaskTrace) -> SkillSpec | None:
         """Propose a DRAFT successor for a published skill using new evidence."""
         return evolve_skill(skill_id, trace, self._registry)
+
+    def distill_and_publish(
+        self, trace: TaskTrace, *, approver: str = "auto-distiller"
+    ) -> SkillSpec | None:
+        """Distill one trace and advance the new skill to PUBLISHED.
+
+        Each lifecycle step records the originating task as evidence. The
+        registry's publish authorizer still gates the final step (fail closed):
+        when it denies the automatic approver, the skill stays at the furthest
+        status it legitimately reached and the denial is logged.
+        """
+        spec = self.distill(trace)
+        if spec is None:
+            return None
+        evidence = f"auto-distilled from task {trace.task_id}"
+        for target in (SkillStatus.TESTING, SkillStatus.APPROVED, SkillStatus.PUBLISHED):
+            if spec.status is target:
+                continue
+            try:
+                if target is SkillStatus.PUBLISHED:
+                    spec = self._registry.publish(
+                        spec.skill_id, spec.version, evidence, approver=approver
+                    )
+                else:
+                    spec = self._registry.transition(
+                        spec.skill_id, spec.version, target, evidence, approver=approver
+                    )
+            except ValueError as exc:
+                _log.warning(
+                    "self_improve.auto_publish_stopped",
+                    skill_id=spec.skill_id,
+                    version=spec.version,
+                    status=spec.status.value,
+                    error=str(exc),
+                )
+                return spec
+        return spec
 
     def relevant_skills(self, description: str, *, limit: int = 5) -> list[SkillSpec]:
         """Return published skills whose name/description overlap the query."""

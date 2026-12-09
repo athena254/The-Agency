@@ -119,6 +119,9 @@ DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 _WORD_RE = re.compile(r"[a-z0-9]+(?:[ _-][a-z0-9]+)*")
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+# Tokens shared by nearly every agent name/id: they carry no routing signal.
+_GENERIC_AGENT_TOKENS = frozenset({"agent", "department", "the", "and", "for"})
 
 
 def _keywords_for(domain: str) -> tuple[str, ...]:
@@ -209,12 +212,18 @@ class MessageRouter:
                 if agent.domain.strip().lower() == domain:
                     self._log.info("router.routed", domain=domain, agent_id=agent.id)
                     return agent
-            # No agent owns the detected domain: score each agent's own
-            # domain keywords against the message and take the best hit.
-            scored = sorted(agents, key=lambda a: self._score(a.domain, message), reverse=True)
-            if self._score(scored[0].domain, message) > 0:
-                self._log.info("router.routed", domain=scored[0].domain, agent_id=scored[0].id)
-                return scored[0]
+        # No agent owns the detected domain (or none was detected): score each
+        # agent by its own domain keywords plus name/id token overlap, so
+        # dynamically-registered agents are reachable without a keyword table.
+        scored = sorted(
+            agents,
+            key=lambda a: self._score(a.domain, message) + self._name_score(a, message),
+            reverse=True,
+        )
+        best = scored[0]
+        if self._score(best.domain, message) + self._name_score(best, message) > 0:
+            self._log.info("router.routed", domain=best.domain, agent_id=best.id)
+            return best
 
         for agent in agents:
             if agent.domain.strip().lower() == "general":
@@ -222,6 +231,16 @@ class MessageRouter:
                 return agent
         self._log.info("router.fallback_first", agent_id=agents[0].id)
         return agents[0]
+
+    @staticmethod
+    def _name_score(agent: Agent, message: str) -> int:
+        """Count message words that also occur in the agent's id/name/domain."""
+        words = {w for w in _TOKEN_RE.findall(message.strip().lower()) if len(w) >= 3}
+        if not words:
+            return 0
+        raw_tokens = _TOKEN_RE.findall(f"{agent.id} {agent.name} {agent.domain}".lower())
+        tokens = {t for t in raw_tokens if len(t) >= 3 and t not in _GENERIC_AGENT_TOKENS}
+        return len(words & tokens)
 
     @staticmethod
     def _score(domain: str, message: str) -> int:

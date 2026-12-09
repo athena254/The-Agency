@@ -116,6 +116,32 @@ async def test_delegate_task_tool_registered_and_runs() -> None:
 
 
 @pytest.mark.asyncio
+async def test_list_agents_tool_discovers_delegation_targets() -> None:
+    orch = _orchestrator()
+    await orch.start()
+    try:
+        specs = {spec.name for spec in orch._tool_registry.list_specs()}
+        assert {"list_agents", "delegate_task"} <= specs
+        alpha = await orch.register_agent("alpha-worker", "alpha-domain", ["inspect"])
+        beta = await orch.register_agent("beta-worker", "beta-domain", ["inspect"])
+        ctx = orch._tool_context("system", "no-parent")
+
+        everything = await orch._tool_registry.call("list_agents", {}, ctx)
+        assert everything.ok is True
+        ids = {row["id"] for row in everything.output["agents"]}
+        assert {alpha.id, beta.id} <= ids
+
+        filtered = await orch._tool_registry.call("list_agents", {"domain": "beta-domain"}, ctx)
+        assert [row["id"] for row in filtered.output["agents"]] == [beta.id]
+
+        bounded = await orch._tool_registry.call("list_agents", {"limit": 1}, ctx)
+        assert len(bounded.output["agents"]) == 1
+        assert bounded.output["truncated"] is True
+    finally:
+        await orch.stop()
+
+
+@pytest.mark.asyncio
 async def test_delegated_result_is_recorded_on_the_parent_task() -> None:
     """Return-to-submitter (task-lifecycle gap d): the parent record carries
     the child's terminal result as a child_result message."""

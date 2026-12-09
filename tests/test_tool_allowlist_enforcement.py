@@ -227,9 +227,10 @@ _BUILTIN_ALWAYS_ON = {
     "calculator",
 }
 # The orchestrator's governed seams (see _build_tool_layer) ride along in
-# every factory allowlist: pinned-skill invocation and depth-guarded
-# delegation are available to every tool-capable agent by design.
-_ORCHESTRATOR_SEAMS = {"agency_skill", "delegate_task"}
+# every factory allowlist: pinned-skill invocation, read-only peer discovery
+# and depth-guarded delegation are available to every tool-capable agent by
+# design.
+_ORCHESTRATOR_SEAMS = {"agency_skill", "list_agents", "delegate_task"}
 _ALWAYS_ON = _BUILTIN_ALWAYS_ON | _ORCHESTRATOR_SEAMS
 
 

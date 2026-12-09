@@ -238,6 +238,35 @@ async def capabilities(request: Request) -> JSONResponse:
     return JSONResponse(content=base)
 
 
+@router.get("/agents")
+async def agents(request: Request) -> JSONResponse:
+    """Every installed agent from the durable manifest (the registry source).
+
+    The manifest file is re-read on each call, so agents added or removed by
+    an operator (pak-sync apply, manual approval) appear without a restart.
+    """
+    _pilot, _principal, _ = await _boundary(request)
+    from agency.factory.manager import AGENTS_FILE, AgentManager
+
+    rows = AgentManager(path=AGENTS_FILE).load()
+    return JSONResponse(
+        content={
+            "agents": [
+                {
+                    "id": row.id,
+                    "name": row.name,
+                    "domain": row.domain,
+                    "role": row.role.value,
+                    "parent_id": row.parent_id,
+                    "identity_source": row.identity_source.value,
+                }
+                for row in rows
+            ],
+            "total": len(rows),
+        }
+    )
+
+
 @router.get("/tool-status")
 async def tool_status(request: Request) -> JSONResponse:
     """Report opt-in guard availability and why a disabled tool is off."""

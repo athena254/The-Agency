@@ -20,8 +20,10 @@ from agency.agents.planner import Subtask, TaskGraph
 from agency.orchestrator import (
     AgencyOrchestrator,
     _compose_subtask_task_text,
+    _expected_exact_output,
     _render_dependency_outputs,
 )
+from agency.skills.registry import SkillStatus
 
 # ------------------------------------------------------------------ #
 # Hermetic doubles and seams (setup style follows tests/test_orchestrator.py)
@@ -422,5 +424,128 @@ async def test_classic_final_output_dedupes_exact_duplicate_subtask_outputs(
         assert len(llm.calls) == 2
         updated_task = await orch.get_task(task.task_id)
         assert updated_task.output.get("summary") == expected_summary
+    finally:
+        await orch.stop()
+
+
+# ------------------------------------------------------------------ #
+# Requester-pinned exact output: the instruction is the accuracy oracle
+# ------------------------------------------------------------------ #
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        pytest.param("Reply with exactly: 42 and nothing else.", "42", id="colon-form"),
+        pytest.param("reply with exactly: ok-dup", "ok-dup", id="case-insensitive"),
+        pytest.param('Reply with exactly: "quoted" and nothing else.', "quoted", id="quotes"),
+        pytest.param("Reply with exactly the number 42.", None, id="no-colon-no-oracle"),
+        pytest.param("Summarize the module.", None, id="no-instruction"),
+    ],
+)
+def test_expected_exact_output_parses_only_explicit_instructions(
+    text: str, expected: str | None
+) -> None:
+    assert _expected_exact_output(text) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply, expected_verification",
+    [
+        pytest.param("token-ok", "passed", id="exact-match"),
+        pytest.param("something else", "failed", id="mismatch"),
+    ],
+)
+async def test_classic_verification_uses_requester_exact_reply_oracle(
+    monkeypatch: pytest.MonkeyPatch, reply: str, expected_verification: str
+) -> None:
+    orch = _orchestrator()
+    await orch.start()
+    try:
+        worker = await orch.register_agent("worker", "test", [])
+        _install_plan(
+            orch,
+            monkeypatch,
+            TaskGraph(
+                task="parent work", subtasks=[Subtask(title="Answer", description="Answer.")]
+            ),
+        )
+        monkeypatch.setattr(orch._executor, "_llm", _RecordingLLM(replies=[reply]))
+        task = await orch._task_manager.create_task(
+            title="exact",
+            created_by=worker.id,
+            input={
+                "description": "Reply with exactly: token-ok and nothing else.",
+                "agent_id": worker.id,
+            },
+        )
+
+        await orch.execute_task(task.task_id)
+
+        updated = await orch.get_task(task.task_id)
+        assert updated.output.get("verification") == expected_verification
+    finally:
+        await orch.stop()
+
+
+@pytest.mark.asyncio
+async def test_classic_verification_without_oracle_stays_needs_review(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orch = _orchestrator()
+    await orch.start()
+    try:
+        worker = await orch.register_agent("worker", "test", [])
+        _install_plan(
+            orch,
+            monkeypatch,
+            TaskGraph(
+                task="parent work", subtasks=[Subtask(title="Answer", description="Answer.")]
+            ),
+        )
+        monkeypatch.setattr(orch._executor, "_llm", _RecordingLLM(replies=["a summary"]))
+        task = await orch._task_manager.create_task(
+            title="no-oracle",
+            created_by=worker.id,
+            input={"description": "Summarize the module.", "agent_id": worker.id},
+        )
+
+        await orch.execute_task(task.task_id)
+
+        updated = await orch.get_task(task.task_id)
+        assert updated.output.get("verification") == "needs_review"
+    finally:
+        await orch.stop()
+
+
+@pytest.mark.asyncio
+async def test_classic_completion_auto_publishes_learned_skill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orch = AgencyOrchestrator(
+        memory_db_path=":memory:",
+        skill_db_path=":memory:",
+        audit_db_path=":memory:",
+        evidence_db_path=":memory:",
+        config={"skill_auto_publish": True},
+    )
+    await orch.start()
+    try:
+        worker = await orch.register_agent("worker", "test", [])
+        _install_plan(
+            orch,
+            monkeypatch,
+            TaskGraph(task="parent work", subtasks=[Subtask(title="Work", description="Do work.")]),
+        )
+        monkeypatch.setattr(orch._executor, "_llm", _RecordingLLM(replies=["done"]))
+        task = await _submit_classic_task(orch, worker.id)
+
+        await orch.execute_task(task.task_id)
+
+        registry = orch._skill_registry
+        assert registry is not None
+        learned = registry.get("learned-parent-mission", "1.0.0")
+        assert learned.status is SkillStatus.PUBLISHED
     finally:
         await orch.stop()

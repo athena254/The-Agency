@@ -42,7 +42,7 @@ from agency.butler.router import MessageRouter
 from agency.butler.threads import Thread, ThreadMessage, ThreadStore, Workspace
 from agency.factory.default_agents import DEFAULT_AGENT_DOMAINS, seed_default_agent_blueprints
 from agency.kernel.audit import AuditEntry, AuditLog
-from agency.kernel.identity import Agent, IdentitySource, Role
+from agency.kernel.identity import Agent, Capability, IdentitySource, Role
 from agency.kernel.tasks import TaskStatus
 from agency.llm.metered import MeteredDenied, MeteredError
 from agency.memory.service.interfaces import MemoryBackend
@@ -164,6 +164,8 @@ class ButlerService:
         self._started = False
         self._seeded = False
         self._orchestrator_active = False
+        self._manifest_ids: set[str] = set()
+        self._manifest_stamp: tuple[float, int] | None = None
 
     @property
     def lattice(self) -> Lattice | None:
@@ -252,6 +254,7 @@ class ButlerService:
                 await self._memory.initialize()
             self._lattice = self._orchestrator._lattice
             await self._ensure_default_agents()
+            self.sync_manifest_agents()
         except BaseException:
             try:
                 await self.stop()
@@ -369,6 +372,49 @@ class ButlerService:
             except Exception:  # noqa: BLE001 — continue seeding other domains.
                 self._log.exception("butler.seed_failed", domain=domain)
 
+    def sync_manifest_agents(self) -> int:
+        """Register every installed-manifest agent with the router.
+
+        The manifest (``data/agents/agents.yaml``) is the durable registry, so
+        agents an operator adds or removes are picked up when the file changes
+        (mtime + size), without a Butler restart. Returns the manifest count.
+        """
+        from agency.factory.manager import AGENTS_FILE, AgentManager
+        from agency.kernel.policies import ActionClass
+
+        path = Path(AGENTS_FILE)
+        try:
+            stat = path.stat()
+        except OSError:
+            stamp: tuple[float, int] | None = None
+        else:
+            stamp = (stat.st_mtime, stat.st_size)
+        if stamp == self._manifest_stamp:
+            return len(self._manifest_ids)
+        rows = AgentManager(path=path).load() if stamp is not None else []
+        wanted = {row.id for row in rows}
+        removed = self._manifest_ids - wanted
+        for agent_id in sorted(removed):
+            self._router.unregister_agent(agent_id)
+        for row in rows:
+            self._router.register_agent(
+                Agent(
+                    id=row.id,
+                    name=row.name,
+                    domain=row.domain,
+                    capabilities=[Capability(name=row.id, max_level=ActionClass.L0_OBSERVATION)],
+                    metadata={"prompt_id": row.prompt_id, "manifest_role": row.role.value},
+                    role=row.role,
+                    owner_id=row.owner_id,
+                    parent_id=row.parent_id,
+                    identity_source=row.identity_source,
+                )
+            )
+        self._manifest_ids = wanted
+        self._manifest_stamp = stamp
+        self._log.info("butler.manifest_synced", agents=len(wanted), removed=len(removed))
+        return len(wanted)
+
     # ------------------------------------------------------------------ #
     # Core API
     # ------------------------------------------------------------------ #
@@ -424,6 +470,8 @@ class ButlerService:
         if beta_principal is not None:
             raise RuntimeError("beta execution disabled: policy, budget and audit gates missing")
         await self._ensure_started()
+        # Pick up manifest changes (agents added/removed) before routing.
+        self.sync_manifest_agents()
         if not message or not message.strip():
             raise ValueError("message must not be empty.")
         text = message.strip()

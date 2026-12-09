@@ -63,6 +63,42 @@ def test_distillation_creates_only_a_draft_and_versions_repeat_title(tmp_path) -
         registry.close()
 
 
+def test_distill_and_publish_advances_new_skill_to_published(tmp_path) -> None:
+    registry = _registry(tmp_path)
+    try:
+        loop = SelfImprovementLoop(registry)
+        trace = TaskTrace(
+            task_id="task-auto", title="Auto Publish Demo", description="Do the thing."
+        )
+        spec = loop.distill_and_publish(trace)
+        assert spec is not None
+        assert spec.status is SkillStatus.PUBLISHED
+        events = registry.list_events(spec.skill_id, spec.version)
+        assert [event["to_status"] for event in events] == ["TESTING", "APPROVED", "PUBLISHED"]
+        assert events[-1]["approver"] == "auto-distiller"
+        assert all("task-auto" in event["evidence"] for event in events)
+    finally:
+        registry.close()
+
+
+def test_distill_and_publish_stops_when_authorizer_denies(tmp_path) -> None:
+    registry = SkillRegistry(
+        str(tmp_path / "skills.db"),
+        publish_authorizer=lambda approver, permission: False,
+    )
+    try:
+        loop = SelfImprovementLoop(registry)
+        spec = loop.distill_and_publish(
+            TaskTrace(task_id="task-denied", title="Denied Publish Demo")
+        )
+        assert spec is not None
+        assert spec.status is SkillStatus.APPROVED
+        events = registry.list_events(spec.skill_id, spec.version)
+        assert [event["to_status"] for event in events] == ["TESTING", "APPROVED"]
+    finally:
+        registry.close()
+
+
 @pytest.mark.parametrize(
     "trace",
     [

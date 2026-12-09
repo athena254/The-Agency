@@ -62,6 +62,48 @@ async def api(concrete):
         yield client, c, app
 
 
+async def test_pilot_agents_route_lists_manifest_and_reflects_changes(api, monkeypatch, tmp_path):
+    client, _c, app = api
+    from agency.factory.manager import AgentManager, InstalledAgent
+
+    manifest = tmp_path / "agents.yaml"
+    monkeypatch.setattr("agency.factory.manager.AGENTS_FILE", manifest)
+    manager = AgentManager(path=manifest)
+    manager.save(
+        [
+            InstalledAgent(
+                name="Research Department",
+                id="research-department",
+                version="1.0.0",
+                domain="research",
+                prompt_id="pak-dept:research",
+            ),
+            InstalledAgent(
+                name="Researcher",
+                id="researcher",
+                version="1.0.0",
+                domain="research",
+                prompt_id="pak:research/researcher",
+                parent_id="research-department",
+            ),
+        ]
+    )
+
+    first = await client.get("/api/pilot/agents")
+    assert first.status_code == 200, first.text
+    payload = first.json()
+    assert payload["total"] == 2
+    assert {row["id"] for row in payload["agents"]} == {"research-department", "researcher"}
+
+    # Removing an agent from the manifest is visible on the next read, no restart.
+    manager.save(manager.load()[:1])
+    second = await client.get("/api/pilot/agents")
+    assert second.json()["total"] == 1
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as unauth:
+        assert (await unauth.get("/api/pilot/agents")).status_code == 401
+
+
 async def test_actual_http_calculator_turn_and_replay_publish_once(api):
     client, c, _app = api
     caps = await client.get("/api/pilot/capabilities")

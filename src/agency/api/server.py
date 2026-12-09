@@ -335,6 +335,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             audit_db_path=_database_path("AGENCY_AUDIT_DB", ":memory:"),
             evidence_db_path=_database_path("AGENCY_EVIDENCE_DB", ":memory:"),
             memory_db_path=_database_path("AGENCY_MEMORY_DB", ":memory:"),
+            config={
+                "skill_auto_publish": os.environ.get("AGENCY_SKILL_AUTO_PUBLISH", "")
+                .strip()
+                .lower()
+                in {"1", "true", "yes", "on"},
+            },
         )
         application.state.orchestrator = orchestrator
         await orchestrator.start()

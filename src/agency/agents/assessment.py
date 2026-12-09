@@ -45,7 +45,12 @@ class _Snapshot(BaseModel):
 class CheckAssessment(_Snapshot):
     criterion: _Criterion
     status: AssessmentStatus
-    method: Literal["not_performed", "legacy_keyword_coverage/v1", "legacy_denylist/v1"]
+    method: Literal[
+        "not_performed",
+        "legacy_keyword_coverage/v1",
+        "legacy_denylist/v1",
+        "requester_exact_match/v1",
+    ]
     reason: Literal[
         "tool_path_unchecked",
         "isolated_path_unchecked",
@@ -53,6 +58,8 @@ class CheckAssessment(_Snapshot):
         "no_trusted_accuracy_oracle",
         "heuristic_passed",
         "heuristic_failed",
+        "requester_oracle_passed",
+        "requester_oracle_failed",
     ]
     score: _Score | None
 
@@ -73,13 +80,17 @@ class CheckAssessment(_Snapshot):
             method = {
                 "completeness": "legacy_keyword_coverage/v1",
                 "safety": "legacy_denylist/v1",
+                "accuracy": "requester_exact_match/v1",
             }.get(self.criterion)
             if method is None or self.method != method or self.score is None:
                 raise ValueError("performed check must identify its actual heuristic")
             if self.status not in (AssessmentStatus.PASSED, AssessmentStatus.FAILED):
                 raise ValueError("heuristics report passed or failed")
+            passed = self.status is AssessmentStatus.PASSED
             reason = (
-                "heuristic_passed" if self.status is AssessmentStatus.PASSED else "heuristic_failed"
+                ("requester_oracle_passed" if passed else "requester_oracle_failed")
+                if self.criterion == "accuracy"
+                else ("heuristic_passed" if passed else "heuristic_failed")
             )
             if self.reason != reason:
                 raise ValueError("heuristic reason contradicts status")
@@ -149,8 +160,13 @@ class SubtaskAssessment(_Artifact):
                 raise ValueError("completed classic execution requires actual risk assessment")
             for check in self.checks:
                 if check.criterion == "accuracy":
-                    if check.reason != "no_trusted_accuracy_oracle":
-                        raise ValueError("A2 has no trusted accuracy oracle")
+                    # Accuracy is either honestly unperformed (no oracle) or
+                    # performed against the requester's own pinned literal.
+                    if check.status is AssessmentStatus.NOT_PERFORMED:
+                        if check.reason != "no_trusted_accuracy_oracle":
+                            raise ValueError("A2 has no trusted accuracy oracle")
+                    elif check.method != "requester_exact_match/v1":
+                        raise ValueError("accuracy requires the requester oracle method")
                 elif check.status not in (AssessmentStatus.PASSED, AssessmentStatus.FAILED):
                     raise ValueError("completed classic execution requires actual heuristic checks")
         else:
@@ -288,15 +304,29 @@ def classic_subtask(
     checks: list[CheckAssessment] = []
     for criterion in _CRITERIA:
         if criterion == "accuracy":
-            checks.append(
-                CheckAssessment(
-                    criterion="accuracy",
-                    status=AssessmentStatus.NOT_PERFORMED,
-                    method="not_performed",
-                    reason="no_trusted_accuracy_oracle",
-                    score=None,
+            oracle = verification.checks.get("accuracy")
+            if oracle is None:
+                checks.append(
+                    CheckAssessment(
+                        criterion="accuracy",
+                        status=AssessmentStatus.NOT_PERFORMED,
+                        method="not_performed",
+                        reason="no_trusted_accuracy_oracle",
+                        score=None,
+                    )
                 )
-            )
+            else:
+                # Exact-match oracle: only a byte-exact (ratio 1.0) match passes.
+                exact = oracle.score == 1.0
+                checks.append(
+                    CheckAssessment(
+                        criterion="accuracy",
+                        status=AssessmentStatus.PASSED if exact else AssessmentStatus.FAILED,
+                        method="requester_exact_match/v1",
+                        reason="requester_oracle_passed" if exact else "requester_oracle_failed",
+                        score=oracle.score,
+                    )
+                )
         else:
             outcome = verification.checks[criterion]
             checks.append(

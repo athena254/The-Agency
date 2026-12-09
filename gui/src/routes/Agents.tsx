@@ -19,7 +19,7 @@ import {
   type SubsystemAvailability,
 } from '../api/planning'
 import { useButler } from '../stores/butler'
-import { useAuth } from '../stores/auth'
+import { pilotRequest, useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
 import {
   Badge,
@@ -213,12 +213,25 @@ export function AgentsPage() {
   const [filter, setFilter] = useState<Filter>('All')
   const lastTrigger = useRef<HTMLElement | null>(null)
 
+  type RosterEntry = {
+    id: string
+    name: string
+    domain: string
+    status?: string
+    role?: string
+    parent_id?: string | null
+  }
   const roster = useQuery({
     queryKey: scopeKey(scope, 'agent-roster'),
-    queryFn: () =>
-      api.get<{ agents: { id: string; name: string; domain: string; status?: string }[] }>(
-        '/api/agents',
-      ),
+    queryFn: () => api.get<{ agents: RosterEntry[] }>('/api/agents'),
+    refetchInterval: 15_000,
+  })
+  // The durable installed-agent manifest: re-read server-side on every poll,
+  // so agents added or removed by an operator appear without a reload.
+  const manifest = useQuery({
+    queryKey: scopeKey(scope, 'pilot-agent-manifest'),
+    queryFn: () => pilotRequest<{ agents: RosterEntry[]; total: number }>('/api/pilot/agents'),
+    enabled: Boolean(token),
     refetchInterval: 15_000,
   })
   const observe = useQuery({
@@ -250,13 +263,23 @@ export function AgentsPage() {
   const rows = useMemo<Row[]>(() => {
     const observed = observe.data?.available ? observe.data.agents : []
     const byId = new Map(observed.map((agent) => [agent.id, agent as AgentRecord]))
-    const rosterRows = roster.data?.agents ?? []
+    const rosterById = new Map<string, RosterEntry>()
+    for (const entry of roster.data?.agents ?? []) rosterById.set(entry.id, entry)
+    for (const entry of manifest.data?.agents ?? []) {
+      if (!rosterById.has(entry.id)) rosterById.set(entry.id, entry)
+    }
+    const rosterRows = [...rosterById.values()]
     const ids = [...new Set([...rosterRows.map((agent) => agent.id), ...observed.map((a) => a.id)])]
 
     return ids.map((id) => {
       const record = byId.get(id) ?? null
-      const rosterEntry = rosterRows.find((agent) => agent.id === id)
-      const lifecycle = lifecycleOf(record)
+      const rosterEntry = rosterById.get(id)
+      // Manifest rows are durable registrations with no runtime record yet:
+      // report Registered honestly instead of Unknown.
+      const lifecycle =
+        !record && rosterEntry?.role
+          ? { label: 'Registered' as Lifecycle, raw: `manifest:${rosterEntry.role}` }
+          : lifecycleOf(record)
       const activity = activityOf(record)
       const heartbeat = record?.last_heartbeat ?? null
       // Use the snapshot's fetch time, not the render clock, so staleness is pure.
@@ -289,7 +312,7 @@ export function AgentsPage() {
         fromObserve: Boolean(record),
       }
     })
-  }, [observe.data, observe.dataUpdatedAt, roster.data])
+  }, [observe.data, observe.dataUpdatedAt, roster.data, manifest.data])
 
   const visible = rows.filter((row) => {
     const needle = query.trim().toLowerCase()

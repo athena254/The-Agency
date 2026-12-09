@@ -173,7 +173,15 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             task_store = TaskStore(_database_path("AGENCY_TASKS_DB", "data/tasks.db"))
             await task_store.initialize()
             application.state.task_store = task_store
-            orchestrator = AgencyOrchestrator(task_manager=TaskManager(task_store))
+            orchestrator = AgencyOrchestrator(
+                task_manager=TaskManager(task_store),
+                config={
+                    "skill_auto_publish": os.environ.get("AGENCY_SKILL_AUTO_PUBLISH", "")
+                    .strip()
+                    .lower()
+                    in {"1", "true", "yes", "on"},
+                },
+            )
             application.state.orchestrator = orchestrator
         llm = _build_llm_callable(config)
         service = ButlerService(config=config, orchestrator=orchestrator, llm=llm)

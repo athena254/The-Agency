@@ -82,12 +82,74 @@ def test_detect_domain_single_hit_unchanged() -> None:
 
 @pytest.mark.asyncio
 async def test_router_routes_to_correct_agent(service: ButlerService) -> None:
-    # ``security`` is retired from the live roster: a security-keyword request
-    # now falls back to the first approved domain agent (coding).
-    agent = await service.route("check the firewall for intrusions", {"sender": "t"})
-    assert agent.domain == "coding"
-    agent = await service.route("research the latest AI news", {"sender": "t"})
+    # Manifest agents load dynamically: the remapped security department exists.
+    assert any(a.domain == "security-operations" for a in service._router.list_agents())
+    # Keyword routing is deterministic (LLM classification is covered elsewhere).
+    agent = await service._router.route("research the latest AI news", {})
     assert agent.domain == "research"
+    # The keyword table has no security-operations entries, so an unqualified
+    # security request falls back to the first approved domain agent (coding).
+    agent = await service._router.route("check the firewall for intrusions", {})
+    assert agent.domain == "coding"
+
+
+@pytest.mark.asyncio
+async def test_router_discovers_dynamically_registered_agents() -> None:
+    from agency.kernel.identity import Agent
+
+    router = MessageRouter()
+    router.register_agent(
+        Agent(
+            id="marketing-campaign-strategist",
+            name="Marketing Campaign Strategist",
+            domain="marketing",
+        )
+    )
+    router.register_agent(Agent(id="gis-cartographer", name="GIS Cartographer", domain="gis"))
+    agent = await router.route("plan a marketing campaign for the launch")
+    assert agent.id == "marketing-campaign-strategist"
+
+
+@pytest.mark.asyncio
+async def test_manifest_agents_load_and_refresh(
+    service: ButlerService, tmp_path, monkeypatch
+) -> None:
+    from agency.factory.manager import AgentManager, InstalledAgent
+
+    manifest = tmp_path / "agents.yaml"
+    monkeypatch.setattr("agency.factory.manager.AGENTS_FILE", manifest)
+    manager = AgentManager(path=manifest)
+    manager.save(
+        [
+            InstalledAgent(
+                name="Quasar Navigator",
+                id="quasar-navigator",
+                version="1.0.0",
+                domain="quasar-space",
+                prompt_id="pak:quasar-space/quasar-navigator",
+            )
+        ]
+    )
+    assert service.sync_manifest_agents() == 1
+    assert "quasar-navigator" in {agent.id for agent in service._router.list_agents()}
+    assert (await service._router.route("ask the quasar navigator")).id == "quasar-navigator"
+
+    # A changed manifest replaces the roster on the next sync (mtime+size).
+    manager.save(
+        [
+            InstalledAgent(
+                name="Nebula Analyst",
+                id="nebula-analyst",
+                version="1.0.0",
+                domain="nebula",
+                prompt_id="pak:nebula/nebula-analyst",
+            )
+        ]
+    )
+    assert service.sync_manifest_agents() == 1
+    ids = {agent.id for agent in service._router.list_agents()}
+    assert "quasar-navigator" not in ids
+    assert "nebula-analyst" in ids
 
 
 # ------------------------------------------------------------------ #
@@ -194,7 +256,14 @@ async def test_factory_wired_seeding_registers_factory_issued_agents(tmp_path) -
     service, factory, prompts = _wired_service(tmp_path)
     await service.start()
     try:
-        by_domain = {a.domain: a for a in service.router.list_agents()}
+        # Manifest agents are loaded alongside the seeded defaults; select the
+        # factory-issued ones explicitly (a manifest department may share a
+        # domain name, e.g. research).
+        by_domain = {
+            a.domain: a
+            for a in service.router.list_agents()
+            if a.domain in DEFAULT_AGENT_DOMAINS and "factory" in a.metadata
+        }
         assert set(by_domain) == set(DEFAULT_AGENT_DOMAINS)
         for domain, agent in by_domain.items():
             assert agent.metadata["factory"] == "agent-factory-v1"
@@ -205,9 +274,12 @@ async def test_factory_wired_seeding_registers_factory_issued_agents(tmp_path) -
             # The orchestrator resolves the issued identity at execution time.
             resolved = service.orchestrator._identity_registry.get(agent.id)
             assert resolved is agent
-        # Re-start must not duplicate anything (idempotent seeding).
+        # Re-list must not duplicate anything (idempotent seeding).
         agents_after = service.router.list_agents()
-        assert len(agents_after) == len(DEFAULT_AGENT_DOMAINS)
+        assert len({a.id for a in agents_after}) == len(agents_after)
+        assert sum(
+            a.domain in DEFAULT_AGENT_DOMAINS and "factory" in a.metadata for a in agents_after
+        ) == len(DEFAULT_AGENT_DOMAINS)
     finally:
         await service.stop()
         factory.close()
@@ -237,7 +309,7 @@ async def test_partially_wired_factory_fails_closed(tmp_path) -> None:
 @pytest.mark.asyncio
 async def test_legacy_seeding_unchanged_without_factory(service: ButlerService) -> None:
     agents = service.router.list_agents()
-    assert {a.domain for a in agents} == set(DEFAULT_AGENT_DOMAINS)
+    assert set(DEFAULT_AGENT_DOMAINS) <= {a.domain for a in agents}
     for agent in agents:
         assert "factory" not in agent.metadata
         assert "system_prompt" not in agent.metadata
