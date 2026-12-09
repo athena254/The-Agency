@@ -85,14 +85,27 @@ def _response_text(value: Any) -> str:
 
 
 def _choice_content(data: Any) -> str:
-    """First OpenAI-compatible choice content, or a retryable empty error."""
+    """First OpenAI-compatible choice content, or a retryable empty error.
+
+    Reasoning models (e.g. Felo Muse Ember) sometimes return the answer only
+    in ``reasoning_content`` with ``content`` empty. Fall back to that text
+    (the Pollinations path does the same) and let the caller's parser judge
+    it; with neither field present, raise the retryable empty error.
+    """
     try:
-        value = data["choices"][0]["message"]["content"]
+        message = data["choices"][0]["message"]
+        value = message["content"]
     except (KeyError, IndexError, TypeError) as exc:
         raise EmptyLLMResponseError(
             "LLM response contained no visible text (reasoning-only completion?)"
         ) from exc
-    return _response_text(value)
+    try:
+        return _response_text(value)
+    except EmptyLLMResponseError:
+        reasoning = message.get("reasoning_content") or message.get("reasoning")
+        if isinstance(reasoning, str) and reasoning.strip():
+            return reasoning
+        raise
 
 
 def _bounded_dispatch_text(value: object) -> str:

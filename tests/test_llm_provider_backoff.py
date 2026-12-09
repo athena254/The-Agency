@@ -112,9 +112,43 @@ async def test_persistent_throttle_fails_after_max_attempts(
 def _empty() -> httpx.Response:
     return httpx.Response(
         200,
-        json={"choices": [{"message": {"content": None, "reasoning_content": "thinking"}}]},
+        json={"choices": [{"message": {"content": None}}]},
         request=httpx.Request("POST", "x"),
     )
+
+
+@pytest.mark.asyncio
+async def test_reasoning_content_is_used_when_content_is_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    posts: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        posts.append(1)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": None,
+                            "reasoning_content": '{"content": "x = 1"}',
+                        }
+                    }
+                ]
+            },
+            request=request,
+        )
+
+    real_client = httpx.AsyncClient
+
+    def client_factory(**kwargs: object) -> httpx.AsyncClient:
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    text = await _adapter().generate("ping")
+    assert text == '{"content": "x = 1"}'
+    assert len(posts) == 1
 
 
 @pytest.mark.asyncio
