@@ -403,7 +403,7 @@ def test_dispatch_records_one_cost_entry_per_attempt(tmp_path) -> None:
         entries = costs.list_entries()
         assert len(entries) == 1
         assert entries[0].run_id.endswith("#a1")
-        assert entries[0].model == "opencode/beam-free"
+        assert entries[0].model == "opencode/muse-ember-1.1-free"
         assert entries[0].cost == 0.0
     finally:
         costs.close()

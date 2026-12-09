@@ -12,7 +12,7 @@ import inspect
 from agency.forge.orchestration import BlacksmithOps
 from agency.forge.routing import resolve_route, route_job
 
-OPENCODE_FREE_MODEL = "opencode/beam-free"
+OPENCODE_FREE_MODEL = "opencode/muse-ember-1.1-free"
 RISKY_MODEL = "deepseek/deepseek-v4.1-flash-1017-free"
 
 

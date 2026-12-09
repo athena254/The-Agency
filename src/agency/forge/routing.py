@@ -18,7 +18,11 @@ class JobRoute:
     gates: tuple[str, ...]
 
 
-STRIKER_MODEL = "opencode/beam-free"
+# Opencode's own free model for external strikers. The previous
+# "opencode/beam-free" literal is absent from `opencode models` and the
+# backend answers UnknownError; Felo's model is reserved for the internal
+# apprentice lane (AGENCY_FORGE_LLM_*), never for striker routes.
+STRIKER_MODEL = "opencode/muse-ember-1.1-free"
 
 _ROUTES = {
     "trivial": JobRoute(

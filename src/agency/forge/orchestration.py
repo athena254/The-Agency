@@ -310,7 +310,7 @@ class BlacksmithOps:
         *,
         runner: Callable[..., ExternalAgentReport] | None = None,
         command: tuple[str, ...] | list[str] | None = None,
-        model: str = "opencode/beam-free",
+        model: str = "opencode/muse-ember-1.1-free",
         evidence: EvidenceStore | None = None,
         merge_queue: MergeQueueStore | None = None,
         costs: CostStore | None = None,

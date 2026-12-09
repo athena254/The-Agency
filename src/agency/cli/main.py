@@ -1037,7 +1037,7 @@ def forge_code(
     task: str = typer.Argument(..., help="Natural-language coding task."),
     repo: str = typer.Option("", "--repo", "-r", help="Repository root (must be a git repo)."),
     agent: str = typer.Option("opencode", "--agent", help="Coding agent: opencode."),
-    model: str = typer.Option("opencode/beam-free", "--model", "-m", help="Model for opencode."),
+    model: str = typer.Option("opencode/muse-ember-1.1-free", "--model", "-m", help="Model for opencode."),
     run_tests: bool = typer.Option(False, "--run-tests", help="Run repository tests after edits."),
     test_path: str = typer.Option("", "--test-path", help="Test path(s) to run (comma-separated)."),
     cleanup: bool = typer.Option(False, "--cleanup", help="Remove the worktree after the run."),
@@ -2495,7 +2495,7 @@ def loop_run(
         "opencode", "--worker", "-w", help="opencode|hermes|claudecode|codex|pi|cursor."
     ),
     model: str | None = typer.Option(
-        "opencode/beam-free", "--model", "-m", help="Model for the worker."
+        "opencode/muse-ember-1.1-free", "--model", "-m", help="Model for the worker."
     ),
     session_id: str = typer.Option("agency-loop", "--session-id", help="Loop session id."),
     db: str = typer.Option("loop.db", "--db", help="Loop state database path."),
@@ -2575,7 +2575,7 @@ def loop_resume(
         "opencode", "--worker", "-w", help="opencode|hermes|claudecode|codex|pi|cursor."
     ),
     model: str | None = typer.Option(
-        "opencode/beam-free", "--model", "-m", help="Model for the worker."
+        "opencode/muse-ember-1.1-free", "--model", "-m", help="Model for the worker."
     ),
     db: str = typer.Option("loop.db", "--db", help="Loop state database path."),
     worker_timeout: int = typer.Option(7200, "--worker-timeout"),
