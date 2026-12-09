@@ -451,7 +451,9 @@
   }
 
   function normalizeThread(value) {
-    if (!exactKeys(value, ['id', 'title', 'parent_thread_id', 'state', 'created_at', 'updated_at'])) {
+    // Additive server fields (kind, participants, latest_activity_at, ...) are
+    // tolerated; every required key and type below is still enforced.
+    if (!hasKeys(value, ['id', 'title', 'parent_thread_id', 'state', 'created_at', 'updated_at'])) {
       return null;
     }
     if (!nonEmptyString(value.id) || typeof value.title !== 'string' ||
