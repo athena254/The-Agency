@@ -134,18 +134,23 @@ class TelegramBot:
         self._poll_db_path: str | None = None
         self._poll_conn: sqlite3.Connection | None = None
         self._consecutive_failures = 0
-        if self._config.beta_mode:
-            resolved = (
-                poll_db_path
-                if poll_db_path is not None
-                else os.environ.get("TELEGRAM_POLL_DB_PATH", "")
+        # P0-2: durable poll offset in every mode, same SQLite store as beta.
+        # Beta requires an explicit path. Nonbeta opens the store whenever a
+        # path is supplied (argument or TELEGRAM_POLL_DB_PATH) — the canonical
+        # launcher supplies a default under data/ — while bare dev/test
+        # construction without a path stays in-memory so unit tests remain
+        # hermetic and never share a poller cursor.
+        resolved = (
+            poll_db_path
+            if poll_db_path is not None
+            else os.environ.get("TELEGRAM_POLL_DB_PATH", "")
+        ).strip()
+        if self._config.beta_mode and not resolved:
+            raise ValueError(
+                "beta mode requires a nonempty TELEGRAM_POLL_DB_PATH "
+                "(explicit user-managed absolute path preferred)"
             )
-            resolved = resolved.strip()
-            if not resolved:
-                raise ValueError(
-                    "beta mode requires a nonempty TELEGRAM_POLL_DB_PATH "
-                    "(explicit user-managed absolute path preferred)"
-                )
+        if resolved:
             self._poll_db_path = resolved
             self._open_poll_db()
 
@@ -167,6 +172,7 @@ class TelegramBot:
                 os.makedirs(parent, exist_ok=True)
             conn = sqlite3.connect(self._poll_db_path)
             try:
+                conn.execute("PRAGMA journal_mode=WAL")
                 conn.execute(
                     f"CREATE TABLE IF NOT EXISTS {_POLL_STATE_TABLE}"
                     "(key TEXT PRIMARY KEY, next_offset INTEGER NOT NULL)"
@@ -184,10 +190,10 @@ class TelegramBot:
                 raise
         except Exception as exc:
             self._poll_conn = None
-            raise RuntimeError("telegram poll state unavailable; refusing beta start") from exc
+            raise RuntimeError("telegram poll state unavailable; refusing start") from exc
 
     def _persist_offset(self, next_offset: int) -> None:
-        """Persist next_offset durably in beta; raise on failure (fail-closed).
+        """Persist next_offset durably when a poll DB is open; raise on failure.
 
         At-least-once only: a local commit can never atomically include the
         Telegram send, so a crash between send and commit may redeliver
@@ -381,7 +387,13 @@ async def main() -> None:
 
     webhook_url = os.environ.get("TELEGRAM_WEBHOOK_URL")
 
-    bot = TelegramBot(token=token, webhook_url=webhook_url)
+    try:
+        bot = TelegramBot(token=token, webhook_url=webhook_url)
+    except ValueError as exc:
+        # Config fail-fast (e.g. AGENCY_REQUIRE_TELEGRAM_ALLOWLIST=1 with an
+        # empty allowlist): clear message, nonzero exit, no poller started.
+        print(f"Error: {exc}")
+        sys.exit(1)
     try:
         await bot.start()
     except KeyboardInterrupt:

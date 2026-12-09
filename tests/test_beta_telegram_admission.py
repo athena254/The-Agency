@@ -100,12 +100,15 @@ def test_beta_parses_env_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cfg.allowed_user_ids == frozenset({101, 202})
 
 
-def test_nonbeta_default_ignores_ambient_allowlist(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_nonbeta_parses_ambient_allowlist(monkeypatch: pytest.MonkeyPatch) -> None:
+    # P0-1 supersedes the old "nonbeta ignores the ambient allowlist" rule:
+    # the same env var now gates ingress in every mode (empty stays empty
+    # for dev/test construction; see test_telegram_p0_nonbeta.py).
     monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "101,202")
     monkeypatch.delenv("AGENCY_BETA_MODE", raising=False)
     cfg = TelegramConfig(bot_token="t")
     assert cfg.beta_mode is False
-    assert cfg.allowed_user_ids == frozenset()
+    assert cfg.allowed_user_ids == frozenset({101, 202})
 
 
 # --- P-T1/P-T2: admission rejects before any side effect, both paths ---

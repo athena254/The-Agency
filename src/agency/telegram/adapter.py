@@ -28,6 +28,29 @@ def _object_result(data: Any) -> dict[str, Any]:
     return result
 
 
+def _is_parse_entities_failure(response: httpx.Response) -> bool:
+    """True only for a Bot API parse-entities rejection (400 or ``ok: false``).
+
+    The description is inspected solely for the parse/entities markers and is
+    never logged or included in errors (it can quote message characters).
+    """
+    if response.status_code != 400 and not (200 <= response.status_code < 300):
+        return False
+    try:
+        data = response.json()
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    if response.status_code < 300 and data.get("ok") is not False:
+        return False
+    description = data.get("description")
+    if not isinstance(description, str):
+        return False
+    lowered = description.lower()
+    return "parse" in lowered and "entit" in lowered
+
+
 def _checked_data(response: httpx.Response) -> dict[str, Any]:
     """Validate a Bot API reply without exposing the token URL or body.
 
@@ -101,25 +124,43 @@ class TelegramAdapter:
         parse_mode: str | None = None,
         disable_web_page_preview: bool = True,
     ) -> dict[str, Any]:
-        """Send a message to a chat."""
+        """Send a message to a chat.
+
+        Legacy-Markdown poison pill (P0-3): if Telegram rejects a chunk with
+        a parse-entities 400, retry that same chunk exactly once as plain
+        text (``parse_mode`` omitted) so one malformed reply cannot wedge
+        the poller offset forever. Other failures propagate unchanged.
+        """
+        effective_parse_mode = parse_mode or self._config.parse_mode
         # Split long messages
         chunks = self._split_message(text, self._config.max_message_length)
         results = []
         for chunk in chunks:
             client = await self._get_client()
-            payload: dict[str, Any] = {
-                "chat_id": str(chat_id),
-                "text": chunk,
-                "disable_web_page_preview": disable_web_page_preview,
-            }
-            if parse_mode or self._config.parse_mode:
-                payload["parse_mode"] = parse_mode or self._config.parse_mode
+            plain_retry = False
+            while True:
+                payload: dict[str, Any] = {
+                    "chat_id": str(chat_id),
+                    "text": chunk,
+                    "disable_web_page_preview": disable_web_page_preview,
+                }
+                if effective_parse_mode and not plain_retry:
+                    payload["parse_mode"] = effective_parse_mode
 
-            resp = await client.post("/sendMessage", json=payload)
-            data = _checked_data(resp)
-            if not data.get("ok"):
-                raise RuntimeError("Telegram API request was rejected")
-            results.append(data["result"])
+                resp = await client.post("/sendMessage", json=payload)
+                if effective_parse_mode and not plain_retry and _is_parse_entities_failure(resp):
+                    plain_retry = True
+                    self._log.warning(
+                        "telegram_send_parse_entities_fallback",
+                        chat_id=str(chat_id),
+                        chunk_length=len(chunk),
+                    )
+                    continue
+                data = _checked_data(resp)
+                if not data.get("ok"):
+                    raise RuntimeError("Telegram API request was rejected")
+                results.append(data["result"])
+                break
             # Small delay between chunks to avoid rate limits
             if len(chunks) > 1:
                 await asyncio.sleep(0.5)
