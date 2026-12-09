@@ -68,7 +68,11 @@ async def test_explicit_llm_backend_rejects_non_text_content_without_echo(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def respond(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"choices": [{"message": {"content": None}}]})
+        # A mapping (not None): wrong type stays a TypeError. None/empty is the
+        # reasoning-only case and raises the retryable EmptyLLMResponseError.
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": {"unexpected": "mapping"}}}]}
+        )
 
     original = httpx.AsyncClient
     monkeypatch.setattr(

@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from agency.llm import adapter as adapter_module
-from agency.llm.adapter import LLMAdapter
+from agency.llm.adapter import EmptyLLMResponseError, LLMAdapter
 from agency.llm.config import LLMConfig, ProviderKind
 
 
@@ -107,6 +107,60 @@ async def test_persistent_throttle_fails_after_max_attempts(
     with pytest.raises(httpx.HTTPStatusError):
         await _adapter().generate("ping")
     assert len(posts) == adapter_module._PROVIDER_MAX_ATTEMPTS
+
+
+def _empty() -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={"choices": [{"message": {"content": None, "reasoning_content": "thinking"}}]},
+        request=httpx.Request("POST", "x"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_reasoning_only_empty_content_is_retried_then_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(adapter_module, "_PROVIDER_BACKOFF_BASE_S", 0.001)
+    posts: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        posts.append(1)
+        return _empty() if len(posts) < 3 else _ok()
+
+    real_client = httpx.AsyncClient
+
+    def client_factory(**kwargs: object) -> httpx.AsyncClient:
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    text = await _adapter().generate("ping")
+    assert text == "pong"
+    assert len(posts) == 3
+
+
+@pytest.mark.asyncio
+async def test_persistent_empty_content_fails_descriptively_after_max_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(adapter_module, "_PROVIDER_BACKOFF_BASE_S", 0.001)
+    posts: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        posts.append(1)
+        return _empty()
+
+    real_client = httpx.AsyncClient
+
+    def client_factory(**kwargs: object) -> httpx.AsyncClient:
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    prompt = "private prompt"
+    with pytest.raises(EmptyLLMResponseError, match="no visible text") as excinfo:
+        await _adapter().generate(prompt)
+    assert len(posts) == adapter_module._PROVIDER_MAX_ATTEMPTS
+    assert prompt not in str(excinfo.value)
 
 
 @pytest.mark.asyncio
