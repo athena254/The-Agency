@@ -514,7 +514,13 @@ def create_app(
         request: Request, _host: None = Depends(_require_local_host)
     ) -> HealthResponse:
         service = getattr(request.app.state, "butler", None)
-        running = bool(getattr(request.app.state, "butler_started", False))
+        # In pilot mode the pilot service owns the Butler and ``butler_started``
+        # is never set; ``pilot_started`` is set only after pilot.start() succeeds
+        # (the same state /readyz trusts), so it is the truthful running signal.
+        running = bool(
+            getattr(request.app.state, "butler_started", False)
+            or getattr(request.app.state, "pilot_started", False)
+        )
         agents = await _collect_agents(service)
         return HealthResponse(
             status="ok" if running else "starting",

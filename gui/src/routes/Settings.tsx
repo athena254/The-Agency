@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Copy, Eye, EyeOff, Plus } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, type HealthResponse } from '../api/client'
+import { api, isAuthRequired, type HealthResponse } from '../api/client'
 import { fetchCapabilities, fetchToolStatus, useCsrf } from '../api/pilot'
 import { fetchObserveRuntime } from '../api/observe'
 import {
@@ -702,7 +702,7 @@ export function SettingsPage() {
           </span>
         </div>
         <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
-          <Row label="Status" value={health.isPending ? '—' : (health.data?.status ?? 'unavailable')} />
+          <Row label="Status" value={health.isPending ? '—' : (health.data?.status ?? (isAuthRequired(health.error) ? 'token required' : 'unavailable'))} />
           <Row label="Version" value={health.data?.version ?? 'not reported'} />
           <Row label="Provider ready" value={capabilities.data ? String(capabilities.data.provider_ready) : '—'} />
           <Row label="Pilot configured" value={runtime.data ? String(runtime.data.pilot_configured) : '—'} />

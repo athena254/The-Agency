@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { RefreshCw } from 'lucide-react'
-import { api, type HealthResponse } from '../api/client'
+import { api, isAuthRequired, type HealthResponse } from '../api/client'
 import { fetchCapabilities, fetchForgeStatus, fetchTasks, useCsrf } from '../api/pilot'
 import { fetchObserveOverview as fetchOverview } from '../api/observe'
 import { fetchPlanningItems, failureLabel, type OwnerCapabilities } from '../api/planning'
@@ -151,7 +151,9 @@ export function DashboardPage() {
             {health.isPending
               ? 'Checking runtime'
               : health.isError
-                ? 'Runtime unreachable'
+                ? isAuthRequired(health.error)
+                  ? 'Owner token required'
+                  : 'Runtime unreachable'
                 : health.data?.status === 'ok'
                   ? 'Runtime healthy'
                   : 'Runtime degraded'}

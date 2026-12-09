@@ -22,9 +22,10 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
-import { api, type HealthResponse } from '../api/client'
+import { api, isAuthRequired, type HealthResponse } from '../api/client'
 import { useAuth } from '../stores/auth'
 import { WorkspaceSelector } from './Butler/WorkspaceSelector'
+import { scopeKey, useScope } from './Butler/queries'
 
 export interface NavItem {
   to: string
@@ -114,8 +115,11 @@ function SidebarContent({
   onNavigate?: () => void
   onClose?: () => void
 }) {
+  const scope = useScope()
   const health = useQuery({
-    queryKey: ['health'],
+    // Scope the key so saving an owner token refetches immediately with the
+    // bearer instead of keeping the signed-out 401 cached.
+    queryKey: scopeKey(scope, 'health'),
     queryFn: () => api.get<HealthResponse>('/api/health'),
     refetchInterval: 15_000,
   })
@@ -123,7 +127,9 @@ function SidebarContent({
     health.isPending
       ? { tone: 'bg-text-3 animate-pulse', label: 'Checking runtime', text: 'checking…' }
       : health.isError
-        ? { tone: 'bg-red', label: 'Runtime unreachable', text: 'unreachable' }
+        ? isAuthRequired(health.error)
+          ? { tone: 'bg-amber', label: 'Runtime requires an owner token', text: 'token required' }
+          : { tone: 'bg-red', label: 'Runtime unreachable', text: 'unreachable' }
         : health.data?.status === 'ok'
           ? {
               tone: 'bg-green',

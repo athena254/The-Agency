@@ -27,6 +27,11 @@ export class ApiError extends Error {
   }
 }
 
+/** True when the server rejected the read for a missing or invalid owner token. */
+export function isAuthRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401
+}
+
 /** Non-secret UI scope, matching the Butler `['mc', session, workspace, ...]` keys. */
 export function currentCacheScope(): string {
   const { sessionId, workspaceId } = useAuth.getState()
@@ -39,9 +44,11 @@ function authHeaders(): Record<string, string> {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // Spread init first: its headers must merge with (never replace) the owner
+  // bearer, otherwise a POST would go out unauthenticated.
   const res = await fetch(path, {
-    headers: { Accept: 'application/json', ...authHeaders(), ...(init?.headers ?? {}) },
     ...init,
+    headers: { Accept: 'application/json', ...authHeaders(), ...(init?.headers ?? {}) },
   })
   const text = await res.text()
   if (!res.ok) throw new ApiError(res.status, text)

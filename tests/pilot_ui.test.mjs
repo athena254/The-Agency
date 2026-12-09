@@ -1448,3 +1448,140 @@ test('R1 delayed write receipts cannot restore sensitive state across Lock or re
     }
   }
 });
+
+/* ------------------------- live server shapes ------------------------- */
+
+test('BUG A committed messages with additive server decoration fields are rendered, required fields still enforced', async () => {
+  // Live GET /api/pilot/threads/{id}/messages decorates task-linked messages
+  // with extra keys (author_kind, task_id, ...) from pilot_conversation_ext.
+  const routes = baseRoutes({
+    [`${ENDPOINTS.threads}/thread-1/messages`]: jsonResponse({
+      messages: [
+        message('u1', 'thread-1', 'user', 'do work', {
+          author_id: 'ux-owner', author_kind: 'owner', task_id: 'task-1',
+        }),
+        message('a1', 'thread-1', 'assistant', 'SERVER-ANSWER', {
+          author_display_name: null, author_id: null, author_kind: 'butler',
+          executor_agent_id: null, executor_kind: 'butler', task_id: 'task-1',
+        }),
+        message('bad-role', 'thread-1', 'tool', 'NOT-RENDERED', {}),
+        { id: 'missing-thread', role: 'assistant', content: 'NOT-RENDERED-EITHER', created_at: NOW },
+      ],
+      next_cursor: null,
+    }),
+  });
+  const { byId, controller } = await unlocked(routes);
+  await controller.selectThread('thread-1');
+  assert.match(messagesText(byId), /do work/);
+  assert.match(messagesText(byId), /SERVER-ANSWER/);
+  assert.doesNotMatch(messagesText(byId), /NOT-RENDERED/);
+});
+
+test('BUG A completion refresh keeps server-decorated messages in the thread pane after a task completes', async () => {
+  const body = 'DECORATED-COMPLETED-ANSWER';
+  const completed = taskView({
+    state: 'COMPLETED', response: body, assessment: toolReport('task-1', body),
+  });
+  const routes = baseRoutes({
+    [ENDPOINTS.tasks]: admitRoute,
+    [`${ENDPOINTS.tasks}/task-1`]: jsonResponse(completed),
+    [`${ENDPOINTS.threads}/thread-1/messages`]: jsonResponse({
+      messages: [
+        message('u1', 'thread-1', 'user', 'do work', { author_kind: 'owner', task_id: 'task-1' }),
+        message('a1', 'thread-1', 'assistant', body, { author_kind: 'butler', task_id: 'task-1' }),
+      ],
+    }),
+  });
+  const { byId, controller } = await unlocked(routes);
+  await controller.selectThread('thread-1');
+  await controller.submitTask('do work');
+  await controller.refreshTask('task-1');
+  assert.equal(byId.get('pilot-result-body').textContent, body);
+  assert.match(messagesText(byId), new RegExp(body));
+});
+
+function sha256Hex(text) {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function calculatorReceipt(task, expression, response) {
+  return {
+    schema_version: 'calculator.v1',
+    method: 'bounded_integer_arithmetic/v1',
+    task_id: task.task_id,
+    request_id: task.request_id,
+    thread_id: task.thread_id,
+    expression,
+    criteria_sha256: sha256Hex(expression),
+    output_sha256: sha256Hex(response),
+    status: 'passed',
+    reason: 'matches',
+    expected: '14',
+    observed: '14',
+  };
+}
+
+test('BUG B Refresh check renders the stored receipt when a poll advances the task to COMPLETED mid-read', async () => {
+  const held = deferred();
+  let current = taskView({ request_id: 'req-1', state: 'ADMITTED', response: null });
+  const routes = baseRoutes({
+    '/api/pilot/calculator-tasks': (init) => {
+      const sent = JSON.parse(init.body);
+      current = taskView({ request_id: sent.request_id, thread_id: sent.thread_id, state: 'ADMITTED' });
+      return jsonResponse(current, { status: 202 });
+    },
+    [`${ENDPOINTS.tasks}/task-1`]: () => jsonResponse(current),
+    [`${ENDPOINTS.tasks}/task-1/verification`]: () => held.promise,
+  });
+  const { byId, controller } = await unlocked(routes);
+  await controller.selectThread('thread-1');
+  await controller.submitCalculator('2 + 3 * 4');
+
+  const reading = controller.refreshVerification();
+  await flush();
+  current = taskView({
+    request_id: current.request_id, state: 'COMPLETED', response: '14',
+  });
+  await controller.refreshTask('task-1');
+  // The server answered the read after the task completed: the receipt is valid
+  // for the current selected task and must not be discarded by the poll.
+  held.resolve(jsonResponse({
+    task_id: current.task_id,
+    request_id: current.request_id,
+    thread_id: current.thread_id,
+    execution_state: 'COMPLETED',
+    receipt: calculatorReceipt(current, '2 + 3 * 4', '14'),
+    reason: 'available',
+  }));
+  await reading;
+
+  assert.equal(byId.get('pilot-verification-state').textContent, 'COMPLETED');
+  assert.match(byId.get('pilot-verification-verdict').textContent, /^Passed/);
+  assert.equal(byId.get('pilot-verification-expected').textContent, '14');
+  assert.equal(byId.get('pilot-verification-observed').textContent, '14');
+});
+
+test('BUG B Refresh check stays disabled while the active task is not the selected task', async () => {
+  const held = deferred();
+  const routes = baseRoutes({
+    [ENDPOINTS.tasks]: (init) => jsonResponse(taskView({
+      request_id: JSON.parse(init.body).request_id, state: 'RUNNING',
+    }), { status: 202 }),
+  });
+  const { byId, controller } = await unlocked(routes);
+  await controller.selectThread('thread-1');
+  await controller.submitTask('first');
+  assert.equal(byId.get('pilot-refresh-verification').disabled, false);
+  let sentId = null;
+  routes[ENDPOINTS.tasks] = (init) => {
+    sentId = JSON.parse(init.body).request_id;
+    return held.promise;
+  };
+  const writing = controller.submitTask('second');
+  await flush();
+  assert.equal(byId.get('pilot-refresh-verification').disabled, true,
+    'a new submission clears the selected task; the old active task must not be readable');
+  held.resolve(jsonResponse(taskView({ request_id: sentId, state: 'RUNNING' }), { status: 202 }));
+  await writing;
+  assert.equal(byId.get('pilot-refresh-verification').disabled, false);
+});

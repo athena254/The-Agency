@@ -474,7 +474,9 @@
   }
 
   function normalizeMessage(value) {
-    if (!exactKeys(value, ['id', 'thread_id', 'role', 'content', 'created_at'])) return null;
+    // Additive server decoration fields (author_kind, task_id, ...) are
+    // tolerated; every required key and type below is still enforced.
+    if (!hasKeys(value, ['id', 'thread_id', 'role', 'content', 'created_at'])) return null;
     if (!nonEmptyString(value.id) || !nonEmptyString(value.thread_id) ||
         (value.role !== 'user' && value.role !== 'assistant' && value.role !== 'system') ||
         typeof value.content !== 'string' || typeof value.created_at !== 'string') return null;
@@ -962,17 +964,17 @@
 
     async function refreshVerification() {
       if (locked || !activeTask) return null;
-      var target = activeTask;
-      var taskId = target.task_id;
+      var taskId = activeTask.task_id;
       var threadAtStart = selectedThreadId;
-      var taskGen = taskGeneration;
-      var viewGen = taskViewGeneration;
       var startEpoch = epoch;
       var generation = ++verificationReadGeneration;
       function stillCurrent() {
+        // A poll may advance the same selected task while the read is in
+        // flight; that must not discard a receipt the server returned for
+        // the current snapshot. A different task, thread, lock or newer
+        // read still invalidates this one.
         return live(startEpoch) && generation === verificationReadGeneration &&
           selectedTaskId === taskId && selectedThreadId === threadAtStart &&
-          taskGeneration === taskGen && taskViewGeneration === viewGen &&
           activeTask !== null && activeTask.task_id === taskId;
       }
       resetVerificationPanel('Reading calculation check from the server…');
@@ -991,6 +993,9 @@
         resetVerificationPanel('Calculation check unavailable: the server response was malformed or did not match the exact verification contract. No success is implied.');
         return null;
       }
+      // Bind to the snapshot that is current after the await, not the one
+      // captured when the button was pressed.
+      var target = activeTask;
       if (envelope.task_id !== target.task_id || envelope.request_id !== target.request_id ||
           envelope.thread_id !== target.thread_id ||
           envelope.execution_state !== target.state) {
@@ -1166,7 +1171,8 @@
       var hasExpression = els.calculatorExpression.value.trim() !== '';
       els.createThread.disabled = locked || writeBusy;
       els.refreshTask.disabled = locked || !activeTask;
-      els.refreshVerification.disabled = locked || !activeTask;
+      els.refreshVerification.disabled = locked || writeBusy || !activeTask ||
+        activeTask.task_id !== selectedTaskId;
       Array.from(els.taskList.children).forEach(function (row) {
         if (row.firstChild) row.firstChild.disabled = locked || writeBusy;
       });
@@ -1564,7 +1570,9 @@
       var generation = taskGeneration;
       var viewGeneration = ++taskViewGeneration;
       if (verificationTaskId !== task.task_id || verificationTaskState !== task.state) {
-        verificationReadGeneration += 1;
+        // Do not bump the read generation here: an in-flight read validates
+        // itself against the current snapshot after it resolves, so a poll
+        // that merely advances this task must not discard a valid receipt.
         resetVerificationPanel('Calculation check not read for this task. Use Refresh check.');
       }
       selectedTaskId = task.task_id;

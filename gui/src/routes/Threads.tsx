@@ -87,7 +87,9 @@ export function ThreadsPage() {
         </div>
 
         {thread ? (
-          <div className="flex min-h-0 flex-col gap-2">
+          // pb-16 clears the fixed Butler launcher pill (48px tall, 16px from
+          // the viewport bottom) so it can never intercept the composer's Send.
+          <div className="flex min-h-0 flex-col gap-2 pb-16">
             <button
               type="button"
               className="mc-btn self-start md:hidden"

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Send } from 'lucide-react'
 import { currentCacheScope, type ChatResponse } from '../api/client'
-import { useCsrf } from '../api/pilot'
-import { useScope } from '../components/Butler/queries'
-import { Row } from '../components/ui'
+import { fetchCapabilities, useCsrf } from '../api/pilot'
+import { scopeKey, useScope } from '../components/Butler/queries'
+import { useAuth } from '../stores/auth'
+import { Notice, Row } from '../components/ui'
 
 interface Message {
   id: string
@@ -39,6 +40,16 @@ export function IdePage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const csrf = useCsrf()
+  const token = useAuth((s) => s.ownerToken)
+  const capabilities = useQuery({
+    queryKey: scopeKey(scope, 'pilot-capabilities'),
+    queryFn: () => fetchCapabilities(csrf),
+    enabled: Boolean(token && csrf),
+    staleTime: 60_000,
+  })
+  // The owner-pilot runtime hard-disables this legacy chat endpoint; its own
+  // capabilities report is the existing state that says so (no guessing).
+  const chatUnavailable = capabilities.data?.mode === 'single_owner_pilot'
   const queryClient = useQueryClient()
   const endRef = useRef<HTMLDivElement | null>(null)
 
@@ -56,7 +67,7 @@ export function IdePage() {
 
   const send = useCallback(async () => {
     const text = input.trim()
-    if (!text || busy) return
+    if (!text || busy || chatUnavailable) return
     const scopeAtSend = scopeId
     setInput('')
     setError(null)
@@ -98,7 +109,7 @@ export function IdePage() {
     } finally {
       setBusy(false)
     }
-  }, [busy, input, csrf, queryClient, scopeId])
+  }, [busy, input, csrf, queryClient, scopeId, chatUnavailable])
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 lg:flex-row">
@@ -111,6 +122,15 @@ export function IdePage() {
           </div>
           <span className="mc-value text-[11px] text-text-3">in-session context</span>
         </div>
+
+        {chatUnavailable ? (
+          <div className="border-b border-line px-5 py-3">
+            <Notice tone="warning">
+              Chat is unavailable in this configuration: the owner-pilot runtime disables the
+              isolated chat endpoint. Use <strong>Threads</strong> to talk to the Butler.
+            </Notice>
+          </div>
+        ) : null}
 
         <div
           className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
@@ -174,6 +194,7 @@ export function IdePage() {
               placeholder="Message the Butler…"
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              disabled={chatUnavailable}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
@@ -187,7 +208,7 @@ export function IdePage() {
               type="button"
               className="mc-btn mc-btn-primary flex-none"
               onClick={() => void send()}
-              disabled={busy || !input.trim()}
+              disabled={busy || chatUnavailable || !input.trim()}
               aria-label="Send message"
             >
               <Send size={13} aria-hidden="true" />
