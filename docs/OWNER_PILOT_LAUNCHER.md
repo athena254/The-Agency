@@ -23,7 +23,7 @@ From the checkout root, first start without `--check`:
 python -m agency.prototype.pilot_launcher --config <absolute-data-dir>/owner.json --data-dir <absolute-data-dir>
 ```
 
-On first start the launcher creates `owner.token` exclusively; it prints the token-file path, never the token. Keep that file private. Open `http://127.0.0.1:8766/pilot` in the local browser. Stop with Ctrl+C. Restart by running the same command in a fresh process; existing history and uncertain work are retained and never replayed automatically. A running process holds the owner-store lock, preventing a second launcher from starting against the same data directory.
+On first start the launcher creates `owner.token` exclusively; it prints the token-file path, never the token. Keep that file private. Open `http://127.0.0.1:47110/pilot` in the local browser. Stop with Ctrl+C. Restart by running the same command in a fresh process; existing history and uncertain work are retained and never replayed automatically. A running process holds the owner-store lock, preventing a second launcher from starting against the same data directory.
 
 `--check` is read-only and reports configuration validation only; it does not verify provider availability or provision a token. It deliberately refuses a missing `owner.token` with `token_missing_start_once_without_check`. Therefore the first `--check` before any start is expected to fail; run once without `--check` to create the token, stop the pilot, then use `--check` for later preflight validation:
 

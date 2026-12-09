@@ -469,7 +469,7 @@ def validate(
     config_path: Path,
     data_dir: Path,
     *,
-    port: int = 8766,
+    port: int = 47110,
     check: bool = False,
     host: str = "127.0.0.1",
     tls_certfile: Path | None = None,
@@ -833,7 +833,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--data-dir", type=Path, required=True)
-    parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--port", type=int, default=47110)
     parser.add_argument("--host", type=str, default="127.0.0.1")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--tls-certfile", type=Path, default=None)

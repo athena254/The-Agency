@@ -15,7 +15,7 @@ are missing.
 1. Prototype app (chat works with a real provider via `.env`):
    `PYTHONPATH=src .venv/Scripts/python.exe -m uvicorn agency.prototype.app:create_app --factory --port 8001`
 2. Main API: `agency start --port 8000`
-3. Pilot mode: `python -m agency.prototype.pilot_launcher --config <data-dir>/owner.json --data-dir <data-dir> --port 8766`
+3. Pilot mode: `python -m agency.prototype.pilot_launcher --config <data-dir>/owner.json --data-dir <data-dir> --port 47110`
    - The config MUST live inside the data dir.
    - Restrict the data dir: `icacls <data-dir> /inheritance:r /grant:r "USER:(OI)(CI)F"`.
    - The pilot bearer token lands at `<data-dir>/owner.token`.

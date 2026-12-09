@@ -54,7 +54,7 @@ loopback service. Arguments are passed to the existing
 
 `--check` is read-only preflight. The first start creates `owner.token`; keep
 the data directory private. Mission Control is served at
-http://127.0.0.1:8766/mission-control.
+http://127.0.0.1:47110/mission-control.
 
 `mission-control/` is the packaged console asset set extracted from the wheel.
 `SHA256SUMS` covers every other file in this archive. No credentials, runtime
