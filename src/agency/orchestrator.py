@@ -1923,9 +1923,7 @@ class AgencyOrchestrator:
         """Legacy execution only; reports confer neither acceptance nor authority."""
         task_id = task.task_id
 
-        # Plan subtasks
         description = task.input.get("description", task.title)
-        graph = self._planner.plan(description)
 
         # Ground the LLM in real system state — the actual registered
         # agents and their domains — so it answers as the real system
@@ -1943,7 +1941,6 @@ class AgencyOrchestrator:
         # The positional ``outputs`` list stays in lockstep with assessments
         # for the improvement hook; only completed entries feed dependents.
         outputs_by_id: dict[str, str] = {}
-        total_subtasks = len(graph.subtasks)
         audit_ok = True
 
         # Tool-capable agents run the tool-driver loop instead of a single
@@ -2092,7 +2089,10 @@ class AgencyOrchestrator:
                 llm_calls=loop_result.llm_calls,
             )
 
-        classic_subtasks = [] if tool_capable else list(graph.subtasks)
+        # Plan subtasks on the classic path only: the planner bridge blocks
+        # the event loop, and the tool path never consumes the graph.
+        classic_subtasks = [] if tool_capable else list(self._planner.plan(description).subtasks)
+        total_subtasks = len(classic_subtasks)
         for position, subtask in enumerate(classic_subtasks, start=1):
             # R-02 specialist routing: prefer the planner's capability-based
             # assignment when it resolves to a live, non-revoked identity;

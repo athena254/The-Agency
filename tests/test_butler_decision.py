@@ -8,8 +8,10 @@ errors, audit evidence metadata, and default-config behavior parity.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
+import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -448,3 +450,93 @@ async def test_service_wires_config_model_and_thresholds(
         assert decision_entries[-1].result == "keyword_corroborated"
     finally:
         await svc.stop()
+
+
+# ------------------------------------------------------------------ #
+# Routing deadline (routing_timeout)
+# ------------------------------------------------------------------ #
+
+
+class SlowJevClient:
+    """A :class:`JevClient` that hangs, like a provider stuck in retries."""
+
+    def __init__(self, delay: float = 5.0) -> None:
+        self._delay = delay
+        self.calls = 0
+
+    async def judge(
+        self, state: dict[str, Any], questions: dict[str, dict[str, str]]
+    ) -> dict[str, float]:
+        self.calls += 1
+        await asyncio.sleep(self._delay)
+        return {"routes_to_security": 0.9}
+
+
+@pytest.mark.asyncio
+async def test_routing_timeout_bounds_slow_decision_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hanging decision model must not hold the turn past ``routing_timeout``."""
+    svc = make_jev_service(SECURITY_SIGNAL, routing_timeout=0.05)
+    slow = SlowJevClient()
+    svc._decision_model = JevDecisionModel(slow, svc.router)
+    monkeypatch.setattr(svc, "_build_llm_from_config", lambda: None)
+    await svc.start()
+    try:
+        svc.router.register_agent(Agent(name="security-agent", domain="security"))
+        started = time.monotonic()
+        agent = await svc.route("scan for vulnerabilities and exploits", {"sender": "t"})
+        elapsed = time.monotonic() - started
+    finally:
+        await svc.stop()
+    assert slow.calls == 1
+    assert elapsed < 1.0, f"routing blocked {elapsed:.2f}s on the decision model"
+    assert agent.domain == "security"
+
+
+@pytest.mark.asyncio
+async def test_routing_timeout_bounds_slow_naive_llm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hanging naive LLM must not hold the turn past ``routing_timeout``."""
+    svc = ButlerService(
+        config=ButlerConfig(decision_provider="none", routing_timeout=0.05),
+        orchestrator=AgencyOrchestrator(memory_db_path=":memory:"),
+    )
+
+    async def slow_llm(prompt: str, context: dict[str, Any]) -> str:
+        await asyncio.sleep(5)
+        return "security"
+
+    monkeypatch.setattr(svc, "_llm", slow_llm)
+    await svc.start()
+    try:
+        svc.router.register_agent(Agent(name="security-agent", domain="security"))
+        started = time.monotonic()
+        agent = await svc.route("scan for vulnerabilities and exploits", {"sender": "t"})
+        elapsed = time.monotonic() - started
+    finally:
+        await svc.stop()
+    assert elapsed < 1.0, f"routing blocked {elapsed:.2f}s on the naive LLM"
+    assert agent.domain == "security"
+
+
+@pytest.mark.asyncio
+async def test_routing_timeout_config_default_and_fast_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The deadline is configurable and never delays a fast decision model."""
+    assert ButlerConfig().routing_timeout == pytest.approx(10.0)
+    assert ButlerConfig(routing_timeout=0.25).routing_timeout == pytest.approx(0.25)
+
+    fast = FakeJevClient(CODING_SIGNAL)
+    svc = make_jev_service(CODING_SIGNAL, routing_timeout=0.05)
+    svc._decision_model = JevDecisionModel(fast, svc.router)
+    monkeypatch.setattr(svc, "_build_llm_from_config", lambda: None)
+    await svc.start()
+    try:
+        agent = await svc.route("write code to scan for vulnerabilities", {"sender": "t"})
+    finally:
+        await svc.stop()
+    assert agent.domain == "coding"
+    assert len(fast.calls) == 1

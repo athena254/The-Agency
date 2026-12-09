@@ -912,7 +912,13 @@ class ButlerService:
             evidence={"message_length": len(message)},
         )
         if self._config.decision_enabled:
-            decision = await self._decide(message, context)
+            try:
+                decision = await asyncio.wait_for(
+                    self._decide(message, context), timeout=self._config.routing_timeout
+                )
+            except TimeoutError:
+                self._log.warning("butler.routing_timeout", layer="decision")
+                decision = None
             if decision is not None:
                 # Dedicated decision audit entry: metadata only, never message
                 # content (spec §21). Fired exactly when a decision resolves.
@@ -940,13 +946,18 @@ class ButlerService:
         llm = self._llm or self._build_llm_from_config()
         if llm is not None:
             try:
-                domain = await self._llm_route(llm, message, context)
+                domain = await asyncio.wait_for(
+                    self._llm_route(llm, message, context),
+                    timeout=self._config.routing_timeout,
+                )
                 if domain:
                     for agent in self._router.list_agents():
                         if agent.domain.strip().lower() == domain.strip().lower():
                             self._log.info("butler.llm_routed", domain=domain)
                             return agent, None
                     self._log.warning("butler.llm_unknown_domain", domain=domain)
+            except TimeoutError:
+                self._log.warning("butler.routing_timeout", layer="llm")
             except (ButlerAuditError, MeteredDenied, MeteredError):
                 raise
             except Exception as exc:  # noqa: BLE001 — ordinary legacy failures may fall back.

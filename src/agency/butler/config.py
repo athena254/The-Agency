@@ -56,6 +56,11 @@ class ButlerConfig(BaseSettings):
     timeout: float = Field(
         default=60.0, gt=0, description="Per-message execution timeout in seconds."
     )
+    routing_timeout: float = Field(
+        default=10.0,
+        gt=0,
+        description="Deadline in seconds for each LLM routing call; on expiry the keyword router decides.",
+    )
     decision_provider: str = Field(
         default="none",
         description="Routing decision-model provider ('none' or 'jev').",

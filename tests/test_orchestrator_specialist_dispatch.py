@@ -11,7 +11,9 @@ otherwise, and (d) audits the agent that actually executed each subtask.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -24,6 +26,7 @@ from agency.orchestrator import (
     _render_dependency_outputs,
 )
 from agency.skills.registry import SkillStatus
+from agency.tools.driver import ToolLoopResult
 
 # ------------------------------------------------------------------ #
 # Hermetic doubles and seams (setup style follows tests/test_orchestrator.py)
@@ -547,5 +550,83 @@ async def test_classic_completion_auto_publishes_learned_skill(
         assert registry is not None
         learned = registry.get("learned-parent-mission", "1.0.0")
         assert learned.status is SkillStatus.PUBLISHED
+    finally:
+        await orch.stop()
+
+
+# ------------------------------------------------------------------ #
+# Planner dispatch cost: tool-capable tasks must never block on the
+# sync planner seam; the classic path keeps planning exactly once.
+# ------------------------------------------------------------------ #
+
+
+@pytest.mark.asyncio
+async def test_tool_capable_task_never_calls_planner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tool-loop path must not call the planner (it blocks the event loop)."""
+    orch = _orchestrator()
+    await orch.start()
+    try:
+        researcher = await orch.register_agent("researcher", "research", [])
+        planner_calls: list[str] = []
+
+        def slow_plan(description: str) -> TaskGraph:
+            planner_calls.append(description)
+            time.sleep(0.2)  # blocks the event loop, as the real bridge does
+            return TaskGraph(task=description, subtasks=[])
+
+        monkeypatch.setattr(orch._planner, "plan", slow_plan)
+        assert orch._tool_driver is not None
+        tool_run = AsyncMock(
+            return_value=ToolLoopResult(
+                final_answer="tool-ok", status="completed", steps=[], llm_calls=1
+            )
+        )
+        monkeypatch.setattr(orch._tool_driver, "run", tool_run)
+        task = await orch._task_manager.create_task(
+            title="Tool mission",
+            created_by=researcher.id,
+            input={"description": "do tool work", "agent_id": researcher.id},
+        )
+
+        started = time.monotonic()
+        result = await orch.execute_task(task.task_id)
+        elapsed = time.monotonic() - started
+
+        assert result.status.value == "completed"
+        tool_run.assert_awaited_once()
+        assert planner_calls == []
+        assert elapsed < 0.15
+    finally:
+        await orch.stop()
+
+
+@pytest.mark.asyncio
+async def test_classic_task_still_calls_planner_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Guard: a non-tool-capable task keeps planning exactly once."""
+    orch = _orchestrator()
+    await orch.start()
+    try:
+        worker = await orch.register_agent("worker", "test", [])
+        planner_calls: list[str] = []
+
+        def plan(description: str) -> TaskGraph:
+            planner_calls.append(description)
+            return TaskGraph(
+                task=description,
+                subtasks=[Subtask(title="Work", description="Do work.")],
+            )
+
+        monkeypatch.setattr(orch._planner, "plan", plan)
+        monkeypatch.setattr(orch._executor, "_llm", _RecordingLLM(replies=["done"]))
+        task = await _submit_classic_task(orch, worker.id)
+
+        result = await orch.execute_task(task.task_id)
+
+        assert result.status.value == "completed"
+        assert planner_calls == ["parent work"]
     finally:
         await orch.stop()
