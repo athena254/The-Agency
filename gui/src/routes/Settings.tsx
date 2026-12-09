@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Copy, Eye, EyeOff, Plus } from 'lucide-react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { takeMcRoute } from '../lib/lastRoute'
 import { api, isAuthRequired, type HealthResponse } from '../api/client'
 import { fetchCapabilities, fetchToolStatus, useCsrf } from '../api/pilot'
 import { fetchObserveRuntime } from '../api/observe'
@@ -152,6 +153,7 @@ export function SettingsPage() {
   const [visible, setVisible] = useState(false)
   const csrf = useCsrf()
   const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
   const workspace = workspaceId ?? params.get('workspace') ?? ''
   const [workspaceDraft, setWorkspaceDraft] = useState<string | null>(null)
   const [connectionsOpen, setConnectionsOpen] = useState(false)
@@ -197,6 +199,8 @@ export function SettingsPage() {
   const health = useQuery({
     queryKey: scopeKey(scope, 'health'),
     queryFn: () => api.get<HealthResponse>('/api/health'),
+    // Locked: do not poll a 401-gated surface; the row below names the lock.
+    enabled: Boolean(ownerToken),
     refetchInterval: 10_000,
   })
   const capabilities = useQuery({
@@ -300,6 +304,13 @@ export function SettingsPage() {
     try {
       await fetchCapabilities(csrf)
       setVerifyState('verified')
+      // Fresh unlock after a reload: return to the route the owner was on
+      // (path only, kept in sessionStorage). Re-verifying an existing token
+      // stays here so Settings work is not interrupted.
+      if (!previousToken) {
+        const destination = takeMcRoute()
+        if (destination) navigate(destination)
+      }
     } catch {
       setOwnerToken(previousToken)
       setVerifyState('rejected')
@@ -702,7 +713,7 @@ export function SettingsPage() {
           </span>
         </div>
         <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
-          <Row label="Status" value={health.isPending ? '—' : (health.data?.status ?? (isAuthRequired(health.error) ? 'token required' : 'unavailable'))} />
+          <Row label="Status" value={health.isPending ? (ownerToken ? '—' : 'token required') : (health.data?.status ?? (isAuthRequired(health.error) ? 'token required' : 'unavailable'))} />
           <Row label="Version" value={health.data?.version ?? 'not reported'} />
           <Row label="Provider ready" value={capabilities.data ? String(capabilities.data.provider_ready) : '—'} />
           <Row label="Pilot configured" value={runtime.data ? String(runtime.data.pilot_configured) : '—'} />

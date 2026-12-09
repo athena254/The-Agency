@@ -136,7 +136,10 @@ export function CalendarPage() {
   const scheduledAvailable = scheduledSource?.available === true
   const limited = Boolean(calendar.data?.limited || calendar.data?.next_cursor)
 
+  const locked = !token
+
   const openNew = (day: string) => {
+    if (locked) return
     setForm({
       title: '',
       allDay: true,
@@ -156,6 +159,7 @@ export function CalendarPage() {
   }
 
   const openEdit = (entry: CalendarEntry) => {
+    if (locked) return
     const entryZone = entry.time_zone ?? zone
     setForm({
       title: entry.title,
@@ -259,7 +263,7 @@ export function CalendarPage() {
   }
 
   const submitForm = () => {
-    if (!form) return
+    if (!form || locked) return
     if (!form.title.trim()) {
       setFormError('A title is required.')
       return
@@ -434,7 +438,7 @@ export function CalendarPage() {
       />
 
       {!token ? (
-        <Notice tone="info">Add an owner token in Settings to read owner-scoped calendar records.</Notice>
+        <Notice tone="info">Add an owner token in Settings to read owner-scoped calendar records. Creating and editing events is disabled until then.</Notice>
       ) : null}
 
       <section className="mc-panel p-4">
@@ -460,6 +464,7 @@ export function CalendarPage() {
             type="button"
             data-testid="calendar-new-event"
             className="mc-btn mc-btn-primary ml-auto"
+            disabled={locked}
             onClick={() => openNew(date)}
           >
             <Plus size={13} /> New event
@@ -517,41 +522,41 @@ export function CalendarPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <label htmlFor="event-title" className="mc-label mb-1 block">Title</label>
-              <input id="event-title" aria-label="Title" className="mc-input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+              <input id="event-title" aria-label="Title" className="mc-input" value={form.title} disabled={locked} onChange={(e) => setForm({ ...form, title: e.target.value })} />
             </div>
             <div className="sm:col-span-2">
               <label className="flex items-center gap-2 text-xs text-text-2">
-                <input type="checkbox" checked={form.allDay} onChange={(e) => setForm({ ...form, allDay: e.target.checked })} />
+                <input type="checkbox" checked={form.allDay} disabled={locked} onChange={(e) => setForm({ ...form, allDay: e.target.checked })} />
                 All day (date only)
               </label>
             </div>
             <div>
               <label htmlFor="event-start-date" className="mc-label mb-1 block">Start date</label>
-              <input id="event-start-date" type="date" className="mc-input" value={form.eventDate} onChange={(e) => setForm({ ...form, eventDate: e.target.value })} />
+              <input id="event-start-date" type="date" className="mc-input" value={form.eventDate} disabled={locked} onChange={(e) => setForm({ ...form, eventDate: e.target.value })} />
             </div>
             <div>
               <label htmlFor="event-end-date" className="mc-label mb-1 block">End date (exclusive)</label>
-              <input id="event-end-date" type="date" className="mc-input" value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} />
+              <input id="event-end-date" type="date" className="mc-input" value={form.endDate} disabled={locked} onChange={(e) => setForm({ ...form, endDate: e.target.value })} />
             </div>
             {!form.allDay ? (
               <>
                 <div>
                   <label htmlFor="event-start-time" className="mc-label mb-1 block">Start time</label>
-                  <input id="event-start-time" type="time" className="mc-input" value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} />
+                  <input id="event-start-time" type="time" className="mc-input" value={form.startTime} disabled={locked} onChange={(e) => setForm({ ...form, startTime: e.target.value })} />
                 </div>
                 <div>
                   <label htmlFor="event-end-time" className="mc-label mb-1 block">End time</label>
-                  <input id="event-end-time" type="time" className="mc-input" value={form.endTime} onChange={(e) => setForm({ ...form, endTime: e.target.value })} />
+                  <input id="event-end-time" type="time" className="mc-input" value={form.endTime} disabled={locked} onChange={(e) => setForm({ ...form, endTime: e.target.value })} />
                 </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="event-zone" className="mc-label mb-1 block">IANA time zone for entry</label>
-                  <input id="event-zone" className="mc-input" value={form.zone} onChange={(e) => setForm({ ...form, zone: e.target.value })} />
+                  <input id="event-zone" className="mc-input" value={form.zone} disabled={locked} onChange={(e) => setForm({ ...form, zone: e.target.value })} />
                 </div>
               </>
             ) : null}
             <div>
               <label htmlFor="event-related-kind" className="mc-label mb-1 block">Optional link</label>
-              <select id="event-related-kind" className="mc-select" value={form.relatedKind} onChange={(e) => setForm({ ...form, relatedKind: e.target.value })}>
+              <select id="event-related-kind" className="mc-select" value={form.relatedKind} disabled={locked} onChange={(e) => setForm({ ...form, relatedKind: e.target.value })}>
                 <option value="">None</option>
                 <option value="task">Task</option>
                 <option value="forge_job">Forge job</option>
@@ -561,7 +566,7 @@ export function CalendarPage() {
             </div>
             <div>
               <label htmlFor="event-related-id" className="mc-label mb-1 block">Linked record ID</label>
-              <input id="event-related-id" className="mc-input" value={form.relatedId} onChange={(e) => setForm({ ...form, relatedId: e.target.value })} />
+              <input id="event-related-id" className="mc-input" value={form.relatedId} disabled={locked} onChange={(e) => setForm({ ...form, relatedId: e.target.value })} />
             </div>
           </div>
           {timeChoice ? (
@@ -570,7 +575,7 @@ export function CalendarPage() {
                 <div className="text-xs font-medium">Ambiguous local time in {form.zone} ({timeChoice.field}). Choose an offset.</div>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {timeChoice.offsets.map((candidate) => (
-                    <button key={candidate} type="button" className="mc-btn" onClick={() => chooseOffset(candidate)}>
+                    <button key={candidate} type="button" className="mc-btn" disabled={locked} onClick={() => chooseOffset(candidate)}>
                       {formatOffset(candidate, form.zone)} · {formatZoned(candidate, 'UTC')} UTC
                     </button>
                   ))}
@@ -581,7 +586,7 @@ export function CalendarPage() {
           ) : null}
           {formError ? <div className="mt-3"><ErrorBlock detail={formError} /></div> : null}
           <div className="mt-4 flex gap-2">
-            <button type="button" className="mc-btn mc-btn-primary" disabled={busy} onClick={submitForm}>
+            <button type="button" className="mc-btn mc-btn-primary" disabled={busy || locked} onClick={submitForm}>
               <CalendarDays size={13} /> {editingId ? 'Save changes' : 'Create event'}
             </button>
             <button type="button" className="mc-btn" onClick={() => { setForm(null); setTimeChoice(null) }}>Cancel</button>

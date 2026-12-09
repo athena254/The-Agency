@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Send } from 'lucide-react'
 import { currentCacheScope, type ChatResponse } from '../api/client'
@@ -47,9 +48,17 @@ export function IdePage() {
     enabled: Boolean(token && csrf),
     staleTime: 60_000,
   })
-  // The owner-pilot runtime hard-disables this legacy chat endpoint; its own
-  // capabilities report is the existing state that says so (no guessing).
-  const chatUnavailable = capabilities.data?.mode === 'single_owner_pilot'
+  // Locked (no bearer in memory) the composer must not look alive: the
+  // capabilities query above is token-gated, so it cannot report anything.
+  // The owner-pilot runtime also hard-disables this legacy chat endpoint; its
+  // own capabilities report is the existing state that says so (no guessing).
+  // While capabilities are still resolving after unlock, stay unavailable
+  // rather than briefly looking sendable on a pilot-configured server.
+  const locked = !token
+  const chatUnavailable =
+    locked ||
+    capabilities.data?.mode === 'single_owner_pilot' ||
+    Boolean(token && csrf && capabilities.isPending)
   const queryClient = useQueryClient()
   const endRef = useRef<HTMLDivElement | null>(null)
 
@@ -123,7 +132,17 @@ export function IdePage() {
           <span className="mc-value text-[11px] text-text-3">in-session context</span>
         </div>
 
-        {chatUnavailable ? (
+        {locked ? (
+          <div className="border-b border-line px-5 py-3">
+            <Notice tone="warning">
+              Chat is locked: add the owner token in{' '}
+              <Link className="mc-link" to="/settings">
+                Settings
+              </Link>{' '}
+              to unlock this composer. The token stays in memory for this session only.
+            </Notice>
+          </div>
+        ) : chatUnavailable ? (
           <div className="border-b border-line px-5 py-3">
             <Notice tone="warning">
               Chat is unavailable in this configuration: the owner-pilot runtime disables the

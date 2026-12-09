@@ -40,6 +40,7 @@ import { scopeKey, useRuns, useScope } from '../components/Butler/queries'
 import { useToast } from '../components/toast'
 import { Badge, ConfirmDialog, EmptyState, ErrorBlock, LoadingBlock, Notice } from '../components/ui'
 import { formatDateTime } from '../lib/format'
+import { PilotGate } from './PilotShared'
 
 /*
   Tasks: one URL-controlled board/list over two honest sources. Execution comes
@@ -841,7 +842,13 @@ export function TasksPage() {
         />
       ) : null}
 
-      {(scope === 'execution' ? execution.isPending : planning.isPending) ? (
+      {!token ? (
+        // Queries are token-gated, so without a token the loading branch
+        // would never resolve — show the sign-in gate instead (as Threads does).
+        <PilotGate>
+          <span aria-hidden="true" />
+        </PilotGate>
+      ) : (scope === 'execution' ? execution.isPending : planning.isPending) ? (
         <LoadingBlock label="Loading tasks…" />
       ) : grouped.every((group) => group.items.length === 0) && !sourceError ? (
         <EmptyState

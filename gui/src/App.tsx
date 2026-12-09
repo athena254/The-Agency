@@ -1,7 +1,9 @@
-import { useState, type ReactNode } from 'react'
-import { BrowserRouter, Link, Route, Routes } from 'react-router-dom'
+import { useEffect, useState, type ReactNode } from 'react'
+import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom'
 import { RouteErrorBoundary } from './components/ErrorBoundary'
-import { ToastRegion } from './components/ui'
+import { Notice, ToastRegion } from './components/ui'
+import { rememberMcRoute } from './lib/lastRoute'
+import { useAuth } from './stores/auth'
 import { Sidebar, Topbar } from './components/Sidebar'
 import { ButlerHost } from './components/Butler/ButlerHost'
 import { useScopeGuard } from './components/Butler/queries'
@@ -100,6 +102,11 @@ function AppShell() {
   const openNav = () => setNavOpen(true)
   const closeNav = () => setNavOpen(false)
   useScopeGuard()
+  const location = useLocation()
+  // Path only (never the bearer): Settings restores this route after unlock.
+  useEffect(() => {
+    rememberMcRoute(`${location.pathname}${location.search}`)
+  }, [location.pathname, location.search])
 
   return (
     <div className="mc-app flex h-dvh overflow-hidden">
@@ -164,6 +171,8 @@ function PageShell({
   onOpenNav: () => void
   navOpen: boolean
 }) {
+  const token = useAuth((s) => s.ownerToken)
+  const location = useLocation()
   return (
     <>
       <Topbar title={title} subtitle={subtitle} onOpenNav={onOpenNav} navOpen={navOpen} />
@@ -172,6 +181,17 @@ function PageShell({
         tabIndex={-1}
         className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
       >
+        {!token && location.pathname !== '/settings' ? (
+          <div className="mb-4">
+            <Notice tone="info">
+              Session locked — the owner token is memory-only and is dropped on reload.{' '}
+              <Link className="mc-link" to="/settings">
+                Unlock in Settings
+              </Link>{' '}
+              to continue.
+            </Notice>
+          </div>
+        ) : null}
         {children}
       </main>
     </>

@@ -138,9 +138,17 @@ function EvidenceBody({
     )
   }
   if (!view?.available) {
+    const reason = view?.reason?.trim()
+    const detail =
+      !reason || reason === 'unavailable'
+        ? 'The evidence source is unavailable right now, so no findings are shown rather than sample data. Retry once the source responds.'
+        : `Evidence is not available: ${reason}`
     return (
-      <div className="mc-panel px-5 py-4">
-        <p className="mc-caption">Evidence unavailable: {view?.reason ?? 'not collected'}</p>
+      <div className="mc-notice mc-notice-warning" role="alert">
+        <span>{detail}</span>
+        <button type="button" className="mc-btn mc-btn-primary flex-none" onClick={retry}>
+          Retry
+        </button>
       </div>
     )
   }
