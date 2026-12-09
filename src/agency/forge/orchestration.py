@@ -596,6 +596,7 @@ class BlacksmithOps:
         scope: Literal["docs", "code"] = "docs",
         acceptance_ids: tuple[str, ...] = (),
         contract_sha256: str = "",
+        apprentice_scaffold: bool = False,
     ) -> tuple[ForgeJob, bool]:
         """Insert a job and its request key in one transaction.
 
@@ -629,6 +630,11 @@ class BlacksmithOps:
                 raise ValueError("title must be a nonblank string.")
             if not isinstance(task, str) or not task.strip():
                 raise ValueError("task must be a nonblank string.")
+            normalized_test_paths = tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS]
+            if apprentice_scaffold and (scope != "code" or not normalized_test_paths):
+                raise ValueError(
+                    "an Apprentice scaffold needs explicit code scope, trivial route, and tests."
+                )
             now = _now()
             job = ForgeJob(
                 job_id=str(uuid4()),
@@ -636,7 +642,7 @@ class BlacksmithOps:
                 task=task.strip()[:MAX_TASK_CHARS],
                 repo=repo,
                 acceptance=tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE],
-                test_paths=tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS],
+                test_paths=normalized_test_paths,
                 language=str(language or "").strip()[:32],
                 scope=scope,
                 acceptance_ids=acceptance_ids[:MAX_ACCEPTANCE_IDS],
@@ -644,6 +650,10 @@ class BlacksmithOps:
                 state=JobState.QUEUED,
                 created_at=now,
                 updated_at=now,
+                role="apprentice" if apprentice_scaffold else "striker",
+                route="trivial" if apprentice_scaffold else "standard",
+                job_class="trivial" if apprentice_scaffold else "",
+                apprentice_scaffold=apprentice_scaffold,
             )
             self._conn.execute(
                 "INSERT INTO forge_jobs (job_id, state, attempts, document, created_at, updated_at)"

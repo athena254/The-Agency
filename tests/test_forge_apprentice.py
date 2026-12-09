@@ -356,3 +356,165 @@ def test_smoke_build_command_per_language(tmp_path: Path) -> None:
     cmd = build_command(tmp_path, 8080)
     npm = "npm.cmd" if os.name == "nt" else "npm"
     assert cmd[0] == npm and cmd[1] == "run"
+
+
+# --------------------------------------------------------------------------- #
+# Fix C: submit_once scaffold + CLI submit/dispatch without --command
+# --------------------------------------------------------------------------- #
+def test_submit_once_apprentice_scaffold_replays_one_job(tmp_path: Path) -> None:
+    from agency.forge.orchestration import BlacksmithOps
+
+    repo = _git_repo(tmp_path)
+    ops = BlacksmithOps(tmp_path / "queue.db")
+    try:
+        job, replayed = ops.submit_once(
+            request_key="req-scaffold-1",
+            fingerprint="fp-scaffold-1",
+            title="Build a fixture scaffold",
+            task="Build the bounded Python fixture",
+            repo=str(repo),
+            scope="code",
+            test_paths=("test_app.py",),
+            apprentice_scaffold=True,
+        )
+        assert replayed is False
+        assert job.apprentice_scaffold is True
+        assert job.role == "apprentice"
+        assert job.route == "trivial"
+        assert job.job_class == "trivial"
+
+        again, replayed_again = ops.submit_once(
+            request_key="req-scaffold-1",
+            fingerprint="fp-scaffold-1",
+            title="Build a fixture scaffold",
+            task="Build the bounded Python fixture",
+            repo=str(repo),
+            scope="code",
+            test_paths=("test_app.py",),
+            apprentice_scaffold=True,
+        )
+        assert replayed_again is True
+        assert again.job_id == job.job_id
+        assert ops.status().total == 1
+    finally:
+        ops.close()
+
+
+def test_submit_once_scaffold_guard_rejects_without_tests(tmp_path: Path) -> None:
+    from agency.forge.orchestration import BlacksmithOps
+
+    repo = _git_repo(tmp_path)
+    ops = BlacksmithOps(tmp_path / "queue.db")
+    try:
+        with pytest.raises(ValueError, match=".*"):
+            ops.submit_once(
+                request_key="req-scaffold-bad-tests",
+                fingerprint="fp-scaffold-bad-tests",
+                title="Build a fixture scaffold",
+                task="Build the bounded Python fixture",
+                repo=str(repo),
+                scope="code",
+                test_paths=(),
+                apprentice_scaffold=True,
+            )
+        assert ops.status().total == 0
+
+        with pytest.raises(ValueError, match=".*"):
+            ops.submit_once(
+                request_key="req-scaffold-bad-scope",
+                fingerprint="fp-scaffold-bad-scope",
+                title="Build a fixture scaffold",
+                task="Build the bounded Python fixture",
+                repo=str(repo),
+                scope="docs",
+                test_paths=("test_app.py",),
+                apprentice_scaffold=True,
+            )
+        assert ops.status().total == 0
+    finally:
+        ops.close()
+
+
+def test_cli_submit_and_dispatch_apprentice_scaffold_without_command(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from agency.cli.main import app
+    from agency.forge.orchestration import BlacksmithOps, JobState
+
+    repo = _git_repo(tmp_path)
+    db = tmp_path / "queue.db"
+    runner = CliRunner()
+
+    submit_result = runner.invoke(
+        app,
+        [
+            "forge",
+            "submit",
+            "--title",
+            "Build a fixture scaffold",
+            "--task",
+            "Build the bounded Python fixture",
+            "--repo",
+            str(repo),
+            "--db",
+            str(db),
+            "--class",
+            "trivial",
+            "--apprentice-scaffold",
+            "--scope",
+            "code",
+            "--contract-sha256",
+            "a" * 64,
+            "--acceptance-ids",
+            "fixture",
+            "--test-paths",
+            "test_app.py",
+            "--acceptance",
+            "the value is checked",
+        ],
+    )
+    assert submit_result.exit_code == 0, submit_result.output
+
+    ops = BlacksmithOps(db)
+    try:
+        jobs = ops.status().recent
+        assert len(jobs) == 1
+        job = jobs[0]
+        assert job.apprentice_scaffold is True
+        assert job.role == "apprentice"
+        assert job.route == "trivial"
+        assert job.scope == "code"
+        assert job.contract_sha256 == "a" * 64
+        assert job.acceptance_ids == ("fixture",)
+        assert job.model == ""
+        job_id = job.job_id
+    finally:
+        ops.close()
+
+    stub = _StubLLM(
+        [
+            _file("VALUE = 41\n"),
+            _file("import app\n\ndef test_value():\n    assert app.VALUE == 41\n"),
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "build_apprentice_llm", lambda: stub)
+    native_runner = run_apprentice
+
+    def controlled_review(*args, **kwargs):
+        return native_runner(*args, run_review_flag=False, **kwargs)
+
+    monkeypatch.setattr(apprentice_module, "run_apprentice", controlled_review)
+
+    dispatch_result = runner.invoke(app, ["forge", "dispatch", "--db", str(db)])
+    assert dispatch_result.exit_code == 0, dispatch_result.output
+    # Internal lane only: the stub was driven, the external runner never was.
+    assert len(stub.prompts) == 2
+
+    ops = BlacksmithOps(db)
+    try:
+        dispatched = ops.get(job_id)
+        assert dispatched.state is JobState.AWAITING_HUMAN
+    finally:
+        ops.close()
