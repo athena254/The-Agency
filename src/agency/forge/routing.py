@@ -18,14 +18,16 @@ class JobRoute:
     gates: tuple[str, ...]
 
 
+STRIKER_MODEL = "opencode/beam-free"
+
 _ROUTES = {
     "trivial": JobRoute(
-        "trivial", "apprentice", "tencent/hy4-flash:free", 12, False, ("inspection", "tests")
+        "trivial", "apprentice", STRIKER_MODEL, 12, False, ("inspection", "tests")
     ),
     "standard": JobRoute(
         "standard",
         "striker",
-        "tencent/hy4-flash:free",
+        STRIKER_MODEL,
         40,
         False,
         ("inspection", "security", "tests", "review"),
