@@ -1,0 +1,931 @@
+{
+  "generated_at": "2026-12-09T21:55:24.487497+00:00",
+  "mutating": true,
+  "bases": {
+    "api": "http://127.0.0.1:8000",
+    "butler": "http://127.0.0.1:8001",
+    "pilot": "http://127.0.0.1:47110",
+    "e2e": "http://127.0.0.1:8300"
+  },
+  "secrets": {
+    "pilot_token_loaded": true,
+    "api_token_loaded": true,
+    "api_token_role": "owner"
+  },
+  "inventory": {
+    "agents_toml_count": 303,
+    "agents_toml_domains_top": [
+      [
+        "engineering",
+        67
+      ],
+      [
+        "specialized",
+        60
+      ],
+      [
+        "marketing",
+        38
+      ],
+      [
+        "game-development",
+        22
+      ],
+      [
+        "gis",
+        14
+      ],
+      [
+        "security-operations",
+        13
+      ],
+      [
+        "design",
+        11
+      ],
+      [
+        "sales",
+        10
+      ],
+      [
+        "testing",
+        10
+      ],
+      [
+        "paid-media",
+        8
+      ],
+      [
+        "project-management",
+        8
+      ],
+      [
+        "academic",
+        7
+      ],
+      [
+        "product",
+        7
+      ],
+      [
+        "spatial-computing",
+        7
+      ],
+      [
+        "support",
+        7
+      ],
+      [
+        "finance",
+        6
+      ],
+      [
+        "healthcare",
+        4
+      ],
+      [
+        "research",
+        2
+      ],
+      [
+        "coding",
+        1
+      ],
+      [
+        "forge",
+        1
+      ]
+    ],
+    "prompts_builtin_md_count": 43,
+    "prompts_builtin_default_agents": 7
+  },
+  "counts": {
+    "PASS": 45,
+    "FAIL": 5,
+    "NOT-EXPOSED": 1
+  },
+  "total": 51,
+  "wall_ms": 43663,
+  "by_area": {
+    "API kernel/registry": {
+      "PASS": 9
+    },
+    "Memory/AMS (API)": {
+      "PASS": 1
+    },
+    "Evidence/audit (API)": {
+      "PASS": 1
+    },
+    "Butler gateway": {
+      "PASS": 5
+    },
+    "Pilot owner service": {
+      "PASS": 13,
+      "FAIL": 2
+    },
+    "Mission Control serving": {
+      "PASS": 5
+    },
+    "Agents registry (pilot)": {
+      "PASS": 1
+    },
+    "Security guards (pilot)": {
+      "PASS": 3,
+      "FAIL": 1
+    },
+    "Pilot calculator journey": {
+      "PASS": 1
+    },
+    "Observe (pilot)": {
+      "PASS": 1,
+      "FAIL": 1
+    },
+    "Skills/workflows inventories": {
+      "NOT-EXPOSED": 1,
+      "PASS": 1
+    },
+    "Memory/AMS (pilot)": {
+      "PASS": 1
+    },
+    "Forge (pilot HTTP, RO)": {
+      "PASS": 1
+    },
+    "Forge (CLI, RO)": {
+      "PASS": 1
+    },
+    "Consistency (agent populations)": {
+      "FAIL": 1
+    },
+    "Performance timings": {
+      "PASS": 1
+    }
+  },
+  "slowest": [
+    {
+      "id": "LT-15",
+      "ms": 16019,
+      "status": "PASS"
+    },
+    {
+      "id": "LT-16",
+      "ms": 15983,
+      "status": "PASS"
+    },
+    {
+      "id": "LT-42",
+      "ms": 2322,
+      "status": "PASS"
+    },
+    {
+      "id": "LT-24",
+      "ms": 783,
+      "status": "PASS"
+    },
+    {
+      "id": "LT-35",
+      "ms": 40,
+      "status": "PASS"
+    },
+    {
+      "id": "LT-33",
+      "ms": 31,
+      "status": "PASS"
+    },
+    {
+      "id": "LT-34",
+      "ms": 27,
+      "status": "PASS"
+    },
+    {
+      "id": "LT-07",
+      "ms": 17,
+      "status": "PASS"
+    },
+    {
+      "id": "LT-37",
+      "ms": 17,
+      "status": "PASS"
+    },
+    {
+      "id": "LT-01",
+      "ms": 9,
+      "status": "PASS"
+    }
+  ],
+  "results": [
+    {
+      "id": "LT-01",
+      "area": "API kernel/registry",
+      "safety": "RO",
+      "title": "API health + components",
+      "target": "GET :8000/v1/health",
+      "oracle": "200, status=ok, all components true, <2000ms",
+      "status": "PASS",
+      "ms": 9,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=9 components={'task_manager': True, 'agent_registry': True, 'evidence_store': True, 'memory': True, 'risk_engine': True, 'bridges': True} version=0.3.5",
+      "notes": "",
+      "failure_meaning": "Kernel component (tasks/agents/evidence/memory/risk/bridges) not initialised."
+    },
+    {
+      "id": "LT-02",
+      "area": "API kernel/registry",
+      "safety": "NEG",
+      "title": "API root closed by design (503)",
+      "target": "GET :8000/",
+      "oracle": "503 peer-authorization-unavailable, no internal leak",
+      "status": "PASS",
+      "ms": 1,
+      "slow_gt_2000ms": false,
+      "actual": "status=503 ms=1 body={\"detail\":\"Peer authorization is unavailable.\"} leak=False",
+      "notes": "",
+      "failure_meaning": "Legacy business route unexpectedly open, or error body leaks internals."
+    },
+    {
+      "id": "LT-03",
+      "area": "API kernel/registry",
+      "safety": "NEG",
+      "title": "API /api/health closed by design (503)",
+      "target": "GET :8000/api/health",
+      "oracle": "503 peer-authorization-unavailable, no internal leak",
+      "status": "PASS",
+      "ms": 1,
+      "slow_gt_2000ms": false,
+      "actual": "status=503 ms=1 body={\"detail\":\"Peer authorization is unavailable.\"} leak=False",
+      "notes": "",
+      "failure_meaning": "Wrong health path served 200 (confusing) or leaks internals."
+    },
+    {
+      "id": "LT-04",
+      "area": "API kernel/registry",
+      "safety": "NEG",
+      "title": "Agents list unauthenticated -> peer gate",
+      "target": "GET :8000/v1/agents?domain=engineering&limit=2",
+      "oracle": "503 (no peer grant)",
+      "status": "PASS",
+      "ms": 3,
+      "slow_gt_2000ms": false,
+      "actual": "unauth status=503 ms=3 body={\"detail\":\"Peer authorization is unavailable.\"}",
+      "notes": "Route exists (api/routers/agents.py:126) but peer-grant gated in live use.",
+      "failure_meaning": "Registry exposed without grant, or filter params bypass gate."
+    },
+    {
+      "id": "LT-05",
+      "area": "API kernel/registry",
+      "safety": "NEG",
+      "title": "Agents list with owner bearer still peer-gated",
+      "target": "GET :8000/v1/agents (Bearer)",
+      "oracle": "503 peer-authorization-unavailable",
+      "status": "PASS",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "owner-bearer status=503 ms=2 body={\"detail\":\"Peer authorization is unavailable.\"}",
+      "notes": "Bearer (tasks/chat scopes) does NOT satisfy require_peer_authority (api/authority.py:102); signed grant required.",
+      "failure_meaning": "Bearer accepted where peer grant required (authority confusion), or 500."
+    },
+    {
+      "id": "LT-06",
+      "area": "API kernel/registry",
+      "safety": "NEG",
+      "title": "Tasks list unauthenticated -> 401 bearer",
+      "target": "GET :8000/v1/tasks",
+      "oracle": "401 invalid/missing bearer",
+      "status": "PASS",
+      "ms": 1,
+      "slow_gt_2000ms": false,
+      "actual": "status=401 ms=1 body={\"detail\":\"Invalid or missing bearer token.\"}",
+      "notes": "Inconsistent with LT-04 (503): tasks use bearer principal_dependency (routers/tasks.py:207), agents use peer grant.",
+      "failure_meaning": "Tasks exposed unauthenticated, or gate order changed silently."
+    },
+    {
+      "id": "LT-07",
+      "area": "API kernel/registry",
+      "safety": "RO",
+      "title": "Tasks list authenticated (owner bearer)",
+      "target": "GET :8000/v1/tasks?limit=3 (Bearer)",
+      "oracle": "200 JSON list of task objects",
+      "status": "PASS",
+      "ms": 17,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=17 is_list=True count_returned=3 first_status=completed title_present=True",
+      "notes": "",
+      "failure_meaning": "Broker/task store broken for authenticated reads."
+    },
+    {
+      "id": "LT-08",
+      "area": "API kernel/registry",
+      "safety": "NEG",
+      "title": "Unknown task id authenticated -> 404",
+      "target": "GET :8000/v1/tasks/{unknown} (Bearer)",
+      "oracle": "404 unknown task",
+      "status": "PASS",
+      "ms": 3,
+      "slow_gt_2000ms": false,
+      "actual": "status=404 ms=3 body={\"detail\":\"unknown task 'lt-unknown-xyz-404'\"}",
+      "notes": "",
+      "failure_meaning": "Fake ids resolve, or foreign-id probing leaks existence (403)."
+    },
+    {
+      "id": "LT-09",
+      "area": "Memory/AMS (API)",
+      "safety": "NEG",
+      "title": "Memory search peer-gated (503)",
+      "target": "GET :8000/v1/memory/search?q=test",
+      "oracle": "503 peer-authorization-unavailable",
+      "status": "PASS",
+      "ms": 3,
+      "slow_gt_2000ms": false,
+      "actual": "status=503 ms=3 body={\"detail\":\"Peer authorization is unavailable.\"}",
+      "notes": "Memory search exists (routers/memory.py:47) but peer-grant gated; no live read path without grant.",
+      "failure_meaning": "Memory readable with bearer only (scope bypass) or 500 on missing grant."
+    },
+    {
+      "id": "LT-10",
+      "area": "Evidence/audit (API)",
+      "safety": "NEG",
+      "title": "Evidence + risk peer-gated (503)",
+      "target": "GET :8000/v1/evidence ; GET :8000/v1/risk/{unknown}",
+      "oracle": "both 503 peer gate (before 404 logic)",
+      "status": "PASS",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "evidence=503 ({\"detail\":\"Peer authorization is unavailable.\"}) risk=503 ({\"detail\":\"Peer authorization is unavailable.\"})",
+      "notes": "",
+      "failure_meaning": "Evidence trail readable without grant, or gate skips 404 path."
+    },
+    {
+      "id": "LT-11",
+      "area": "API kernel/registry",
+      "safety": "NEG",
+      "title": "OpenAPI/docs closed on API server",
+      "target": "GET :8000/openapi.json ; GET :8000/docs",
+      "oracle": "both 503 by middleware (api/server.py:553)",
+      "status": "PASS",
+      "ms": 1,
+      "slow_gt_2000ms": false,
+      "actual": "openapi=503 docs=503 body={\"detail\":\"Peer authorization is unavailable.\"}",
+      "notes": "",
+      "failure_meaning": "API schema publicly exposed on business server."
+    },
+    {
+      "id": "LT-12",
+      "area": "Butler gateway",
+      "safety": "RO",
+      "title": "Butler health + lattice counts",
+      "target": "GET :8001/v1/health",
+      "oracle": "200 ok, agents>=300, lattice sqlite counts present",
+      "status": "PASS",
+      "ms": 6,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=6 agents=308 lattice={'backend': 'sqlite', 'node_count': 14891, 'edge_count': 0, 'event_count': 14897, 'agent_count': 11910, 'task_count': 2981, 'pending_proposals': 6, 'last_event_at': '2026-12-09T21:50:32.441136+00:00', 'storage_size_mb': 13.890625}",
+      "notes": "",
+      "failure_meaning": "Butler router empty or lattice store down (butler/server.py:345)."
+    },
+    {
+      "id": "LT-13",
+      "area": "Butler gateway",
+      "safety": "NEG",
+      "title": "Butler agents list unreachable (dead route)",
+      "target": "GET :8001/v1/agents (Bearer)",
+      "oracle": "503 peer-authorization-unavailable (characterization)",
+      "status": "PASS",
+      "ms": 1,
+      "slow_gt_2000ms": false,
+      "actual": "bearer status=503 ms=1 body={\"detail\":\"Peer authorization is unavailable.\"}",
+      "notes": "Handler exists (butler/server.py:324 list_agents) but middleware (butler/server.py:260-273) only passes /v1/health + /v1/message -> dead route live.",
+      "failure_meaning": "If 200: gate changed. If PASS: 308-agent roster cannot be enumerated via this server (bug)."
+    },
+    {
+      "id": "LT-14",
+      "area": "Butler gateway",
+      "safety": "NEG",
+      "title": "Butler message unauthenticated -> 401",
+      "target": "POST :8001/v1/message (no bearer)",
+      "oracle": "401 invalid/missing bearer (intake_dependency)",
+      "status": "PASS",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "unauth status=401 ms=2 body={\"detail\":\"Invalid or missing bearer token.\"} (no LLM call made by rejected request)",
+      "notes": "",
+      "failure_meaning": "Unauthenticated chat accepted (LLM spend / spoofed sender)."
+    },
+    {
+      "id": "LT-15",
+      "area": "Butler gateway",
+      "safety": "LLM",
+      "title": "Butler converse: exact pong",
+      "target": "POST :8001/v1/message (Bearer) 'Reply with exactly: pong'",
+      "oracle": "200 with non-empty response locating agent/domain; latency recorded",
+      "status": "PASS",
+      "ms": 16019,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=16019 agent_id=testing-department domain=testing contains_pong_or_4=True response=pong",
+      "notes": "Real-model vs echo/fallback distinguished by content/latency.; raw_body={\"response\":\"pong\",\"agent_id\":\"testing-department\",\"agent_name\":\"testing department\",\"domain\":\"testing\",\"timestamp\":\"2026-12-09T21:55:40.570565Z\",\"state\":\"completed\",\"receipt_state\":\"completed\",\"task_id\":\"c315b1d2-901c-4ae8-aaee-d47cb13159b0\",\"thread_id\":null,\"project_id\":null,\"request_id\":null,\"sta...[truncated]",
+      "failure_meaning": "Butler LLM path down, echo/fallback masquerading, or routing crash."
+    },
+    {
+      "id": "LT-16",
+      "area": "Butler gateway",
+      "safety": "LLM",
+      "title": "Butler converse: arithmetic routing",
+      "target": "POST :8001/v1/message (Bearer) 'What is 2+2? Reply with just the number.'",
+      "oracle": "200, response contains 4",
+      "status": "PASS",
+      "ms": 15983,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=15983 agent_id=academic-department domain=academic contains_pong_or_4=True response=4  That's what the handler returned — no independent verification available.",
+      "notes": "Harder routing prompt; only runs if LT-15 did not burn both strikes.; raw_body={\"response\":\"4\\n\\nThat's what the handler returned — no independent verification available.\",\"agent_id\":\"academic-department\",\"agent_name\":\"academic department\",\"domain\":\"academic\",\"timestamp\":\"2026-12-09T21:55:56.551748Z\",\"state\":\"completed\",\"receipt_state\":\"completed\",\"task_id\":\"01960c7f-92e8-46f7...[truncated]",
+      "failure_meaning": "Second LLM call fails/hallucinates; routing to wrong domain agent."
+    },
+    {
+      "id": "LT-17",
+      "area": "Pilot owner service",
+      "safety": "RO",
+      "title": "Pilot page serves HTML shell",
+      "target": "GET :47110/pilot",
+      "oracle": "200 HTML with owner-unlock form",
+      "status": "PASS",
+      "ms": 5,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=5 bytes=13197 has_unlock_form=True",
+      "notes": "",
+      "failure_meaning": "Pilot UI asset missing/broken."
+    },
+    {
+      "id": "LT-18",
+      "area": "Mission Control serving",
+      "safety": "RO",
+      "title": "Mission Control via pilot port",
+      "target": "GET :47110/mission-control",
+      "oracle": "200 HTML Mission Control title",
+      "status": "PASS",
+      "ms": 3,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=3 bytes=1137 has_mc_title=True",
+      "notes": "",
+      "failure_meaning": "Built console assets not served by pilot launcher."
+    },
+    {
+      "id": "LT-19",
+      "area": "Pilot owner service",
+      "safety": "RO",
+      "title": "Pilot healthz/readyz",
+      "target": "GET :47110/healthz ; GET :47110/readyz",
+      "oracle": "both 200, ready=true (pilot_launcher.py:788)",
+      "status": "PASS",
+      "ms": 7,
+      "slow_gt_2000ms": false,
+      "actual": "healthz=200 {'status': 'ok'} readyz=200 {'ready': True, 'console': True, 'stores': True, 'provider_configured': True}",
+      "notes": "",
+      "failure_meaning": "Pilot stores/console/provider deemed not ready."
+    },
+    {
+      "id": "LT-20",
+      "area": "Pilot owner service",
+      "safety": "NEG",
+      "title": "Pilot capabilities unauthenticated -> 401",
+      "target": "GET :47110/api/pilot/capabilities (no bearer)",
+      "oracle": "401 unauthorized (fixed catalog)",
+      "status": "PASS",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "status=401 ms=2 body={\"error\":\"Owner authentication required.\",\"code\":\"unauthorized\",\"request_id\":null,\"task_id\":null,\"uncertain\":false,\"retryable\":false}",
+      "notes": "",
+      "failure_meaning": "Owner surface readable without bearer."
+    },
+    {
+      "id": "LT-21",
+      "area": "Pilot owner service",
+      "safety": "RO",
+      "title": "Pilot capabilities shape + subsystem honesty",
+      "target": "GET :47110/api/pilot/capabilities (Bearer)",
+      "oracle": "200, tools include calculator; no subsystem claims available=true with a no_/unavailable reason",
+      "status": "FAIL",
+      "ms": 6,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=6 tools=['calculator', 'utc_time', 'web_search'] inconsistent_subsystems=['agents'] subsystems={'butler': {'available': True, 'reason': 'owner_pilot'}, 'channels': {'available': False, 'reason': 'no_verified_channel_owner_mapping'}, 'agents': {'available': True, 'reason': 'no_registry'}, 'blueprints': {'available': False, 'reason': 'blueprints_registry_unavailable'}, 'prompts': {'available': False, 'reason': 'prompts_registry_unavailable'}, 'tools': {'available': True, 'reason': 'owner_tool_policy'}, 'skills': {'available': False, 'reason': 'owner_skill_read_unavailable'}, 'workflows': {'available': False, 'reason': 'workflows_registry_unavailable'}, 'tasks': {'available': True...[truncated]",
+      "notes": "",
+      "failure_meaning": "Capabilities map lies (pilot.py:184 agents available=registry-is-not-None paired with no_registry)."
+    },
+    {
+      "id": "LT-22",
+      "area": "Pilot owner service",
+      "safety": "RO",
+      "title": "Pilot tool-status + spending",
+      "target": "GET /api/pilot/tool-status ; GET /api/pilot/spending (Bearer)",
+      "oracle": "both 200; disabled tools named with guards; spending envelope has enabled field",
+      "status": "PASS",
+      "ms": 4,
+      "slow_gt_2000ms": false,
+      "actual": "tool-status=200 {\"memory_tools\":{\"enabled\":false,\"guard\":\"R-04\",\"reason\":\"opt_in_disabled\"},\"web_fetch\":{\"enabled\":false,\"guard\":\"B-05\",\"reason\":\"opt_in_disabled\"},\"external_tools\":{\"enabled\":false,\"guard\":\"TOOLS-IMPORT\",\"reason\":\"opt_in_disabled\",\"tools\":[\"web_scrape\",\"last30days\"]}} spending=200 {\"enabled\":false,\"currency\":\"USD\",\"limit_usd\":null,\"reserved_usd\":\"0\",\"reported_cost_usd\":\"0\",\"prompt_tokens\":0,\"completion_tokens\":0,\"unresolved_calls\":0,\"pricing_source\":null}",
+      "notes": "",
+      "failure_meaning": "Tool opt-in guards or spend accounting unreadable."
+    },
+    {
+      "id": "LT-23",
+      "area": "Pilot owner service",
+      "safety": "RO",
+      "title": "Pilot coding-status characterization",
+      "target": "GET :47110/api/pilot/coding-status (Bearer)",
+      "oracle": "200 with available/reason (locked ok)",
+      "status": "PASS",
+      "ms": 1,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=1 body={\"available\":false,\"reason\":\"not_configured\",\"profile_id\":null}",
+      "notes": "Locked panel is by-design when fixture repo unconfigured (pilot.py:447); not forced.",
+      "failure_meaning": "Coding executor state crashes or misreports availability."
+    },
+    {
+      "id": "LT-24",
+      "area": "Agents registry (pilot)",
+      "safety": "RO",
+      "title": "Pilot agents manifest list (303 expected)",
+      "target": "GET :47110/api/pilot/agents (Bearer)",
+      "oracle": "200 total>=300, >=10 domains, coding/academic/engineering samples present, <2000ms",
+      "status": "PASS",
+      "ms": 783,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=783 total=303 rows=303 domains(20)=['academic', 'coding', 'design', 'engineering', 'finance', 'forge', 'game-development', 'gis', 'healthcare', 'marketing', 'paid-media', 'product'] sample_present=['academic-department', 'coding-agent', 'engineering-department']",
+      "notes": "",
+      "failure_meaning": "Manifest re-read (pilot.py:241) broken/slow; departments missing."
+    },
+    {
+      "id": "LT-25",
+      "area": "Pilot owner service",
+      "safety": "RO",
+      "title": "Pilot threads list shape",
+      "target": "GET :47110/api/pilot/threads (Bearer)",
+      "oracle": "200 {threads:[...]}",
+      "status": "PASS",
+      "ms": 8,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=8 threads=4 first_kind=butler",
+      "notes": "",
+      "failure_meaning": "Conversation store unreadable."
+    },
+    {
+      "id": "LT-26",
+      "area": "Pilot owner service",
+      "safety": "RO",
+      "title": "Pilot tasks list (limit=5)",
+      "target": "GET :47110/api/pilot/tasks?limit=5 (Bearer)",
+      "oracle": "200 <=5 tasks with states",
+      "status": "PASS",
+      "ms": 7,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=7 returned=4 states={'COMPLETED': 4}",
+      "notes": "",
+      "failure_meaning": "Task history unreadable or limit ignored."
+    },
+    {
+      "id": "LT-27",
+      "area": "Pilot owner service",
+      "safety": "NEG",
+      "title": "Pilot tasks invalid limits rejected",
+      "target": "GET tasks?limit=0 and ?limit=999 (Bearer)",
+      "oracle": "both 4xx (pilot.py:428 bounds 1..100), never 500",
+      "status": "PASS",
+      "ms": 1,
+      "slow_gt_2000ms": false,
+      "actual": "limit0=422 {\"error\":\"Invalid request.\",\"code\":\"invalid_request\",\"request_id\":null,\"task_id\":null,\"uncertain\":false,\"retryable\":false} limit999=422 {\"error\":\"Invalid request.\",\"code\":\"invalid_request\",\"request_id\":null,\"task_id\":null,\"uncertain\":false,\"retryable\":false}",
+      "notes": "",
+      "failure_meaning": "Limit validation missing -> unbounded dump or 500."
+    },
+    {
+      "id": "LT-28",
+      "area": "Pilot owner service",
+      "safety": "NEG",
+      "title": "Pilot unknown ids -> 404 bundle",
+      "target": "GET pilot task/verification/forge-job/coding-task unknown ids",
+      "oracle": "all 404 not_found",
+      "status": "PASS",
+      "ms": 6,
+      "slow_gt_2000ms": false,
+      "actual": "lt-unknown-404=404 lt-unknown-404=404 lt-unknown-404=404 lt-unknown-404=404",
+      "notes": "",
+      "failure_meaning": "Unknown ids 500, leak existence, or return empty success."
+    },
+    {
+      "id": "LT-29",
+      "area": "Pilot owner service",
+      "safety": "NEG",
+      "title": "Pilot unknown thread messages -> 404",
+      "target": "GET :47110/api/pilot/threads/{unknown}/messages",
+      "oracle": "404 not_found",
+      "status": "PASS",
+      "ms": 6,
+      "slow_gt_2000ms": false,
+      "actual": "status=404 ms=6 body={\"error\":\"Resource not found.\",\"code\":\"not_found\",\"request_id\":null,\"task_id\":null,\"uncertain\":false,\"retryable\":false}",
+      "notes": "",
+      "failure_meaning": "Message listing for hallucinated thread succeeds/500s."
+    },
+    {
+      "id": "LT-30",
+      "area": "Security guards (pilot)",
+      "safety": "NEG",
+      "title": "Pilot write without CSRF rejected",
+      "target": "POST :47110/api/pilot/threads (Bearer, no X-Prototype-CSRF)",
+      "oracle": "403 forbidden (owner_guard.py:107)",
+      "status": "PASS",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "status=403 ms=2 body={\"error\":\"Owner access denied.\",\"code\":\"forbidden\",\"request_id\":null,\"task_id\":null,\"uncertain\":false,\"retryable\":false}",
+      "notes": "",
+      "failure_meaning": "CSRF check missing -> cross-site writes possible. (If accepted, one LT-TEST thread was created.)"
+    },
+    {
+      "id": "LT-31",
+      "area": "Security guards (pilot)",
+      "safety": "NEG",
+      "title": "Pilot malformed JSON write rejected",
+      "target": "POST /api/pilot/threads raw '{not-json' with CSRF",
+      "oracle": "4xx invalid_request, never 500/leak",
+      "status": "PASS",
+      "ms": 3,
+      "slow_gt_2000ms": false,
+      "actual": "status=422 ms=3 body={\"error\":\"Invalid request.\",\"code\":\"invalid_request\",\"request_id\":null,\"task_id\":null,\"uncertain\":false,\"retryable\":false}",
+      "notes": "",
+      "failure_meaning": "Parser crash surfaces 500 or exception text."
+    },
+    {
+      "id": "LT-32",
+      "area": "Security guards (pilot)",
+      "safety": "NEG",
+      "title": "Pilot oversized body rejected (32KiB cap)",
+      "target": "POST /api/pilot/threads ~34KB JSON with CSRF",
+      "oracle": "4xx too_large/invalid (owner_guard.py:139), never 500",
+      "status": "PASS",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "status=415 ms=2 sent_bytes=34074 body={\"error\":\"Unsupported media type.\",\"code\":\"media\",\"request_id\":null,\"task_id\":null,\"uncertain\":false,\"retryable\":false}",
+      "notes": "",
+      "failure_meaning": "Body-size cap missing -> memory/DoS surface."
+    },
+    {
+      "id": "LT-33",
+      "area": "Pilot owner service",
+      "safety": "MUT",
+      "title": "Pilot create test thread (LT-TEST-*)",
+      "target": "POST :47110/api/pilot/threads (Bearer+CSRF) title=LT-TEST-live-*",
+      "oracle": "201 with thread.id; stored for LT-34/LT-35",
+      "status": "PASS",
+      "ms": 31,
+      "slow_gt_2000ms": false,
+      "actual": "status=201 ms=31 thread_id_present=True title=LT-TEST-live-1796853357 body={\"request\":{\"request_id\":\"lt-live-1796853357-thread\",\"state\":\"COMPLETED\",\"replayed\":false,\"resource_id\":\"0568ba24a57f470f90fa23af1c232646\"},\"thread\":{\"id\":\"0568ba24a57f470f90fa23af1c232646\",\"title\":\"LT-TEST-live-1796853357\",\"parent_thread_id\":null,\"state\":\"active\",\"created_at\":\"2026-12-09T21:55:57.448794+00:00\",\"updated_at\":\"2026-12-09T21:55:57.448...[truncated]",
+      "notes": "No delete-thread API: thread remains, clearly named LT-TEST-*. Counts toward <=2 conversation cap.",
+      "failure_meaning": "Thread admission broken for owners (quota/CSRF/store)."
+    },
+    {
+      "id": "LT-34",
+      "area": "Pilot calculator journey",
+      "safety": "LLM",
+      "title": "Pilot calculator task end-to-end (17+25=42)",
+      "target": "POST /api/pilot/calculator-tasks -> poll GET task -> GET verification",
+      "oracle": "202 admit, terminal COMPLETED response contains 42, verification receipt passed",
+      "status": "PASS",
+      "ms": 27,
+      "slow_gt_2000ms": false,
+      "actual": "submit=202 task=c6a3fa82.. final_state=COMPLETED polls=4 response=42 verification_status=200/passed ",
+      "notes": "verification_body={\"task_id\":\"c6a3fa82eb5a48b889abf333a7ca32d9\",\"request_id\":\"lt-live-1796853357-calc\",\"thread_id\":\"0568ba24a57f470f90fa23af1c232646\",\"execution_state\":\"COMPLETED\",\"receipt\":{\"criteria_sha256\":\"e99e9e6c0906cc5e47967b0c89d5e2ab60a29e30f14f1e969d74e8440900ad6e\",\"expected\":\"42\",\"expression\":\"17+25\",\"method\":\"bounded_integer_arithmetic/v1\",\"observed\":\"42\",\"output_sha256\":\"73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049\",\"reason\":\"matches\",\"request_id\":\"lt-live-1796853357-calc\",\"schema...[truncated]",
+      "failure_meaning": "Core pilot journey broken: admission, tool loop, or independent verification receipt."
+    },
+    {
+      "id": "LT-35",
+      "area": "Pilot owner service",
+      "safety": "LLM",
+      "title": "Pilot generic chat task (pong)",
+      "target": "POST /api/pilot/tasks 'Reply with exactly: pong' -> poll",
+      "oracle": "202 admit, terminal COMPLETED, response contains pong",
+      "status": "PASS",
+      "ms": 40,
+      "slow_gt_2000ms": false,
+      "actual": "status=202 final_state=COMPLETED polls=2 response=pong ",
+      "notes": "",
+      "failure_meaning": "Direct-chat admission/LLM path broken (second pilot task; within <=3 cap)."
+    },
+    {
+      "id": "LT-36",
+      "area": "Pilot owner service",
+      "safety": "RO",
+      "title": "Pilot calendar range + missing-params 422",
+      "target": "GET /api/pilot/calendar?start&end ; GET without params",
+      "oracle": "200 with range; 422 without",
+      "status": "PASS",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "valid_range=200 {\"start\":\"2026-12-10\",\"end\":\"2026-12-11\",\"time_zone\":\"UTC\",\"sources\":{\"due_date\":{\"available\":true,\"reason\":\"owner_planning_deadlines\"},\"planned_event\":{\"available\":true,\"reason\":\"owner_calendar_events\"},\"scheduled_run\":{\"available\":false,\"reason\":\"no_durable_...[truncated] no_params=422 {\"error\":\"Invalid request.\",\"code\":\"invalid_request\",\"request_id\":null,\"task_id\":null,\"uncertain\":false,\"retryable\":false}",
+      "notes": "Calendar requires start/end (calendar_api.py:278); no-params 422 is correct, not a bug.",
+      "failure_meaning": "Calendar window validation broken."
+    },
+    {
+      "id": "LT-37",
+      "area": "Observe (pilot)",
+      "safety": "RO",
+      "title": "Pilot observe overview honesty envelope",
+      "target": "GET :47110/api/pilot/observe/overview (Bearer)",
+      "oracle": "200 read_only/unavailable/false envelope; per-section totals recorded",
+      "status": "PASS",
+      "ms": 17,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=17 sections(available,total)={'agents': (True, 0), 'tasks': (True, 0), 'memories': (True, 0), 'evidence': (False, None), 'risk': (False, None), 'audit': (False, None), 'owner': (True, 6)}",
+      "notes": "",
+      "failure_meaning": "Console snapshot mislabels authority or crashes whole overview."
+    },
+    {
+      "id": "LT-38",
+      "area": "Observe (pilot)",
+      "safety": "RO",
+      "title": "Observe agents vs pilot agents consistency",
+      "target": "GET /api/pilot/observe/agents vs LT-24 total",
+      "oracle": "totals equal",
+      "status": "FAIL",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "observe_total=0 pilot_agents_total=303 status=200 ms=2",
+      "notes": "Observe reads inert pilot orchestrator (pilot_launcher.py:701 ECHO/:memory:) not the manifest.",
+      "failure_meaning": "Mission Control shows 0 agents while pilot manifest has ~303 (observe.py _agents_section)."
+    },
+    {
+      "id": "LT-39",
+      "area": "Skills/workflows inventories",
+      "safety": "RO",
+      "title": "Pilot inventories blueprints/prompts/workflows",
+      "target": "GET :47110/api/pilot/inventories/{blueprints,prompts,workflows}",
+      "oracle": "200 each; available=true with rows, else NOT-EXPOSED with reason",
+      "status": "NOT-EXPOSED",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "blueprints: st=200 avail=False reason=blueprints_registry_unavailable rows=0 | prompts: st=200 avail=False reason=prompts_registry_unavailable rows=0 | workflows: st=200 avail=False reason=workflows_registry_unavailable rows=0",
+      "notes": "Files exist on disk (agents.toml, prompts_builtin/) but pilot app.state has no factory/prompt/workflow registry (inventories_api.py:76).",
+      "failure_meaning": "Inventory surfaces claim unavailable despite on-disk registries."
+    },
+    {
+      "id": "LT-40",
+      "area": "Memory/AMS (pilot)",
+      "safety": "RO",
+      "title": "Pilot memory health + observe memories",
+      "target": "GET /api/pilot/memory/health ; GET /api/pilot/observe/memories?limit=3",
+      "oracle": "both 200; memory db=true",
+      "status": "PASS",
+      "ms": 5,
+      "slow_gt_2000ms": false,
+      "actual": "memory_health=200 {\"db\":true,\"fts\":true,\"watermark\":0,\"queue_age\":0.0,\"conflicts\":0,\"sources\":0} observe_memories=200 total=0",
+      "notes": "",
+      "failure_meaning": "AMS health unreadable on pilot surface."
+    },
+    {
+      "id": "LT-41",
+      "area": "Forge (pilot HTTP, RO)",
+      "safety": "RO",
+      "title": "Pilot forge status/metrics/jobs/dispatch (RO)",
+      "target": "GET :47110/api/pilot/forge/{status,metrics,jobs,dispatch} (Bearer)",
+      "oracle": "all 200 with caveats; NO ship/merge/dispatch POST issued",
+      "status": "PASS",
+      "ms": 4,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 caveats_or_running=True total=1 metrics=200 caveats_or_running=True jobs=200 caveats_or_running=False dispatch=200 caveats_or_running=True",
+      "notes": "",
+      "failure_meaning": "Forge gateway down or caveats dropped (forge_api.py:360)."
+    },
+    {
+      "id": "LT-42",
+      "area": "Forge (CLI, RO)",
+      "safety": "RO",
+      "title": "Forge CLI status (read-only subprocess)",
+      "target": "agency forge status (subprocess, RO)",
+      "oracle": "exit 0, parses 'Forge jobs: N'",
+      "status": "PASS",
+      "ms": 2322,
+      "slow_gt_2000ms": true,
+      "actual": "exit=0 ms=2322 cli_jobs=0 out=Forge jobs: 0 ",
+      "notes": "CLI default db is repo-root forge_jobs.db (forge/orchestration.py:309); pilot uses data-dir DB -> counts may diverge.",
+      "failure_meaning": "CLI forge queue unreadable (distinct Forge MCP stdio process untouched)."
+    },
+    {
+      "id": "LT-43",
+      "area": "Mission Control serving",
+      "safety": "RO",
+      "title": "e2e root serves Mission Control (followed)",
+      "target": "GET :8300/ (follow redirects)",
+      "oracle": "final 200 Mission Control HTML",
+      "status": "PASS",
+      "ms": 9,
+      "slow_gt_2000ms": false,
+      "actual": "follow_status=200 ms=9 bytes=1137 has_mc=True",
+      "notes": "Unfollowed GET / is 307 -> /mission-control when pilot_configured (prototype/app.py:627).",
+      "failure_meaning": "Console entry route broken on 8300."
+    },
+    {
+      "id": "LT-44",
+      "area": "Mission Control serving",
+      "safety": "RO",
+      "title": "e2e /api/health x3 consistency",
+      "target": "GET :8300/api/health x3",
+      "oracle": "3x identical 200 bodies",
+      "status": "PASS",
+      "ms": 3,
+      "slow_gt_2000ms": false,
+      "actual": "200:starting/agents=3 200:starting/agents=3 200:starting/agents=3",
+      "notes": "Repeated characterization: e2e fixture app reports its 3 fixture agents while 'starting'.",
+      "failure_meaning": "Health endpoint flaps or agent count changes between polls."
+    },
+    {
+      "id": "LT-45",
+      "area": "Mission Control serving",
+      "safety": "RO",
+      "title": "e2e /api/agents fixture roster",
+      "target": "GET :8300/api/agents",
+      "oracle": "200 agents=[ops,coding,research] (e2e fixture, prototype/app.py:532)",
+      "status": "PASS",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "status=200 ms=2 ids=['ops', 'coding', 'research']",
+      "notes": "",
+      "failure_meaning": "e2e fixture roster drift (not the real 303/308 roster)."
+    },
+    {
+      "id": "LT-46",
+      "area": "Security guards (pilot)",
+      "safety": "NEG",
+      "title": "Pilot /api/agents unauthenticated must be 401",
+      "target": "GET :47110/api/agents (no bearer)",
+      "oracle": "401 unauthorized",
+      "status": "FAIL",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "unauth status=200 ms=2 body={\"agents\":[]}",
+      "notes": "GET /api/agents is exempt from owner auth when configured (prototype/app.py:465); body is empty list here, severity low but boundary inconsistent.",
+      "failure_meaning": "Unauthenticated roster endpoint open (even if currently empty)."
+    },
+    {
+      "id": "LT-47",
+      "area": "Pilot owner service",
+      "safety": "RO",
+      "title": "Pilot /api/health auth + honest status",
+      "target": "GET :47110/api/health unauth + Bearer",
+      "oracle": "unauth 401; auth 200 status=ok",
+      "status": "FAIL",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "unauth=401 auth=200 auth_status=starting agents=0 ms=2",
+      "notes": "Current code trusts pilot_started (prototype/app.py:520, fixed cf7f9e0 2026-12-09 12:08; pilot started 10:18 -> stale-process drift until restart).",
+      "failure_meaning": "Stale process reports 'starting' forever despite readyz ready=true."
+    },
+    {
+      "id": "LT-48",
+      "area": "Consistency (agent populations)",
+      "safety": "RO",
+      "title": "Agent population consistency 303/308/11905",
+      "target": "local agents.toml vs LT-24 vs LT-12 lattice",
+      "oracle": "toml==pilot; butler-pilot in [0,10]; lattice not inflated >2x",
+      "status": "FAIL",
+      "ms": 0,
+      "slow_gt_2000ms": false,
+      "actual": "agents_toml=303 pilot_agents=303 butler_health=308 lattice_agent_nodes=11910 lattice_nodes=14891 lattice_tasks=2981 edges=0",
+      "notes": "308 = 303 manifest + 5 default-domain seeds (butler/service.py:256,373 order: defaults before manifest sync). Lattice agent_count counts NODES (lattice/backends/sqlite.py:1494); register_agent always create_node with no dedupe (lattice/api.py:1431) -> inflated duplicates.",
+      "failure_meaning": "Rosters disagree unexplained, or lattice duplicate-node inflation (see notes)."
+    },
+    {
+      "id": "LT-49",
+      "area": "Performance timings",
+      "safety": "RO",
+      "title": "Health endpoints x3 latency budget",
+      "target": "GET health on 8000/8001/47110/8300 x3 each",
+      "oracle": "all <2000ms (RO budget)",
+      "status": "PASS",
+      "ms": 6,
+      "slow_gt_2000ms": false,
+      "actual": "/v1/health=200@4ms /v1/health=200@3ms /v1/health=200@2ms /v1/health=200@6ms /v1/health=200@6ms /v1/health=200@5ms /healthz=200@2ms /healthz=200@1ms /healthz=200@1ms /api/health=200@3ms /api/health=200@2ms /api/health=200@3ms",
+      "notes": "",
+      "failure_meaning": "Health path slow enough to flap probes/readiness."
+    },
+    {
+      "id": "LT-50",
+      "area": "Skills/workflows inventories",
+      "safety": "RO",
+      "title": "Factory builtin prompts on disk",
+      "target": "local src/agency/factory/prompts_builtin/**/*.md",
+      "oracle": ">=40 md files, 7 default_agents prompts",
+      "status": "PASS",
+      "ms": 0,
+      "slow_gt_2000ms": false,
+      "actual": "prompts_builtin_md=43 default_agents=7 reap=26 segments=9",
+      "notes": "Local filesystem inventory (prompts are builtins, not HTTP-exposed on pilot per LT-39).",
+      "failure_meaning": "Builtin prompt records missing (factory seeding source)."
+    },
+    {
+      "id": "LT-51",
+      "area": "Mission Control serving",
+      "safety": "RO",
+      "title": "Mission Control same shell on 8300 and 47110",
+      "target": "GET :8300/mission-control ; GET :47110/mission-control",
+      "oracle": "both 200 Mission Control HTML",
+      "status": "PASS",
+      "ms": 4,
+      "slow_gt_2000ms": false,
+      "actual": "e2e=200 pilot=200 e2e_title=Mission Control — The Agency pilot_title=Mission Control — The Agency",
+      "notes": "",
+      "failure_meaning": "Consoles diverge between e2e fixture and real pilot serving."
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+const require=createRequire(import.meta.url)
+const {chromium}=require('C:/Users/PC/The-Agency/gui/node_modules/@playwright/test')
+const token=fs.readFileSync('C:/Users/PC/AppData/Local/Temp/agency-ux-data/owner.token','utf8').trim()
+const b=await chromium.launch({headless:true})
+const ctx=await b.newContext({viewport:{width:1280,height:900}}); const p=await ctx.newPage()
+const bad=[]; p.on('response',r=>{if(r.status()>=400)bad.push(r.status()+' '+r.request().method()+' '+new URL(r.url()).pathname)})
+await p.goto('http://127.0.0.1:47110/mission-control/settings',{waitUntil:'domcontentloaded'}); await p.waitForTimeout(1600)
+await p.fill('#mc-owner-token',token); await p.locator('button[type="submit"]').first().click(); await p.waitForTimeout(3000)
+await p.getByRole('link',{name:'Dashboard'}).first().click().catch(async()=>{ await p.locator('nav a').first().click() })
+await p.waitForTimeout(3000)
+await p.screenshot({path:'C:/Users/PC/The-Agency/reports/ui-audit/mc47110-unlockedSPA-dashboard-desktop.png'})
+const t=(await p.evaluate(()=>document.body.innerText)).slice(0,4500)
+console.log(t); console.log('BAD',JSON.stringify([...new Set(bad)]))
+await b.close()
