@@ -440,6 +440,37 @@ def _pass_review():
     )
 
 
+def test_apprentice_edit_strips_bom_head_patch(tmp_path: Path, monkeypatch) -> None:
+    repo = _git_repo(tmp_path)
+    (repo / "greet.py").write_bytes(
+        b"\xef\xbb\xbfdef greet(name: str) -> str:\r\n    return f'Hello, {name}!'\r\n"
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "bom"], check=True, capture_output=True
+    )
+    stub = _StubLLM(
+        [
+            _edits_json(
+                [
+                    {
+                        "op": "patch",
+                        "path": "greet.py",
+                        "old_string": "def greet(name: str) -> str:\n    return f'Hello, {name}!'",
+                        "new_string": (
+                            "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n\n\n"
+                            "def farewell(name: str) -> str:\n    return f'Goodbye, {name}!'"
+                        ),
+                    }
+                ]
+            )
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    report = run_apprentice_edit(repo, [], "add farewell", llm=stub, run_review_flag=True)
+    assert report.gate == "PASS", report.failure_detail
+
+
 def test_apprentice_edit_fails_closed_on_unparsable(tmp_path: Path) -> None:
     repo = _git_repo(tmp_path)
     report = run_apprentice_edit(

@@ -421,10 +421,15 @@ def run_coding_agent(
             # while LLM-proposed old_string text is LF. Normalize both sides
             # for matching; the replacement is written with the file's own
             # dominant line ending so untouched bytes keep their endings.
+            # A leading UTF-8 BOM (common in PowerShell-written files) is
+            # stripped so the syntax gate sees clean source.
+            had_bom = text.startswith("\ufeff")
+            if had_bom:
+                text = text[1:]
             newline = "\r\n" if "\r\n" in text else "\n"
             norm_text = text.replace("\r\n", "\n")
-            norm_old = old_str.replace("\r\n", "\n")
-            norm_new = new_str.replace("\r\n", "\n")
+            norm_old = old_str.replace("\r\n", "\n").removeprefix("\ufeff")
+            norm_new = new_str.replace("\r\n", "\n").removeprefix("\ufeff")
             count = norm_text.count(norm_old)
             if count != 1:
                 failure = f"old_string_occurrence_count:{count}"
