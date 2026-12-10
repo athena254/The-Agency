@@ -646,4 +646,16 @@ operator watches, records gaps here, and routes fixes to specialist subagents.
   the component directory. The test runner appears to run the Python suite (or a
   repo-root command) instead of the job's Go tests. Job recorded FAILED despite
   a green component. Fix: test command must be resolvable per job (e.g. from
-  test_paths' language) or explicitly overridable at submit.
+  test_paths' language) or explicitly overridable at submit. — FIXED `2e4164f`:
+  component-aware detection in `test_runner.py` (subdir manifest wins over
+  root python; subprocess cwd = component dir; `language=` override).
+- **SG-7. Rust toolchain present but no MSVC linker.** `cargo test` for the
+  Sentinel Rust agent fails at link time (`link.exe not found`; needs Visual
+  Studio Build Tools with the C++ option). Code reaches the link step only.
+  Rust component is authored and statically reviewed, not executed, until a
+  linker exists.
+- **SG-8. Striker fallback audits instead of writing (PHP component).** Sentinel
+  PHP job: 3 dispatch attempts (2 jobs) produced zero component files; the
+  striker spent attempts inspecting the repo/ports. Apprentice edit lane also
+  failed the multi-file PHP ask. PHP component authored by specialist subagent
+  instead; Forge gap remains open for the fallback loop.
