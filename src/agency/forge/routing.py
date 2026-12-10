@@ -18,28 +18,27 @@ class JobRoute:
     gates: tuple[str, ...]
 
 
-# Opencode's own free model for external strikers. The previous
-# "opencode/beam-free" literal is absent from `opencode models` and the
-# backend answers UnknownError; Felo's model is reserved for the internal
-# apprentice lane (AGENCY_FORGE_LLM_*), never for striker routes.
-STRIKER_MODEL = "opencode/muse-ember-1.1-free"
-
+# Apprentice-only Forge: external strikers are gone (owner decision). Every
+# route assigns the internal apprentice with no route model -- the actual
+# model comes from the native forge LLM config (AGENCY_FORGE_LLM_*). Risky
+# work still routes here but the apprentice policy refuses it and dispatch
+# blocks it; no human gate runs it.
 _ROUTES = {
     "trivial": JobRoute(
-        "trivial", "apprentice", STRIKER_MODEL, 12, False, ("inspection", "tests")
+        "trivial", "apprentice", "", 12, False, ("inspection", "tests")
     ),
     "standard": JobRoute(
         "standard",
-        "striker",
-        STRIKER_MODEL,
+        "apprentice",
+        "",
         40,
         False,
         ("inspection", "security", "tests", "review"),
     ),
     "risky": JobRoute(
         "risky",
-        "striker",
-        "deepseek/deepseek-v4.1-flash-1017-free",
+        "apprentice",
+        "",
         60,
         True,
         ("inspection", "security", "tests", "review", "runtime"),

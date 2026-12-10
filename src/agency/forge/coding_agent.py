@@ -417,12 +417,22 @@ def run_coding_agent(
                 failure = "bad_utf8_source"
                 break
 
-            count = text.count(old_str)
+            # Line-ending tolerance: git worktrees on Windows check out CRLF
+            # while LLM-proposed old_string text is LF. Normalize both sides
+            # for matching; the replacement is written with the file's own
+            # dominant line ending so untouched bytes keep their endings.
+            newline = "\r\n" if "\r\n" in text else "\n"
+            norm_text = text.replace("\r\n", "\n")
+            norm_old = old_str.replace("\r\n", "\n")
+            norm_new = new_str.replace("\r\n", "\n")
+            count = norm_text.count(norm_old)
             if count != 1:
                 failure = f"old_string_occurrence_count:{count}"
                 break
 
-            new_text = text.replace(old_str, new_str, 1)
+            new_text = norm_text.replace(norm_old, norm_new, 1)
+            if newline == "\r\n":
+                new_text = new_text.replace("\n", "\r\n")
             if len(new_text.encode("utf-8")) > MAX_FILE_BYTES:
                 failure = f"file_too_large:{len(new_text.encode('utf-8'))}"
                 break

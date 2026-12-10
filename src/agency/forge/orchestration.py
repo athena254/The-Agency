@@ -36,7 +36,7 @@ from agency.forge.assignment_policy import (
 from agency.forge.backlog import BacklogStore, slice_prd
 from agency.forge.cost import CostStore, record_cost
 from agency.forge.evidence import EvidenceReport, EvidenceStore
-from agency.forge.external_agent import ExternalAgentReport, run_external_agent
+from agency.forge.external_agent import ExternalAgentReport
 from agency.forge.merge_queue import MergeQueueReport, MergeQueueStore, evaluate_merge
 from agency.forge.observability import JobTrace, make_trace
 from agency.forge.repository_map_config import load_config
@@ -102,7 +102,7 @@ class ForgeJob(BaseModel):
     test_paths: tuple[str, ...] = ()
     state: JobState = JobState.QUEUED
     language: str = Field(default="", max_length=32)
-    role: str = Field(default="striker", max_length=32)
+    role: str = Field(default="apprentice", max_length=32)
     # Bounded assignment facts: the approved capability class and any recorded
     # promotion evidence. Defaults keep legacy job documents loadable.
     job_class: str = Field(default="", max_length=32)
@@ -310,7 +310,7 @@ class BlacksmithOps:
         *,
         runner: Callable[..., ExternalAgentReport] | None = None,
         command: tuple[str, ...] | list[str] | None = None,
-        model: str = "opencode/muse-ember-1.1-free",
+        model: str = "",
         evidence: EvidenceStore | None = None,
         merge_queue: MergeQueueStore | None = None,
         costs: CostStore | None = None,
@@ -321,7 +321,7 @@ class BlacksmithOps:
         shadow_llm: Any = None,
         heartbeat_interval_s: float = DEFAULT_HEARTBEAT_INTERVAL_S,
         lease_ttl_s: float = DEFAULT_LEASE_TTL_S,
-        runner_kind: str = RUNNER_EXTERNAL,
+        runner_kind: str = RUNNER_INTERNAL,
         worker_available: Callable[[ForgeJob], tuple[bool, str]] | None = None,
     ) -> None:
         if max_retries < 0 or max_retries > 5:
@@ -343,10 +343,18 @@ class BlacksmithOps:
         # serialize explicit BEGIN IMMEDIATE / COMMIT sequences in-process.
         self._tx_lock = threading.RLock()
         self._migrate_lease_gen()
-        self._runner = runner if runner is not None else run_external_agent
+        # None in production: dispatch uses the internal apprentice lane. An
+        # injected runner is a test seam for the internal lane only.
+        self._runner = runner
         self._model = model
+        # Kept for API compatibility only: apprentice-only dispatch never
+        # launches this command. It is recorded, never executed.
         self._command = (
-            tuple(command) if command is not None else (*DEFAULT_COMMAND, "--model", model)
+            tuple(command)
+            if command is not None
+            else (*DEFAULT_COMMAND, "--model", model)
+            if model
+            else DEFAULT_COMMAND
         )
         self._max_attempts = max_retries + 1
         self._worktree_root = worktree_root
@@ -488,7 +496,7 @@ class BlacksmithOps:
         acceptance: tuple[str, ...] | list[str] = (),
         test_paths: tuple[str, ...] | list[str] = (),
         language: str = "",
-        role: str = "striker",
+        role: str = "apprentice",
         route: str = "standard",
         feature: str = "",
         spec_required: bool | None = None,
@@ -519,7 +527,7 @@ class BlacksmithOps:
             raise ValueError("scope must be 'docs' or 'code'.")
         # The manager only assigns approved worker roles. Unknown roles are
         # refused at submission, before a job row or any work can exist.
-        normalized_role = normalize_forge_role(str(role or "striker"))
+        normalized_role = normalize_forge_role(str(role or "apprentice"))
         resolved_class = str(job_class).strip().lower() or (
             "trivial"
             if apprentice_scaffold
@@ -975,7 +983,7 @@ class BlacksmithOps:
         available, worker_reason = self._worker_available(job)
         decision = validate_forge_assignment(
             role=job.role,
-            runner_kind=RUNNER_INTERNAL if job.apprentice_scaffold else self._runner_kind,
+            runner_kind=RUNNER_INTERNAL,
             worker_available=available,
             worker_reason=worker_reason,
             job_class=job.job_class,
@@ -1060,6 +1068,12 @@ class BlacksmithOps:
                 attempt=job.attempts,
             ):
                 branch = f"blacksmith-{job.job_id[:8]}-a{job.attempts}"
+                # Apprentice-only: admitted jobs always run on the internal
+                # lane. Scaffold jobs use the fixed file plan; every other
+                # apprentice job uses the bounded-edit lane. The injected
+                # runner slot is an internal-lane test seam only -- production
+                # passes no runner and the apprentice functions run exactly as
+                # imported here (legacy monkeypatch points keep working).
                 if job.apprentice_scaffold:
                     from agency.forge.apprentice import run_apprentice
 
@@ -1074,7 +1088,7 @@ class BlacksmithOps:
                         language=job.language,
                         acceptance=job.acceptance,
                     )
-                else:
+                elif self._runner is not None:
                     report = self._runner(
                         job.repo,
                         list(self._command),
@@ -1084,6 +1098,20 @@ class BlacksmithOps:
                         run_tests_flag=bool(job.test_paths),
                         test_paths=list(job.test_paths) or None,
                         **runner_kwargs,
+                    )
+                else:
+                    from agency.forge.apprentice import run_apprentice_edit
+
+                    report = run_apprentice_edit(
+                        job.repo,
+                        [],
+                        job.task,
+                        branch=branch,
+                        worktree_root=self._worktree_root,
+                        run_tests_flag=bool(job.test_paths),
+                        test_paths=list(job.test_paths) or None,
+                        language=job.language,
+                        acceptance=job.acceptance,
                     )
         except Exception as exc:  # noqa: BLE001 - a worker crash must fail the job honestly
             detail = f"{type(exc).__name__}: {exc}"[:MAX_DETAIL_CHARS]
@@ -1108,7 +1136,7 @@ class BlacksmithOps:
         # token metering, so cost stays 0.0 — an honest "not metered", never a
         # fabricated bill. The label names the runner that actually produced
         # the report (fleet dispatches may land on any member).
-        runner_label = " ".join(report.command[:2]).strip() or self._model
+        runner_label = " ".join(report.command[:2]).strip() or self._model or "apprentice"
         record_cost(
             self._costs,
             run_id=f"{job.job_id[:40]}#a{job.attempts}"[:128],

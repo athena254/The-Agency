@@ -126,8 +126,10 @@ def test_route_model_used_when_no_explicit_model(
         run_review_flag=False,
         cleanup=True,
     )
-    assert report.model_applied == resolve_route("risky").model
-    assert report.model_applied and report.model_mechanism == "flag"
+    # Apprentice-only: routes carry no model; the external runner applies none.
+    assert resolve_route("risky").model == ""
+    assert report.model_applied == ""
+    assert report.model_mechanism == "none"
 
 
 def test_worker_model_placeholder_still_honoured(

@@ -14,9 +14,11 @@ from agency.forge.apprentice import (
     _FILE_CONTRACT,
     _OUTPUT_CONTRACT,
     _parse_content,
+    _parse_edits,
     _parse_files,
     detect_apprentice_language,
     run_apprentice,
+    run_apprentice_edit,
 )
 from agency.forge.reviewer import _lint_check
 from agency.forge.smoke import build_command
@@ -356,6 +358,178 @@ def test_smoke_build_command_per_language(tmp_path: Path) -> None:
     cmd = build_command(tmp_path, 8080)
     npm = "npm.cmd" if os.name == "nt" else "npm"
     assert cmd[0] == npm and cmd[1] == "run"
+
+
+# --------------------------------------------------------------------------- #
+# Apprentice-only: LLM -> bounded edits for non-scaffold work; no strikers
+# --------------------------------------------------------------------------- #
+def _edits_json(edits: list) -> str:
+    return json.dumps({"edits": edits})
+
+
+def test_parse_edits_accepts_write_and_patch() -> None:
+    raw = _edits_json(
+        [
+            {"op": "write_file", "path": "new.py", "content": "x = 1\n"},
+            {"op": "patch", "path": "a.py", "old_string": "y = 1", "new_string": "y = 2"},
+        ]
+    )
+    assert _parse_edits(raw) == [
+        {"op": "write_file", "path": "new.py", "content": "x = 1\n"},
+        {"op": "patch", "path": "a.py", "old_string": "y = 1", "new_string": "y = 2"},
+    ]
+    assert _parse_edits("no json") is None
+    assert _parse_edits('{"edits": []}') is None
+    assert _parse_edits('{"edits": [{"op": "shell", "path": "a.py"}]}') is None
+
+
+def test_apprentice_edit_applies_llm_patch(tmp_path: Path, monkeypatch) -> None:
+    repo = _git_repo(tmp_path)
+    (repo / "greet.py").write_text(
+        "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "greet"], check=True, capture_output=True
+    )
+    stub = _StubLLM(
+        [
+            _edits_json(
+                [
+                    {
+                        "op": "patch",
+                        "path": "greet.py",
+                        "old_string": "def greet(name: str) -> str:\n    return f'Hello, {name}!'",
+                        "new_string": (
+                            "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n\n\n"
+                            "def farewell(name: str) -> str:\n    return f'Goodbye, {name}!'"
+                        ),
+                    }
+                ]
+            )
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    report = run_apprentice_edit(
+        repo,
+        [],
+        "add farewell",
+        llm=stub,
+        run_tests_flag=False,
+        run_review_flag=True,
+    )
+    assert report.gate == "PASS", report.failure_detail
+    assert report.role == "apprentice"
+    assert report.changed_paths == ("greet.py",)
+    assert "farewell" in stub.prompts[0]
+    assert "greet.py" in stub.prompts[0]
+
+
+def _pass_review():
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from agency.forge.reviewer import ReviewReport
+
+    return ReviewReport(
+        report_id=str(uuid4()),
+        created_at=datetime.now(UTC),
+        root=".",
+        gate="PASS",
+        score=5,
+    )
+
+
+def test_apprentice_edit_fails_closed_on_unparsable(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    report = run_apprentice_edit(
+        repo, [], "task", llm=_StubLLM(["I cannot comply"]), run_review_flag=False
+    )
+    assert report.gate == "FAIL"
+    assert "unparsable" in report.failure_detail
+
+
+def test_striker_job_is_blocked_without_launching_runner(tmp_path: Path, monkeypatch) -> None:
+    from agency.forge.orchestration import BlacksmithOps, JobState
+
+    repo = _git_repo(tmp_path)
+    launched: list[str] = []
+
+    def forbidden_runner(*args, **kwargs):
+        launched.append("external")
+        raise AssertionError("striker runner must never launch")
+
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    monkeypatch.setattr(
+        apprentice_module, "build_apprentice_llm", lambda: _StubLLM([_edits_json([])])
+    )
+    ops = BlacksmithOps(tmp_path / "queue.db", runner=forbidden_runner)
+    try:
+        job = ops.submit(
+            "Code: add farewell",
+            "add farewell to greet.py",
+            str(repo),
+            role="striker",
+            route="standard",
+            scope="docs",
+        )
+        outcome = ops.dispatch_next()
+        assert outcome is not None and outcome.job_id == job.job_id
+        assert outcome.state is JobState.BLOCKED
+        assert "striker" in outcome.failure_detail.lower()
+        assert launched == []
+    finally:
+        ops.close()
+
+
+def test_apprentice_standard_job_dispatches_internally(tmp_path: Path, monkeypatch) -> None:
+    from agency.forge.orchestration import BlacksmithOps, JobState
+
+    repo = _git_repo(tmp_path)
+    (repo / "greet.py").write_text(
+        "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "greet"], check=True, capture_output=True
+    )
+
+    stub = _StubLLM(
+        [
+            _edits_json(
+                [
+                    {
+                        "op": "patch",
+                        "path": "greet.py",
+                        "old_string": "def greet(name: str) -> str:\n    return f'Hello, {name}!'",
+                        "new_string": (
+                            "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n\n\n"
+                            "def farewell(name: str) -> str:\n    return f'Goodbye, {name}!'"
+                        ),
+                    }
+                ]
+            )
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "build_apprentice_llm", lambda: stub)
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    # Production path: no injected runner -> internal apprentice edit lane.
+    ops = BlacksmithOps(tmp_path / "queue.db")
+    try:
+        job = ops.submit(
+            "Code: add farewell",
+            "add farewell to greet.py",
+            str(repo),
+            role="apprentice",
+            route="standard",
+            scope="docs",
+        )
+        outcome = ops.dispatch_next()
+        assert outcome is not None and outcome.job_id == job.job_id
+        assert outcome.state is JobState.AWAITING_HUMAN, outcome.failure_detail
+        assert stub.prompts  # internal LLM was driven
+    finally:
+        ops.close()
 
 
 # --------------------------------------------------------------------------- #

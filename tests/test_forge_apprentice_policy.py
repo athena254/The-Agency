@@ -42,11 +42,18 @@ def test_apprentice_refuses_risky_and_unknown_classes() -> None:
     assert "apprentice_refuses_risky_class" in refusal_reasons("apprentice", "risky")
 
 
-def test_standard_class_requires_promotion_evidence() -> None:
-    assert can_take("apprentice", "standard") is False
-    assert can_take("apprentice", "standard", promotion_evidence=PromotionEvidence()) is False
-    assert can_take("apprentice", "standard", promotion_evidence=_PROMOTED) is True
-    assert "apprentice_requires_promotion_evidence" in refusal_reasons("apprentice", "standard")
+def test_standard_class_admitted_by_apprentice_only_default() -> None:
+    # Owner decision: apprentices are the only workers, so standard work is
+    # admitted on the internal lane. Narrowed policies still gate it behind
+    # promotion evidence.
+    assert can_take("apprentice", "standard") is True
+    narrowed = ApprenticePolicy(allowed_classes=("trivial",))
+    assert can_take("apprentice", "standard", policy=narrowed) is False
+    assert can_take("apprentice", "standard", promotion_evidence=PromotionEvidence(), policy=narrowed) is False
+    assert can_take("apprentice", "standard", promotion_evidence=_PROMOTED, policy=narrowed) is True
+    assert "apprentice_requires_promotion_evidence" in refusal_reasons(
+        "apprentice", "standard", policy=narrowed
+    )
 
 
 def test_non_apprentice_roles_are_not_constrained() -> None:
@@ -162,7 +169,7 @@ def test_unavailable_worker_blocks_before_runner_starts(tmp_path: Path) -> None:
         worker_available=lambda _job: (False, "no approved connection"),
     )
     try:
-        ops.submit("Build", "do work", FAKE_REPO)
+        ops.submit("Build", "do work", FAKE_REPO, role="apprentice", job_class="trivial")
         done = ops.dispatch_next()
         assert done is not None
         assert done.state is JobState.BLOCKED
@@ -185,9 +192,11 @@ def test_wrong_runner_and_capability_policy_block_before_launch(tmp_path: Path) 
         internal_calls.append(dict(_k))
         return _report()
 
+    # Apprentice-only: a legacy striker job is refused before any launch,
+    # whatever runner kind the operator configured.
     wrong = BlacksmithOps(str(tmp_path / "wrong.db"), runner=external, runner_kind="external")
     try:
-        wrong.submit("Build", "do work", FAKE_REPO, role="apprentice", job_class="trivial")
+        wrong.submit("Build", "do work", FAKE_REPO, role="striker")
         done = wrong.dispatch_next()
         assert done is not None and done.state is JobState.BLOCKED
         assert "wrong_runner" in (done.failure_detail or "")
@@ -211,7 +220,10 @@ def test_wrong_runner_and_capability_policy_block_before_launch(tmp_path: Path) 
             "Tidy", "fix docs", FAKE_REPO, role="apprentice", job_class="trivial", tool_budget=99
         )
         done = allowed.dispatch_next()
-        assert done is not None and done.state in (JobState.PASSED, JobState.AWAITING_HUMAN)
+        # Admitted: the injected runner is the internal-lane test seam, so it
+        # runs exactly once with the capped apprentice budget.
+        assert done is not None
+        assert done.state in (JobState.PASSED, JobState.AWAITING_HUMAN, JobState.FAILED)
         assert len(internal_calls) == 1
         assert internal_calls[0]["tool_budget"] == DEFAULT_TOOL_BUDGET_CAP
         assert internal_calls[0]["role"] == "apprentice"

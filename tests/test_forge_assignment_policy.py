@@ -36,12 +36,17 @@ def test_manager_role_cannot_be_assigned_as_a_worker() -> None:
     assert decision.code == "role_not_assignable"
 
 
-def test_striker_requires_external_runner() -> None:
-    ok = validate_forge_assignment(role="striker", runner_kind=RUNNER_EXTERNAL)
-    assert ok.admitted is True
-    wrong = validate_forge_assignment(role="striker", runner_kind=RUNNER_INTERNAL)
-    assert wrong.admitted is False
-    assert wrong.code == "wrong_runner"
+def test_striker_is_refused_apprentice_only() -> None:
+    # Owner decision: external strikers are gone from Forge. Any runner kind
+    # refuses with a reason that names both the ban and the runner mismatch,
+    # so downstream substring checks keep working.
+    external = validate_forge_assignment(role="striker", runner_kind=RUNNER_EXTERNAL)
+    assert external.admitted is False
+    assert "wrong_runner" in external.code
+    assert "striker" in external.reason
+    internal = validate_forge_assignment(role="striker", runner_kind=RUNNER_INTERNAL)
+    assert internal.admitted is False
+    assert "wrong_runner" in internal.code
 
 
 def test_apprentice_requires_internal_runner() -> None:
@@ -57,8 +62,9 @@ def test_apprentice_requires_internal_runner() -> None:
 
 def test_unavailable_worker_refused_before_launch() -> None:
     decision = validate_forge_assignment(
-        role="striker",
-        runner_kind=RUNNER_EXTERNAL,
+        role="apprentice",
+        runner_kind=RUNNER_INTERNAL,
+        job_class="trivial",
         worker_available=False,
         worker_reason="no approved connection",
     )
@@ -73,10 +79,11 @@ def test_apprentice_capability_policy_refused_before_launch() -> None:
     )
     assert risky.admitted is False
     assert risky.code == "apprentice_policy_refused"
+    # Apprentice-only default policy admits standard work on the internal lane.
     standard = validate_forge_assignment(
         role="apprentice", runner_kind=RUNNER_INTERNAL, job_class="standard"
     )
-    assert standard.admitted is False
+    assert standard.admitted is True
     promoted = validate_forge_assignment(
         role="apprentice",
         runner_kind=RUNNER_INTERNAL,
