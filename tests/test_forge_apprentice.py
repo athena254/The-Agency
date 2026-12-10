@@ -750,3 +750,90 @@ def test_cli_submit_and_dispatch_apprentice_scaffold_without_command(
         assert dispatched.state is JobState.AWAITING_HUMAN
     finally:
         ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# Edit lane: multi-file creation via the bounded file phase ({"files": [...]})
+# --------------------------------------------------------------------------- #
+def _files_json(files: list[tuple[str, str]]) -> str:
+    return json.dumps({"files": [{"path": path, "content": content} for path, content in files]})
+
+
+def test_apprentice_edit_creates_files_via_file_phase(tmp_path: Path, monkeypatch) -> None:
+    repo = _git_repo(tmp_path)
+    new_files = [
+        ("components/go/go.mod", "module example\n\ngo 1.22\n"),
+        ("components/go/main.go", "package main\n\nfunc main() {}\n"),
+        ("components/go/main_test.go", "package main\n"),
+    ]
+    stub = _StubLLM(
+        [
+            "I will create the Go component by writing several files now...",
+            _files_json(new_files),
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    report = run_apprentice_edit(
+        repo,
+        [],
+        "create a Go component with go.mod, main.go and main_test.go",
+        llm=stub,
+        run_review_flag=True,
+    )
+    assert report.gate == "PASS", report.failure_detail
+    assert set(report.changed_paths) == {path for path, _content in new_files}
+    assert len(stub.prompts) == 2
+    assert "EVERY file" in stub.prompts[1]
+    assert '"files"' in stub.prompts[1]
+
+
+def test_apprentice_edit_patch_still_single_call(tmp_path: Path, monkeypatch) -> None:
+    repo = _git_repo(tmp_path)
+    (repo / "greet.py").write_text(
+        "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "greet"], check=True, capture_output=True
+    )
+    stub = _StubLLM(
+        [
+            _edits_json(
+                [
+                    {
+                        "op": "patch",
+                        "path": "greet.py",
+                        "old_string": "def greet(name: str) -> str:\n    return f'Hello, {name}!'",
+                        "new_string": (
+                            "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n\n\n"
+                            "def farewell(name: str) -> str:\n    return f'Goodbye, {name}!'"
+                        ),
+                    }
+                ]
+            )
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    report = run_apprentice_edit(
+        repo, [], "add farewell", llm=stub, run_review_flag=True
+    )
+    assert report.gate == "PASS", report.failure_detail
+    assert report.changed_paths == ("greet.py",)
+    assert len(stub.prompts) == 1
+
+
+def test_apprentice_edit_fails_when_both_phases_unparsable(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    stub = _StubLLM(
+        [
+            "reasoning prose with no JSON at all",
+            "more prose, still no JSON",
+            "final prose answer, no JSON either",
+        ]
+    )
+    report = run_apprentice_edit(
+        repo, [], "create several new files", llm=stub, run_review_flag=False
+    )
+    assert report.gate == "FAIL"
+    assert "unparsable" in report.failure_detail
+    assert len(stub.prompts) <= 4

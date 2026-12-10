@@ -810,6 +810,19 @@ _EDIT_CONTRACT = (
     " or {\"op\": \"write_file\", \"path\": \"relative/path\", \"content\": \"<full file>\\\"}."
     " patch requires the exact current file text, single occurrence. Full file"
     " contents only for write_file — no shell commands, no diffs."
+    " Use patch edits for existing files. If the task needs new files, return"
+    ' {"files": [{"path": "relative/path", "content": "<full file>"}]} instead,'
+    " listing EVERY new file in that one JSON object with complete contents."
+)
+
+_FILE_PHASE_CONTRACT = (
+    "\n\nOUTPUT FORMAT (binding): respond with ONLY one JSON object, no prose,"
+    ' no code fences, no reasoning:\n{"files": [{"path": "relative/path",'
+    ' "content": "<complete file content>"}]}\n'
+    "List EVERY file the task needs in that one JSON object, each with its"
+    " complete file content — new files and any file you would rewrite."
+    " Full file contents only — no shell commands, no patches, no diffs,"
+    " no explanations."
 )
 
 
@@ -834,6 +847,8 @@ def run_apprentice_edit(
     fixed file plan, the model proposes exact ``patch``/``write_file`` edits
     against the current tree (it is shown the task, acceptance criteria and
     bounded file snippets), applied through the same gated coding agent.
+    Two phases: one patch-edit call, then — only if that is unparsable — the
+    bounded ``{"files": [...]}`` shape converted to ``write_file`` edits.
     Signature-compatible with the runner so Blacksmith can dispatch
     apprentice jobs of any class through it; ``command`` is ignored.
     """
@@ -890,32 +905,65 @@ def run_apprentice_edit(
         except OSError:
             continue
         snippets.append(f"--- {name} ---\n{text}")
-    prompt = (
+    base_prompt = (
         f"Task: {goal}\nAcceptance criteria:\n{criteria or 'satisfy the task'}\n"
         f"Repository files (bounded snippets):\n{chr(10).join(snippets) or '(empty repo)'}"
-        f"{_EDIT_CONTRACT}"
     )
-    response: str | None = None
+    edits: list[dict[str, str]] | None = None
+    saw_response = False
     last_error: str | None = None
-    for attempt in range(2):
+
+    def _call(prompt: str) -> str | None:
+        nonlocal last_error, saw_response
         try:
-            response = _generate(llm, prompt)
-            last_error = None
+            reply = _generate(llm, prompt)
         except Exception as exc:  # noqa: BLE001 - provider bursts fail honestly
             last_error = f"LLM call failed: {type(exc).__name__}"
             logger.warning(
                 "forge.apprentice_edit_call_failed", error_class=type(exc).__name__
             )
-        if response is not None and _parse_edits(response) is not None:
-            break
-        if attempt == 0:
-            import time as _time
+            return None
+        saw_response = True
+        last_error = None
+        return reply
 
-            _time.sleep(_FILE_RETRY_DELAY_S)
-    if last_error is not None and response is None:
-        return _fail(last_error)
-    edits = _parse_edits(response or "")
+    def _edits_from_files(files: list[tuple[str, str]]) -> list[dict[str, str]]:
+        return [
+            {"op": "write_file", "path": path, "content": content} for path, content in files
+        ]
+
+    # Phase 1 (patch, one call): patch-style single edits to existing files
+    # work live; a {"files": [...]} reply to the same prompt is accepted too.
+    response = _call(f"{base_prompt}{_EDIT_CONTRACT}")
+    if response is not None:
+        edits = _parse_edits(response)
+        if edits is None:
+            parsed_files = _parse_files(response)
+            if parsed_files is not None:
+                edits = _edits_from_files(parsed_files)
+
+    # Phase 2 (files, up to 2 calls): multi-file creation through the edit
+    # contract reliably returned prose/partial JSON live, so ask for the
+    # scaffold lane's bounded {"files": [...]} shape instead.
     if edits is None:
+        for attempt in range(2):
+            response = _call(f"{base_prompt}{_FILE_PHASE_CONTRACT}")
+            if response is not None:
+                parsed_files = _parse_files(response)
+                if parsed_files is not None:
+                    edits = _edits_from_files(parsed_files)
+                    break
+                edits = _parse_edits(response)
+                if edits is not None:
+                    break
+            if attempt == 0:
+                import time as _time
+
+                _time.sleep(_FILE_RETRY_DELAY_S)
+
+    if edits is None:
+        if last_error is not None and not saw_response:
+            return _fail(last_error)
         return _fail("apprentice returned unparsable output (edit contract)")
 
     try:
