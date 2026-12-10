@@ -1,11 +1,12 @@
 """Pure policy for Forge worker assignment (Phase 3).
 
-Apprentice-only Forge (owner decision): the one assignable worker role is the
-internal Apprentice on the internal runner at its approved capability level.
-External strikers are refused here — before a work order is rendered or a
-runner is invoked — so a denied assignment performs zero operations. The
-``striker`` role value stays recognized so legacy jobs fail closed with a
-clear reason instead of an unknown-role error.
+Apprentice-preferred Forge (owner decision): the internal Apprentice on the
+internal runner is the first choice for every job. An external Striker on
+the external CLI runner is admitted when the job asks for one (role ==
+"striker") or as the fallback when the apprentice lane cannot work. Role/
+runner mismatches and unknown roles are refused here — before a work order
+is rendered or a runner is invoked — so a denied assignment performs zero
+operations.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from agency.forge.apprentice_policy import (
 from agency.kernel.identity import Role
 
 APPROVED_FORGE_ROLES: frozenset[str] = frozenset({"blacksmith", "striker", "apprentice"})
-ASSIGNABLE_WORKER_ROLES: frozenset[str] = frozenset({"apprentice"})
+ASSIGNABLE_WORKER_ROLES: frozenset[str] = frozenset({"striker", "apprentice"})
 
 RUNNER_EXTERNAL = "external"
 RUNNER_INTERNAL = "internal"
@@ -97,11 +98,6 @@ def validate_forge_assignment(
     role_check = validate_forge_role(normalized)
     if not role_check.admitted:
         return role_check
-    if normalized == Role.STRIKER.value:
-        return AssignmentDecision.deny(
-            "no_strikers_wrong_runner",
-            "forge is apprentice-only: striker requires the internal runner, not 'external'",
-        )
     if normalized not in ASSIGNABLE_WORKER_ROLES:
         return AssignmentDecision.deny(
             "role_not_assignable", f"role {normalized!r} is a manager, not a worker"

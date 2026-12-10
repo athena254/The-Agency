@@ -18,11 +18,12 @@ class JobRoute:
     gates: tuple[str, ...]
 
 
-# Apprentice-only Forge: external strikers are gone (owner decision). Every
-# route assigns the internal apprentice with no route model -- the actual
-# model comes from the native forge LLM config (AGENCY_FORGE_LLM_*). Risky
-# work still routes here but the apprentice policy refuses it and dispatch
-# blocks it; no human gate runs it.
+# Apprentice-preferred Forge (owner decision): routes assign the internal
+# apprentice first (no route model -- the native forge LLM config
+# AGENCY_FORGE_LLM_* is the model source). When the apprentice lane cannot
+# work, dispatch fails over to an external striker (see dispatch fallback).
+# Risky work is refused to apprentices and blocks at dispatch; no human
+# gate runs it.
 _ROUTES = {
     "trivial": JobRoute(
         "trivial", "apprentice", "", 12, False, ("inspection", "tests")

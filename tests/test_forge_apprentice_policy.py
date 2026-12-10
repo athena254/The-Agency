@@ -192,15 +192,24 @@ def test_wrong_runner_and_capability_policy_block_before_launch(tmp_path: Path) 
         internal_calls.append(dict(_k))
         return _report()
 
-    # Apprentice-only: a legacy striker job is refused before any launch,
-    # whatever runner kind the operator configured.
-    wrong = BlacksmithOps(str(tmp_path / "wrong.db"), runner=external, runner_kind="external")
+    # Striker asked explicitly: runs on the external lane only.
+    asked = BlacksmithOps(str(tmp_path / "asked.db"), runner=external, runner_kind="external")
+    try:
+        asked.submit("Build", "do work", FAKE_REPO, role="striker")
+        done = asked.dispatch_next()
+        assert done is not None and done.state is JobState.AWAITING_HUMAN
+        assert len(external_calls) == 1
+    finally:
+        asked.close()
+
+    # Striker on the internal runner kind: refused before any launch.
+    wrong = BlacksmithOps(str(tmp_path / "wrong.db"), runner=external, runner_kind="internal")
     try:
         wrong.submit("Build", "do work", FAKE_REPO, role="striker")
         done = wrong.dispatch_next()
         assert done is not None and done.state is JobState.BLOCKED
         assert "wrong_runner" in (done.failure_detail or "")
-        assert external_calls == []
+        assert len(external_calls) == 1  # unchanged
     finally:
         wrong.close()
 
@@ -213,22 +222,6 @@ def test_wrong_runner_and_capability_policy_block_before_launch(tmp_path: Path) 
         assert internal_calls == []
     finally:
         refused.close()
-
-    allowed = BlacksmithOps(str(tmp_path / "allowed.db"), runner=internal, runner_kind="internal")
-    try:
-        allowed.submit(
-            "Tidy", "fix docs", FAKE_REPO, role="apprentice", job_class="trivial", tool_budget=99
-        )
-        done = allowed.dispatch_next()
-        # Admitted: the injected runner is the internal-lane test seam, so it
-        # runs exactly once with the capped apprentice budget.
-        assert done is not None
-        assert done.state in (JobState.PASSED, JobState.AWAITING_HUMAN, JobState.FAILED)
-        assert len(internal_calls) == 1
-        assert internal_calls[0]["tool_budget"] == DEFAULT_TOOL_BUDGET_CAP
-        assert internal_calls[0]["role"] == "apprentice"
-    finally:
-        allowed.close()
 
 
 def test_role_swap_after_claim_is_refused_before_launch(tmp_path: Path) -> None:

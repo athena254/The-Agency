@@ -321,7 +321,7 @@ class BlacksmithOps:
         shadow_llm: Any = None,
         heartbeat_interval_s: float = DEFAULT_HEARTBEAT_INTERVAL_S,
         lease_ttl_s: float = DEFAULT_LEASE_TTL_S,
-        runner_kind: str = RUNNER_INTERNAL,
+        runner_kind: str = RUNNER_EXTERNAL,
         worker_available: Callable[[ForgeJob], tuple[bool, str]] | None = None,
     ) -> None:
         if max_retries < 0 or max_retries > 5:
@@ -333,6 +333,10 @@ class BlacksmithOps:
         if runner_kind not in (RUNNER_EXTERNAL, RUNNER_INTERNAL):
             raise ValueError(f"runner_kind must be {RUNNER_EXTERNAL!r} or {RUNNER_INTERNAL!r}.")
         self._runner_kind = runner_kind
+        # Striker runner: injected in tests, real external agent in production.
+        from agency.forge.external_agent import run_external_agent
+
+        self._runner = runner if runner is not None else run_external_agent
         self._worker_available = worker_available or (lambda _job: (True, ""))
         self._db_path = Path(db_path)
         self._conn = open_store(self._db_path, _SCHEMA)
@@ -343,18 +347,13 @@ class BlacksmithOps:
         # serialize explicit BEGIN IMMEDIATE / COMMIT sequences in-process.
         self._tx_lock = threading.RLock()
         self._migrate_lease_gen()
-        # None in production: dispatch uses the internal apprentice lane. An
-        # injected runner is a test seam for the internal lane only.
-        self._runner = runner
         self._model = model
-        # Kept for API compatibility only: apprentice-only dispatch never
-        # launches this command. It is recorded, never executed.
+        # Striker fallback command. Default model is opencode's own free
+        # model; an explicit --command/-m pin always wins over this default.
         self._command = (
             tuple(command)
             if command is not None
-            else (*DEFAULT_COMMAND, "--model", model)
-            if model
-            else DEFAULT_COMMAND
+            else (*DEFAULT_COMMAND, "--model", model or "opencode/muse-ember-1.1-free")
         )
         self._max_attempts = max_retries + 1
         self._worktree_root = worktree_root
@@ -983,7 +982,11 @@ class BlacksmithOps:
         available, worker_reason = self._worker_available(job)
         decision = validate_forge_assignment(
             role=job.role,
-            runner_kind=RUNNER_INTERNAL,
+            runner_kind=(
+                RUNNER_INTERNAL
+                if job.role == "apprentice" or job.apprentice_scaffold
+                else self._runner_kind
+            ),
             worker_available=available,
             worker_reason=worker_reason,
             job_class=job.job_class,
@@ -1068,28 +1071,18 @@ class BlacksmithOps:
                 attempt=job.attempts,
             ):
                 branch = f"blacksmith-{job.job_id[:8]}-a{job.attempts}"
-                # Apprentice-only: admitted jobs always run on the internal
-                # lane. Scaffold jobs use the fixed file plan; every other
-                # apprentice job uses the bounded-edit lane. The injected
-                # runner slot is an internal-lane test seam only -- production
-                # passes no runner and the apprentice functions run exactly as
-                # imported here (legacy monkeypatch points keep working).
-                if job.apprentice_scaffold:
-                    from agency.forge.apprentice import run_apprentice
+                # Worker preference (owner decision):
+                # - role=striker  -> striker-only (apprentice never runs)
+                # - role=apprentice -> apprentice first; fail over to the
+                #   striker runner ONLY on infrastructure failure, provider
+                #   error, or empty change set -- a genuine verdict is final.
+                strike_kwargs = dict(runner_kwargs)
+                strike_kwargs["role"] = "striker"
+                if job.model:
+                    strike_kwargs["model"] = job.model
 
-                    report = run_apprentice(
-                        job.repo,
-                        [],
-                        job.task,
-                        branch=branch,
-                        worktree_root=self._worktree_root,
-                        run_tests_flag=True,
-                        test_paths=list(job.test_paths),
-                        language=job.language,
-                        acceptance=job.acceptance,
-                    )
-                elif self._runner is not None:
-                    report = self._runner(
+                def _strike() -> ExternalAgentReport:
+                    return self._runner(
                         job.repo,
                         list(self._command),
                         render_work_order(order, map_context=map_context),
@@ -1097,12 +1090,27 @@ class BlacksmithOps:
                         worktree_root=self._worktree_root,
                         run_tests_flag=bool(job.test_paths),
                         test_paths=list(job.test_paths) or None,
-                        **runner_kwargs,
+                        **strike_kwargs,
                     )
-                else:
+
+                def _apprentice(scaffold: bool) -> ExternalAgentReport:
+                    if scaffold:
+                        from agency.forge.apprentice import run_apprentice
+
+                        return run_apprentice(
+                            job.repo,
+                            [],
+                            job.task,
+                            branch=branch,
+                            worktree_root=self._worktree_root,
+                            run_tests_flag=True,
+                            test_paths=list(job.test_paths),
+                            language=job.language,
+                            acceptance=job.acceptance,
+                        )
                     from agency.forge.apprentice import run_apprentice_edit
 
-                    report = run_apprentice_edit(
+                    return run_apprentice_edit(
                         job.repo,
                         [],
                         job.task,
@@ -1113,6 +1121,22 @@ class BlacksmithOps:
                         language=job.language,
                         acceptance=job.acceptance,
                     )
+
+                if job.role == "striker" and not job.apprentice_scaffold:
+                    report = _strike()
+                else:
+                    report = _apprentice(job.apprentice_scaffold)
+                    if report.gate != "PASS" and not job.apprentice_scaffold:
+                        from agency.forge.fleet import is_infrastructure_failure
+
+                        if is_infrastructure_failure(report) or not report.changed_paths:
+                            logger.warning(
+                                "blacksmith.apprentice_fallback",
+                                job_id=job.job_id,
+                                reason="infra" if is_infrastructure_failure(report) else "no-changes",
+                                detail=report.failure_detail[:200],
+                            )
+                            report = _strike()
         except Exception as exc:  # noqa: BLE001 - a worker crash must fail the job honestly
             detail = f"{type(exc).__name__}: {exc}"[:MAX_DETAIL_CHARS]
             failed = self._transition(

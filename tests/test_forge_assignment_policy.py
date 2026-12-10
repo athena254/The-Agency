@@ -36,17 +36,14 @@ def test_manager_role_cannot_be_assigned_as_a_worker() -> None:
     assert decision.code == "role_not_assignable"
 
 
-def test_striker_is_refused_apprentice_only() -> None:
-    # Owner decision: external strikers are gone from Forge. Any runner kind
-    # refuses with a reason that names both the ban and the runner mismatch,
-    # so downstream substring checks keep working.
+def test_striker_admitted_on_external_runner_only() -> None:
+    # Owner decision: strikers run when asked (external runner) or as the
+    # apprentice fallback. The internal runner is the apprentice's lane.
     external = validate_forge_assignment(role="striker", runner_kind=RUNNER_EXTERNAL)
-    assert external.admitted is False
-    assert "wrong_runner" in external.code
-    assert "striker" in external.reason
+    assert external.admitted is True
     internal = validate_forge_assignment(role="striker", runner_kind=RUNNER_INTERNAL)
     assert internal.admitted is False
-    assert "wrong_runner" in internal.code
+    assert internal.code == "wrong_runner"
 
 
 def test_apprentice_requires_internal_runner() -> None:

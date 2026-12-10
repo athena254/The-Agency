@@ -181,10 +181,7 @@ def test_blacksmith_can_dispatch_internal_apprentice_scaffold(tmp_path: Path, mo
 
     monkeypatch.setattr(apprentice_module, "run_apprentice", controlled_review)
 
-    def no_external_worker(*args, **kwargs):
-        raise AssertionError("the approved scaffold must run on the internal lane")
-
-    ops = BlacksmithOps(tmp_path / "queue.db", runner=no_external_worker)
+    ops = BlacksmithOps(tmp_path / "queue.db")
     try:
         job = ops.submit(
             "Build a fixture scaffold",
@@ -480,21 +477,20 @@ def test_apprentice_edit_fails_closed_on_unparsable(tmp_path: Path) -> None:
     assert "unparsable" in report.failure_detail
 
 
-def test_striker_job_is_blocked_without_launching_runner(tmp_path: Path, monkeypatch) -> None:
+def test_striker_job_runs_striker_only_when_asked(tmp_path: Path, monkeypatch) -> None:
     from agency.forge.orchestration import BlacksmithOps, JobState
 
     repo = _git_repo(tmp_path)
     launched: list[str] = []
 
-    def forbidden_runner(*args, **kwargs):
+    def fake_striker(*args, **kwargs):
         launched.append("external")
-        raise AssertionError("striker runner must never launch")
+        return _fake_report()
 
     monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
-    monkeypatch.setattr(
-        apprentice_module, "build_apprentice_llm", lambda: _StubLLM([_edits_json([])])
-    )
-    ops = BlacksmithOps(tmp_path / "queue.db", runner=forbidden_runner)
+    stub = _StubLLM([_edits_json([])])
+    monkeypatch.setattr(apprentice_module, "build_apprentice_llm", lambda: stub)
+    ops = BlacksmithOps(tmp_path / "queue.db", runner=fake_striker)
     try:
         job = ops.submit(
             "Code: add farewell",
@@ -506,11 +502,42 @@ def test_striker_job_is_blocked_without_launching_runner(tmp_path: Path, monkeyp
         )
         outcome = ops.dispatch_next()
         assert outcome is not None and outcome.job_id == job.job_id
-        assert outcome.state is JobState.BLOCKED
-        assert "striker" in outcome.failure_detail.lower()
-        assert launched == []
+        assert outcome.state in (JobState.AWAITING_HUMAN, JobState.PASSED), outcome.failure_detail
+        assert launched == ["external"]
+        assert stub.prompts == []  # apprentice never ran
     finally:
         ops.close()
+
+
+def _fake_report():
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from agency.forge.external_agent import ExternalAgentReport
+    from agency.forge.inspection import InspectionReport
+    from agency.forge.security_scan import SecurityReport
+
+    now = datetime.now(UTC)
+    root = "D:/fake"
+    return ExternalAgentReport(
+        report_id=str(uuid4()),
+        created_at=now,
+        worktree_path=root,
+        branch="b",
+        task="t",
+        exit_code=0,
+        changed_paths=("greet.py",),
+        inspection=InspectionReport(report_id=str(uuid4()), created_at=now, root=root, gate="PASS"),
+        security=SecurityReport(
+            report_id=str(uuid4()),
+            created_at=now,
+            root=root,
+            gate="PASS",
+            scanned_files=1,
+            skipped_files=0,
+        ),
+        gate="PASS",
+    )
 
 
 def test_apprentice_standard_job_dispatches_internally(tmp_path: Path, monkeypatch) -> None:
