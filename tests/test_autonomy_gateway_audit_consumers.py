@@ -200,11 +200,14 @@ async def test_real_legacy_poller_separates_audit_failure_from_delivery(
     bot._running = True
     try:
         outcome = await bot._poll_batch()
-        assert outcome == ("transient" if send_fails else "ok")
+        # Nonbeta send failure after execution dead-letters the update
+        # (confirmed past, never re-executed) rather than retrying it
+        # forever; see telegram_poll_handler_dead_letter in telegram_bot.
+        assert outcome == "ok"
         send.assert_awaited_once_with(101, NOTICE)
         assert dispatch.call_count == int(late and not text.startswith("/"))
         if send_fails:
-            assert bot._offset is None
+            assert bot._offset == 76  # dead-lettered past update 75
         else:
             assert bot._offset == 76
             assert await bot._poll_batch() == "ok"

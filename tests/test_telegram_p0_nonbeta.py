@@ -22,6 +22,7 @@ from agency.telegram.adapter import TelegramAdapter
 from agency.telegram.config import TelegramConfig
 from agency.telegram.handler import TelegramHandler
 from telegram_bot import TelegramBot
+from tests.test_beta_telegram_polling import _LogCapture
 
 INVITED = [101]
 
@@ -197,6 +198,228 @@ async def test_nonbeta_offset_survives_restart_without_replay(
     assert butler2.handle_message.await_count == 1
     assert restarted._offset == 12
     assert _poll_state(db_path) == 12
+    await restarted.stop()
+
+
+# --- duplicate-confirm / poison dead-letter (live wedge regression) ---
+#
+# Regression: a duplicate update was skipped without confirming it, so the
+# next getUpdates passed the same offset, Telegram redelivered the same
+# update immediately, and the poller tight-looped on
+# telegram_poll_duplicate_skipped while newer updates starved. Offset IS
+# the acknowledgement: every terminal path must confirm past the update.
+
+
+def _offset_aware(updates: list[dict[str, Any]], calls: list[int | None]) -> Any:
+    """Fake getUpdates honouring Telegram offset confirmation semantics."""
+
+    async def _fake(offset: int | None = None, **_kwargs: Any) -> list[dict[str, Any]]:
+        calls.append(offset)
+        return [u for u in updates if offset is None or int(u["update_id"]) >= offset]
+
+    return _fake
+
+
+@pytest.mark.asyncio
+async def test_duplicate_only_batch_confirms_offset_and_idles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = str(tmp_path / "poll.db")
+    bot = _make_nonbeta_bot(tmp_path, monkeypatch, db_path)
+    butler = AsyncMock()
+    butler.handle_message.return_value = "ok"
+    bot._handler._butler = butler
+    bot._handler._adapter.send_message = AsyncMock()  # type: ignore[method-assign]
+    update50 = {"update_id": 50, **_update(101, "hello")}
+    calls: list[int | None] = []
+    bot._handler._adapter.get_updates = _offset_aware([update50], calls)  # type: ignore[method-assign]
+    # Wedge state: update already seen but offset never confirmed past it.
+    bot._seen.add(50)
+    bot._offset = 50
+    bot._running = True
+    assert await bot._poll_batch() == "ok"
+    assert bot._offset == 51
+    assert _poll_state(db_path) == 51
+    butler.handle_message.assert_not_awaited()
+    # Next poll passes the confirmed offset, so Telegram returns nothing
+    # and the poller idles in the normal long-poll instead of spinning.
+    assert await bot._poll_batch() == "ok"
+    assert calls == [50, 51]
+    butler.handle_message.assert_not_awaited()
+    # A forced redelivery below the offset must never regress it.
+    bot._handler._adapter.get_updates = AsyncMock(return_value=[update50])  # type: ignore[method-assign]
+    assert await bot._poll_batch() == "ok"
+    assert bot._offset == 51
+    assert _poll_state(db_path) == 51
+    butler.handle_message.assert_not_awaited()
+    await bot.stop()
+
+
+@pytest.mark.asyncio
+async def test_nonbeta_handler_exception_dead_letters_and_next_processed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import telegram_bot as bot_module
+
+    db_path = str(tmp_path / "poll.db")
+    bot = _make_nonbeta_bot(tmp_path, monkeypatch, db_path)
+    bot._handler = AsyncMock()
+
+    async def _handle(update: dict[str, Any]) -> dict[str, Any]:
+        if update["update_id"] == 60:
+            raise RuntimeError("poison PRIVATE-TEXT")
+        return {"status": "ok"}
+
+    bot._handler.handle_update.side_effect = _handle
+    bot._handler.close = AsyncMock()
+    update60 = {"update_id": 60, **_update(101, "boom")}
+    update61 = {"update_id": 61, **_update(101, "next")}
+    calls: list[int | None] = []
+    bot._handler._adapter.get_updates = _offset_aware([update60, update61], calls)  # type: ignore[method-assign]
+    logs = _LogCapture()
+    monkeypatch.setattr(bot_module, "logger", logs)
+    bot._running = True
+    # Poison update 60 is dead-lettered (confirmed past), 61 still processed.
+    assert await bot._poll_batch() == "ok"
+    assert bot._handler.handle_update.await_count == 2
+    assert bot._offset == 62
+    assert _poll_state(db_path) == 62
+    assert 60 in bot._seen and 61 in bot._seen
+    logged = logs.text()
+    assert "dead_letter" in logged and "update_id=60" in logged
+    assert "PRIVATE-TEXT" not in logged and "poison" not in logged
+    # Confirmed updates are not redelivered or re-executed on later polls.
+    assert await bot._poll_batch() == "ok"
+    assert calls == [None, 62]
+    assert bot._handler.handle_update.await_count == 2
+    await bot.stop()
+
+
+@pytest.mark.asyncio
+async def test_nonbeta_normal_success_still_advances_after_handle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = str(tmp_path / "poll.db")
+    bot = _make_nonbeta_bot(tmp_path, monkeypatch, db_path)
+    butler = AsyncMock()
+    butler.handle_message.return_value = "ok"
+    bot._handler._butler = butler
+    bot._handler._adapter.send_message = AsyncMock()  # type: ignore[method-assign]
+    update70 = {"update_id": 70, **_update(101, "hello")}
+    bot._handler._adapter.get_updates = AsyncMock(return_value=[update70])  # type: ignore[method-assign]
+    bot._running = True
+    assert await bot._poll_batch() == "ok"
+    assert butler.handle_message.await_count == 1
+    assert bot._offset == 71
+    assert _poll_state(db_path) == 71
+    await bot.stop()
+
+
+@pytest.mark.asyncio
+async def test_restart_after_confirm_and_dead_letter_no_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = str(tmp_path / "poll.db")
+    update80 = {"update_id": 80, **_update(101, "hello")}
+    update81 = {"update_id": 81, **_update(101, "poison")}
+
+    bot = _make_nonbeta_bot(tmp_path, monkeypatch, db_path)
+    butler = AsyncMock()
+    butler.handle_message.side_effect = ["ok", RuntimeError("boom")]
+    bot._handler._butler = butler
+    bot._handler._adapter.send_message = AsyncMock()  # type: ignore[method-assign]
+    bot._handler._adapter.get_updates = AsyncMock(return_value=[update80, update81])  # type: ignore[method-assign]
+    bot._running = True
+    # 80 handled ok, 81 raises -> dead-lettered; both confirmed durably.
+    assert await bot._poll_batch() == "ok"
+    assert bot._offset == 82
+    assert _poll_state(db_path) == 82
+    await bot.stop()
+
+    restarted = _make_nonbeta_bot(tmp_path, monkeypatch, db_path)
+    assert restarted._offset == 82
+    butler2 = AsyncMock()
+    butler2.handle_message.return_value = "ok"
+    restarted._handler._butler = butler2
+    restarted._handler._adapter.send_message = AsyncMock()  # type: ignore[method-assign]
+    update82 = {"update_id": 82, **_update(101, "fresh")}
+    # Unfiltered redelivery of the confirmed window after restart: 80/81
+    # are no-ops (never re-executed), 82 is handled exactly once.
+    restarted._handler._adapter.get_updates = AsyncMock(  # type: ignore[method-assign]
+        return_value=[update80, update81, update82]
+    )
+    restarted._running = True
+    assert await restarted._poll_batch() == "ok"
+    assert butler2.handle_message.await_count == 1
+    assert restarted._offset == 83
+    assert _poll_state(db_path) == 83
+    await restarted.stop()
+
+
+@pytest.mark.asyncio
+async def test_corrupt_persisted_offset_regresses_and_replays_tail_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Live wedge #2: data/telegram_poll.db held offset 143194028 while this
+    # bot's real updates are ~80M. A fresh poller resumed with that offset:
+    # getUpdates(offset=143194028) returns EMPTY batches forever (newer
+    # updates starve), while Telegram keeps redelivering the unconfirmed
+    # tail into duplicate-skip. Two consecutive lagging batches (empty
+    # counts) must regress the persisted offset to base-margin, clear
+    # _seen, and replay the tail through the handler exactly once each.
+    db_path = str(tmp_path / "poll.db")
+    _make_nonbeta_bot(tmp_path, monkeypatch, db_path)  # create poll-state table
+    with sqlite3.connect(db_path) as conn:  # seed the corrupt offset
+        conn.execute(
+            "INSERT OR REPLACE INTO telegram_poll_state(key, next_offset) VALUES ('offset', ?)",
+            (143_194_028,),
+        )
+        conn.commit()
+    restarted = _make_nonbeta_bot(tmp_path, monkeypatch, db_path)
+    assert restarted._offset == 143_194_028
+    butler = AsyncMock()
+    butler.handle_message.return_value = "ok"
+    restarted._handler._butler = butler
+    restarted._handler._adapter.send_message = AsyncMock()  # type: ignore[method-assign]
+    update90 = {"update_id": 90, **_update(101, "hello")}
+    update91 = {"update_id": 91, **_update(101, "again")}
+    calls: list[int | None] = []
+    restarted._handler._adapter.get_updates = _offset_aware(  # type: ignore[method-assign]
+        [update90, update91], calls
+    )
+    restarted._seen.update({90, 91})  # stale window from the wedged run
+    restarted._running = True
+    # Empty batches while the offset is corrupt-future: batch 1 arms the
+    # streak, batch 2 steps back by the margin stride; each further empty
+    # batch doubles the stride until the offset enters deliverable range,
+    # then the tail (90/91) is delivered and handled exactly once each.
+    assert await restarted._poll_batch() == "ok"
+    assert restarted._offset == 143_194_028
+    assert restarted._offset_regression_streak == 1
+    butler.handle_message.assert_not_awaited()
+    expected_offset = 143_194_028
+    stride = 1_000_000
+    polls = 1
+    while restarted._offset > 90 and polls < 20:
+        assert await restarted._poll_batch() == "ok"
+        polls += 1
+        if restarted._offset_regression_streak >= 2:
+            expected_offset = max(1, expected_offset - stride)
+            stride *= 2
+            assert restarted._offset == expected_offset, (
+                f"poll {polls}: offset {restarted._offset} != {expected_offset}"
+            )
+            assert _poll_state(db_path) == expected_offset
+    assert restarted._offset <= 90, f"offset never reached deliverable range: {restarted._offset}"
+    # One more poll delivers the tail and handles 90/91 exactly once each.
+    assert await restarted._poll_batch() == "ok"
+    assert butler.handle_message.await_count == 2
+    assert restarted._offset == 92
+    assert _poll_state(db_path) == 92
+    # A further poll idles: no re-execution, no further regression.
+    assert await restarted._poll_batch() == "ok"
+    assert butler.handle_message.await_count == 2
+    assert restarted._offset == 92
     await restarted.stop()
 
 
