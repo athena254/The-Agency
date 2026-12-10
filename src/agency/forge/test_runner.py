@@ -68,6 +68,45 @@ def detect_language(root: str | Path) -> Language:
     return "python"
 
 
+_COMPONENT_MARKERS: tuple[tuple[str, Language], ...] = (
+    ("go.mod", "go"),
+    ("Cargo.toml", "rust"),
+    ("package.json", "node"),
+)
+
+_MAX_COMPONENT_DEPTH = 12
+
+
+def _detect_component(root: Path, test_path: str) -> tuple[Language, Path] | None:
+    """Find a non-python manifest enclosing ``test_path`` below ``root``.
+
+    Walks from the test path's directory up toward (but excluding) the repo
+    root, bounded by ``_MAX_COMPONENT_DEPTH``. Returns ``(language,
+    relative_component_root)`` for the nearest enclosing manifest, or None.
+    """
+    raw = Path(test_path)
+    if raw.is_absolute():
+        try:
+            relative = raw.relative_to(root)
+        except ValueError:
+            return None
+    else:
+        relative = raw
+    parts = relative.parts
+    if not parts or ".." in parts:
+        return None
+    dir_parts = parts if (root.joinpath(*parts)).is_dir() else parts[:-1]
+    current = root.joinpath(*dir_parts) if dir_parts else root
+    for _ in range(_MAX_COMPONENT_DEPTH):
+        if current == root:
+            break
+        for marker, language in _COMPONENT_MARKERS:
+            if (current / marker).is_file():
+                return language, current.relative_to(root)
+        current = current.parent
+    return None
+
+
 def build_test_command(
     language: str,
     test_paths: list[str],
@@ -258,16 +297,31 @@ def run_tests(
     timeout_s: int = 120,
     extra_args: list[str] | None = None,
     overlay_root: str | Path | None = None,
+    language: str | None = None,
 ) -> TestReport:
     real_root = _resolve_root(root)
     if not isinstance(test_paths, list) or any(not isinstance(p, str) for p in test_paths):
         raise ValueError("test_paths must be a list of strings")
     if timeout_s <= 0 or timeout_s > MAX_TEST_TIMEOUT_S:
         raise ValueError(f"timeout_s must be in (0, {MAX_TEST_TIMEOUT_S}]")
+    if language is not None and language not in {"python", "node", "go", "rust"}:
+        raise ValueError(f"language must be one of python/node/go/rust, got {language!r}")
 
     report_id = str(uuid4())
     created_at = datetime.now(UTC)
-    language = detect_language(real_root)
+    explicit_language = language
+    language = explicit_language if explicit_language is not None else detect_language(real_root)
+    component_root = Path(".")
+    if test_paths:
+        component = _detect_component(real_root, test_paths[0])
+        if component is not None:
+            component_language, component_rel = component
+            if explicit_language is not None:
+                if component_language == language:
+                    component_root = component_rel
+            elif language == "python":
+                language = component_language
+                component_root = component_rel
     built = build_test_command(language, list(test_paths), extra_args)
     if built is None:
         tool = {"node": "npm", "go": "go", "rust": "cargo"}.get(language, language)
@@ -288,7 +342,9 @@ def run_tests(
     if copy_error is None:
         copy_error = overlay_fixtures(overlay_root, workdir)
     if copy_error is None:
-        adapter_note = prepare_dependencies(real_root, workdir, language)
+        adapter_note = prepare_dependencies(
+            real_root / component_root, workdir / component_root, language
+        )
         if adapter_note.startswith("node_modules junction failed"):
             copy_error = adapter_note
     if copy_error is not None:
@@ -305,6 +361,9 @@ def run_tests(
             note=copy_error,
         )
 
+    run_dir = workdir / component_root
+    test_cwd = run_dir if run_dir.is_dir() else workdir
+
     start = time.monotonic()
     try:
         env = dict(os.environ)
@@ -315,7 +374,7 @@ def run_tests(
             )
         proc = subprocess.run(
             command,
-            cwd=str(workdir),
+            cwd=str(test_cwd),
             capture_output=True,
             text=True,
             timeout=timeout_s,

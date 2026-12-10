@@ -640,3 +640,10 @@ operator watches, records gaps here, and routes fixes to specialist subagents.
   попытки with no partial landing, costing one attempt. Mitigation in flight:
   rely on retries with failure-tail feedback; if attempts exhaust, the operator
   salvages by re-scoping the job to the edit lane.
+- **SG-6. Forge test gate runs the repo suite, not the component suite.**
+  Sentinel Go attempt 2 (two-phase edit lane): files created, inspection and
+  security PASS, but Forge reported tests=FAIL while `go test ./...` passes in
+  the component directory. The test runner appears to run the Python suite (or a
+  repo-root command) instead of the job's Go tests. Job recorded FAILED despite
+  a green component. Fix: test command must be resolvable per job (e.g. from
+  test_paths' language) or explicitly overridable at submit.
