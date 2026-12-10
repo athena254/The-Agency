@@ -361,12 +361,13 @@ async def test_corrupt_persisted_offset_regresses_and_replays_tail_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Live wedge #2: data/telegram_poll.db held offset 143194028 while this
-    # bot's real updates are ~80M. A fresh poller resumed with that offset:
-    # getUpdates(offset=143194028) returns EMPTY batches forever (newer
-    # updates starve), while Telegram keeps redelivering the unconfirmed
-    # tail into duplicate-skip. Two consecutive lagging batches (empty
-    # counts) must regress the persisted offset to base-margin, clear
-    # _seen, and replay the tail through the handler exactly once each.
+    # bot's real updates are ~80M. A fresh poller resumed with that offset.
+    # Telegram still redelivers the unconfirmed tail below the offset as
+    # NON-EMPTY lagging batches (live log: batch_max 80771862 vs offset
+    # 143194028). Two consecutive such batches must regress the persisted
+    # offset to newest+1, clear _seen, and replay the tail through the
+    # handler exactly once each. Empty batches must NEVER regress (sparse
+    # global ids make idle-empty indistinguishable from starvation).
     db_path = str(tmp_path / "poll.db")
     _make_nonbeta_bot(tmp_path, monkeypatch, db_path)  # create poll-state table
     with sqlite3.connect(db_path) as conn:  # seed the corrupt offset
@@ -384,39 +385,37 @@ async def test_corrupt_persisted_offset_regresses_and_replays_tail_once(
     update90 = {"update_id": 90, **_update(101, "hello")}
     update91 = {"update_id": 91, **_update(101, "again")}
     calls: list[int | None] = []
-    restarted._handler._adapter.get_updates = _offset_aware(  # type: ignore[method-assign]
-        [update90, update91], calls
-    )
+
+    async def _redelivering(offset: int | None = None, **_kwargs: Any) -> list[dict[str, Any]]:
+        # Real Telegram semantics: updates below the offset that were never
+        # confirmed (offset never passed over them in a getUpdates call)
+        # are redelivered even when the offset sits beyond every update.
+        calls.append(offset)
+        tail = [u for u in (update90, update91) if offset is None or int(u["update_id"]) < offset]
+        if tail:
+            return tail
+        return [u for u in (update90, update91) if offset is None or int(u["update_id"]) >= offset]
+
+    restarted._handler._adapter.get_updates = _redelivering  # type: ignore[method-assign]
     restarted._seen.update({90, 91})  # stale window from the wedged run
     restarted._running = True
-    # Empty batches while the offset is corrupt-future: batch 1 arms the
-    # streak, batch 2 steps back by the margin stride; each further empty
-    # batch doubles the stride until the offset enters deliverable range,
-    # then the tail (90/91) is delivered and handled exactly once each.
+    # Batch 1 delivers the lagging tail (max 91 << offset): streak arms,
+    # duplicates stay duplicate-skipped under the monotonic guard.
     assert await restarted._poll_batch() == "ok"
     assert restarted._offset == 143_194_028
     assert restarted._offset_regression_streak == 1
     butler.handle_message.assert_not_awaited()
-    expected_offset = 143_194_028
-    stride = 1_000_000
-    polls = 1
-    while restarted._offset > 90 and polls < 20:
-        assert await restarted._poll_batch() == "ok"
-        polls += 1
-        if restarted._offset_regression_streak >= 2:
-            expected_offset = max(1, expected_offset - stride)
-            stride *= 2
-            assert restarted._offset == expected_offset, (
-                f"poll {polls}: offset {restarted._offset} != {expected_offset}"
-            )
-            assert _poll_state(db_path) == expected_offset
-    assert restarted._offset <= 90, f"offset never reached deliverable range: {restarted._offset}"
-    # One more poll delivers the tail and handles 90/91 exactly once each.
+    # Batch 2 (same lagging tail): streak hits 2 -> regress persisted
+    # offset to newest+1=92, clear _seen, then the SAME batch falls
+    # through and handles 90/91 exactly once each.
     assert await restarted._poll_batch() == "ok"
-    assert butler.handle_message.await_count == 2
     assert restarted._offset == 92
     assert _poll_state(db_path) == 92
-    # A further poll idles: no re-execution, no further regression.
+    assert butler.handle_message.await_count == 2
+    # Empty polls at the healthy offset must never regress it further
+    # (sparse global ids: idle-empty looks identical to starvation).
+    assert await restarted._poll_batch() == "ok"
+    assert restarted._offset == 92
     assert await restarted._poll_batch() == "ok"
     assert butler.handle_message.await_count == 2
     assert restarted._offset == 92

@@ -48,16 +48,19 @@ _MAX_SEEN_IDS = 1000
 _MAX_BACKOFF_SECONDS = 30.0
 # A persisted offset far ahead of this bot's real update stream is corrupt
 # (e.g. copied from a different bot/DB): getUpdates(offset=<huge>) then
-# starves every newer update (empty batches), while any unconfirmed tail is
-# redelivered into duplicate-skip forever. After _OFFSET_REGRESSION_STREAK
-# consecutive batches whose newest delivered update_id lags the offset by
-# more than _OFFSET_REGRESSION_MARGIN — including EMPTY batches, which are
-# exactly what a future offset produces — step the persisted offset back.
-# Each further lagging batch steps back again with a doubling stride
-# (margin, 2x, 4x, ...), so an arbitrary gap (the live case was ~62M)
-# closes in O(log gap) polls instead of one margin at a time; the first
-# non-empty batch caps the jump at newest+1. Healthy batches reset the
-# streak. The margin absorbs id-ordering slack for healthy pollers.
+# starves every newer update, while any unconfirmed tail is redelivered
+# into duplicate-skip forever. Detection is NON-EMPTY batches only: after
+# _OFFSET_REGRESSION_STREAK consecutive batches whose newest delivered
+# update_id lags the offset by more than _OFFSET_REGRESSION_MARGIN, step
+# the persisted offset back to newest+1. Empty batches NEVER count —
+# Telegram update ids are a global sparse sequence, so an empty batch at a
+# healthy offset looks identical to starvation, and stepping back on
+# empties would regress a good offset forever (live-verified bug). The
+# corrupt-future case still heals: Telegram redelivers the unconfirmed
+# tail (< offset) as non-empty batches, which trip the guard. The margin
+# absorbs id-ordering slack for healthy pollers; any non-lagging batch
+# resets the streak, and a successful regression disarms until the next
+# lagging streak.
 _OFFSET_REGRESSION_MARGIN = 1_000_000
 _OFFSET_REGRESSION_STREAK = 2
 
@@ -147,7 +150,6 @@ class TelegramBot:
         self._running = False
         self._offset: int | None = None
         self._offset_regression_streak = 0
-        self._offset_regression_stride = _OFFSET_REGRESSION_MARGIN
         self._seen: set[int] = set()
         self._poll_db_path: str | None = None
         self._poll_conn: sqlite3.Connection | None = None
@@ -245,54 +247,50 @@ class TelegramBot:
         self._persist_offset(next_offset)
         self._offset = next_offset
 
-    def _maybe_regress_corrupt_offset(self, batch_max_update_id: int) -> None:
-        """Detect a corrupt persisted offset starving the poller; step back.
+    def _maybe_regress_corrupt_offset(self, batch_max_update_id: int | None) -> bool:
+        """Detect a corrupt persisted offset starving the poller; regress once.
 
-        If the persisted offset sits more than _OFFSET_REGRESSION_MARGIN past
-        the newest update Telegram still delivers — including empty batches,
-        which is what a future offset yields — for
-        _OFFSET_REGRESSION_STREAK consecutive batches, the stored offset
-        cannot belong to this bot's update stream (copied DB, token swap).
-        Regress persist-before-advance and clear _seen so updates replay
-        through the normal handler paths (allowlist/idempotency still
-        apply) instead of being duplicate-skipped. The step doubles each
-        further lagging batch (margin, 2x, 4x, ...) so an arbitrary gap
-        closes in O(log gap) polls; a non-empty batch caps the landing at
-        newest+1. Healthy batches reset the streak. Raises on persist
-        failure; caller backs off fail-closed.
+        ``batch_max_update_id`` is None for empty batches. Empty batches
+        never count: with sparse global update ids, an idle poller at a
+        healthy offset receives empty batches forever, indistinguishable
+        from starvation — stepping back on empties regresses a good offset
+        without bound (live-verified). Only non-empty batches whose newest
+        id lags the offset by more than _OFFSET_REGRESSION_MARGIN count;
+        after _OFFSET_REGRESSION_STREAK consecutive such batches the stored
+        offset cannot belong to this bot's stream (copied DB, token swap):
+        regress persist-before-advance to newest+1 — confirming the whole
+        redelivered tail — and clear _seen so the tail replays through the
+        normal handler paths (allowlist/idempotency still apply) instead
+        of being duplicate-skipped. The corrupt-future case still heals:
+        Telegram redelivers the unconfirmed tail below the offset as
+        non-empty batches. A successful regression disarms (streak reset);
+        a fresh lagging streak is required to regress again. Returns True
+        only when this call regressed, so the caller treats this batch's
+        updates as the replay (their ids are < the new offset and would
+        otherwise be offset-skipped). Raises on persist failure; caller
+        backs off fail-closed.
         """
         assert self._offset is not None
+        if batch_max_update_id is None:
+            return False
         if batch_max_update_id >= self._offset - _OFFSET_REGRESSION_MARGIN:
             self._offset_regression_streak = 0
-            self._offset_regression_stride = _OFFSET_REGRESSION_MARGIN
-            return
+            return False
         self._offset_regression_streak += 1
         if self._offset_regression_streak < _OFFSET_REGRESSION_STREAK:
-            return
-        stride = self._offset_regression_stride
-        stepped_back = max(1, self._offset - stride)
-        # Non-empty batch: land at newest+1 once that is below the stepped
-        # position (confirming the whole delivered tail).
-        if batch_max_update_id > 0:
-            regressed_to = min(stepped_back, batch_max_update_id + 1)
-        else:
-            regressed_to = stepped_back
-        if regressed_to >= self._offset:
-            self._offset_regression_stride = stride * 2
-            return
+            return False
+        regressed_to = batch_max_update_id + 1
         self._persist_offset(regressed_to)
         logger.error(
             "telegram_poll_offset_regressed",
             from_offset=self._offset,
             to_offset=regressed_to,
             batch_max_update_id=batch_max_update_id,
-            stride=stride,
         )
         self._offset = regressed_to
         self._seen.clear()
-        # Stay armed: if the next batch still lags (gap not yet closed),
-        # the next step uses the doubled stride. Healthy batches reset.
-        self._offset_regression_stride = stride * 2
+        self._offset_regression_streak = 0
+        return True
 
     def _remember_seen(self, update_id: int) -> None:
         """Record update_id in the bounded replay window."""
@@ -382,13 +380,19 @@ class TelegramBot:
             await asyncio.sleep(delay)
             return "transient"
         valid_ids = [uid for uid in (_extract_update_id(u) for u in updates) if uid is not None]
-        # Empty batches count too: getUpdates(offset=<corrupt future>) returns
-        # nothing forever, which is exactly the starvation this guard heals.
-        # For an empty batch pass 0 so the lag check always trips and the
-        # regression target falls back to base-margin (see helper).
+        # Empty batches pass None and never trigger regression (see helper):
+        # sparse global update ids make idle-empty indistinguishable from
+        # starvation. The corrupt-future case heals via the non-empty
+        # redelivered tail Telegram sends below a future offset. When this
+        # batch itself regressed the offset, its updates are the replay:
+        # skip the offset-based duplicate check for them (their ids are
+        # below the new offset by construction) — _seen was just cleared.
+        batch_is_replay = False
         if self._offset is not None:
             try:
-                self._maybe_regress_corrupt_offset(max(valid_ids) if valid_ids else 0)
+                batch_is_replay = self._maybe_regress_corrupt_offset(
+                    max(valid_ids) if valid_ids else None
+                )
             except Exception as exc:  # noqa: BLE001 — durable commit failed.
                 self._consecutive_failures += 1
                 delay = self._backoff_delay()
@@ -405,7 +409,9 @@ class TelegramBot:
             if update_id is None:
                 logger.warning("telegram_poll_malformed_update")
                 continue
-            if update_id in self._seen or (self._offset is not None and update_id < self._offset):
+            if not batch_is_replay and (
+                update_id in self._seen or (self._offset is not None and update_id < self._offset)
+            ):
                 logger.info("telegram_poll_duplicate_skipped", update_id=update_id)
                 # Offset IS the acknowledgement: confirm past the duplicate
                 # or Telegram redelivers it on every poll (immediately, no
