@@ -114,6 +114,47 @@ def test_language_override_wins(tmp_path: Path) -> None:
         assert report.gate == "PASS", (report.stdout, report.stderr, report.note)
 
 
+def test_detect_php_in_component_when_root_is_python(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+    comp = tmp_path / "components" / "php-users"
+    (comp / "tests").mkdir(parents=True)
+    (comp / "composer.json").write_text('{"name":"x/y"}', encoding="utf-8")
+    (comp / "tests" / "store_test.php").write_text('<?php echo "PASS";\n', encoding="utf-8")
+
+    report = test_runner.run_tests(repo_root(tmp_path), ["components/php-users/tests/store_test.php"])
+
+    assert report.language == "php"
+    if shutil.which("php"):
+        assert report.gate == "PASS", (report.stdout, report.stderr, report.note)
+    else:
+        assert report.gate == "SKIP"
+
+
+def repo_root(p: Path) -> Path:
+    return p
+
+
+def test_detect_cpp_in_component_when_root_is_python(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+    comp = tmp_path / "components" / "cpp-logparser"
+    (comp / "tests").mkdir(parents=True)
+    (comp / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.16)\nproject(x)\n"
+        "add_executable(parser_test tests/parser_test.cpp)\n"
+        "enable_testing()\nadd_test(NAME parser_test COMMAND parser_test)\n",
+        encoding="utf-8",
+    )
+    (comp / "tests" / "parser_test.cpp").write_text("int main(){return 0;}\n", encoding="utf-8")
+
+    report = test_runner.run_tests(repo_root(tmp_path), ["components/cpp-logparser/tests/parser_test.cpp"])
+
+    assert report.language == "cpp"
+    if shutil.which("cmake") is None or shutil.which("g++") is None:
+        assert report.gate == "SKIP"
+    else:
+        assert report.gate == "PASS", (report.stdout, report.stderr, report.note)
+
+
 def test_root_python_unchanged(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
 
