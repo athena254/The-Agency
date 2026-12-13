@@ -49,7 +49,7 @@ _IGNORED_NAMES = frozenset(
 
 TestGate = Literal["PASS", "FAIL", "ERROR", "TIMEOUT", "SKIP"]
 
-Language = Literal["python", "node", "go", "rust"]
+Language = Literal["python", "node", "go", "rust", "php", "cpp", "c"]
 
 _MARKERS: tuple[tuple[str, Language], ...] = (
     ("pyproject.toml", "python"),
@@ -72,6 +72,8 @@ _COMPONENT_MARKERS: tuple[tuple[str, Language], ...] = (
     ("go.mod", "go"),
     ("Cargo.toml", "rust"),
     ("package.json", "node"),
+    ("composer.json", "php"),
+    ("CMakeLists.txt", "cpp"),
 )
 
 _MAX_COMPONENT_DEPTH = 12
@@ -129,6 +131,21 @@ def build_test_command(
         if cargo is None:
             return None
         return [cargo, "test", *args]
+    if language == "php":
+        php = shutil.which("php")
+        if php is None:
+            return None
+        # test_paths are php scripts (e.g. tests/store_test.php); run the
+        # first one — php test scripts are single-entry by convention.
+        scripts = [p for p in test_paths if p.endswith(".php")] or list(test_paths)
+        return [php, *scripts[:1], *args]
+    if language == "cpp":
+        cmake = shutil.which("cmake")
+        if cmake is None or (shutil.which("g++") is None and shutil.which("c++") is None):
+            return None
+        # Single argv cannot chain configure+build+ctest; run_tests executes
+        # cpp via _run_cpp_tests instead. This branch is never used directly.
+        return [cmake, "--version"]
     return [sys.executable, "-m", "pytest", *test_paths, *args]
 
 
@@ -304,8 +321,10 @@ def run_tests(
         raise ValueError("test_paths must be a list of strings")
     if timeout_s <= 0 or timeout_s > MAX_TEST_TIMEOUT_S:
         raise ValueError(f"timeout_s must be in (0, {MAX_TEST_TIMEOUT_S}]")
-    if language is not None and language not in {"python", "node", "go", "rust"}:
-        raise ValueError(f"language must be one of python/node/go/rust, got {language!r}")
+    if language is not None and language not in {"python", "node", "go", "rust", "php", "cpp", "c"}:
+        raise ValueError(
+            f"language must be one of python/node/go/rust/php/cpp/c, got {language!r}"
+        )
 
     report_id = str(uuid4())
     created_at = datetime.now(UTC)
@@ -322,9 +341,23 @@ def run_tests(
             elif language == "python":
                 language = component_language
                 component_root = component_rel
-    built = build_test_command(language, list(test_paths), extra_args)
+    # PHP scripts run with cwd=component_root, so the script path must be
+    # relative to it (test_paths arrive repo-relative).
+    effective_test_paths = list(test_paths)
+    if language == "php" and component_root != Path(".") and test_paths:
+        scripts = [p for p in test_paths if p.endswith(".php")] or list(test_paths)
+        rebased = []
+        for script in scripts[:1]:
+            try:
+                rebased.append(Path(script).relative_to(component_root).as_posix())
+            except ValueError:
+                rebased.append(Path(script).name)
+        effective_test_paths = rebased
+    built = build_test_command(language, effective_test_paths, extra_args)
     if built is None:
-        tool = {"node": "npm", "go": "go", "rust": "cargo"}.get(language, language)
+        tool = {"node": "npm", "go": "go", "rust": "cargo", "php": "php", "cpp": "cmake"}.get(
+            language, language
+        )
         return TestReport(
             report_id=report_id,
             created_at=created_at,
@@ -372,15 +405,38 @@ def run_tests(
             env["PYTHONPATH"] = str(src_dir) + (
                 os.pathsep + env.get("PYTHONPATH", "") if env.get("PYTHONPATH") else ""
             )
-        proc = subprocess.run(
-            command,
-            cwd=str(test_cwd),
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            check=False,
-            env=env,
-        )
+        if language == "cpp":
+            cmake = shutil.which("cmake") or "cmake"
+            ctest = shutil.which("ctest") or "ctest"
+            steps: list[tuple[list[str], str]] = [
+                ([cmake, "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release"], str(test_cwd)),
+                ([cmake, "--build", "build"], str(test_cwd)),
+                ([ctest, "--test-dir", "build", "--output-on-failure"], str(test_cwd)),
+            ]
+            proc = None
+            for argv, cwd in steps:
+                proc = subprocess.run(
+                    argv,
+                    cwd=cwd,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_s,
+                    check=False,
+                    env=env,
+                )
+                if proc.returncode != 0:
+                    break
+            assert proc is not None
+        else:
+            proc = subprocess.run(
+                command,
+                cwd=str(test_cwd),
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+                env=env,
+            )
         duration = time.monotonic() - start
         stdout = (proc.stdout or "")[:MAX_OUTPUT_BYTES]
         stderr = (proc.stderr or "")[:MAX_OUTPUT_BYTES]

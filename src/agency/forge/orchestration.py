@@ -36,7 +36,7 @@ from agency.forge.assignment_policy import (
 from agency.forge.backlog import BacklogStore, slice_prd
 from agency.forge.cost import CostStore, record_cost
 from agency.forge.evidence import EvidenceReport, EvidenceStore
-from agency.forge.external_agent import ExternalAgentReport
+from agency.forge.external_agent import ExternalAgentReport, _failure_detail
 from agency.forge.merge_queue import MergeQueueReport, MergeQueueStore, evaluate_merge
 from agency.forge.observability import JobTrace, make_trace
 from agency.forge.repository_map_config import load_config
@@ -1120,25 +1120,56 @@ class BlacksmithOps:
                         test_paths=list(job.test_paths) or None,
                         language=job.language,
                         acceptance=job.acceptance,
+                        failure_tail=job.failure_detail if job.attempts > 1 else "",
                     )
 
                 if job.role == "striker" and not job.apprentice_scaffold:
                     report = _strike()
                 else:
                     report = _apprentice(job.apprentice_scaffold)
-                    if report.gate != "PASS" and not job.apprentice_scaffold:
+                    if job.apprentice_scaffold and report.gate != "PASS":
+                        # Scaffold parity: the fixed file-plan lane failed
+                        # (typically one file returned unparsable). Give the
+                        # bounded-edit lane ONE shot with the same task before
+                        # spending the striker fallback — the edit lane's file
+                        # phase uses a different contract shape entirely.
+                        logger.warning(
+                            "blacksmith.scaffold_edit_retry",
+                            job_id=job.job_id,
+                            detail=report.failure_detail[:200],
+                        )
+                        retry_report = _apprentice(False)
+                        if retry_report.gate == "PASS" or retry_report.changed_paths:
+                            report = retry_report
+                    if report.gate != "PASS":
                         from agency.forge.fleet import is_infrastructure_failure
 
-                        if is_infrastructure_failure(report) or not report.changed_paths:
+                        # Bounded strike budget: at most ONE striker fallback
+                        # per attempt budget. A second identical infrastructure
+                        # failure blocks honestly instead of burning attempts.
+                        strike_spent = "apprentice_fallback" in (job.failure_detail or "")
+                        if (
+                            is_infrastructure_failure(report) or not report.changed_paths
+                        ) and not strike_spent:
                             logger.warning(
                                 "blacksmith.apprentice_fallback",
                                 job_id=job.job_id,
                                 reason="infra" if is_infrastructure_failure(report) else "no-changes",
                                 detail=report.failure_detail[:200],
                             )
-                            report = _strike()
+                            strike_report = _strike()
+                            if strike_report.gate != "PASS":
+                                strike_report = strike_report.model_copy(
+                                    update={
+                                        "failure_detail": (
+                                            "apprentice_fallback: "
+                                            + (strike_report.failure_detail or "")[:400]
+                                        )
+                                    }
+                                )
+                            report = strike_report
         except Exception as exc:  # noqa: BLE001 - a worker crash must fail the job honestly
-            detail = f"{type(exc).__name__}: {exc}"[:MAX_DETAIL_CHARS]
+            detail = f"worker_exception: {type(exc).__name__}: {exc}"[:MAX_DETAIL_CHARS]
             failed = self._transition(
                 job.model_copy(update={"failure_detail": detail}),
                 JobState.FAILED,
@@ -1235,7 +1266,13 @@ class BlacksmithOps:
                 return None
             return self._maybe_block(failed)
         if str(report.gate) != "PASS":
-            detail = (report.failure_detail or f"gate {report.gate}")[:MAX_DETAIL_CHARS]
+            existing = report.failure_detail or f"gate {report.gate}"
+            detail = f"{gate_breakdown(report)} | {existing}"
+            # Bounded-strike ledger: once the striker fallback has been spent
+            # for this job, the marker survives retry overwrites so the next
+            # attempt does not strike again (see dispatch fallback budget).
+            if "apprentice_fallback" in (job.failure_detail or "") and "apprentice_fallback" not in detail:
+                detail = f"apprentice_fallback | {detail}"
             citations = _review_citations(report.review)
             if citations:
                 detail = f"{detail} | review findings: {citations}"
@@ -1509,6 +1546,29 @@ class BlacksmithOps:
             store.close()
 
 
+def gate_breakdown(report: ExternalAgentReport) -> str:
+    """Render the gate verdicts a FAIL detail must never lose.
+
+    Pure rendering only: inspection/security gates, tests/review gates
+    (``not_run`` when absent) and caveats, plus a bounded tests output tail
+    when tests did not pass. The truncated worker stdout in
+    ``report.failure_detail`` alone is not reproducible — this names which
+    gate actually failed.
+    """
+    tests_gate = report.tests.gate if report.tests is not None else "not_run"
+    review_gate = report.review.gate if report.review is not None else "not_run"
+    breakdown = (
+        f"inspection={report.inspection.gate} security={report.security.gate} "
+        f"tests={tests_gate} review={review_gate} "
+        f"caveats=[{','.join(report.caveats)}]"
+    )
+    if report.tests is not None and report.tests.gate != "PASS":
+        tail = _failure_detail(report.tests.stdout, report.tests.stderr, limit=300)
+        if tail:
+            breakdown = f"{breakdown} tests_tail: {tail}"
+    return breakdown
+
+
 def _review_citations(review: ReviewReport | None, limit: int = 5) -> str:
     """Bounded structured citations of a review's blocking findings.
 
@@ -1530,6 +1590,7 @@ __all__ = [
     "BlacksmithStatus",
     "ForgeJob",
     "JobState",
+    "gate_breakdown",
     "heartbeat_age_s",
     "lease_state",
     "trace_from_report",

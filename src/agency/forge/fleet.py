@@ -25,6 +25,8 @@ logger = structlog.get_logger(__name__)
 # verdict about the code. Matched case-insensitively against failure_detail.
 _INFRA_MARKERS: tuple[re.Pattern[str], ...] = (
     re.compile(r"llm call failed", re.IGNORECASE),
+    re.compile(r"unparsable output", re.IGNORECASE),
+    re.compile(r"returned unparsable", re.IGNORECASE),
     re.compile(r"no apprentice llm configured", re.IGNORECASE),
     re.compile(r"review_llm_call_failed", re.IGNORECASE),
     re.compile(r"\b503\b"),

@@ -252,3 +252,27 @@ def test_review_fallback_failure_still_fails_closed(tmp_path, monkeypatch) -> No
     report = run_review(repo, ["a.py"], use_llm=True, llm=_AllDown(), fallback_llm=_AllDown())
     assert report.gate == "FAIL"
     assert "review_fallback_judge" not in report.caveats
+
+
+def test_unparsable_output_is_infrastructure() -> None:
+    report = _report(
+        "FAIL",
+        failure="test_app.py: apprentice returned unparsable output (file contract)",
+    ).model_copy(update={"changed_paths": ()})
+    assert report.changed_paths == ()
+    assert is_infrastructure_failure(report) is True
+
+
+def test_edit_contract_unparsable_is_infrastructure() -> None:
+    report = _report(
+        "FAIL",
+        failure="apprentice returned unparsable output (edit contract)",
+    ).model_copy(update={"changed_paths": ()})
+    assert report.changed_paths == ()
+    assert is_infrastructure_failure(report) is True
+
+
+def test_genuine_test_failure_not_infrastructure() -> None:
+    report = _report("FAIL", failure="1 failed, 25 passed")
+    assert report.changed_paths
+    assert is_infrastructure_failure(report) is False

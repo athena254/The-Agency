@@ -390,7 +390,7 @@ def test_retry_carries_failure_tail(tmp_path) -> None:
         ops.submit("Add x", "Add function x", FAKE_REPO, role="striker")
         first = ops.dispatch_next()
         assert first is not None and first.state is JobState.FAILED
-        assert first.failure_detail == "boom"
+        assert first.failure_detail.endswith("| boom")
         second = ops.dispatch_next()
         assert second is not None and second.state is JobState.AWAITING_HUMAN
         assert "RETRY NOTE" in tasks[1]
@@ -453,4 +453,51 @@ def test_dispatch_records_one_cost_entry_per_attempt(tmp_path) -> None:
         assert entries[0].cost == 0.0
     finally:
         costs.close()
+        ops.close()
+
+
+def test_failed_gate_records_gate_breakdown(tmp_path) -> None:
+    from agency.forge.test_runner import TestReport
+
+    failing_tests = TestReport(
+        report_id=str(uuid4()),
+        created_at=datetime.now(UTC),
+        root="D:/fake/worktree",
+        workdir="D:/fake/worktree",
+        command=("python", "-m", "pytest"),
+        gate="FAIL",
+        returncode=1,
+        duration_s=0.5,
+        stdout="1 failed, 25 passed\nAssertionError: boom",
+        stderr="",
+    )
+    report = _report("FAIL", changed=("src/x.py",), failure="tests failed").model_copy(
+        update={"tests": failing_tests}
+    )
+
+    def runner(*a, **k):
+        return report
+
+    ops, _ = _ops(tmp_path, runner)
+    try:
+        ops.submit("Add x", "Add function x", FAKE_REPO, role="striker")
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.FAILED
+        assert "inspection=PASS" in done.failure_detail
+        assert "security=PASS" in done.failure_detail
+        assert "tests=FAIL" in done.failure_detail
+        assert "review=not_run" in done.failure_detail
+        assert "AssertionError: boom" in done.failure_detail
+    finally:
+        ops.close()
+
+
+def test_pass_gate_detail_unchanged(tmp_path) -> None:
+    ops, _ = _ops(tmp_path, lambda *a, **k: _report())
+    try:
+        ops.submit("Add x", "Add function x", FAKE_REPO, role="striker")
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.AWAITING_HUMAN
+        assert done.failure_detail == ""
+    finally:
         ops.close()
