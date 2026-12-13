@@ -36,7 +36,7 @@ from agency.forge.assignment_policy import (
 from agency.forge.backlog import BacklogStore, slice_prd
 from agency.forge.cost import CostStore, record_cost
 from agency.forge.evidence import EvidenceReport, EvidenceStore
-from agency.forge.external_agent import ExternalAgentReport
+from agency.forge.external_agent import ExternalAgentReport, _failure_detail
 from agency.forge.merge_queue import MergeQueueReport, MergeQueueStore, evaluate_merge
 from agency.forge.observability import JobTrace, make_trace
 from agency.forge.repository_map_config import load_config
@@ -1126,7 +1126,7 @@ class BlacksmithOps:
                     report = _strike()
                 else:
                     report = _apprentice(job.apprentice_scaffold)
-                    if report.gate != "PASS" and not job.apprentice_scaffold:
+                    if report.gate != "PASS":
                         from agency.forge.fleet import is_infrastructure_failure
 
                         if is_infrastructure_failure(report) or not report.changed_paths:
@@ -1138,7 +1138,7 @@ class BlacksmithOps:
                             )
                             report = _strike()
         except Exception as exc:  # noqa: BLE001 - a worker crash must fail the job honestly
-            detail = f"{type(exc).__name__}: {exc}"[:MAX_DETAIL_CHARS]
+            detail = f"worker_exception: {type(exc).__name__}: {exc}"[:MAX_DETAIL_CHARS]
             failed = self._transition(
                 job.model_copy(update={"failure_detail": detail}),
                 JobState.FAILED,
@@ -1235,7 +1235,8 @@ class BlacksmithOps:
                 return None
             return self._maybe_block(failed)
         if str(report.gate) != "PASS":
-            detail = (report.failure_detail or f"gate {report.gate}")[:MAX_DETAIL_CHARS]
+            existing = report.failure_detail or f"gate {report.gate}"
+            detail = f"{gate_breakdown(report)} | {existing}"
             citations = _review_citations(report.review)
             if citations:
                 detail = f"{detail} | review findings: {citations}"
@@ -1509,6 +1510,29 @@ class BlacksmithOps:
             store.close()
 
 
+def gate_breakdown(report: ExternalAgentReport) -> str:
+    """Render the gate verdicts a FAIL detail must never lose.
+
+    Pure rendering only: inspection/security gates, tests/review gates
+    (``not_run`` when absent) and caveats, plus a bounded tests output tail
+    when tests did not pass. The truncated worker stdout in
+    ``report.failure_detail`` alone is not reproducible — this names which
+    gate actually failed.
+    """
+    tests_gate = report.tests.gate if report.tests is not None else "not_run"
+    review_gate = report.review.gate if report.review is not None else "not_run"
+    breakdown = (
+        f"inspection={report.inspection.gate} security={report.security.gate} "
+        f"tests={tests_gate} review={review_gate} "
+        f"caveats=[{','.join(report.caveats)}]"
+    )
+    if report.tests is not None and report.tests.gate != "PASS":
+        tail = _failure_detail(report.tests.stdout, report.tests.stderr, limit=300)
+        if tail:
+            breakdown = f"{breakdown} tests_tail: {tail}"
+    return breakdown
+
+
 def _review_citations(review: ReviewReport | None, limit: int = 5) -> str:
     """Bounded structured citations of a review's blocking findings.
 
@@ -1530,6 +1554,7 @@ __all__ = [
     "BlacksmithStatus",
     "ForgeJob",
     "JobState",
+    "gate_breakdown",
     "heartbeat_age_s",
     "lease_state",
     "trace_from_report",
