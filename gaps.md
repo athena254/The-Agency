@@ -662,4 +662,13 @@ operator watches, records gaps here, and routes fixes to specialist subagents.
   PHP job: 3 dispatch attempts (2 jobs) produced zero component files; the
   striker spent attempts inspecting the repo/ports. Apprentice edit lane also
   failed the multi-file PHP ask. PHP component authored by specialist subagent
-  instead; Forge gap remains open for the fallback loop.
+  instead; Forge gap remains open for the fallback loop. — PARTIALLY FIXED
+  `c5f8485`/`322677f`: two-phase edit lane now creates PHP files reliably
+  (attempt-1 worktree contained verified-good PHP); remaining failure was the
+  test runner invoking pytest on PHP paths (fixed: php/cpp component
+  detection) and Felo 402 quota exhaustion (external).
+- **SG-9. Salvage over-copies stale-base drift.** `forge/salvage.py` copies the
+  full worktree diff vs its base; when the worktree branched from an older main,
+  salvage also lands unrelated drift (modified Go/Rust/TS files, build junk)
+  alongside the intended component. Fix: scope salvage to the job's declared
+  paths (e.g. `components/php-users/**`) when provided.
