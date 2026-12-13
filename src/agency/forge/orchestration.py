@@ -1120,23 +1120,54 @@ class BlacksmithOps:
                         test_paths=list(job.test_paths) or None,
                         language=job.language,
                         acceptance=job.acceptance,
+                        failure_tail=job.failure_detail if job.attempts > 1 else "",
                     )
 
                 if job.role == "striker" and not job.apprentice_scaffold:
                     report = _strike()
                 else:
                     report = _apprentice(job.apprentice_scaffold)
+                    if job.apprentice_scaffold and report.gate != "PASS":
+                        # Scaffold parity: the fixed file-plan lane failed
+                        # (typically one file returned unparsable). Give the
+                        # bounded-edit lane ONE shot with the same task before
+                        # spending the striker fallback — the edit lane's file
+                        # phase uses a different contract shape entirely.
+                        logger.warning(
+                            "blacksmith.scaffold_edit_retry",
+                            job_id=job.job_id,
+                            detail=report.failure_detail[:200],
+                        )
+                        retry_report = _apprentice(False)
+                        if retry_report.gate == "PASS" or retry_report.changed_paths:
+                            report = retry_report
                     if report.gate != "PASS":
                         from agency.forge.fleet import is_infrastructure_failure
 
-                        if is_infrastructure_failure(report) or not report.changed_paths:
+                        # Bounded strike budget: at most ONE striker fallback
+                        # per attempt budget. A second identical infrastructure
+                        # failure blocks honestly instead of burning attempts.
+                        strike_spent = "apprentice_fallback" in (job.failure_detail or "")
+                        if (
+                            is_infrastructure_failure(report) or not report.changed_paths
+                        ) and not strike_spent:
                             logger.warning(
                                 "blacksmith.apprentice_fallback",
                                 job_id=job.job_id,
                                 reason="infra" if is_infrastructure_failure(report) else "no-changes",
                                 detail=report.failure_detail[:200],
                             )
-                            report = _strike()
+                            strike_report = _strike()
+                            if strike_report.gate != "PASS":
+                                strike_report = strike_report.model_copy(
+                                    update={
+                                        "failure_detail": (
+                                            "apprentice_fallback: "
+                                            + (strike_report.failure_detail or "")[:400]
+                                        )
+                                    }
+                                )
+                            report = strike_report
         except Exception as exc:  # noqa: BLE001 - a worker crash must fail the job honestly
             detail = f"worker_exception: {type(exc).__name__}: {exc}"[:MAX_DETAIL_CHARS]
             failed = self._transition(
@@ -1237,6 +1268,11 @@ class BlacksmithOps:
         if str(report.gate) != "PASS":
             existing = report.failure_detail or f"gate {report.gate}"
             detail = f"{gate_breakdown(report)} | {existing}"
+            # Bounded-strike ledger: once the striker fallback has been spent
+            # for this job, the marker survives retry overwrites so the next
+            # attempt does not strike again (see dispatch fallback budget).
+            if "apprentice_fallback" in (job.failure_detail or "") and "apprentice_fallback" not in detail:
+                detail = f"apprentice_fallback | {detail}"
             citations = _review_citations(report.review)
             if citations:
                 detail = f"{detail} | review findings: {citations}"

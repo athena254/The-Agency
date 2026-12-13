@@ -4,9 +4,12 @@
   external runner runs.
 - Apprentice-preferred (role=apprentice, the default): the internal lane
   runs first; on infrastructure failure or empty change set it fails over to
-  the external striker runner in the same dispatch.
+  the external striker runner ONCE per job (bounded strike budget) — repeat
+  identical striker failures block instead of burning attempts.
 - A genuine verdict (tests fail / review rejects with changes present) is
   final: no failover.
+- Retries carry the previous attempt's gate breakdown in the work order
+  (the apprentice edit lane receives it in its prompt too).
 """
 
 from __future__ import annotations
@@ -173,6 +176,82 @@ def test_striker_only_when_asked(tmp_path, monkeypatch):
         assert done is not None
         assert len(calls) == 1
         assert stub.prompts == []  # apprentice never ran
+    finally:
+        ops.close()
+
+
+def test_striker_fallback_bounded_to_one_strike(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    stub = _StubLLM([RuntimeError("503 burst"), RuntimeError("503 burst")])
+    monkeypatch.setattr(apprentice_module, "build_apprentice_llm", lambda: stub)
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    calls = []
+
+    def always_fail(*args, **kwargs):
+        calls.append(1)
+        return _report("FAIL", changed=(), failure="striker exploded")
+
+    ops = BlacksmithOps(tmp_path / "q.db", runner=always_fail, max_retries=2)
+    try:
+        ops.submit("add farewell", "add farewell", str(repo), role="apprentice", route="standard")
+        seen = []
+        for _ in range(3):
+            done = ops.dispatch_next()
+            assert done is not None
+            seen.append((done.state, len(calls)))
+        # attempt 1: apprentice infra -> 1 strike. attempts 2-3: no more strikes.
+        assert seen[0][1] == 1
+        assert seen[1][1] == 1
+        assert seen[2][0] is JobState.BLOCKED
+        assert seen[2][1] == 1
+    finally:
+        ops.close()
+
+
+def test_retry_prompt_carries_previous_gate_breakdown(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    stub = _StubLLM(
+        [
+            _edits([_patch_edit()]),
+            _edits([_patch_edit()]),
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "build_apprentice_llm", lambda: stub)
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+
+    def fail_once(*args, **kwargs):
+        return _report("FAIL", changed=("greet.py",), failure="tests failed")
+
+    ops = BlacksmithOps(tmp_path / "q.db", runner=fail_once, max_retries=2)
+    try:
+        # attempt 1: apprentice verdict FAIL with changes (no strike: genuine
+        # verdict since changed_paths non-empty and not infra) — use a direct
+        # failing edit instead: make the test file fail.
+        (repo / "test_greet.py").write_text(
+            "from greet import greet\n\ndef test_greet():\n    assert greet('a') == 'WRONG'\n",
+            encoding="utf-8",
+        )
+        import subprocess
+
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-m", "t"], check=True, capture_output=True)
+        ops.submit(
+            "add farewell",
+            "add farewell",
+            str(repo),
+            role="apprentice",
+            route="standard",
+            test_paths=("test_greet.py",),
+        )
+        first = ops.dispatch_next()
+        assert first is not None and first.state is JobState.FAILED
+        assert "tests=FAIL" in first.failure_detail
+        second = ops.dispatch_next()
+        assert second is not None
+        # second attempt's apprentice prompt must carry the retry learning
+        assert len(stub.prompts) >= 2
+        assert "RETRY" in stub.prompts[-1] or "previous attempt" in stub.prompts[-1]
+        assert "tests=FAIL" in stub.prompts[-1]
     finally:
         ops.close()
 

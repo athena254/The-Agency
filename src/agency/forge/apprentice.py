@@ -839,6 +839,7 @@ def run_apprentice_edit(
     run_review_flag: bool = True,
     llm: Any = None,
     acceptance: tuple[str, ...] | list[str] = (),
+    failure_tail: str = "",
     **kwargs: Any,
 ) -> ExternalAgentReport:
     """Apprentice edit lane: LLM bounded edits -> gated coding agent -> review.
@@ -905,8 +906,16 @@ def run_apprentice_edit(
         except OSError:
             continue
         snippets.append(f"--- {name} ---\n{text}")
+    retry_note = ""
+    if failure_tail.strip():
+        retry_note = (
+            "\nRETRY NOTE: a previous attempt failed with the gate breakdown below. "
+            "Fix THAT failure; do not repeat the same approach.\n"
+            f"{failure_tail.strip()[:600]}\n"
+        )
     base_prompt = (
         f"Task: {goal}\nAcceptance criteria:\n{criteria or 'satisfy the task'}\n"
+        f"{retry_note}"
         f"Repository files (bounded snippets):\n{chr(10).join(snippets) or '(empty repo)'}"
     )
     edits: list[dict[str, str]] | None = None
