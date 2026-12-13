@@ -58,9 +58,13 @@ export function useScopeGuard() {
 
 export function useWorkspaces() {
   const scope = useScope()
+  const token = useAuth((s) => s.ownerToken)
   return useQuery({
     queryKey: ['mc', scope.session, 'all', 'workspaces'],
     queryFn: ({ signal }) => fetchWorkspaceDirectory(signal),
+    // Locked: the directory is owner-scoped, so polling/focus refetch would
+    // only spam 401s (audit P2-1). Unlocked behaviour is unchanged.
+    enabled: Boolean(token),
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   })

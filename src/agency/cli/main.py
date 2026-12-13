@@ -1037,7 +1037,7 @@ def forge_code(
     task: str = typer.Argument(..., help="Natural-language coding task."),
     repo: str = typer.Option("", "--repo", "-r", help="Repository root (must be a git repo)."),
     agent: str = typer.Option("opencode", "--agent", help="Coding agent: opencode."),
-    model: str = typer.Option("opencode/beam-free", "--model", "-m", help="Model for opencode."),
+    model: str = typer.Option("opencode/muse-ember-1.1-free", "--model", "-m", help="Model for opencode."),
     run_tests: bool = typer.Option(False, "--run-tests", help="Run repository tests after edits."),
     test_path: str = typer.Option("", "--test-path", help="Test path(s) to run (comma-separated)."),
     cleanup: bool = typer.Option(False, "--cleanup", help="Remove the worktree after the run."),
@@ -1371,6 +1371,15 @@ def forge_submit(
         "", "--gold-file", help="Human-owned gold set JSON for risky jobs."
     ),
     results_file: str = typer.Option("", "--results-file", help="Gold-set prompt/output JSON."),
+    apprentice_scaffold: bool = typer.Option(
+        False, "--apprentice-scaffold", help="Submit an internal Apprentice scaffold job."
+    ),
+    scope: str = typer.Option("docs", "--scope", help="docs or code."),
+    contract_sha256: str = typer.Option("", "--contract-sha256", help="Approved contract digest."),
+    acceptance_ids: str = typer.Option(
+        "", "--acceptance-ids", help="Comma-separated acceptance ids."
+    ),
+    language: str = typer.Option("", "--language", help="Worker language hint."),
 ) -> None:
     """Submit one bounded job to the Blacksmith queue (QUEUED, not dispatched)."""
     from agency.forge.orchestration import BlacksmithOps
@@ -1381,8 +1390,25 @@ def forge_submit(
     key = str(job_class or "").strip().lower()
     if key not in ("auto", "trivial", "standard", "risky"):
         raise typer.BadParameter("--class must be auto, trivial, standard or risky")
-    chosen = route_job(title, task) if key == "auto" else resolve_route(key, task)
-    effective_role = role or chosen.role
+    parsed_test_paths = tuple(x.strip() for x in test_paths.split(",") if x.strip())
+    if apprentice_scaffold:
+        if key in ("standard", "risky"):
+            raise typer.BadParameter(
+                "--apprentice-scaffold requires --class trivial (or auto)"
+            )
+        if role and str(role).strip().lower() != "apprentice":
+            raise typer.BadParameter("--apprentice-scaffold requires --role apprentice")
+        if str(scope or "docs").strip() != "code" or not parsed_test_paths:
+            raise typer.BadParameter(
+                "--apprentice-scaffold requires --scope code and --test-paths"
+            )
+        chosen = resolve_route("trivial", task)
+        effective_role = "apprentice"
+        effective_model = ""
+    else:
+        chosen = route_job(title, task) if key == "auto" else resolve_route(key, task)
+        effective_role = role or chosen.role
+        effective_model = chosen.model
     ops = BlacksmithOps(db)
     try:
         job = ops.submit(
@@ -1390,10 +1416,17 @@ def forge_submit(
             task,
             repo,
             acceptance=tuple(x.strip() for x in acceptance.split(",") if x.strip()),
-            test_paths=tuple(x.strip() for x in test_paths.split(",") if x.strip()),
+            test_paths=parsed_test_paths,
+            scope=scope,
+            contract_sha256=contract_sha256,
+            acceptance_ids=tuple(
+                x.strip() for x in acceptance_ids.split(",") if x.strip()
+            ),
+            language=language,
+            apprentice_scaffold=apprentice_scaffold,
             role=effective_role,
             route=chosen.job_class,
-            model=chosen.model,
+            model=effective_model,
             tool_budget=chosen.tool_budget,
             verify_command=verify_command,
             verify_endpoints=tuple(verify_endpoint),
@@ -1413,7 +1446,9 @@ def forge_submit(
 def forge_dispatch(
     db: str = typer.Option("forge_jobs.db", "--db", help="Job database path."),
     command: str = typer.Option(
-        ..., "--command", help="Striker command; {workdir} and {task} are substituted."
+        "",
+        "--command",
+        help="Striker command; {workdir} and {task} are substituted. Optional for internal jobs.",
     ),
     worktree_root: str = typer.Option("", "--worktree-root", help="Optional worktree root."),
     env_file: str = typer.Option("", "--env-file", help="Optional .env to load before review."),
@@ -1428,7 +1463,7 @@ def forge_dispatch(
 
     ops = BlacksmithOps(
         db,
-        command=tuple(shlex.split(command)),
+        command=tuple(shlex.split(command)) if command and command.strip() else None,
         worktree_root=worktree_root or None,
     )
     try:
@@ -1447,7 +1482,9 @@ def forge_dispatch(
 def forge_run(
     db: str = typer.Option("forge_jobs.db", "--db", help="Job database path."),
     command: str = typer.Option(
-        ..., "--command", help="Worker command; {workdir}, {task}, {model} are substituted."
+        "",
+        "--command",
+        help="Worker command; {workdir}, {task}, {model} are substituted. Optional for internal jobs.",
     ),
     worktree_root: str = typer.Option("", "--worktree-root", help="Optional worktree root."),
     env_file: str = typer.Option("", "--env-file", help="Optional .env to load before review."),
@@ -1472,7 +1509,7 @@ def forge_run(
     def factory() -> BlacksmithOps:
         return BlacksmithOps(
             db,
-            command=tuple(shlex.split(command)),
+            command=tuple(shlex.split(command)) if command and command.strip() else None,
             worktree_root=worktree_root or None,
             heartbeat_interval_s=heartbeat_interval,
         )
@@ -2458,7 +2495,7 @@ def loop_run(
         "opencode", "--worker", "-w", help="opencode|hermes|claudecode|codex|pi|cursor."
     ),
     model: str | None = typer.Option(
-        "opencode/beam-free", "--model", "-m", help="Model for the worker."
+        "opencode/muse-ember-1.1-free", "--model", "-m", help="Model for the worker."
     ),
     session_id: str = typer.Option("agency-loop", "--session-id", help="Loop session id."),
     db: str = typer.Option("loop.db", "--db", help="Loop state database path."),
@@ -2538,7 +2575,7 @@ def loop_resume(
         "opencode", "--worker", "-w", help="opencode|hermes|claudecode|codex|pi|cursor."
     ),
     model: str | None = typer.Option(
-        "opencode/beam-free", "--model", "-m", help="Model for the worker."
+        "opencode/muse-ember-1.1-free", "--model", "-m", help="Model for the worker."
     ),
     db: str = typer.Option("loop.db", "--db", help="Loop state database path."),
     worker_timeout: int = typer.Option(7200, "--worker-timeout"),

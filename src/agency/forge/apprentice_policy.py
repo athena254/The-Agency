@@ -1,11 +1,11 @@
 """Bounded apprentice policy for the Forge factory.
 
-The apprentice is an L0 worker: it may take trivial jobs, never risky ones,
-runs under a hard tool-budget cap, and reaches striker work only with recorded
-promotion evidence. The module is pure — no I/O, no LLM, no subprocess. The
-work-order renderer embeds the policy text, and ``enforce_apprentice_policy``
-is the seam a dispatcher can call before handing a job to a worker (it cannot
-be wired inside ``external_agent.py`` from here).
+Apprentice-only forge: the apprentice is the sole worker. It may take trivial
+and standard jobs on the internal lane, never risky ones, under a hard
+tool-budget cap. Promotion evidence still gates standard work under narrowed
+policies. The module is pure — no I/O, no LLM, no subprocess. The work-order
+renderer embeds the policy text, and ``enforce_apprentice_policy`` is the
+seam a dispatcher calls before handing a job to a worker.
 """
 
 from __future__ import annotations
@@ -54,12 +54,13 @@ class PromotionEvidence(BaseModel):
 
 
 class ApprenticePolicy(BaseModel):
-    """Immutable policy values; the default mirrors the trivial routing cap."""
+    """Immutable policy values; the default is apprentice-only (standard work
+    admitted on the internal lane; risky always refused)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     tool_budget_cap: int = Field(default=DEFAULT_TOOL_BUDGET_CAP, ge=0, le=MAX_TOOL_BUDGET_CAP)
-    allowed_classes: tuple[str, ...] = (TRIVIAL_CLASS,)
+    allowed_classes: tuple[str, ...] = (TRIVIAL_CLASS, STANDARD_CLASS)
     refused_classes: tuple[str, ...] = (RISKY_CLASS,)
 
 
@@ -89,11 +90,15 @@ def _evaluate(
     if normalized_role == APPRENTICE_ROLE:
         if normalized_class in policy.refused_classes:
             reasons.append("apprentice_refuses_risky_class")
-        elif normalized_class == STANDARD_CLASS:
-            if promotion_evidence is None or not promotion_evidence.is_sufficient():
-                reasons.append("apprentice_requires_promotion_evidence")
         elif normalized_class not in policy.allowed_classes:
-            reasons.append("apprentice_unknown_job_class")
+            # Standard is admitted by the apprentice-only default policy;
+            # policies that narrow allowed_classes still gate it here, and
+            # sufficient promotion evidence unlocks it under those policies.
+            if normalized_class == STANDARD_CLASS:
+                if promotion_evidence is None or not promotion_evidence.is_sufficient():
+                    reasons.append("apprentice_requires_promotion_evidence")
+            else:
+                reasons.append("apprentice_unknown_job_class")
     return (not reasons), tuple(reasons)
 
 

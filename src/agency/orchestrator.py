@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable, Coroutine, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -34,7 +35,7 @@ from agency.agents.assessment import (
 )
 from agency.agents.executor import AgentExecutor, ExecutionResult, ExecutionStatus
 from agency.agents.loop import AgentLoop
-from agency.agents.planner import AgentPlanner
+from agency.agents.planner import AgentPlanner, Subtask
 from agency.agents.prompts import issued_system_prompt
 from agency.agents.registry import AgentRegistry as RuntimeAgentRegistry
 from agency.agents.verifier import AgentVerifier
@@ -234,6 +235,58 @@ def _expected_exact_output(description: str) -> str | None:
         return None
     expected = match.group(1).strip().strip("\"'").strip()
     return expected or None
+
+
+#: Deterministic single-binary arithmetic (LT-16): an optional filler
+#: ("what is" / "calculate" / "compute" / "reply with just the number") around
+#: exactly one ``<number> <op> <number>`` expression, with integer or simple
+#: decimal operands, an optional leading minus on the first operand, and
+#: operators ``+ - * / x`` (``x`` only between digits, i.e. in clear arithmetic
+#: context). Anything else — chained operators, parentheses, units, word
+#: problems, multi-line or overlong text — does not match and falls through
+#: to the full model path. The pattern is anchored at both ends, so stray
+#: words can never slip in. Length mirrors the Butler fast-path short bound.
+_ARITHMETIC_MAX_LEN = 120
+_ARITHMETIC_RE = re.compile(
+    r"^(?:(?:what\s+is|calculate|compute|reply\s+with\s+just\s+the\s+number)\s+)?"
+    r"(-?\d+(?:\.\d+)?)\s*([+\-*/xX])\s*(\d+(?:\.\d+)?)"
+    r"\s*(?:[?.]\s*)?(?:reply\s+with\s+just\s+the\s+number)?\s*[?.]?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _deterministic_arithmetic_output(description: str) -> str | None:
+    """Return the exact computed answer for a single binary arithmetic ask.
+
+    ``None`` means "not a conservative arithmetic expression" (including
+    division by zero) and the caller must fall through to the model path.
+    Arithmetic is Decimal-exact from the string operands: integral results
+    render without a decimal point, others as a trimmed decimal.
+    """
+    text = description.strip()
+    if not text or len(text) > _ARITHMETIC_MAX_LEN or "\n" in text or "\r" in text or "```" in text:
+        return None
+    match = _ARITHMETIC_RE.match(text)
+    if match is None:
+        return None
+    left_s, op, right_s = match.groups()
+    try:
+        left, right = Decimal(left_s), Decimal(right_s)
+        if op == "+":
+            result = left + right
+        elif op == "-":
+            result = left - right
+        elif op == "/":
+            if right == 0:
+                return None  # fall through to the model; never crash.
+            result = left / right
+        else:  # "*", "x", "X" — multiply.
+            result = left * right
+    except InvalidOperation:
+        return None
+    if result == result.to_integral_value():
+        return str(int(result))
+    return format(result.normalize(), "f")
 
 
 def _render_dependency_outputs(dependencies: list[tuple[str, str | None]]) -> str:
@@ -1149,6 +1202,7 @@ class AgencyOrchestrator:
         identity_source: Any = None,
         task_binding: TaskBinding | None = None,
         metadata: dict[str, Any] | None = None,
+        agent_id: str | None = None,
     ) -> Agent:
         """Register a new agent with identity + runtime record.
 
@@ -1163,7 +1217,12 @@ class AgencyOrchestrator:
             if identity_source is not None
             else IdentitySource.UNKNOWN
         )
+        # Callers seeding a restart-stable singleton (e.g. Butler default
+        # domains) pass agent_id so the Lattice mirror dedupes by a canonical
+        # id instead of a fresh UUID minted per process start.
+        id_fields: dict[str, Any] = {"id": agent_id} if agent_id else {}
         agent = Agent(
+            **id_fields,
             name=name,
             domain=domain,
             capabilities=[
@@ -1954,8 +2013,17 @@ class AgencyOrchestrator:
         issued_prompt = issued_system_prompt(tool_ctx_agent)
         if issued_prompt:
             system_context = f"{issued_prompt}\n\n{system_context}"
+        # Fast-direct turns (Butler-stamped ``_fast_direct``) never take the
+        # tool loop: the gateway already classified them as trivial
+        # direct-answer turns, and the tool prompt (domain prompt plus every
+        # tool spec) is exactly the latency the fast path exists to avoid.
+        # Live LT-15 evidence: a pinned "pong" reply on a tool-capable coding
+        # agent paid one ~41s tool-loop model call instead of this branch.
+        fast_direct = isinstance(context, dict) and context.get("_fast_direct") is True
         tool_driver = self._tool_driver
-        tool_capable = agent_domain in TOOL_CAPABLE_DOMAINS and tool_driver is not None
+        tool_capable = (
+            agent_domain in TOOL_CAPABLE_DOMAINS and tool_driver is not None and not fast_direct
+        )
         if agent_domain == "forge":
             # The Blacksmith manages builds through BlacksmithOps; forge work
             # never takes the conversational LLM path.
@@ -2092,11 +2160,26 @@ class AgencyOrchestrator:
         # Plan subtasks on the classic path only: the planner bridge blocks
         # the event loop, so it runs in a worker thread; the tool path never
         # consumes the graph.
-        classic_subtasks = (
-            []
-            if tool_capable
-            else list((await asyncio.to_thread(self._planner.plan, description)).subtasks)
-        )
+        if tool_capable:
+            classic_subtasks = []
+        elif fast_direct:
+            # Butler fast path (LT-15/16): the gateway already classified
+            # this as a trivial direct-answer turn, so execute exactly one
+            # subtask with the bound executor instead of decomposing it.
+            # ``fast_direct`` also wins over the tool loop above, so this
+            # branch is reachable for tool-capable domains too. The
+            # verify/evidence/risk/audit/memory/status tail below is
+            # byte-for-byte the classic path. The flag is server-stamped by
+            # ButlerService on the stored task context; it skips planning
+            # (and the tool loop) only — no policy, assignment, or fencing
+            # check reads it.
+            classic_subtasks = [
+                Subtask(title=task.title[:200] or "direct", description=description)
+            ]
+        else:
+            classic_subtasks = list(
+                (await asyncio.to_thread(self._planner.plan, description)).subtasks
+            )
         total_subtasks = len(classic_subtasks)
         for position, subtask in enumerate(classic_subtasks, start=1):
             # R-02 specialist routing: prefer the planner's capability-based
@@ -2120,26 +2203,58 @@ class AgencyOrchestrator:
             # R-02 subtask-scoped task text: the grounding block stays, the
             # subtask's own work is named, and completed dependency outputs
             # arrive as quoted untrusted data (failed deps marked honestly).
-            subtask_text = _compose_subtask_task_text(
-                system_context=system_context,
-                parent_title=task.title,
-                subtask_title=subtask.title,
-                subtask_description=subtask.description,
-                position=position,
-                total=total_subtasks,
-                dependency_block=_render_dependency_outputs(
-                    [(dep, outputs_by_id.get(dep)) for dep in subtask.depends_on]
-                ),
+            # The requester-pinned literal ("Reply with exactly: X") is the
+            # accuracy oracle below; on a fast-direct turn it is also the
+            # output, so no model call happens at all — a call could only
+            # add latency and deviation risk. The verification/evidence/
+            # risk/audit tail still runs on that literal, honestly labelled
+            # requester_exact_match. A conservative single-binary arithmetic
+            # ask (LT-16) takes the same zero-call shape with the locally
+            # computed literal as output and oracle (labelled
+            # deterministic_arithmetic/v1 in the tail): the executor call it
+            # replaces took 24-34s live on provider queueing alone. Other
+            # fast-direct turns call the executor once on the bare user text
+            # instead of the composed grounding prompt (full agent roster,
+            # truncated to budget), which a trivial ask does not need.
+            expected = _expected_exact_output(description)
+            arithmetic = (
+                _deterministic_arithmetic_output(description)
+                if fast_direct and expected is None
+                else None
             )
-            exec_result = await self._executor.execute(
-                task=subtask_text,
-                context=exec_context,
-                task_id=task_id,
-            )
-
-            output = render_output(exec_result.output)
+            if fast_direct and expected is not None:
+                output = expected
+                exec_status = "completed"
+                self._log.info("fast_direct_pinned_reply", task_id=task_id)
+            elif arithmetic is not None:
+                output = arithmetic
+                exec_status = "completed"
+                self._log.info("fast_direct_deterministic_arithmetic", task_id=task_id)
+            else:
+                subtask_text = (
+                    description
+                    if fast_direct
+                    else _compose_subtask_task_text(
+                        system_context=system_context,
+                        parent_title=task.title,
+                        subtask_title=subtask.title,
+                        subtask_description=subtask.description,
+                        position=position,
+                        total=total_subtasks,
+                        dependency_block=_render_dependency_outputs(
+                            [(dep, outputs_by_id.get(dep)) for dep in subtask.depends_on]
+                        ),
+                    )
+                )
+                exec_result = await self._executor.execute(
+                    task=subtask_text,
+                    context=exec_context,
+                    task_id=task_id,
+                )
+                output = render_output(exec_result.output)
+                exec_status = exec_result.status.value
             outputs.append(output)
-            status = exec_result.status.value
+            status = exec_status
             if status != "completed" or not output.strip():
                 assessments.append(
                     unchecked_subtask(
@@ -2159,13 +2274,15 @@ class AgencyOrchestrator:
             # passing them made any answer that lacked the meta-words (e.g. "42")
             # fail completeness — the gap-10 independent-checker strictness bug.
             # When the requester pinned the expected literal ("Reply with
-            # exactly: X"), their instruction is the accuracy oracle; without
-            # one, accuracy stays honestly unperformed.
-            expected = _expected_exact_output(description)
+            # exactly: X"), their instruction is the accuracy oracle; on a
+            # deterministic-arithmetic fast turn the locally computed literal
+            # is the oracle instead (labelled deterministic_arithmetic/v1 by
+            # the assessment tail). Without either, accuracy stays honestly
+            # unperformed. (``expected``/``arithmetic`` were computed above,
+            # before execution.)
+            oracle = expected if expected is not None else arithmetic
             verification = self._verifier.verify(
-                result={"output": output, "ground_truth": expected}
-                if expected is not None
-                else output
+                result={"output": output, "ground_truth": oracle} if oracle is not None else output
             )
 
             # Store evidence
@@ -2185,11 +2302,14 @@ class AgencyOrchestrator:
             assessments.append(
                 classic_subtask(
                     subtask.subtask_id,
-                    execution_status=exec_result.status.value,
+                    execution_status=exec_status,
                     output=output,
                     verification=verification,
                     category=category,
                     finding_id=finding.id,
+                    accuracy_method="deterministic_arithmetic/v1"
+                    if arithmetic is not None
+                    else "requester_exact_match/v1",
                 )
             )
 
@@ -2203,7 +2323,7 @@ class AgencyOrchestrator:
                     authorization="policy_engine",
                     capability="execute",
                     action=f"subtask_{subtask.subtask_id}",
-                    result=exec_result.status.value,
+                    result=exec_status,
                     evidence={"finding_id": finding.id},
                     model="orchestrator",
                     model_version="0.1.0",

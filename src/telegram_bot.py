@@ -34,8 +34,10 @@ logger = structlog.get_logger(__name__)
 
 _POLL_STATE_TABLE = "telegram_poll_state"
 _POLL_STATE_KEY = "offset"
-# Terminal handler outcomes: safe to advance past. Anything else ("error",
-# exception, unknown) stays pending for retry.
+# Terminal handler outcomes: safe to advance past. A non-terminal status
+# ("error", unknown) stays pending for retry. Handler exceptions differ by
+# mode (see _poll_batch): beta stays pending for ledger-mediated replay,
+# nonbeta dead-letters past the poison update.
 _ADVANCING_STATUSES = frozenset({"ok", "ignored", "rejected"})
 # Hidden until peer governance can verify affected-consumer participation.
 _DISABLED_GOVERNANCE_COMMANDS = frozenset({"propose_agent", "proposals"})
@@ -44,6 +46,23 @@ _DISABLED_GOVERNANCE_COMMANDS = frozenset({"propose_agent", "proposals"})
 _THREAD_MENU_COMMANDS = frozenset({"new", "threads", "switch", "current"})
 _MAX_SEEN_IDS = 1000
 _MAX_BACKOFF_SECONDS = 30.0
+# A persisted offset far ahead of this bot's real update stream is corrupt
+# (e.g. copied from a different bot/DB): getUpdates(offset=<huge>) then
+# starves every newer update, while any unconfirmed tail is redelivered
+# into duplicate-skip forever. Detection is NON-EMPTY batches only: after
+# _OFFSET_REGRESSION_STREAK consecutive batches whose newest delivered
+# update_id lags the offset by more than _OFFSET_REGRESSION_MARGIN, step
+# the persisted offset back to newest+1. Empty batches NEVER count —
+# Telegram update ids are a global sparse sequence, so an empty batch at a
+# healthy offset looks identical to starvation, and stepping back on
+# empties would regress a good offset forever (live-verified bug). The
+# corrupt-future case still heals: Telegram redelivers the unconfirmed
+# tail (< offset) as non-empty batches, which trip the guard. The margin
+# absorbs id-ordering slack for healthy pollers; any non-lagging batch
+# resets the streak, and a successful regression disarms until the next
+# lagging streak.
+_OFFSET_REGRESSION_MARGIN = 1_000_000
+_OFFSET_REGRESSION_STREAK = 2
 
 
 def _extract_update_id(update: Any) -> int | None:
@@ -130,22 +149,28 @@ class TelegramBot:
         )
         self._running = False
         self._offset: int | None = None
+        self._offset_regression_streak = 0
         self._seen: set[int] = set()
         self._poll_db_path: str | None = None
         self._poll_conn: sqlite3.Connection | None = None
         self._consecutive_failures = 0
-        if self._config.beta_mode:
-            resolved = (
-                poll_db_path
-                if poll_db_path is not None
-                else os.environ.get("TELEGRAM_POLL_DB_PATH", "")
+        # P0-2: durable poll offset in every mode, same SQLite store as beta.
+        # Beta requires an explicit path. Nonbeta opens the store whenever a
+        # path is supplied (argument or TELEGRAM_POLL_DB_PATH) — the canonical
+        # launcher supplies a default under data/ — while bare dev/test
+        # construction without a path stays in-memory so unit tests remain
+        # hermetic and never share a poller cursor.
+        resolved = (
+            poll_db_path
+            if poll_db_path is not None
+            else os.environ.get("TELEGRAM_POLL_DB_PATH", "")
+        ).strip()
+        if self._config.beta_mode and not resolved:
+            raise ValueError(
+                "beta mode requires a nonempty TELEGRAM_POLL_DB_PATH "
+                "(explicit user-managed absolute path preferred)"
             )
-            resolved = resolved.strip()
-            if not resolved:
-                raise ValueError(
-                    "beta mode requires a nonempty TELEGRAM_POLL_DB_PATH "
-                    "(explicit user-managed absolute path preferred)"
-                )
+        if resolved:
             self._poll_db_path = resolved
             self._open_poll_db()
 
@@ -167,6 +192,7 @@ class TelegramBot:
                 os.makedirs(parent, exist_ok=True)
             conn = sqlite3.connect(self._poll_db_path)
             try:
+                conn.execute("PRAGMA journal_mode=WAL")
                 conn.execute(
                     f"CREATE TABLE IF NOT EXISTS {_POLL_STATE_TABLE}"
                     "(key TEXT PRIMARY KEY, next_offset INTEGER NOT NULL)"
@@ -184,10 +210,10 @@ class TelegramBot:
                 raise
         except Exception as exc:
             self._poll_conn = None
-            raise RuntimeError("telegram poll state unavailable; refusing beta start") from exc
+            raise RuntimeError("telegram poll state unavailable; refusing start") from exc
 
     def _persist_offset(self, next_offset: int) -> None:
-        """Persist next_offset durably in beta; raise on failure (fail-closed).
+        """Persist next_offset durably when a poll DB is open; raise on failure.
 
         At-least-once only: a local commit can never atomically include the
         Telegram send, so a crash between send and commit may redeliver
@@ -204,6 +230,76 @@ class TelegramBot:
         except sqlite3.Error as exc:
             logger.error("telegram_poll_persist_failed")
             raise RuntimeError("telegram poll state persist failed") from exc
+
+    def _confirm_offset(self, update_id: int) -> None:
+        """Persist-before-advance the offset past ``update_id``. Monotonic.
+
+        Telegram confirms an update only when a later getUpdates call passes
+        offset=update_id+1, so every terminal path for an update (handled,
+        duplicate, dead-lettered) must confirm it here or Telegram redelivers
+        it forever. Never regresses: an offset already past the update is a
+        no-op. Raises when the durable persist fails; callers then back off
+        without advancing in-memory state (fail-closed, P0 semantics).
+        """
+        next_offset = update_id + 1
+        if self._offset is not None and next_offset <= self._offset:
+            return
+        self._persist_offset(next_offset)
+        self._offset = next_offset
+
+    def _maybe_regress_corrupt_offset(self, batch_max_update_id: int | None) -> bool:
+        """Detect a corrupt persisted offset starving the poller; regress once.
+
+        ``batch_max_update_id`` is None for empty batches. Empty batches
+        never count: with sparse global update ids, an idle poller at a
+        healthy offset receives empty batches forever, indistinguishable
+        from starvation — stepping back on empties regresses a good offset
+        without bound (live-verified). Only non-empty batches whose newest
+        id lags the offset by more than _OFFSET_REGRESSION_MARGIN count;
+        after _OFFSET_REGRESSION_STREAK consecutive such batches the stored
+        offset cannot belong to this bot's stream (copied DB, token swap):
+        regress persist-before-advance to newest+1 — confirming the whole
+        redelivered tail — and clear _seen so the tail replays through the
+        normal handler paths (allowlist/idempotency still apply) instead
+        of being duplicate-skipped. The corrupt-future case still heals:
+        Telegram redelivers the unconfirmed tail below the offset as
+        non-empty batches. A successful regression disarms (streak reset);
+        a fresh lagging streak is required to regress again. Returns True
+        only when this call regressed, so the caller treats this batch's
+        updates as the replay (their ids are < the new offset and would
+        otherwise be offset-skipped). Raises on persist failure; caller
+        backs off fail-closed.
+        """
+        assert self._offset is not None
+        if batch_max_update_id is None:
+            return False
+        if batch_max_update_id >= self._offset - _OFFSET_REGRESSION_MARGIN:
+            self._offset_regression_streak = 0
+            return False
+        self._offset_regression_streak += 1
+        if self._offset_regression_streak < _OFFSET_REGRESSION_STREAK:
+            return False
+        regressed_to = batch_max_update_id + 1
+        self._persist_offset(regressed_to)
+        logger.error(
+            "telegram_poll_offset_regressed",
+            from_offset=self._offset,
+            to_offset=regressed_to,
+            batch_max_update_id=batch_max_update_id,
+        )
+        self._offset = regressed_to
+        self._seen.clear()
+        self._offset_regression_streak = 0
+        return True
+
+    def _remember_seen(self, update_id: int) -> None:
+        """Record update_id in the bounded replay window."""
+        self._seen.add(update_id)
+        if len(self._seen) > _MAX_SEEN_IDS:
+            cutoff = self._offset or 0
+            self._seen = {i for i in self._seen if i >= cutoff}
+            if len(self._seen) > _MAX_SEEN_IDS:
+                self._seen = set(sorted(self._seen)[-_MAX_SEEN_IDS:])
 
     async def start(self) -> None:
         """Start the bot."""
@@ -283,13 +379,59 @@ class TelegramBot:
             )
             await asyncio.sleep(delay)
             return "transient"
+        valid_ids = [uid for uid in (_extract_update_id(u) for u in updates) if uid is not None]
+        # Empty batches pass None and never trigger regression (see helper):
+        # sparse global update ids make idle-empty indistinguishable from
+        # starvation. The corrupt-future case heals via the non-empty
+        # redelivered tail Telegram sends below a future offset. When this
+        # batch itself regressed the offset, its updates are the replay:
+        # skip the offset-based duplicate check for them (their ids are
+        # below the new offset by construction) — _seen was just cleared.
+        batch_is_replay = False
+        if self._offset is not None:
+            try:
+                batch_is_replay = self._maybe_regress_corrupt_offset(
+                    max(valid_ids) if valid_ids else None
+                )
+            except Exception as exc:  # noqa: BLE001 — durable commit failed.
+                self._consecutive_failures += 1
+                delay = self._backoff_delay()
+                logger.warning(
+                    "telegram_poll_persist_retry",
+                    error_type=type(exc).__name__,
+                    backoff=delay,
+                    attempt=self._consecutive_failures,
+                )
+                await asyncio.sleep(delay)
+                return "transient"
         for update in updates:
             update_id = _extract_update_id(update)
             if update_id is None:
                 logger.warning("telegram_poll_malformed_update")
                 continue
-            if update_id in self._seen or (self._offset is not None and update_id < self._offset):
+            if not batch_is_replay and (
+                update_id in self._seen or (self._offset is not None and update_id < self._offset)
+            ):
                 logger.info("telegram_poll_duplicate_skipped", update_id=update_id)
+                # Offset IS the acknowledgement: confirm past the duplicate
+                # or Telegram redelivers it on every poll (immediately, no
+                # long-poll wait) and newer updates starve in a tight loop.
+                # _confirm_offset is monotonic, so an already-confirmed
+                # update is a no-op here and the offset never regresses.
+                try:
+                    self._confirm_offset(update_id)
+                except Exception as exc:  # noqa: BLE001 — durable commit failed.
+                    self._consecutive_failures += 1
+                    delay = self._backoff_delay()
+                    logger.warning(
+                        "telegram_poll_persist_retry",
+                        error_type=type(exc).__name__,
+                        backoff=delay,
+                        attempt=self._consecutive_failures,
+                        update_id=update_id,
+                    )
+                    await asyncio.sleep(delay)
+                    return "transient"
                 continue
             try:
                 if self._config.beta_mode:
@@ -298,46 +440,68 @@ class TelegramBot:
                     )
                 else:
                     result = await self._handler.handle_update(update)
-            except Exception as exc:  # noqa: BLE001 — failed send stays pending.
-                # Handler/DB failure: back off, keep offset — Telegram will
-                # redeliver this update on the next getUpdates call.
-                self._consecutive_failures += 1
-                delay = self._backoff_delay()
+            except Exception as exc:  # noqa: BLE001 — classified by mode below.
+                if self._config.beta_mode:
+                    # Beta unchanged (P0): back off, keep offset — Telegram
+                    # redelivers and the budget ledger converts the replay
+                    # into a terminal duplicate rejection, so a failed send
+                    # after execution cannot wedge beta or repeat its write.
+                    self._consecutive_failures += 1
+                    delay = self._backoff_delay()
+                    logger.error(
+                        "telegram_poll_handler_error",
+                        error_type=type(exc).__name__,
+                        update_id=update_id,
+                        backoff=delay,
+                        attempt=self._consecutive_failures,
+                    )
+                    await asyncio.sleep(delay)
+                    return "transient"
+                # Nonbeta poison dead-letter. Nonbeta has no budget ledger
+                # and the poller cannot cleanly distinguish a transient send
+                # failure from a deterministic handler bug, so retrying
+                # forever would re-execute this update on every redelivery
+                # and wedge the bot. Prefer losing this one message (the
+                # owner can resend) over wedging: log identifiers only (no
+                # message content/secrets), confirm past it, keep polling.
                 logger.error(
-                    "telegram_poll_handler_error",
+                    "telegram_poll_handler_dead_letter",
                     error_type=type(exc).__name__,
                     update_id=update_id,
-                    backoff=delay,
-                    attempt=self._consecutive_failures,
                 )
-                await asyncio.sleep(delay)
-                return "transient"
+                try:
+                    self._confirm_offset(update_id)
+                except Exception as confirm_exc:  # noqa: BLE001 — commit failed.
+                    self._consecutive_failures += 1
+                    delay = self._backoff_delay()
+                    logger.warning(
+                        "telegram_poll_persist_retry",
+                        error_type=type(confirm_exc).__name__,
+                        backoff=delay,
+                        attempt=self._consecutive_failures,
+                        update_id=update_id,
+                    )
+                    await asyncio.sleep(delay)
+                    return "transient"
+                self._remember_seen(update_id)
+                continue
             status = result.get("status") if isinstance(result, dict) else None
             if status in _ADVANCING_STATUSES:
-                next_offset = update_id + 1
-                if self._offset is None or next_offset > self._offset:
-                    if self._poll_conn is not None:
-                        try:
-                            self._persist_offset(next_offset)
-                        except Exception as exc:  # noqa: BLE001 — durable commit failed.
-                            self._consecutive_failures += 1
-                            delay = self._backoff_delay()
-                            logger.warning(
-                                "telegram_poll_persist_retry",
-                                error_type=type(exc).__name__,
-                                backoff=delay,
-                                attempt=self._consecutive_failures,
-                                update_id=update_id,
-                            )
-                            await asyncio.sleep(delay)
-                            return "transient"
-                    self._offset = next_offset
-                self._seen.add(update_id)
-                if len(self._seen) > _MAX_SEEN_IDS:
-                    cutoff = self._offset or 0
-                    self._seen = {i for i in self._seen if i >= cutoff}
-                    if len(self._seen) > _MAX_SEEN_IDS:
-                        self._seen = set(sorted(self._seen)[-_MAX_SEEN_IDS:])
+                try:
+                    self._confirm_offset(update_id)
+                except Exception as exc:  # noqa: BLE001 — durable commit failed.
+                    self._consecutive_failures += 1
+                    delay = self._backoff_delay()
+                    logger.warning(
+                        "telegram_poll_persist_retry",
+                        error_type=type(exc).__name__,
+                        backoff=delay,
+                        attempt=self._consecutive_failures,
+                        update_id=update_id,
+                    )
+                    await asyncio.sleep(delay)
+                    return "transient"
+                self._remember_seen(update_id)
             else:
                 # Non-terminal handler status: back off, keep offset — the
                 # update stays pending for retry, never dropped.
@@ -381,7 +545,13 @@ async def main() -> None:
 
     webhook_url = os.environ.get("TELEGRAM_WEBHOOK_URL")
 
-    bot = TelegramBot(token=token, webhook_url=webhook_url)
+    try:
+        bot = TelegramBot(token=token, webhook_url=webhook_url)
+    except ValueError as exc:
+        # Config fail-fast (e.g. AGENCY_REQUIRE_TELEGRAM_ALLOWLIST=1 with an
+        # empty allowlist): clear message, nonzero exit, no poller started.
+        print(f"Error: {exc}")
+        sys.exit(1)
     try:
         await bot.start()
     except KeyboardInterrupt:

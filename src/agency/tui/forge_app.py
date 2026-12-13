@@ -21,7 +21,7 @@ from agency.forge.worktree import WorktreeError, remove_worktree
 from agency.tui.base import BaseTUI
 from agency.tui.spec_rules import check_spec, draft_from_text, render_spec_md
 
-DEFAULT_BUILD_MODEL = "opencode/beam-free"
+DEFAULT_BUILD_MODEL = "opencode/muse-ember-1.1-free"
 BUILD_BRANCH = "forge-tui-build"
 FORGE_BUILD_PROTECTED_PATHS: tuple[str, ...] = (*protected_paths(), "uv.lock")
 

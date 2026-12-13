@@ -116,15 +116,19 @@ function SidebarContent({
   onClose?: () => void
 }) {
   const scope = useScope()
+  const token = useAuth((state) => state.ownerToken)
   const health = useQuery({
     // Scope the key so saving an owner token refetches immediately with the
     // bearer instead of keeping the signed-out 401 cached.
     queryKey: scopeKey(scope, 'health'),
     queryFn: () => api.get<HealthResponse>('/api/health'),
+    // Locked: do not poll a 401-gated surface; the footer names the lock.
+    enabled: Boolean(token),
     refetchInterval: 15_000,
   })
-  const runtime =
-    health.isPending
+  const runtime = !token
+    ? { tone: 'bg-amber', label: 'Session locked — runtime requires an owner token', text: 'session locked' }
+    : health.isPending
       ? { tone: 'bg-text-3 animate-pulse', label: 'Checking runtime', text: 'checking…' }
       : health.isError
         ? isAuthRequired(health.error)

@@ -36,7 +36,7 @@ from agency.forge.assignment_policy import (
 from agency.forge.backlog import BacklogStore, slice_prd
 from agency.forge.cost import CostStore, record_cost
 from agency.forge.evidence import EvidenceReport, EvidenceStore
-from agency.forge.external_agent import ExternalAgentReport, run_external_agent
+from agency.forge.external_agent import ExternalAgentReport
 from agency.forge.merge_queue import MergeQueueReport, MergeQueueStore, evaluate_merge
 from agency.forge.observability import JobTrace, make_trace
 from agency.forge.repository_map_config import load_config
@@ -102,7 +102,7 @@ class ForgeJob(BaseModel):
     test_paths: tuple[str, ...] = ()
     state: JobState = JobState.QUEUED
     language: str = Field(default="", max_length=32)
-    role: str = Field(default="striker", max_length=32)
+    role: str = Field(default="apprentice", max_length=32)
     # Bounded assignment facts: the approved capability class and any recorded
     # promotion evidence. Defaults keep legacy job documents loadable.
     job_class: str = Field(default="", max_length=32)
@@ -310,7 +310,7 @@ class BlacksmithOps:
         *,
         runner: Callable[..., ExternalAgentReport] | None = None,
         command: tuple[str, ...] | list[str] | None = None,
-        model: str = "opencode/beam-free",
+        model: str = "",
         evidence: EvidenceStore | None = None,
         merge_queue: MergeQueueStore | None = None,
         costs: CostStore | None = None,
@@ -333,6 +333,10 @@ class BlacksmithOps:
         if runner_kind not in (RUNNER_EXTERNAL, RUNNER_INTERNAL):
             raise ValueError(f"runner_kind must be {RUNNER_EXTERNAL!r} or {RUNNER_INTERNAL!r}.")
         self._runner_kind = runner_kind
+        # Striker runner: injected in tests, real external agent in production.
+        from agency.forge.external_agent import run_external_agent
+
+        self._runner = runner if runner is not None else run_external_agent
         self._worker_available = worker_available or (lambda _job: (True, ""))
         self._db_path = Path(db_path)
         self._conn = open_store(self._db_path, _SCHEMA)
@@ -343,10 +347,13 @@ class BlacksmithOps:
         # serialize explicit BEGIN IMMEDIATE / COMMIT sequences in-process.
         self._tx_lock = threading.RLock()
         self._migrate_lease_gen()
-        self._runner = runner if runner is not None else run_external_agent
         self._model = model
+        # Striker fallback command. Default model is opencode's own free
+        # model; an explicit --command/-m pin always wins over this default.
         self._command = (
-            tuple(command) if command is not None else (*DEFAULT_COMMAND, "--model", model)
+            tuple(command)
+            if command is not None
+            else (*DEFAULT_COMMAND, "--model", model or "opencode/muse-ember-1.1-free")
         )
         self._max_attempts = max_retries + 1
         self._worktree_root = worktree_root
@@ -488,7 +495,7 @@ class BlacksmithOps:
         acceptance: tuple[str, ...] | list[str] = (),
         test_paths: tuple[str, ...] | list[str] = (),
         language: str = "",
-        role: str = "striker",
+        role: str = "apprentice",
         route: str = "standard",
         feature: str = "",
         spec_required: bool | None = None,
@@ -519,7 +526,7 @@ class BlacksmithOps:
             raise ValueError("scope must be 'docs' or 'code'.")
         # The manager only assigns approved worker roles. Unknown roles are
         # refused at submission, before a job row or any work can exist.
-        normalized_role = normalize_forge_role(str(role or "striker"))
+        normalized_role = normalize_forge_role(str(role or "apprentice"))
         resolved_class = str(job_class).strip().lower() or (
             "trivial"
             if apprentice_scaffold
@@ -596,6 +603,7 @@ class BlacksmithOps:
         scope: Literal["docs", "code"] = "docs",
         acceptance_ids: tuple[str, ...] = (),
         contract_sha256: str = "",
+        apprentice_scaffold: bool = False,
     ) -> tuple[ForgeJob, bool]:
         """Insert a job and its request key in one transaction.
 
@@ -629,6 +637,11 @@ class BlacksmithOps:
                 raise ValueError("title must be a nonblank string.")
             if not isinstance(task, str) or not task.strip():
                 raise ValueError("task must be a nonblank string.")
+            normalized_test_paths = tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS]
+            if apprentice_scaffold and (scope != "code" or not normalized_test_paths):
+                raise ValueError(
+                    "an Apprentice scaffold needs explicit code scope, trivial route, and tests."
+                )
             now = _now()
             job = ForgeJob(
                 job_id=str(uuid4()),
@@ -636,7 +649,7 @@ class BlacksmithOps:
                 task=task.strip()[:MAX_TASK_CHARS],
                 repo=repo,
                 acceptance=tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE],
-                test_paths=tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS],
+                test_paths=normalized_test_paths,
                 language=str(language or "").strip()[:32],
                 scope=scope,
                 acceptance_ids=acceptance_ids[:MAX_ACCEPTANCE_IDS],
@@ -644,6 +657,10 @@ class BlacksmithOps:
                 state=JobState.QUEUED,
                 created_at=now,
                 updated_at=now,
+                role="apprentice" if apprentice_scaffold else "striker",
+                route="trivial" if apprentice_scaffold else "standard",
+                job_class="trivial" if apprentice_scaffold else "",
+                apprentice_scaffold=apprentice_scaffold,
             )
             self._conn.execute(
                 "INSERT INTO forge_jobs (job_id, state, attempts, document, created_at, updated_at)"
@@ -965,7 +982,11 @@ class BlacksmithOps:
         available, worker_reason = self._worker_available(job)
         decision = validate_forge_assignment(
             role=job.role,
-            runner_kind=RUNNER_INTERNAL if job.apprentice_scaffold else self._runner_kind,
+            runner_kind=(
+                RUNNER_INTERNAL
+                if job.role == "apprentice" or job.apprentice_scaffold
+                else self._runner_kind
+            ),
             worker_available=available,
             worker_reason=worker_reason,
             job_class=job.job_class,
@@ -1050,22 +1071,18 @@ class BlacksmithOps:
                 attempt=job.attempts,
             ):
                 branch = f"blacksmith-{job.job_id[:8]}-a{job.attempts}"
-                if job.apprentice_scaffold:
-                    from agency.forge.apprentice import run_apprentice
+                # Worker preference (owner decision):
+                # - role=striker  -> striker-only (apprentice never runs)
+                # - role=apprentice -> apprentice first; fail over to the
+                #   striker runner ONLY on infrastructure failure, provider
+                #   error, or empty change set -- a genuine verdict is final.
+                strike_kwargs = dict(runner_kwargs)
+                strike_kwargs["role"] = "striker"
+                if job.model:
+                    strike_kwargs["model"] = job.model
 
-                    report = run_apprentice(
-                        job.repo,
-                        [],
-                        job.task,
-                        branch=branch,
-                        worktree_root=self._worktree_root,
-                        run_tests_flag=True,
-                        test_paths=list(job.test_paths),
-                        language=job.language,
-                        acceptance=job.acceptance,
-                    )
-                else:
-                    report = self._runner(
+                def _strike() -> ExternalAgentReport:
+                    return self._runner(
                         job.repo,
                         list(self._command),
                         render_work_order(order, map_context=map_context),
@@ -1073,8 +1090,53 @@ class BlacksmithOps:
                         worktree_root=self._worktree_root,
                         run_tests_flag=bool(job.test_paths),
                         test_paths=list(job.test_paths) or None,
-                        **runner_kwargs,
+                        **strike_kwargs,
                     )
+
+                def _apprentice(scaffold: bool) -> ExternalAgentReport:
+                    if scaffold:
+                        from agency.forge.apprentice import run_apprentice
+
+                        return run_apprentice(
+                            job.repo,
+                            [],
+                            job.task,
+                            branch=branch,
+                            worktree_root=self._worktree_root,
+                            run_tests_flag=True,
+                            test_paths=list(job.test_paths),
+                            language=job.language,
+                            acceptance=job.acceptance,
+                        )
+                    from agency.forge.apprentice import run_apprentice_edit
+
+                    return run_apprentice_edit(
+                        job.repo,
+                        [],
+                        job.task,
+                        branch=branch,
+                        worktree_root=self._worktree_root,
+                        run_tests_flag=bool(job.test_paths),
+                        test_paths=list(job.test_paths) or None,
+                        language=job.language,
+                        acceptance=job.acceptance,
+                    )
+
+                if job.role == "striker" and not job.apprentice_scaffold:
+                    report = _strike()
+                else:
+                    report = _apprentice(job.apprentice_scaffold)
+                    if report.gate != "PASS" and not job.apprentice_scaffold:
+                        from agency.forge.fleet import is_infrastructure_failure
+
+                        if is_infrastructure_failure(report) or not report.changed_paths:
+                            logger.warning(
+                                "blacksmith.apprentice_fallback",
+                                job_id=job.job_id,
+                                reason="infra" if is_infrastructure_failure(report) else "no-changes",
+                                detail=report.failure_detail[:200],
+                            )
+                            report = _strike()
         except Exception as exc:  # noqa: BLE001 - a worker crash must fail the job honestly
             detail = f"{type(exc).__name__}: {exc}"[:MAX_DETAIL_CHARS]
             failed = self._transition(
@@ -1098,7 +1160,7 @@ class BlacksmithOps:
         # token metering, so cost stays 0.0 — an honest "not metered", never a
         # fabricated bill. The label names the runner that actually produced
         # the report (fleet dispatches may land on any member).
-        runner_label = " ".join(report.command[:2]).strip() or self._model
+        runner_label = " ".join(report.command[:2]).strip() or self._model or "apprentice"
         record_cost(
             self._costs,
             run_id=f"{job.job_id[:40]}#a{job.attempts}"[:128],

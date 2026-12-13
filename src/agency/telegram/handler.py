@@ -167,6 +167,18 @@ class TelegramHandler:
             return "message too long"
         return None
 
+    def _nonbeta_unauthorized_reason(self, user_id: int) -> str | None:
+        """P0-1: silent nonbeta allowlist gate (empty allowlist = dev allow-all).
+
+        The canonical launcher refuses to start with an empty allowlist, and
+        ``AGENCY_REQUIRE_TELEGRAM_ALLOWLIST=1`` refuses it at config time;
+        this check is what makes a nonempty allowlist authoritative in every
+        mode, before profile/Butler/LLM/memory work and with no reply.
+        """
+        if self._config.allowed_user_ids and user_id not in self._config.allowed_user_ids:
+            return "user not authorized"
+        return None
+
     def _is_agent_creation_attempt(self, text: str) -> bool:
         """Conservative plain-English creation check used only for the beta guard."""
         return bool(_CREATION_ATTEMPT.search(text))
@@ -294,6 +306,9 @@ class TelegramHandler:
         user_id = message.get("from", {}).get("id")
         if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
             return {"status": "rejected", "reason": "missing Telegram user ID"}
+        if not self._config.beta_mode and (reason := self._nonbeta_unauthorized_reason(user_id)):
+            # Silent drop: no reply, no profile read, no Butler/LLM/memory work.
+            return {"status": "rejected", "reason": reason}
         sender = f"telegram:{user_id}"
 
         if not text:
@@ -709,6 +724,8 @@ class TelegramHandler:
         user_id = message.get("from", {}).get("id")
         if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
             raise ValueError("missing Telegram user ID")
+        if reason := self._nonbeta_unauthorized_reason(user_id):
+            raise ValueError(reason)
         sender = f"telegram:{user_id}"
         command_token = text.strip().lower().split(maxsplit=1)[0] if text.strip() else ""
         command_base = command_token.split("@", 1)[0]

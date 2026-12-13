@@ -11,6 +11,9 @@ Guarantees before starting:
   source change refuses to start;
 * the working tree has no local edits under ``src`` or ``tests``;
 * the private ``.env`` supplies ``TELEGRAM_BOT_TOKEN``;
+* ``TELEGRAM_ALLOWED_USER_IDS`` is a nonempty list of positive numeric IDs
+  (``assert_allowlist_configured``), and ``TELEGRAM_POLL_DB_PATH`` defaults
+  to ``data/telegram_poll.db`` so the poll offset survives restarts;
 * non-beta runtime settings are preserved exactly as the previous deployment used
   them: ``AGENCY_BETA_MODE=0`` and no ``TELEGRAM_WEBHOOK_URL``;
 * the process working directory is this checkout, so the same runtime databases
@@ -42,6 +45,27 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
 
 
+def assert_allowlist_configured() -> None:
+    """Refuse to start the canonical launcher with an empty/malformed allowlist.
+
+    This is the packaged/production path: a configured bot token with no
+    ``TELEGRAM_ALLOWED_USER_IDS`` would be an open relay. Library-level
+    construction (unit tests, direct dev use) stays usable with an empty
+    allowlist, and ``AGENCY_REQUIRE_TELEGRAM_ALLOWLIST=1`` enforces the same
+    refusal inside ``TelegramConfig``; here it is unconditional.
+    """
+    raw = os.environ.get("TELEGRAM_ALLOWED_USER_IDS", "")
+    if not raw.strip():
+        raise RuntimeError(
+            "TELEGRAM_ALLOWED_USER_IDS is empty; refusing to start. "
+            "Set it to the owner's numeric Telegram user ID(s), comma-separated."
+        )
+    for part in raw.split(","):
+        entry = part.strip()
+        if not entry.isdigit() or int(entry) <= 0:
+            raise RuntimeError(f"invalid TELEGRAM_ALLOWED_USER_IDS entry: {entry!r}")
+
+
 def verify() -> None:
     """Refuse to start unless this checkout is the verified revision and is clean."""
     src_tree = git("rev-parse", "HEAD:src")
@@ -61,6 +85,7 @@ def main() -> None:
     load_dotenv(ROOT / ".env", override=True)
     if not os.environ.get("TELEGRAM_BOT_TOKEN"):
         raise RuntimeError("TELEGRAM_BOT_TOKEN is not available; refusing to start")
+    assert_allowlist_configured()
 
     revision = git("rev-parse", "HEAD")
     if "--check" in sys.argv:
@@ -72,6 +97,9 @@ def main() -> None:
 
     os.environ["AGENCY_BETA_MODE"] = "0"
     os.environ.pop("TELEGRAM_WEBHOOK_URL", None)
+    # P0-2: durable poll offset by default on the canonical path; an explicit
+    # TELEGRAM_POLL_DB_PATH in the environment still wins.
+    os.environ.setdefault("TELEGRAM_POLL_DB_PATH", str(ROOT / "data" / "telegram_poll.db"))
     os.chdir(ROOT)
     print(f"agency_deployment_revision={revision}", flush=True)
     print(f"agency_deployment_source={ROOT / 'src' / 'telegram_bot.py'}", flush=True)

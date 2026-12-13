@@ -607,3 +607,59 @@ Hierarchy findings refer to `agency/hierarchy-role-contract` at `0f83aba`, which
 - **Skills and packs.** Imported and learned skills are documentation-only. Imported prompt packs can become draft blueprints. The reviewed baseline has no versioned bundle lifecycle for approving, updating, rolling back, and retiring a set of skills as one unit. [Skill executor](src/agency/skills/executor.py) · [Pack import](src/agency/agents/bootstrap.py)
 - **Workflows and teams.** The versioned workflow registry and recoverable executor exist, but the normal Factory wiring has no workflow publication callback. The capability resolver rejects `agent_team`. Verify a published workflow can be pinned, dispatched, and recovered through the normal service before exposing it in an agent profile. [Workflow executor](src/agency/workflows/executor.py) · [Factory startup](src/agency/api/server.py) · [Resolver](src/agency/capability/resolver.py)
 - **Tools and discovery.** A changed implementation submitted under an existing tool name can report success while the old implementation keeps running. The import path can then attach the new provenance to the old executable. Compare the active artifact digest before reporting an idempotent result, and prove the active behavior and provenance refer to the same bytes. The API capability index is built at startup from skills, prompts, and tools. Verify discovery reflects publication and retirement if the index is used for live selection. [Tool registration](src/agency/autonomy/forge_auto.py) · [Import provenance](src/agency/tools/importing.py) · [Capability index](src/agency/capability/index.py)
+
+## Sentinel benchmark watch · 2026-12-10
+
+Forge drives the Sentinel multi-language build (monorepo `C:\Users\PC\sentinel`); the
+operator watches, records gaps here, and routes fixes to specialist subagents.
+
+- **SG-1. Toolchain absent on this host.** `php`, `gcc`/`g++`/`clang`/`cl`, and
+  `docker` are not installed (checked `where.exe`). Sentinel components in PHP/C/C++
+  and the Docker Compose delivery cannot be executed locally; code can still be
+  authored and statically checked. Score impact: implementation/delivery dimensions
+  for those languages are unverifiable until toolchains exist. Owner decision needed
+  before installing system toolchains.
+- **SG-2. Apprentice scaffold test-file contract.** Live Felo/deepseek runs generate
+  `app.py` reliably but `test_app.py` repeatedly returns unparsable JSON (reasoning
+  prose) → gate FAIL, no accepted changes. The edit lane (bounded patches) works
+  live. Scaffold lane needs a stronger test-file prompt or a tolerant extractor.
+- **SG-3. Striker free-model reliability.** Through Forge, opencode strikers exit 0
+  with 0 edits (work-order/PLAN-gate interaction with free models); standalone the
+  same model edits correctly. Striker path is fallback-only by design now.
+- **SG-4. Good work can be gated FAIL without a code-readable reason.** Sentinel
+  milestone-1 attempt 2 produced a full Python package in its worktree whose 26
+  tests pass from the worktree root, yet Forge recorded FAILED with the failure
+  detail consisting only of truncated worker stdout (and the CLI display crashed
+  on a Unicode glyph under cp1252). The verdict is not reproducible from the job
+  row. Fix: persist the gate breakdown (plan/inspection/security/tests/review)
+  on the job/report, and make the CLI print UTF-8-safely (`PYTHONIOENCODING`
+  guard or `errors="replace"` on console output).
+- **SG-5. Striker fallback stops after exploring.** Sentinel Go attempt 1: the
+  apprentice lane produced nothing usable, the striker fallback read files and
+  stopped (0 edits, same class as SG-3). Forge correctly recorded FAILED
+  попытки with no partial landing, costing one attempt. Mitigation in flight:
+  rely on retries with failure-tail feedback; if attempts exhaust, the operator
+  salvages by re-scoping the job to the edit lane.
+- **SG-6. Forge test gate runs the repo suite, not the component suite.**
+  Sentinel Go attempt 2 (two-phase edit lane): files created, inspection and
+  security PASS, but Forge reported tests=FAIL while `go test ./...` passes in
+  the component directory. The test runner appears to run the Python suite (or a
+  repo-root command) instead of the job's Go tests. Job recorded FAILED despite
+  a green component. Fix: test command must be resolvable per job (e.g. from
+  test_paths' language) or explicitly overridable at submit. — FIXED `2e4164f`:
+  component-aware detection in `test_runner.py` (subdir manifest wins over
+  root python; subprocess cwd = component dir; `language=` override).
+- **SG-7. Rust toolchain present but no MSVC linker.** `cargo test` for the
+  Sentinel Rust agent fails at link time (`link.exe not found`; needs Visual
+  Studio Build Tools with the C++ option). Code reaches the link step only.
+  Rust component is authored and statically reviewed, not executed, until a
+  linker exists. — RESOLVED in practice 2026-12-10: the rustup GNU toolchain
+  (`stable-x86_64-pc-windows-gnu`) was already installed, but a separate MSVC
+  Rust install (`C:\Program Files\Rust stable MSVC 1.99`) shadows it in PATH,
+  and its stale `target/` artifacts poisoned the first GNU build. Using the
+  GNU toolchain binaries directly + `cargo clean`, all 5 Rust tests pass.
+- **SG-8. Striker fallback audits instead of writing (PHP component).** Sentinel
+  PHP job: 3 dispatch attempts (2 jobs) produced zero component files; the
+  striker spent attempts inspecting the repo/ports. Apprentice edit lane also
+  failed the multi-file PHP ask. PHP component authored by specialist subagent
+  instead; Forge gap remains open for the fallback loop.

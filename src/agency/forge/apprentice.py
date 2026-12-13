@@ -518,6 +518,54 @@ def _parse_content(response: str) -> str | None:
     return content
 
 
+def _parse_edits(response: str) -> list[dict[str, str]] | None:
+    """Extract bounded edits from the apprentice's JSON answer (edit lane)."""
+    text = (response or "").strip()
+    if text.startswith("```"):
+        first_newline = text.find("\n")
+        if first_newline != -1:
+            text = text[first_newline + 1 :]
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        data = json.loads(text[start : end + 1])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw = data.get("edits")
+    if not isinstance(raw, list) or not raw:
+        return None
+    edits: list[dict[str, str]] = []
+    for item in raw[:MAX_EDITS]:
+        if not isinstance(item, dict):
+            return None
+        op = str(item.get("op") or "").strip()
+        path = str(item.get("path") or "").strip().replace("\\", "/")
+        if not path:
+            return None
+        if op == "write_file":
+            content = item.get("content")
+            if not isinstance(content, str):
+                return None
+            edits.append({"op": "write_file", "path": path, "content": content})
+        elif op == "patch":
+            old = item.get("old_string")
+            new = item.get("new_string")
+            if not isinstance(old, str) or not isinstance(new, str) or not old:
+                return None
+            edits.append(
+                {"op": "patch", "path": path, "old_string": old, "new_string": new}
+            )
+        else:
+            return None
+    return edits or None
+
+
 def _empty_reports(root: Path) -> tuple[Any, Any]:
     return inspect_changes(root, []), scan_changes(root, [])
 
@@ -755,6 +803,278 @@ def run_apprentice(
     return report
 
 
+_EDIT_CONTRACT = (
+    "\n\nOUTPUT FORMAT (binding): respond with ONLY one JSON object, no prose,"
+    ' no code fences:\n{"edits": [{"op": "patch", "path": "relative/path",'
+    ' "old_string": "<exact existing text>", "new_string": "<replacement>"}]}'
+    " or {\"op\": \"write_file\", \"path\": \"relative/path\", \"content\": \"<full file>\\\"}."
+    " patch requires the exact current file text, single occurrence. Full file"
+    " contents only for write_file — no shell commands, no diffs."
+    " Use patch edits for existing files. If the task needs new files, return"
+    ' {"files": [{"path": "relative/path", "content": "<full file>"}]} instead,'
+    " listing EVERY new file in that one JSON object with complete contents."
+)
+
+_FILE_PHASE_CONTRACT = (
+    "\n\nOUTPUT FORMAT (binding): respond with ONLY one JSON object, no prose,"
+    ' no code fences, no reasoning:\n{"files": [{"path": "relative/path",'
+    ' "content": "<complete file content>"}]}\n'
+    "List EVERY file the task needs in that one JSON object, each with its"
+    " complete file content — new files and any file you would rewrite."
+    " Full file contents only — no shell commands, no patches, no diffs,"
+    " no explanations."
+)
+
+
+def run_apprentice_edit(
+    repo_root: str | Path,
+    command: str | list[str],
+    task: str,
+    *,
+    branch: str | None = None,
+    worktree_root: str | Path | None = None,
+    run_tests_flag: bool = False,
+    test_paths: list[str] | None = None,
+    test_timeout_s: int = DEFAULT_TEST_TIMEOUT_S,
+    run_review_flag: bool = True,
+    llm: Any = None,
+    acceptance: tuple[str, ...] | list[str] = (),
+    **kwargs: Any,
+) -> ExternalAgentReport:
+    """Apprentice edit lane: LLM bounded edits -> gated coding agent -> review.
+
+    The non-scaffold counterpart of :func:`run_apprentice`: instead of a
+    fixed file plan, the model proposes exact ``patch``/``write_file`` edits
+    against the current tree (it is shown the task, acceptance criteria and
+    bounded file snippets), applied through the same gated coding agent.
+    Two phases: one patch-edit call, then — only if that is unparsable — the
+    bounded ``{"files": [...]}`` shape converted to ``write_file`` edits.
+    Signature-compatible with the runner so Blacksmith can dispatch
+    apprentice jobs of any class through it; ``command`` is ignored.
+    """
+    del command, kwargs
+    real_repo = Path(repo_root)
+    report_id = str(uuid4())
+    created_at = datetime.now(UTC)
+    model_name = ""
+    provider_name = ""
+
+    def _fail(detail: str) -> ExternalAgentReport:
+        inspection, security = _empty_reports(real_repo)
+        return ExternalAgentReport(
+            report_id=report_id,
+            created_at=created_at,
+            worktree_path=str(real_repo),
+            branch=str(branch or "forge-apprentice"),
+            command=("apprentice", model_name) if model_name else ("apprentice",),
+            role="apprentice",
+            model=model_name,
+            model_applied=model_name,
+            model_mechanism="native-config" if model_name else "unknown",
+            worker_provider=provider_name,
+            task=task,
+            exit_code=1,
+            changed_paths=(),
+            failure_detail=detail[:500],
+            inspection=inspection,
+            security=security,
+            gate="FAIL",
+            caveats=_BASE_CAVEATS,
+        )
+
+    llm = llm if llm is not None else build_apprentice_llm()
+    if llm is None:
+        return _fail("no apprentice LLM configured; run refused (fail closed)")
+    model_name = str(getattr(llm, "model", "") or "")[:160]
+    provider_name = str(getattr(llm, "provider", "") or "")[:80]
+
+    goal = task.strip()[:1600]
+    criteria = "\n".join(f"- {item[:240]}" for item in acceptance[:8])
+    snippets: list[str] = []
+    try:
+        names = sorted(
+            p.relative_to(real_repo).as_posix()
+            for p in real_repo.rglob("*")
+            if p.is_file() and ".git" not in p.parts and p.suffix in {".py", ".md", ".toml"}
+        )[:12]
+    except OSError:
+        names = []
+    for name in names:
+        try:
+            text = (real_repo / name).read_text(encoding="utf-8", errors="replace")[:1200]
+        except OSError:
+            continue
+        snippets.append(f"--- {name} ---\n{text}")
+    base_prompt = (
+        f"Task: {goal}\nAcceptance criteria:\n{criteria or 'satisfy the task'}\n"
+        f"Repository files (bounded snippets):\n{chr(10).join(snippets) or '(empty repo)'}"
+    )
+    edits: list[dict[str, str]] | None = None
+    saw_response = False
+    last_error: str | None = None
+
+    def _call(prompt: str) -> str | None:
+        nonlocal last_error, saw_response
+        try:
+            reply = _generate(llm, prompt)
+        except Exception as exc:  # noqa: BLE001 - provider bursts fail honestly
+            last_error = f"LLM call failed: {type(exc).__name__}"
+            logger.warning(
+                "forge.apprentice_edit_call_failed", error_class=type(exc).__name__
+            )
+            return None
+        saw_response = True
+        last_error = None
+        return reply
+
+    def _edits_from_files(files: list[tuple[str, str]]) -> list[dict[str, str]]:
+        return [
+            {"op": "write_file", "path": path, "content": content} for path, content in files
+        ]
+
+    # Phase 1 (patch, one call): patch-style single edits to existing files
+    # work live; a {"files": [...]} reply to the same prompt is accepted too.
+    response = _call(f"{base_prompt}{_EDIT_CONTRACT}")
+    if response is not None:
+        edits = _parse_edits(response)
+        if edits is None:
+            parsed_files = _parse_files(response)
+            if parsed_files is not None:
+                edits = _edits_from_files(parsed_files)
+
+    # Phase 2 (files, up to 2 calls): multi-file creation through the edit
+    # contract reliably returned prose/partial JSON live, so ask for the
+    # scaffold lane's bounded {"files": [...]} shape instead.
+    if edits is None:
+        for attempt in range(2):
+            response = _call(f"{base_prompt}{_FILE_PHASE_CONTRACT}")
+            if response is not None:
+                parsed_files = _parse_files(response)
+                if parsed_files is not None:
+                    edits = _edits_from_files(parsed_files)
+                    break
+                edits = _parse_edits(response)
+                if edits is not None:
+                    break
+            if attempt == 0:
+                import time as _time
+
+                _time.sleep(_FILE_RETRY_DELAY_S)
+
+    if edits is None:
+        if last_error is not None and not saw_response:
+            return _fail(last_error)
+        return _fail("apprentice returned unparsable output (edit contract)")
+
+    try:
+        coding = run_coding_agent(
+            real_repo,
+            edits,
+            branch=branch or "forge-apprentice",
+            worktree_root=worktree_root,
+            run_tests_flag=run_tests_flag,
+            test_paths=list(test_paths or []),
+            test_timeout_s=test_timeout_s,
+        )
+    except ValueError as exc:  # protected path / invalid input: honest build failure
+        return _fail(f"apprentice build refused: {exc}")
+    applied_paths = tuple(sorted({str(e.get("path", "")) for e in edits if e.get("path")}))
+
+    if coding.gate != "PASS":
+        tests_state = "not_run" if coding.tests is None else coding.tests.gate
+        detail = (
+            "apprentice build failed:"
+            f" inspection={coding.inspection.gate}"
+            f" security={coding.security.gate}"
+            f" tests={tests_state}"
+            f" edits_applied={coding.edits_applied}"
+            f" | {coding.note}"
+        )
+        inspection, security = _empty_reports(real_repo)
+        return ExternalAgentReport(
+            report_id=report_id,
+            created_at=created_at,
+            worktree_path=coding.worktree_path,
+            branch=coding.branch,
+            command=("apprentice", model_name) if model_name else ("apprentice",),
+            role="apprentice",
+            model=model_name,
+            model_applied=model_name,
+            model_mechanism="native-config" if model_name else "unknown",
+            worker_provider=provider_name,
+            task=task,
+            exit_code=1,
+            changed_paths=applied_paths,
+            failure_detail=_failure_detail(detail, "", limit=500) or detail[:500],
+            inspection=inspection,
+            security=security,
+            tests=coding.tests,
+            gate="FAIL",
+            caveats=_BASE_CAVEATS,
+        )
+
+    review: ReviewReport | None = None
+    review_error = False
+    if run_review_flag:
+        try:
+            review = run_review(
+                coding.worktree_path,
+                list(applied_paths),
+                use_llm=True,
+                tests_report=coding.tests,
+                fallback_llm=build_hermes_judge(),
+            )
+        except Exception:  # noqa: BLE001
+            review_error = True
+            logger.error("forge.apprentice_review_error")
+
+    overall = "PASS"
+    review_note = ""
+    if review is not None and review.gate != "PASS":
+        overall = "FAIL"
+    if review_error:
+        overall = "FAIL"
+        review_note = "review_llm_call_failed: reviewer provider unavailable; build gates passed"
+
+    caveats = list(_BASE_CAVEATS)
+    if coding.tests is not None:
+        caveats = [c for c in caveats if c != "tests_not_run"]
+    if review is not None:
+        caveats = [c for c in caveats if c != "review_not_run"]
+    if review_error:
+        caveats.append("review_error")
+
+    report = ExternalAgentReport(
+        report_id=report_id,
+        created_at=created_at,
+        worktree_path=coding.worktree_path,
+        branch=coding.branch,
+        command=("apprentice", model_name) if model_name else ("apprentice",),
+        role="apprentice",
+        model=model_name,
+        model_applied=model_name,
+        model_mechanism="native-config" if model_name else "unknown",
+        worker_provider=provider_name,
+        task=task,
+        exit_code=0 if overall == "PASS" else 1,
+        changed_paths=applied_paths,
+        failure_detail=review_note,
+        inspection=coding.inspection,
+        security=coding.security,
+        tests=coding.tests,
+        review=review,
+        gate="PASS" if overall == "PASS" else "FAIL",
+        caveats=tuple(caveats),
+    )
+    logger.info(
+        "forge.apprentice_edit_done",
+        root=coding.worktree_path,
+        files=len(applied_paths),
+        gate=report.gate,
+    )
+    return report
+
+
 apprentice = run_apprentice
 
 __all__ = [
@@ -764,4 +1084,5 @@ __all__ = [
     "build_apprentice_llm",
     "detect_apprentice_language",
     "run_apprentice",
+    "run_apprentice_edit",
 ]

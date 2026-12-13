@@ -1112,10 +1112,28 @@ class Lattice:
         properties: dict[str, Any],
         actor: str = "system",
     ) -> str:
-        """Create a node of ``node_type``; returns its ID."""
+        """Create a node of ``node_type``; returns its ID.
+
+        AGENT nodes carrying a canonical ``agent_id`` property are
+        deduplicated here (the store-facing create path every caller shares):
+        re-creating an agent that already has a node refreshes that node's
+        properties in place and returns its stable ID instead of minting a
+        duplicate. This closes direct ``create_node`` bypasses of
+        :meth:`register_agent`; AGENT nodes without ``agent_id`` are never
+        merged (their identity is not canonical).
+        """
         self._check_managed_loop()
 
-        return await self.backend.create_node(_coerce_node_type(node_type), properties, actor)
+        coerced = _coerce_node_type(node_type)
+        if coerced is NodeType.AGENT:
+            agent_id = properties.get("agent_id")
+            if isinstance(agent_id, str) and agent_id.strip():
+                existing = await self.find_nodes(coerced, {"agent_id": agent_id}, limit=1)
+                if existing:
+                    node_id = str(existing[0]["id"])
+                    await self.update_node(node_id, properties, actor=actor)
+                    return node_id
+        return await self.backend.create_node(coerced, properties, actor)
 
     async def get_node(self, node_id: str) -> dict[str, Any] | None:
         """Fetch a node by ID, or ``None`` when absent."""
@@ -1425,19 +1443,28 @@ class Lattice:
         agent_type: str,
         capabilities: list[str],
     ) -> str:
-        """Register an agent; returns the agent node's ID."""
+        """Register an agent; returns the agent node's ID.
+
+        Idempotent by ``agent_id`` (LT-48): re-registering an agent that
+        already has a node updates that node in place instead of minting a
+        duplicate, so ``agent_count`` tracks distinct agents rather than
+        registration calls. The update goes through :meth:`update_node`,
+        which preserves node identity and records the prior state.
+        """
         self._check_managed_loop()
 
-        return await self.create_node(
-            NodeType.AGENT,
-            {
-                "agent_id": agent_id,
-                "agent_type": agent_type,
-                "capabilities": list(capabilities),
-                "status": "active",
-            },
-            actor=agent_id,
-        )
+        properties = {
+            "agent_id": agent_id,
+            "agent_type": agent_type,
+            "capabilities": list(capabilities),
+            "status": "active",
+        }
+        existing = await self.find_nodes(NodeType.AGENT, {"agent_id": agent_id}, limit=1)
+        if existing:
+            node_id = str(existing[0]["id"])
+            await self.update_node(node_id, properties, actor=agent_id)
+            return node_id
+        return await self.create_node(NodeType.AGENT, properties, actor=agent_id)
 
     async def create_task(
         self,

@@ -64,10 +64,48 @@ _INCEPTION_PROVIDERS = {
 }
 
 
+class EmptyLLMResponseError(ValueError):
+    """Provider returned no visible text (e.g. reasoning-only completion).
+
+    Reasoning models can spend the whole token budget on hidden reasoning and
+    return ``content: None``/empty. That is transient -- retrying often
+    succeeds -- so ``_generate_single`` retries it like a 429 instead of
+    surfacing a bare ``TypeError``. Messages never echo prompt/response text.
+    """
+
+
 def _response_text(value: Any) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        raise EmptyLLMResponseError(
+            "LLM response contained no visible text (reasoning-only completion?)"
+        )
     if not isinstance(value, str):
         raise TypeError("LLM response content must be text")
     return value
+
+
+def _choice_content(data: Any) -> str:
+    """First OpenAI-compatible choice content, or a retryable empty error.
+
+    Reasoning models (e.g. Felo Muse Ember) sometimes return the answer only
+    in ``reasoning_content`` with ``content`` empty. Fall back to that text
+    (the Pollinations path does the same) and let the caller's parser judge
+    it; with neither field present, raise the retryable empty error.
+    """
+    try:
+        message = data["choices"][0]["message"]
+        value = message["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise EmptyLLMResponseError(
+            "LLM response contained no visible text (reasoning-only completion?)"
+        ) from exc
+    try:
+        return _response_text(value)
+    except EmptyLLMResponseError:
+        reasoning = message.get("reasoning_content") or message.get("reasoning")
+        if isinstance(reasoning, str) and reasoning.strip():
+            return reasoning
+        raise
 
 
 def _bounded_dispatch_text(value: object) -> str:
@@ -363,7 +401,7 @@ class LLMAdapter:
             resp = await client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
-        text = _bounded_dispatch_text(_response_text(data["choices"][0]["message"]["content"]))
+        text = _bounded_dispatch_text(_choice_content(data))
         if usage_sink is not None:
             if not text.strip():
                 raise ValueError("Owner dispatch returned empty text")
@@ -481,6 +519,29 @@ class LLMAdapter:
                 )
                 attempt += 1
                 await asyncio.sleep(delay)
+            except EmptyLLMResponseError as exc:
+                # Reasoning-only completions (content None/empty) are transient:
+                # retry with backoff like a throttle window before surfacing.
+                if attempt + 1 >= _PROVIDER_MAX_ATTEMPTS:
+                    self._log.error(
+                        "llm_error",
+                        provider=provider,
+                        model=model,
+                        error_class=type(exc).__name__,
+                        status=None,
+                    )
+                    raise
+                delay = min(_PROVIDER_BACKOFF_CAP_S, _PROVIDER_BACKOFF_BASE_S * (2**attempt))
+                self._log.warning(
+                    "llm_provider_retry",
+                    provider=provider,
+                    model=model,
+                    status=None,
+                    attempt=attempt + 1,
+                    delay_s=delay,
+                )
+                attempt += 1
+                await asyncio.sleep(delay)
             except Exception as e:
                 # Never log the exception body: provider errors can echo the request
                 # payload (private prompt/chat content). The class name is enough to
@@ -528,7 +589,7 @@ class LLMAdapter:
             resp.raise_for_status()
             data = resp.json()
 
-        return _response_text(data["choices"][0]["message"]["content"])
+        return _choice_content(data)
 
     async def _openai_generate(self, prompt: str, model: str) -> str:
         """Generate via OpenAI API."""
@@ -552,7 +613,7 @@ class LLMAdapter:
             resp.raise_for_status()
             data = resp.json()
 
-        return _response_text(data["choices"][0]["message"]["content"])
+        return _choice_content(data)
 
     async def _anthropic_generate(self, prompt: str, model: str) -> str:
         """Generate via Anthropic API."""
@@ -600,7 +661,7 @@ class LLMAdapter:
             resp.raise_for_status()
             data = resp.json()
 
-        return _response_text(data["choices"][0]["message"]["content"])
+        return _choice_content(data)
 
     async def _google_generate(self, prompt: str, model: str) -> str:
         """Generate via Google Gemini (REST generateContent)."""
@@ -719,7 +780,7 @@ class LLMAdapter:
             resp.raise_for_status()
             data = resp.json()
 
-        return _response_text(data["choices"][0]["message"]["content"])
+        return _choice_content(data)
 
     async def _ollama_generate(self, prompt: str, model: str) -> str:
         import httpx

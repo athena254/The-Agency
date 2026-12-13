@@ -33,6 +33,8 @@ export function DashboardPage() {
   const health = useQuery({
     queryKey: scopeKey(scope, 'health'),
     queryFn: () => api.get<HealthResponse>('/api/health'),
+    // Locked: do not poll a 401-gated surface; the panel names the lock instead.
+    enabled: Boolean(token),
     refetchInterval: 10_000,
   })
   const overview = useQuery({
@@ -128,8 +130,8 @@ export function DashboardPage() {
   const threads = overview.data?.owner.available ? overview.data.owner.threads.slice(0, 5) : []
   const findings = overview.data?.evidence.available ? overview.data.evidence.findings.slice(0, 3) : []
   const refresh = () => {
-    void health.refetch()
     if (token) {
+      void health.refetch()
       void overview.refetch()
       void tasks.refetch()
       void planning.refetch()
@@ -148,15 +150,19 @@ export function DashboardPage() {
         <div>
           <div className="mc-label">Connection</div>
           <div className="text-sm text-text-1" aria-live="polite">
-            {health.isPending
-              ? 'Checking runtime'
-              : health.isError
-                ? isAuthRequired(health.error)
-                  ? 'Owner token required'
-                  : 'Runtime unreachable'
-                : health.data?.status === 'ok'
-                  ? 'Runtime healthy'
-                  : 'Runtime degraded'}
+            {!token
+              ? 'Owner token required'
+              : health.isPending
+                ? 'Checking runtime'
+                : health.isError
+                  ? isAuthRequired(health.error)
+                    ? 'Owner token required'
+                    : 'Runtime unreachable'
+                  : health.data?.status === 'ok'
+                    ? 'Runtime healthy'
+                    : health.data?.status === 'starting'
+                      ? 'Pilot starting'
+                      : 'Runtime degraded'}
           </div>
         </div>
         <div>
@@ -325,7 +331,13 @@ export function DashboardPage() {
             <Link className="mc-label hover:text-signal" to="/evidence">view evidence</Link>
           </div>
           {!overview.data?.evidence.available ? (
-            <p className="px-5 py-4 text-xs text-amber">Evidence unavailable: {overview.data?.evidence.reason ?? 'not collected'}</p>
+            <p className="px-5 py-4 text-xs text-amber">
+              {!token
+                ? 'Sign in to read evidence.'
+                : !overview.data?.evidence.reason || overview.data.evidence.reason === 'unavailable'
+                  ? 'Evidence source unavailable right now — open Evidence to retry.'
+                  : `Evidence unavailable: ${overview.data.evidence.reason}`}
+            </p>
           ) : findings.length === 0 ? (
             <EmptyState title="No findings reported" detail="Findings and verification receipts appear in Evidence." />
           ) : (

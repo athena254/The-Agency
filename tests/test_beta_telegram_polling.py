@@ -377,9 +377,14 @@ async def test_malformed_update_ids_fail_safely(
 
 
 @pytest.mark.asyncio
-async def test_nonbeta_advances_only_after_success(
+async def test_nonbeta_handler_exception_dead_letters(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Nonbeta has no budget ledger to distinguish a transient send failure
+    # from a deterministic handler bug, so a raising handler dead-letters:
+    # offset confirms past the poison update instead of retrying it forever
+    # (one lost message beats wedging the bot). Beta keeps the retry
+    # semantics asserted in test_beta_telegram_delivery.py.
     bot = _make_bot(tmp_path, monkeypatch, beta=False)
     bot._handler = AsyncMock()
     bot._handler.handle_update.side_effect = [RuntimeError("boom"), {"status": "ok"}]
@@ -387,14 +392,13 @@ async def test_nonbeta_advances_only_after_success(
     bot._handler.close = AsyncMock()
     bot._running = True
 
-    async def _no_sleep(delay: float) -> None:
-        return None
-
-    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
-    assert await bot._poll_batch() == "transient"  # failed handler backs off
-    assert bot._offset is None
+    assert await bot._poll_batch() == "ok"  # dead-lettered, batch completes
+    assert bot._offset == 61
+    assert bot._handler.handle_update.await_count == 1
+    # Redelivery of the same update is a confirmed duplicate, never retried.
     assert await bot._poll_batch() == "ok"
     assert bot._offset == 61
+    assert bot._handler.handle_update.await_count == 1
     assert bot._poll_conn is None
     await bot.stop()
 

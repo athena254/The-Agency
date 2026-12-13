@@ -68,6 +68,46 @@ def _report(
     )
 
 
+def _pass_review():
+    from agency.forge.reviewer import ReviewReport
+
+    return ReviewReport(
+        report_id=str(uuid4()), created_at=datetime.now(UTC), root=".", gate="PASS", score=5
+    )
+
+
+class _StubLLM:
+    model = "fixture-model"
+    provider = "fixture"
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.prompts = []
+
+    async def generate(self, prompt, context=None):
+        self.prompts.append(prompt)
+        item = self.responses.pop(0) if self.responses else ""
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def _valid_edits():
+    import json
+
+    return json.dumps(
+        {
+            "edits": [
+                {
+                    "op": "write_file",
+                    "path": "src/x.py",
+                    "content": "x = 1\n",
+                }
+            ]
+        }
+    )
+
+
 def _ops(tmp_path, runner, **over):
     events: list[tuple[str, dict]] = []
     ops = BlacksmithOps(
@@ -114,11 +154,16 @@ def test_submit_refuses_relative_repo(tmp_path) -> None:
         ops.close()
 
 
-def test_dispatch_pass_lands_in_merge_queue(tmp_path) -> None:
+def test_dispatch_pass_lands_in_merge_queue(tmp_path, monkeypatch) -> None:
+    from agency.forge import apprentice as apprentice_module
+
     rep = _report()
+    stub = _StubLLM([_valid_edits()])
+    monkeypatch.setattr(apprentice_module, "build_apprentice_llm", lambda: stub)
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
     ops, events = _ops(tmp_path, lambda *a, **k: rep)
     try:
-        job = ops.submit("Add x", "Add function x", FAKE_REPO)
+        job = ops.submit("Add x", "Add function x", FAKE_REPO, role="striker")
         done = ops.dispatch_next()
         assert done is not None
         assert done.job_id == job.job_id
@@ -143,7 +188,7 @@ def test_dispatch_pass_lands_in_merge_queue(tmp_path) -> None:
 def test_fail_retries_then_blocks(tmp_path) -> None:
     ops, _ = _ops(tmp_path, lambda *a, **k: _report("FAIL", failure="tests failed"))
     try:
-        job = ops.submit("t", "task", FAKE_REPO)
+        job = ops.submit("t", "task", FAKE_REPO, role="striker")
         states = []
         for _ in range(3):
             done = ops.dispatch_next()
@@ -163,7 +208,7 @@ def test_isolation_violation_fails_even_on_pass(tmp_path) -> None:
     rep = _report("PASS", isolation=("src/evil.py",))
     ops, _ = _ops(tmp_path, lambda *a, **k: rep)
     try:
-        ops.submit("t", "task", FAKE_REPO)
+        ops.submit("t", "task", FAKE_REPO, role="striker")
         done = ops.dispatch_next()
         assert done is not None
         assert done.state is JobState.FAILED
@@ -176,8 +221,8 @@ def test_isolation_violation_fails_even_on_pass(tmp_path) -> None:
 def test_one_job_per_dispatch_and_queue_order(tmp_path) -> None:
     ops, _ = _ops(tmp_path, lambda *a, **k: _report())
     try:
-        j1 = ops.submit("first", "task 1", FAKE_REPO)
-        j2 = ops.submit("second", "task 2", FAKE_REPO)
+        j1 = ops.submit("first", "task 1", FAKE_REPO, role="striker")
+        j2 = ops.submit("second", "task 2", FAKE_REPO, role="striker")
         done = ops.dispatch_next()
         assert done is not None and done.job_id == j1.job_id
         assert ops.get(j2.job_id).state is JobState.QUEUED
@@ -213,7 +258,7 @@ def test_runner_exception_fails_honestly(tmp_path) -> None:
 
     ops, _ = _ops(tmp_path, boom)
     try:
-        ops.submit("t", "task", FAKE_REPO)
+        ops.submit("t", "task", FAKE_REPO, role="striker")
         done = ops.dispatch_next()
         assert done is not None
         assert done.state is JobState.FAILED
@@ -226,7 +271,7 @@ def test_runner_exception_fails_honestly(tmp_path) -> None:
 def test_status_reports_queue(tmp_path) -> None:
     ops, _ = _ops(tmp_path, lambda *a, **k: _report("FAIL", failure="no"))
     try:
-        ops.submit("t", "task", FAKE_REPO)
+        ops.submit("t", "task", FAKE_REPO, role="striker")
         for _ in range(3):
             ops.dispatch_next()
         status = ops.status()
@@ -315,6 +360,7 @@ def test_dispatch_renders_work_order_with_rules(tmp_path) -> None:
             "Add x",
             "Add function x",
             FAKE_REPO,
+            role="striker",
             acceptance=("x adds two numbers",),
             test_paths=("tests/test_x.py",),
         )
@@ -341,7 +387,7 @@ def test_retry_carries_failure_tail(tmp_path) -> None:
 
     ops, _ = _ops(tmp_path, runner)
     try:
-        ops.submit("Add x", "Add function x", FAKE_REPO)
+        ops.submit("Add x", "Add function x", FAKE_REPO, role="striker")
         first = ops.dispatch_next()
         assert first is not None and first.state is JobState.FAILED
         assert first.failure_detail == "boom"
@@ -379,7 +425,7 @@ def test_failed_gate_records_review_citations(tmp_path) -> None:
 
     ops, _ = _ops(tmp_path, runner)
     try:
-        ops.submit("Add x", "Add function x", FAKE_REPO)
+        ops.submit("Add x", "Add function x", FAKE_REPO, role="striker")
         done = ops.dispatch_next()
         assert done is not None and done.state is JobState.FAILED
         assert "review findings: src/x.py:7 LLM901 (high)" in done.failure_detail
@@ -398,12 +444,12 @@ def test_dispatch_records_one_cost_entry_per_attempt(tmp_path) -> None:
 
     ops, _ = _ops(tmp_path, runner, costs=costs)
     try:
-        ops.submit("Add x", "Add function x", FAKE_REPO)
+        ops.submit("Add x", "Add function x", FAKE_REPO, role="striker")
         ops.dispatch_next()
         entries = costs.list_entries()
         assert len(entries) == 1
         assert entries[0].run_id.endswith("#a1")
-        assert entries[0].model == "opencode/beam-free"
+        assert entries[0].model == "apprentice"
         assert entries[0].cost == 0.0
     finally:
         costs.close()

@@ -34,6 +34,7 @@ inbound message, model output, or raw exception text.
 from __future__ import annotations
 
 import ipaddress
+import re
 import secrets
 from collections import OrderedDict, deque
 from collections.abc import AsyncIterator
@@ -45,6 +46,7 @@ from urllib.parse import urlsplit
 import structlog
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -77,6 +79,12 @@ from agency.prototype.workspaces_api import router as workspaces_router
 log = structlog.get_logger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "static"
+# Fingerprinted Mission Control bundles (``index-<hash>.js`` etc.) are
+# immutable by construction: a new build ships a new filename, so they may
+# carry a long-lived immutable Cache-Control instead of ``no-store``.
+_FINGERPRINTED_ASSET_RE = re.compile(
+    r"^/assets/mission-control/assets/[^/]+-[A-Za-z0-9_-]{8,}\.[^/]+$"
+)
 CSRF_HEADER = "X-Prototype-CSRF"
 LOCAL_SENDER = "local:prototype"
 _DEFAULT_MAX_MESSAGE_LENGTH = 8000
@@ -399,6 +407,9 @@ def create_app(
     application.state.butler_started = False
     application.state.csrf_token = secrets.token_urlsafe(32)
     application.state.chat_history = _ChatSessionHistory()
+    # Compress text responses (the 669 KB Mission Control bundle was served
+    # uncompressed). No streaming/SSE routes exist on this surface.
+    application.add_middleware(GZipMiddleware, minimum_size=1024)
     database = Path(forge_db) if forge_db is not None else Path.cwd() / "forge_jobs.db"
     repository = Path(forge_repo) if forge_repo is not None else Path(__file__).resolve().parents[2]
     application.state.forge_db = database if database.is_absolute() else None
@@ -462,7 +473,6 @@ def create_app(
                     and path != "/api/workspaces"
                     and not path.startswith("/api/workspaces/")
                     and path != "/api/session"
-                    and not (path == "/api/agents" and request.method == "GET")
                 ):
                     await guard_owner_request(
                         request, request.app.state.owner_authenticator, csrf_token=None
@@ -479,9 +489,14 @@ def create_app(
         except PilotError as exc:
             response = pilot_error_response(exc)
         if owner_surface:
+            cache_control = (
+                "public, max-age=31536000, immutable"
+                if _FINGERPRINTED_ASSET_RE.match(path)
+                else "no-store"
+            )
             response.headers.update(
                 {
-                    "Cache-Control": "no-store",
+                    "Cache-Control": cache_control,
                     "X-Content-Type-Options": "nosniff",
                     "Referrer-Policy": "no-referrer",
                     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",

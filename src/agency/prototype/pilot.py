@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Request
@@ -174,6 +175,19 @@ def _subsystem_map(request: Request, pilot: OwnerPilotService) -> dict[str, dict
     state = request.app.state
     orchestrator = getattr(getattr(pilot, "_butler", None), "_orchestrator", None)
     registry = getattr(orchestrator, "_identity_registry", None)
+    # Honest availability (LT-21): a registry object that exists but holds no
+    # agents is not an available roster. ``bool(registry)`` would conflate
+    # the two because the kernel registry is falsy when empty (__len__).
+    agents_available = False
+    if registry is not None:
+        count = getattr(registry, "count", None)
+        if callable(count):
+            try:
+                agents_available = count(include_revoked=True) > 0
+            except TypeError:
+                agents_available = count() > 0
+        elif callable(getattr(registry, "list_agents", None)):
+            agents_available = len(registry.list_agents()) > 0
     forge = bool(getattr(state, "forge_db", None))
     paths = registered_paths(request.app.routes)
     planning = any(path.startswith("/api/pilot/planning-items") for path in paths)
@@ -181,7 +195,9 @@ def _subsystem_map(request: Request, pilot: OwnerPilotService) -> dict[str, dict
     return {
         "butler": entry(True, "owner_pilot"),
         "channels": entry(False, "no_verified_channel_owner_mapping"),
-        "agents": entry(registry is not None, "identity_registry" if registry else "no_registry"),
+        "agents": entry(
+            agents_available, "identity_registry" if agents_available else "no_registry"
+        ),
         "blueprints": inventory_state(request.app, "blueprints"),
         "prompts": inventory_state(request.app, "prompts"),
         "tools": entry(True, "owner_tool_policy"),
@@ -238,17 +254,44 @@ async def capabilities(request: Request) -> JSONResponse:
     return JSONResponse(content=base)
 
 
+# Parsed-manifest cache keyed by (path, mtime, size) — the same stamp the
+# Butler manifest sync uses (butler/service.py sync_manifest_agents). The
+# manifest is re-parsed only when the file actually changes, so operator
+# additions/removals still appear without a restart (LT-24).
+_MANIFEST_CACHE: tuple[tuple[str, float, int], Any] | None = None
+
+
+def _load_manifest_rows(path: Path) -> Any:
+    """Return parsed manifest rows, re-parsing only when the file changed."""
+    global _MANIFEST_CACHE
+    try:
+        stat = path.stat()
+    except OSError:
+        stamp: tuple[str, float, int] | None = None
+    else:
+        stamp = (str(path), stat.st_mtime, stat.st_size)
+    if stamp is not None and _MANIFEST_CACHE is not None and _MANIFEST_CACHE[0] == stamp:
+        return _MANIFEST_CACHE[1]
+    from agency.factory.manager import AgentManager
+
+    rows = AgentManager(path=path).load()
+    if stamp is not None:
+        _MANIFEST_CACHE = (stamp, rows)
+    return rows
+
+
 @router.get("/agents")
 async def agents(request: Request) -> JSONResponse:
     """Every installed agent from the durable manifest (the registry source).
 
-    The manifest file is re-read on each call, so agents added or removed by
-    an operator (pak-sync apply, manual approval) appear without a restart.
+    Parsed rows are cached by (path, mtime, size); agents added or removed
+    by an operator (pak-sync apply, manual approval) appear on the next
+    changed read without a restart.
     """
     _pilot, _principal, _ = await _boundary(request)
-    from agency.factory.manager import AGENTS_FILE, AgentManager
+    from agency.factory.manager import AGENTS_FILE
 
-    rows = AgentManager(path=AGENTS_FILE).load()
+    rows = _load_manifest_rows(Path(AGENTS_FILE))
     return JSONResponse(
         content={
             "agents": [

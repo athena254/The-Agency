@@ -1,0 +1,195 @@
+{
+  "bad": {
+    "pilot-pass2": [],
+    "mc47110-pass2-unlocked-spa": [
+      "401 GET http://127.0.0.1:47110/api/health",
+      "401 GET http://127.0.0.1:47110/api/workspaces",
+      "401 GET http://127.0.0.1:47110/api/health",
+      "401 GET http://127.0.0.1:47110/api/workspaces",
+      "401 GET http://127.0.0.1:47110/api/workspaces",
+      "401 GET http://127.0.0.1:47110/api/workspaces",
+      "401 GET http://127.0.0.1:47110/api/health",
+      "401 GET http://127.0.0.1:47110/api/workspaces",
+      "401 GET http://127.0.0.1:47110/api/health",
+      "401 GET http://127.0.0.1:47110/api/workspaces"
+    ],
+    "mc47110-locked-ide-probe": [
+      "401 GET http://127.0.0.1:47110/api/health",
+      "401 GET http://127.0.0.1:47110/api/workspaces",
+      "401 GET http://127.0.0.1:47110/api/health",
+      "401 GET http://127.0.0.1:47110/api/workspaces"
+    ]
+  },
+  "console": {
+    "pilot-pass2": [],
+    "mc47110-pass2-unlocked-spa": [
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    "mc47110-locked-ide-probe": [
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ]
+  },
+  "surfaces": [
+    {
+      "label": "pilot-thread-list-items",
+      "info": [
+        {
+          "tag": "LI",
+          "cls": "",
+          "buttons": 1,
+          "text": "UI live test"
+        },
+        {
+          "tag": "LI",
+          "cls": "",
+          "buttons": 1,
+          "text": "UI live test"
+        },
+        {
+          "tag": "LI",
+          "cls": "",
+          "buttons": 1,
+          "text": "UI live test 2"
+        },
+        {
+          "tag": "LI",
+          "cls": "",
+          "buttons": 1,
+          "text": "UI live test"
+        }
+      ],
+      "firstButtonText": "UI live test"
+    },
+    {
+      "label": "pilot-after-thread-select",
+      "threadNote": "Selected: UI live test. Messages are loaded only for this conversation.",
+      "heading": "UI LIVE TEST",
+      "msgCount": 4,
+      "messagesText": "OWNER\n2026-12-09T07:30:24.670463+00:00\n\nReply with exactly: final-check-ok and nothing else.\n\nPILOT\n2026-12-09T07:30:24.670463+00:00\n\nfinal-check-ok\n\nOWNER\n2026-12-09T07:30:29.942888+00:00\n\n[agency:calculator.v1]\nexpression=(7+5)*6\nReturn only the base-10 integer result, without prose or markup.\n\nPILOT\n2026-12-09T07:30:29.942888+00:00\n\n72",
+      "sendDisabledBeforeTyping": true,
+      "calcDisabled": true,
+      "storage": {
+        "local": [],
+        "session": []
+      }
+    },
+    {
+      "label": "pilot-composer-after-thread+typing-NOT-SENT",
+      "sendDisabled": false,
+      "sendText": "Send task"
+    },
+    {
+      "label": "mc-after-save-settings",
+      "text": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nSettings\nRUNTIME CONFIGURATION\nOWNER TOKEN · SESSION\nSettings\n\nOwner connection, authorized integration health and capability availability.\n\nOWNER CONNECTION\n\nThe bearer authorizes the owner-pilot surface. It is held in memory for this session only — never written to disk, logs or the repository.\n\nOwner pilot bearer token\nSave\nClear\nToken set for this session\nMode: single_owner_pilot\nHow verification works\nWorkspace\nUnavailable: No workspace selected. Enter a workspace ID to read membership and role.\nWORKSPACE ID\nUse workspace\n\nThe selected workspace is kept in the URL and used by Tasks → Incoming and agent connections.\n\nNo workspace selected. Enter a workspace ID to read its context.\nAgent connections\n\nRevocable machine identities for external agent instances. Secrets are never shown here.\n\nNew connection\nNo agent connections\nAn authorized administrator can provision a connection. No sample credentials are shown.\nRuntime\nbutler not started · pilot started\nSTATUS\nstarting\nVERSION\n0.3.5\nPROVIDER READY\ntrue\nPILOT CONFIGURED\ntrue\nAUTHORIZED TOOL GUARDS\nIntegration guard health\nINTEGRATION\tSTATUS\tREASON / GUARD\nmemory_tools\tUnavailable\topt_in_disabled\nweb_fetch\tUnavailable\topt_in_disabled\nexternal_tools\tUnavailable\topt_in_disabled\nCAPABILITIES\n\nBrowser visibility never implies browser write permission.\n\nSubsystem capability availability with reasons\nSUBSYSTEM\tSTATUS\tREASON\tDETAIL\nButler and channels\tAvailable\towner_pilot\tOpen\nAgents and blueprints\tAvailable\tno_registry\tOpen\nPrompts\tUnavailable\tprompts_registry_unavailable\tOpen\nTools and skills\tAvailable\towner_tool_policy\tOpen\nWorkflows\tUnavailable\tworkflows_registry_unavailable\tOpen\nTasks and autonomy loop\tAvailable\towner_admission\tOpen\nMemory\tAvailable\tagency_memory_service\tOpen\nEvidence and audit\tUnavailable\towner_evidence_read_unavailable\tOpen\nForge and approvals\tAvailable\tforge_database\tOpen\nForge scheduler (CLI)\tCLI only\tCLI only — durable schedule occurrences come from the repository scheduler; no browser write path exists.\tRepository guidance\nLattice and peers\tUnavailable\tseparate_governance_grant\tOpen\nBridges\tUnavailable\tno_authorized_bridge\tOpen\nProvider and usage\tRead only\tRead only — provider readiness and metered usage are reported; no secret values are displayed.\tOpe"
+    },
+    {
+      "label": "mc-spa-nav-missing-dashboard"
+    },
+    {
+      "label": "mc-unlockedSPA-ide",
+      "url": "http://127.0.0.1:47110/mission-control/ide",
+      "hasNoToken": false,
+      "firstLines": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nIDE\nCHAT AND EXECUTION\nOWNER TOKEN · SESSION\nIsolated chat\nMODEL-ONLY · NO TOOLS · NO MEMORY STORE\nin-session context\nChat is unavailable in this configuration: the owner-pilot runtime disables the isolated chat endpoint. Use\nThreads\nto talk to the Butler.\nStart a conversation\nThis is the isolated prototype path: it runs the model without tools, memory, or Lattice mirroring. The governed task path arrives with peer authority. Replies can see the earlier turns of this page session (kept in memory only, gone on reload).\nMessage the Butler\n\nPress Enter to send, Shift+Enter to add a new line.\n\nSend\nLast assessment\nHONEST STATUS, NOT VERIFICATION\nEXECUTION\n—\nVERIFICATION\n—\nRISK\n—\nINDEPENDENTLY VERIFIED\nno\nA provider reply is not task success. Independent checks and durable authorization are separate gates."
+    },
+    {
+      "label": "mc-unlockedSPA-agents",
+      "url": "http://127.0.0.1:47110/mission-control/agents",
+      "hasNoToken": false,
+      "firstLines": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nAgents\nIDENTITIES AND STATUS\nOWNER TOKEN · SESSION\nRegistered agents\n\nLifecycle comes from identity metadata; activity comes from the runtime record. Both are shown separately.\n\nSearch agents\nActive\nInactive / unavailable\nRevoked\nUnknown\nAll\n303 of 303\nAgent directory with lifecycle and activity\nAGENT\tLIFECYCLE\tACTIVITY\tTRUST\tLAST HEARTBEAT\tID\n\nCoding Agent\ncoding\n\tRegistered\t\nUnknown\n\t—\t—\tcoding-agent\n\nblacksmith\nforge\n\tRegistered\t\nUnknown\n\t—\t—\tauto-71b41d6dd48dc58e\n\nacademic department\nacademic\n\tRegistered\t\nUnknown\n\t—\t—\tacademic-department\n\ndesign department\ndesign\n\tRegistered\t\nUnknown\n\t—\t—\tdesign-department\n\nengineering department\nengineering\n\tRegistered\t\nUnknown\n\t—\t—\tengineering-department\n\nfinance department\nfinance\n\tRegistered\t\nUnknown\n\t—\t—\tfinance-department\n\ngame-development department\ngame-development\n\tRegistered\t\nUnknown\n\t—\t—\tgame-development-department\n\ngis department\ngis\n\tRegistered\t\nUnknown\n\t—\t—\tgis-department\n"
+    },
+    {
+      "label": "mc-unlockedSPA-tasks",
+      "url": "http://127.0.0.1:47110/mission-control/tasks",
+      "hasNoToken": false,
+      "firstLines": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nTasks\nOWNER PILOT TASKS\nOWNER TOKEN · SESSION\nTasks\nNew task\nExecution\nPlanning\nIncoming\nBoard\nList\nSearch tasks\nFilter by status\nAll statuses\nQueued\nRunning\nNeeds attention\nStop requested\nCompleted\nClosed\nOther\nFilter by agent\nAll agents\nFilter by item type\nAll types\nExecution\nRun\nPlanning\nQueued\n0\n\nNo items in this group.\n\nRunning\n0\n\nNo items in this group.\n\nNeeds attention\n0\n\nNo items in this group.\n\nStop requested\n0\n\nNo items in this group.\n\nCompleted\n4\nui-70959021b8a56544de0a397646f2b54a\nCOMPLETED\n\n72\n\nexecution\nAssignee unknown\n\nCOMPLETED\n\nui-8051acd1caf83d0cc4a500084a2b69fe\nCOMPLETED\n\nfinal-check-ok\n\nexecution"
+    },
+    {
+      "label": "mc-unlockedSPA-threads",
+      "url": "http://127.0.0.1:47110/mission-control/threads",
+      "hasNoToken": false,
+      "firstLines": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nThreads\nOWNER PILOT CONVERSATIONS\nOWNER TOKEN · SESSION\nOwner threads\n\nSearch, filter and continue the conversations Butler and your agents share.\n\nConnected\nThreads\nNew conversation\nSearch threads\nAll\nButler\nDirect\nGroups\nAll accessible\nMine\nShared with me\nCHANNELS\nBrowser · Unverified: no verified channel owner mapping\nTelegram (private) · Unverified: no verified channel owner mapping\nOnly server-authorized verified threads appear in All.\nUI live test\nButler\nUnknown\n2026-12-09 10:30 · active\nUI live test\nButler\nUnknown\n2026-12-09 10:28 · active\nUI live test 2\nButler\nUnknown\n2026-12-09 10:25 · active\nUI live test\nButler\nUnknown\n2026-12-09 10:24 · active\n\nSelect a thread to read its messages."
+    },
+    {
+      "label": "mc-unlockedSPA-memories",
+      "url": "http://127.0.0.1:47110/mission-control/memories",
+      "hasNoToken": false,
+      "firstLines": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nMemories\nWORKSPACE-SCOPED RECALL, PROPOSALS AND MARKDOWN FILES\nOWNER TOKEN · SESSION\nMemory\n\nWorkspace-scoped recall, proposals and real Markdown files. Records appear only when the authorized service returns them.\n\nStore: ready\nSearch index: ready\nMarkdown conflicts: 0\nSearch\nDecisions\nDocuments\nCheckpoints\nProposals\nSearch memory\nSearch\nRECORDS\n—\nEnter a query\nSearch an exact identifier such as BRIDGE-314, or choose a category filter.\nRecord detail\nNo record selected\nChoose a row to see its source, revision and Markdown state.\nNew proposal\n\nProposals are saved as unapproved records. Publishing needs a separate authorized review.\n\nKIND\ndecision\nfact\npreference\nconstraint\ncheckpoint\ndocument\nTARGET SCOPE\nprivate\nworkspace\nTITLE\nBODY (MARKDOWN)\nSOURCE REFS — KIND:ID, COMMA SEPARATED\nPropose\nExport preview\n\nA scoped manifest of real Markdown files. Withdrawn records are excluded by the server.\n\nPreview export"
+    },
+    {
+      "label": "mc-unlockedSPA-evidence",
+      "url": "http://127.0.0.1:47110/mission-control/evidence",
+      "hasNoToken": false,
+      "firstLines": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nEvidence\nFINDINGS AND RISK · READ-ONLY\nOWNER TOKEN · SESSION\nEvidence\n\nFindings, execution receipts and risk assessments with honest verification status.\n\nRisk scoring is the legacy heuristic engine — indicative only, never authorization. Writes to the evidence store remain peer-authority gated.\n\nEvidence unavailable: unavailable"
+    },
+    {
+      "label": "mc-unlockedSPA-skills",
+      "url": "http://127.0.0.1:47110/mission-control/skills",
+      "hasNoToken": false,
+      "firstLines": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nSkills\nCAPABILITY REGISTRY · READ-ONLY\nOWNER TOKEN · SESSION\nSkills\n\nVersioned capability registry: metadata, lifecycle evidence and explicit permissions.\n\nRead-only registry view. Executing a published skill requires the capability-lifecycle gate (P4) — metadata here does not mean a skill can run.\n0 skills\nNo skills registered\nThe registry is empty — skills appear here after import or distillation."
+    },
+    {
+      "label": "mc-unlockedSPA-lattice",
+      "url": "http://127.0.0.1:47110/mission-control/lattice",
+      "hasNoToken": false,
+      "firstLines": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nLattice\nGOVERNANCE AND CONSENSUS\nOWNER TOKEN · SESSION\nLattice\n\nGovernance: open proposals, affected parties, evidence, and real human ballots.\n\nReal ballots only. This panel is a transport and a verdict display: it shows the exact payload and signing command, accepts the envelope you signed on your own machine, and submits it to the backend for Ed25519 verification. It never signs, never defaults a decision, and holds no key material — every ballot is explicit human attestation (decision D-06).\nOWNER READ GRANT\nno grant\n\nProposal data is grant-gated: every read must carry a signed, task-scoped grant bound to the exact route. Mint it outside this browser — the GUI holds no keys — then paste the grant_header value. It stays in memory for this session only. The pinned genesis must be the one the API server loaded (AGENCY_GENESIS_PATH, default data/consensus/genesis.json).\n\nPYTHONPATH=src .venv/Scripts/python.exe -c \"from agency.cli import main; main()\" consensus-sign-grant \\\n  --genesis data/consensus/genesis.json \\\n  --key <owner-private-key-base64> \\\n  --task-id \"GET /v1/governance/proposals\" \\\n  --proposal-id <proposal-id> --json\nSigned X-Agency-Grant header value\nUse grant"
+    },
+    {
+      "label": "mc-unlockedSPA-forge",
+      "url": "http://127.0.0.1:47110/mission-control/forge",
+      "hasNoToken": false,
+      "firstLines": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nForge\nGOVERNED CODING AGENT\nOWNER TOKEN · SESSION\nForge\n\nForge turns scoped work orders into tested code candidates for review.\n\nNew work order\nDispatch next\nOnly the server can claim the next job.\nWORK ORDER\n→\nBLACKSMITH QUEUE\n→\nBUILD\n→\nVERIFY\n→\nHUMAN REVIEW\n→\nSHIP\nQueue\nNeeds review\nNeeds attention\nHistory\nInspect job by ID\nInspect\nForge jobs in Queue\nJOB\tCURRENT STAGE\tWORKER\tUPDATED\tSTATE\nUX pass2 bounded job\na6d39470-480\n\tStage unavailable\tstriker\t2026-12-09 00:49\tQUEUED\nNew work order\n\nClear goal and acceptance criteria only. Code-scope jobs require an approved contract reference before dispatch; this pilot intake cannot supply arbitrary repository or command text.\n\nREQUEST ID\nTITLE\nTASK\nACCEPTANCE CRITERIA (ONE PER LINE)\nSubmit work order\nMETRICS AND API DIAGNOSTICS"
+    },
+    {
+      "label": "mc-unlockedSPA-observability",
+      "url": "http://127.0.0.1:47110/mission-control/observability",
+      "hasNoToken": false,
+      "firstLines": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nObservability\nREAD-ONLY LOCAL RUNTIME STATE\nOWNER TOKEN · SESSION\nObservability\n\nLocal read-only runtime state. No writes, no authority, no independent verification.\n\nRead-only local snapshot. Peer authority is unavailable: the /v1 business boundary stays closed, and no value here is independently verified or authorized. Risk numbers are the local legacy heuristic's estimate over local findings; memory text is the local store's own.\nread_only\npeer authority unavailable\nwrite_controls false\nEvidence & risk\nGET /API/PILOT/OBSERVE/OVERVIEW\nunavailable\n\nThis component could not be read from the local runtime (unavailable). The rest of the snapshot is unaffected, and nothing here was written or retried.\n\nRuntime\nGET /API/PILOT/OBSERVE/OVERVIEW\navailable\nSTATUS\nstarted\nBUTLER STARTED\nno\nPILOT STARTED\nyes\nPILOT CONFIGURED\nyes\nOwner\nGET /API/PILOT/OBSERVE/OVERVIEW\navailable\nOWNER\nux-owner\nSUBJECT\nux-subject\nOWNER TASKS\n4\nUNCERTAIN\n0\nTHREADS\n4\nTHREADS\nUI live test\nactive\nUI live test\nactive\nUI live test 2\nactive\nUI live test\nactive\nAgents\nGET /API/PILOT/OBSERVE/OVERVIEW\navailable\nNo agents are registered in the local identity registry.\nTasks\nGET /API/PILOT/OBSERVE/OVERVIEW\navailable\nNo local tasks have been created yet.\nMemories\nGET /API/PILOT/OBSERVE/OVERVIEW\navailable\nThe local memory store returned no items.\nAudit\nGET /API/PILOT/OBSERVE/OVERVIEW\nunavailable"
+    },
+    {
+      "label": "mc-unlockedSPA-calendar",
+      "url": "http://127.0.0.1:47110/mission-control/calendar",
+      "hasNoToken": false,
+      "firstLines": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nCalendar\nDEADLINES AND PLANNED WORK\nOWNER TOKEN · SESSION\nCalendar\n\nDue dates, owner-created planned events, and confirmed scheduled occurrences — all from authoritative server records.\n\nToday\nDecember 2026\nMonth\nAgenda\nNew event\nDISPLAY TIME ZONE\nBrowser · Africa/Nairobi\nUTC\nAmerica/New_York\nEurope/London\nAsia/Dhaka\nShowing 2026-12-01 → 2027-01-01 · Africa/Nairobi\nRun scheduling unavailable — no_durable_confirmed_occurrence_source\nOpen Settings\n\nAll-day dates do not shift when the display zone changes. Timed events are stored as UTC instants with the entered zone and an exclusive end. Calendar entries never notify or execute work by themselves.\n\nMON\nTUE\nWED\nTHU\nFRI\nSAT\nSUN\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30\n31\nAGENDA FOR 2026-12-10\n\nNo entries for this date."
+    },
+    {
+      "label": "mc-unlockedSPA-coding",
+      "url": "http://127.0.0.1:47110/mission-control/coding",
+      "hasNoToken": false,
+      "firstLines": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime starting\nLocal prototype\nstarting\nButler\nCoding\nBOUNDED FACTORY CODING TASK\nOWNER TOKEN · SESSION\nOwner pilot coding\n\nBounded literal-assignment-v1 fixture: one edit to m.py, one model call, no tests and no release authority.\n\nPOST /api/pilot/coding-tasks\nCoding is unavailable\n\nThis pilot has no coding executor (reason: not_configured). No coding task can be submitted and no receipt can be read.\n\ncoding executor not configured"
+    },
+    {
+      "label": "mc-after-reload-token-check",
+      "hasNoToken": true,
+      "snippet": "Skip to content\nMission Control\nAGENCY CONSOLE\nWORK\nDashboard\nThreads\nAgents\nTasks\nCalendar\nBUILD\nForge\nCoding\nIDE\nSYSTEM\nSkills\nMemories\nEvidence\nLattice\nObservability\nSettings\nRUNTIME\nRuntime requires an owner token\nLocal prototype\ntoken required\nButler\nCoding\nBOUNDED FACTORY CODING TASK\nNO OWNER TOKEN\nOwner pilot coding\n\nBounded literal-assignment-v1 fixture: one edit to m.py, one model call, no tests and no release authority.\n\nPOST /api/pilot/coding-tasks\n\nThis module is locked; no data is shown.\n\nOwner token required\nPilot data is owner-scoped. Add the bearer token in Settings — it stays in memory for this session only.\nSettings"
+    },
+    {
+      "label": "mc-locked-ide-typing-NOT-SENT",
+      "before": {
+        "taDisabled": false,
+        "sendDisabled": true
+      },
+      "after": {
+        "taDisabled": false,
+        "sendBtns": [
+          {
+            "text": "Send",
+            "disabled": false,
+            "aria": "Send message"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -745,7 +745,7 @@ class ForgeMcpServer:
         result = build_from_spec(
             repo,
             spec,
-            model=str(args.get("model", "")) or "opencode/beam-free",
+            model=str(args.get("model", "")) or "opencode/muse-ember-1.1-free",
             run_tests_flag=bool(args.get("run_tests", True)),
         )
         return {

@@ -144,8 +144,8 @@ def test_cli_loop_run_loads_local_goal_without_repo(monkeypatch, tmp_path):
         store.close()
 
 
-def test_cli_loop_run_defaults_model_to_beam_free(monkeypatch, tmp_path):
-    """The loop's default worker model matches forge code (beam-free)."""
+def test_cli_loop_run_defaults_model_to_opencode_free(monkeypatch, tmp_path):
+    """The loop's default worker model matches forge code (opencode free)."""
     import importlib
 
     from typer.testing import CliRunner
@@ -185,4 +185,4 @@ def test_cli_loop_run_defaults_model_to_beam_free(monkeypatch, tmp_path):
     )
 
     assert result.exit_code == 0, result.output
-    assert captured["model"] == "opencode/beam-free"
+    assert captured["model"] == "opencode/muse-ember-1.1-free"

@@ -1,0 +1,154 @@
+{
+  "generated_at": "2026-12-09T21:57:07.536331+00:00",
+  "mutating": false,
+  "bases": {
+    "api": "http://127.0.0.1:8000",
+    "butler": "http://127.0.0.1:8001",
+    "pilot": "http://127.0.0.1:47110",
+    "e2e": "http://127.0.0.1:8300"
+  },
+  "secrets": {
+    "pilot_token_loaded": true,
+    "api_token_loaded": true,
+    "api_token_role": "owner"
+  },
+  "inventory": {
+    "agents_toml_count": 303,
+    "agents_toml_domains_top": [
+      [
+        "engineering",
+        67
+      ],
+      [
+        "specialized",
+        60
+      ],
+      [
+        "marketing",
+        38
+      ],
+      [
+        "game-development",
+        22
+      ],
+      [
+        "gis",
+        14
+      ],
+      [
+        "security-operations",
+        13
+      ],
+      [
+        "design",
+        11
+      ],
+      [
+        "sales",
+        10
+      ],
+      [
+        "testing",
+        10
+      ],
+      [
+        "paid-media",
+        8
+      ],
+      [
+        "project-management",
+        8
+      ],
+      [
+        "academic",
+        7
+      ],
+      [
+        "product",
+        7
+      ],
+      [
+        "spatial-computing",
+        7
+      ],
+      [
+        "support",
+        7
+      ],
+      [
+        "finance",
+        6
+      ],
+      [
+        "healthcare",
+        4
+      ],
+      [
+        "research",
+        2
+      ],
+      [
+        "coding",
+        1
+      ],
+      [
+        "forge",
+        1
+      ]
+    ],
+    "prompts_builtin_md_count": 43,
+    "prompts_builtin_default_agents": 7
+  },
+  "counts": {
+    "PASS": 2
+  },
+  "total": 2,
+  "wall_ms": 16,
+  "by_area": {
+    "Security guards (pilot)": {
+      "PASS": 2
+    }
+  },
+  "slowest": [
+    {
+      "id": "LT-31",
+      "ms": 3,
+      "status": "PASS"
+    },
+    {
+      "id": "LT-32",
+      "ms": 2,
+      "status": "PASS"
+    }
+  ],
+  "results": [
+    {
+      "id": "LT-31",
+      "area": "Security guards (pilot)",
+      "safety": "NEG",
+      "title": "Pilot malformed JSON write rejected",
+      "target": "POST /api/pilot/threads raw '{not-json' with CSRF",
+      "oracle": "4xx invalid_request, never 500/leak",
+      "status": "PASS",
+      "ms": 3,
+      "slow_gt_2000ms": false,
+      "actual": "status=422 ms=3 body={\"error\":\"Invalid request.\",\"code\":\"invalid_request\",\"request_id\":null,\"task_id\":null,\"uncertain\":false,\"retryable\":false}",
+      "notes": "",
+      "failure_meaning": "Parser crash surfaces 500 or exception text."
+    },
+    {
+      "id": "LT-32",
+      "area": "Security guards (pilot)",
+      "safety": "NEG",
+      "title": "Pilot oversized body rejected (32KiB cap)",
+      "target": "POST /api/pilot/threads ~34KB JSON with CSRF",
+      "oracle": "4xx too_large/invalid (owner_guard.py:139), never 500",
+      "status": "PASS",
+      "ms": 2,
+      "slow_gt_2000ms": false,
+      "actual": "status=413 ms=2 sent_bytes=34074 body={\"error\":\"Request exceeds size limit.\",\"code\":\"too_large\",\"request_id\":null,\"task_id\":null,\"uncertain\":false,\"retryable\":false}",
+      "notes": "",
+      "failure_meaning": "Body-size cap missing -> memory/DoS surface."
+    }
+  ]
+}

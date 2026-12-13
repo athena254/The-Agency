@@ -14,9 +14,11 @@ from agency.forge.apprentice import (
     _FILE_CONTRACT,
     _OUTPUT_CONTRACT,
     _parse_content,
+    _parse_edits,
     _parse_files,
     detect_apprentice_language,
     run_apprentice,
+    run_apprentice_edit,
 )
 from agency.forge.reviewer import _lint_check
 from agency.forge.smoke import build_command
@@ -179,10 +181,7 @@ def test_blacksmith_can_dispatch_internal_apprentice_scaffold(tmp_path: Path, mo
 
     monkeypatch.setattr(apprentice_module, "run_apprentice", controlled_review)
 
-    def no_external_worker(*args, **kwargs):
-        raise AssertionError("the approved scaffold must run on the internal lane")
-
-    ops = BlacksmithOps(tmp_path / "queue.db", runner=no_external_worker)
+    ops = BlacksmithOps(tmp_path / "queue.db")
     try:
         job = ops.submit(
             "Build a fixture scaffold",
@@ -356,3 +355,485 @@ def test_smoke_build_command_per_language(tmp_path: Path) -> None:
     cmd = build_command(tmp_path, 8080)
     npm = "npm.cmd" if os.name == "nt" else "npm"
     assert cmd[0] == npm and cmd[1] == "run"
+
+
+# --------------------------------------------------------------------------- #
+# Apprentice-only: LLM -> bounded edits for non-scaffold work; no strikers
+# --------------------------------------------------------------------------- #
+def _edits_json(edits: list) -> str:
+    return json.dumps({"edits": edits})
+
+
+def test_parse_edits_accepts_write_and_patch() -> None:
+    raw = _edits_json(
+        [
+            {"op": "write_file", "path": "new.py", "content": "x = 1\n"},
+            {"op": "patch", "path": "a.py", "old_string": "y = 1", "new_string": "y = 2"},
+        ]
+    )
+    assert _parse_edits(raw) == [
+        {"op": "write_file", "path": "new.py", "content": "x = 1\n"},
+        {"op": "patch", "path": "a.py", "old_string": "y = 1", "new_string": "y = 2"},
+    ]
+    assert _parse_edits("no json") is None
+    assert _parse_edits('{"edits": []}') is None
+    assert _parse_edits('{"edits": [{"op": "shell", "path": "a.py"}]}') is None
+
+
+def test_apprentice_edit_applies_llm_patch(tmp_path: Path, monkeypatch) -> None:
+    repo = _git_repo(tmp_path)
+    (repo / "greet.py").write_text(
+        "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "greet"], check=True, capture_output=True
+    )
+    stub = _StubLLM(
+        [
+            _edits_json(
+                [
+                    {
+                        "op": "patch",
+                        "path": "greet.py",
+                        "old_string": "def greet(name: str) -> str:\n    return f'Hello, {name}!'",
+                        "new_string": (
+                            "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n\n\n"
+                            "def farewell(name: str) -> str:\n    return f'Goodbye, {name}!'"
+                        ),
+                    }
+                ]
+            )
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    report = run_apprentice_edit(
+        repo,
+        [],
+        "add farewell",
+        llm=stub,
+        run_tests_flag=False,
+        run_review_flag=True,
+    )
+    assert report.gate == "PASS", report.failure_detail
+    assert report.role == "apprentice"
+    assert report.changed_paths == ("greet.py",)
+    assert "farewell" in stub.prompts[0]
+    assert "greet.py" in stub.prompts[0]
+
+
+def _pass_review():
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from agency.forge.reviewer import ReviewReport
+
+    return ReviewReport(
+        report_id=str(uuid4()),
+        created_at=datetime.now(UTC),
+        root=".",
+        gate="PASS",
+        score=5,
+    )
+
+
+def test_apprentice_edit_strips_bom_head_patch(tmp_path: Path, monkeypatch) -> None:
+    repo = _git_repo(tmp_path)
+    (repo / "greet.py").write_bytes(
+        b"\xef\xbb\xbfdef greet(name: str) -> str:\r\n    return f'Hello, {name}!'\r\n"
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "bom"], check=True, capture_output=True
+    )
+    stub = _StubLLM(
+        [
+            _edits_json(
+                [
+                    {
+                        "op": "patch",
+                        "path": "greet.py",
+                        "old_string": "def greet(name: str) -> str:\n    return f'Hello, {name}!'",
+                        "new_string": (
+                            "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n\n\n"
+                            "def farewell(name: str) -> str:\n    return f'Goodbye, {name}!'"
+                        ),
+                    }
+                ]
+            )
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    report = run_apprentice_edit(repo, [], "add farewell", llm=stub, run_review_flag=True)
+    assert report.gate == "PASS", report.failure_detail
+
+
+def test_apprentice_edit_fails_closed_on_unparsable(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    report = run_apprentice_edit(
+        repo, [], "task", llm=_StubLLM(["I cannot comply"]), run_review_flag=False
+    )
+    assert report.gate == "FAIL"
+    assert "unparsable" in report.failure_detail
+
+
+def test_striker_job_runs_striker_only_when_asked(tmp_path: Path, monkeypatch) -> None:
+    from agency.forge.orchestration import BlacksmithOps, JobState
+
+    repo = _git_repo(tmp_path)
+    launched: list[str] = []
+
+    def fake_striker(*args, **kwargs):
+        launched.append("external")
+        return _fake_report()
+
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    stub = _StubLLM([_edits_json([])])
+    monkeypatch.setattr(apprentice_module, "build_apprentice_llm", lambda: stub)
+    ops = BlacksmithOps(tmp_path / "queue.db", runner=fake_striker)
+    try:
+        job = ops.submit(
+            "Code: add farewell",
+            "add farewell to greet.py",
+            str(repo),
+            role="striker",
+            route="standard",
+            scope="docs",
+        )
+        outcome = ops.dispatch_next()
+        assert outcome is not None and outcome.job_id == job.job_id
+        assert outcome.state in (JobState.AWAITING_HUMAN, JobState.PASSED), outcome.failure_detail
+        assert launched == ["external"]
+        assert stub.prompts == []  # apprentice never ran
+    finally:
+        ops.close()
+
+
+def _fake_report():
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from agency.forge.external_agent import ExternalAgentReport
+    from agency.forge.inspection import InspectionReport
+    from agency.forge.security_scan import SecurityReport
+
+    now = datetime.now(UTC)
+    root = "D:/fake"
+    return ExternalAgentReport(
+        report_id=str(uuid4()),
+        created_at=now,
+        worktree_path=root,
+        branch="b",
+        task="t",
+        exit_code=0,
+        changed_paths=("greet.py",),
+        inspection=InspectionReport(report_id=str(uuid4()), created_at=now, root=root, gate="PASS"),
+        security=SecurityReport(
+            report_id=str(uuid4()),
+            created_at=now,
+            root=root,
+            gate="PASS",
+            scanned_files=1,
+            skipped_files=0,
+        ),
+        gate="PASS",
+    )
+
+
+def test_apprentice_standard_job_dispatches_internally(tmp_path: Path, monkeypatch) -> None:
+    from agency.forge.orchestration import BlacksmithOps, JobState
+
+    repo = _git_repo(tmp_path)
+    (repo / "greet.py").write_text(
+        "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "greet"], check=True, capture_output=True
+    )
+
+    stub = _StubLLM(
+        [
+            _edits_json(
+                [
+                    {
+                        "op": "patch",
+                        "path": "greet.py",
+                        "old_string": "def greet(name: str) -> str:\n    return f'Hello, {name}!'",
+                        "new_string": (
+                            "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n\n\n"
+                            "def farewell(name: str) -> str:\n    return f'Goodbye, {name}!'"
+                        ),
+                    }
+                ]
+            )
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "build_apprentice_llm", lambda: stub)
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    # Production path: no injected runner -> internal apprentice edit lane.
+    ops = BlacksmithOps(tmp_path / "queue.db")
+    try:
+        job = ops.submit(
+            "Code: add farewell",
+            "add farewell to greet.py",
+            str(repo),
+            role="apprentice",
+            route="standard",
+            scope="docs",
+        )
+        outcome = ops.dispatch_next()
+        assert outcome is not None and outcome.job_id == job.job_id
+        assert outcome.state is JobState.AWAITING_HUMAN, outcome.failure_detail
+        assert stub.prompts  # internal LLM was driven
+    finally:
+        ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# Fix C: submit_once scaffold + CLI submit/dispatch without --command
+# --------------------------------------------------------------------------- #
+def test_submit_once_apprentice_scaffold_replays_one_job(tmp_path: Path) -> None:
+    from agency.forge.orchestration import BlacksmithOps
+
+    repo = _git_repo(tmp_path)
+    ops = BlacksmithOps(tmp_path / "queue.db")
+    try:
+        job, replayed = ops.submit_once(
+            request_key="req-scaffold-1",
+            fingerprint="fp-scaffold-1",
+            title="Build a fixture scaffold",
+            task="Build the bounded Python fixture",
+            repo=str(repo),
+            scope="code",
+            test_paths=("test_app.py",),
+            apprentice_scaffold=True,
+        )
+        assert replayed is False
+        assert job.apprentice_scaffold is True
+        assert job.role == "apprentice"
+        assert job.route == "trivial"
+        assert job.job_class == "trivial"
+
+        again, replayed_again = ops.submit_once(
+            request_key="req-scaffold-1",
+            fingerprint="fp-scaffold-1",
+            title="Build a fixture scaffold",
+            task="Build the bounded Python fixture",
+            repo=str(repo),
+            scope="code",
+            test_paths=("test_app.py",),
+            apprentice_scaffold=True,
+        )
+        assert replayed_again is True
+        assert again.job_id == job.job_id
+        assert ops.status().total == 1
+    finally:
+        ops.close()
+
+
+def test_submit_once_scaffold_guard_rejects_without_tests(tmp_path: Path) -> None:
+    from agency.forge.orchestration import BlacksmithOps
+
+    repo = _git_repo(tmp_path)
+    ops = BlacksmithOps(tmp_path / "queue.db")
+    try:
+        with pytest.raises(ValueError, match=".*"):
+            ops.submit_once(
+                request_key="req-scaffold-bad-tests",
+                fingerprint="fp-scaffold-bad-tests",
+                title="Build a fixture scaffold",
+                task="Build the bounded Python fixture",
+                repo=str(repo),
+                scope="code",
+                test_paths=(),
+                apprentice_scaffold=True,
+            )
+        assert ops.status().total == 0
+
+        with pytest.raises(ValueError, match=".*"):
+            ops.submit_once(
+                request_key="req-scaffold-bad-scope",
+                fingerprint="fp-scaffold-bad-scope",
+                title="Build a fixture scaffold",
+                task="Build the bounded Python fixture",
+                repo=str(repo),
+                scope="docs",
+                test_paths=("test_app.py",),
+                apprentice_scaffold=True,
+            )
+        assert ops.status().total == 0
+    finally:
+        ops.close()
+
+
+def test_cli_submit_and_dispatch_apprentice_scaffold_without_command(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from agency.cli.main import app
+    from agency.forge.orchestration import BlacksmithOps, JobState
+
+    repo = _git_repo(tmp_path)
+    db = tmp_path / "queue.db"
+    runner = CliRunner()
+
+    submit_result = runner.invoke(
+        app,
+        [
+            "forge",
+            "submit",
+            "--title",
+            "Build a fixture scaffold",
+            "--task",
+            "Build the bounded Python fixture",
+            "--repo",
+            str(repo),
+            "--db",
+            str(db),
+            "--class",
+            "trivial",
+            "--apprentice-scaffold",
+            "--scope",
+            "code",
+            "--contract-sha256",
+            "a" * 64,
+            "--acceptance-ids",
+            "fixture",
+            "--test-paths",
+            "test_app.py",
+            "--acceptance",
+            "the value is checked",
+        ],
+    )
+    assert submit_result.exit_code == 0, submit_result.output
+
+    ops = BlacksmithOps(db)
+    try:
+        jobs = ops.status().recent
+        assert len(jobs) == 1
+        job = jobs[0]
+        assert job.apprentice_scaffold is True
+        assert job.role == "apprentice"
+        assert job.route == "trivial"
+        assert job.scope == "code"
+        assert job.contract_sha256 == "a" * 64
+        assert job.acceptance_ids == ("fixture",)
+        assert job.model == ""
+        job_id = job.job_id
+    finally:
+        ops.close()
+
+    stub = _StubLLM(
+        [
+            _file("VALUE = 41\n"),
+            _file("import app\n\ndef test_value():\n    assert app.VALUE == 41\n"),
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "build_apprentice_llm", lambda: stub)
+    native_runner = run_apprentice
+
+    def controlled_review(*args, **kwargs):
+        return native_runner(*args, run_review_flag=False, **kwargs)
+
+    monkeypatch.setattr(apprentice_module, "run_apprentice", controlled_review)
+
+    dispatch_result = runner.invoke(app, ["forge", "dispatch", "--db", str(db)])
+    assert dispatch_result.exit_code == 0, dispatch_result.output
+    # Internal lane only: the stub was driven, the external runner never was.
+    assert len(stub.prompts) == 2
+
+    ops = BlacksmithOps(db)
+    try:
+        dispatched = ops.get(job_id)
+        assert dispatched.state is JobState.AWAITING_HUMAN
+    finally:
+        ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# Edit lane: multi-file creation via the bounded file phase ({"files": [...]})
+# --------------------------------------------------------------------------- #
+def _files_json(files: list[tuple[str, str]]) -> str:
+    return json.dumps({"files": [{"path": path, "content": content} for path, content in files]})
+
+
+def test_apprentice_edit_creates_files_via_file_phase(tmp_path: Path, monkeypatch) -> None:
+    repo = _git_repo(tmp_path)
+    new_files = [
+        ("components/go/go.mod", "module example\n\ngo 1.22\n"),
+        ("components/go/main.go", "package main\n\nfunc main() {}\n"),
+        ("components/go/main_test.go", "package main\n"),
+    ]
+    stub = _StubLLM(
+        [
+            "I will create the Go component by writing several files now...",
+            _files_json(new_files),
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    report = run_apprentice_edit(
+        repo,
+        [],
+        "create a Go component with go.mod, main.go and main_test.go",
+        llm=stub,
+        run_review_flag=True,
+    )
+    assert report.gate == "PASS", report.failure_detail
+    assert set(report.changed_paths) == {path for path, _content in new_files}
+    assert len(stub.prompts) == 2
+    assert "EVERY file" in stub.prompts[1]
+    assert '"files"' in stub.prompts[1]
+
+
+def test_apprentice_edit_patch_still_single_call(tmp_path: Path, monkeypatch) -> None:
+    repo = _git_repo(tmp_path)
+    (repo / "greet.py").write_text(
+        "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "greet"], check=True, capture_output=True
+    )
+    stub = _StubLLM(
+        [
+            _edits_json(
+                [
+                    {
+                        "op": "patch",
+                        "path": "greet.py",
+                        "old_string": "def greet(name: str) -> str:\n    return f'Hello, {name}!'",
+                        "new_string": (
+                            "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n\n\n"
+                            "def farewell(name: str) -> str:\n    return f'Goodbye, {name}!'"
+                        ),
+                    }
+                ]
+            )
+        ]
+    )
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    report = run_apprentice_edit(
+        repo, [], "add farewell", llm=stub, run_review_flag=True
+    )
+    assert report.gate == "PASS", report.failure_detail
+    assert report.changed_paths == ("greet.py",)
+    assert len(stub.prompts) == 1
+
+
+def test_apprentice_edit_fails_when_both_phases_unparsable(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    stub = _StubLLM(
+        [
+            "reasoning prose with no JSON at all",
+            "more prose, still no JSON",
+            "final prose answer, no JSON either",
+        ]
+    )
+    report = run_apprentice_edit(
+        repo, [], "create several new files", llm=stub, run_review_flag=False
+    )
+    assert report.gate == "FAIL"
+    assert "unparsable" in report.failure_detail
+    assert len(stub.prompts) <= 4

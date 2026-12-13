@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -48,7 +49,7 @@ from agency.llm.metered import MeteredDenied, MeteredError
 from agency.memory.service.interfaces import MemoryBackend
 from agency.memory.service.retrieval import RetrievalEngine
 from agency.memory.service.types import MemoryItem, MemoryTier
-from agency.orchestrator import AgencyOrchestrator
+from agency.orchestrator import AgencyOrchestrator, _deterministic_arithmetic_output
 from agency.tools.base import BetaPrincipal
 
 if TYPE_CHECKING:
@@ -70,6 +71,61 @@ log = structlog.get_logger(__name__)
 LLMCallable = Callable[[str, dict[str, Any]], Any | Awaitable[Any]]
 
 _DEFAULT_DOMAINS: tuple[str, ...] = DEFAULT_AGENT_DOMAINS
+
+# --------------------------------------------------------------------------- #
+# Fast path (LT-15/16): trivial direct-answer turns skip LLM routing,
+# planner decomposition and persona re-voicing — one bound executor call.
+#
+# Eligibility is deliberately narrow and purely textual:
+# * greeting: the whole message is a greeting;
+# * exact reply: "Reply with exactly: X" (the requester pins the output);
+# * deterministic arithmetic: a single binary expression (see
+#   ``agency.orchestrator._deterministic_arithmetic_output``) — answered
+#   locally with zero model calls (LT-16: the executor call alone took
+#   24-34s live on provider queueing);
+# * short factual ask: <=120 chars, a question (question word, trailing
+#   "?", or an arithmetic expression) in a single short message.
+# Anything multi-line, over 200 chars, or carrying multi-step / build /
+# implement / fix markers is never eligible. Eligibility alone is not
+# enough: :meth:`ButlerService._fast_direct_agent` additionally requires a
+# confident keyword domain (or, for greeting/exact-reply patterns only, the
+# pure keyword router). Everything else falls through untouched.
+# --------------------------------------------------------------------------- #
+
+_FAST_MAX_LEN = 200
+_FAST_SHORT_LEN = 120
+_FAST_GREETING_RE = re.compile(
+    r"^(hi|hello|hey|greetings|good morning|good afternoon|good evening)\b[!. ]*$", re.IGNORECASE
+)
+_FAST_EXACT_REPLY_RE = re.compile(r"^reply\s+with\s+exactly\s*:?\s*\S", re.IGNORECASE)
+_FAST_QUESTION_RE = re.compile(
+    r"^(what|who|when|where|why|how|which|can you|could you|is|are|do|does)\b", re.IGNORECASE
+)
+_FAST_ARITHMETIC_RE = re.compile(r"\d\s*[-+*/x]\s*\d")
+_FAST_MULTI_STEP_RE = re.compile(
+    r"\b(first|then|steps?|multi[- ]step|implement|refactor|build|create|deploy|fix|debug"
+    r"|write code|todo)\b",
+    re.IGNORECASE,
+)
+
+
+def _fast_direct_eligible(message: str) -> bool:
+    """Whether ``message`` matches a conservative simple-answer pattern."""
+    text = message.strip()
+    if not text or len(text) > _FAST_MAX_LEN:
+        return False
+    if "\n" in text or "```" in text or _FAST_MULTI_STEP_RE.search(text):
+        return False
+    if _FAST_GREETING_RE.match(text) or _FAST_EXACT_REPLY_RE.match(text):
+        return True
+    if len(text) > _FAST_SHORT_LEN:
+        return False
+    sentence_ends = len(re.findall(r"[.!?](?:\s|$)", text))
+    if sentence_ends > 2:
+        return False
+    return bool(
+        _FAST_QUESTION_RE.match(text) or text.endswith("?") or _FAST_ARITHMETIC_RE.search(text)
+    )
 
 
 @dataclass(frozen=True)
@@ -353,13 +409,17 @@ class ButlerService:
         carries the canonical Domain role and Factory-style source, so the
         shared admission gate can audit it in the kernel, runtime and router.
         """
-        from agency.factory.default_agents import DEFAULT_AGENT_OWNER
+        from agency.factory.default_agents import DEFAULT_AGENT_OWNER, default_agent_blueprint_id
 
         for domain in _DEFAULT_DOMAINS:
             if domain in existing:
                 continue
             try:
                 agent = await self._orchestrator.register_agent(
+                    # Restart-stable canonical id (mirrors the factory path):
+                    # without it every Butler start minted a fresh UUID and
+                    # the Lattice agent mirror grew by one node per domain.
+                    agent_id=default_agent_blueprint_id(domain),
                     name=f"{domain}-agent",
                     domain=domain,
                     capabilities=[domain, "respond"],
@@ -535,16 +595,34 @@ class ButlerService:
         if memory_context:
             merged["memory_context"] = memory_context
 
+        # Fast path (LT-15/16): an eligible trivial turn is routed by the
+        # keyword router alone and stamped server-side on the stored task
+        # context so the orchestrator executes one direct subtask instead
+        # of planner decomposition. Caller-supplied copies of the marker
+        # are always stripped first. Everything else uses the public
+        # routing seam below, unchanged.
+        merged.pop("_fast_direct", None)
+        fast_agent = await self._fast_direct_agent(text)
+        fast_direct = fast_agent is not None
+        if fast_direct:
+            merged["_fast_direct"] = True
+
         # Public routing seam: embedders and tests may monkeypatch route().
         # Decision-model metadata is audited by the decision path itself as a
         # dedicated ``butler.decision`` entry (metadata only — spec §21).
-        agent = await self.route(text, merged)
+        agent = fast_agent if fast_agent is not None else await self.route(text, merged)
         await self._audit_append(
             agent=agent.id,
             action="butler.route",
             result="routed",
             target=agent.id,
-            evidence={"message_length": len(text)},
+            # Non-fast evidence stays byte-identical to the pre-fast-path
+            # shape (pinned by test_default_config_audit_evidence_unchanged).
+            evidence=(
+                {"message_length": len(text), "fast_direct": True}
+                if fast_direct
+                else {"message_length": len(text)}
+            ),
         )
 
         # The reply deadline governs waiting only. The durable task keeps
@@ -585,7 +663,9 @@ class ButlerService:
         # outputs only — timeout/failure replies are already the Butler's own
         # voice. The framed response is what gets audited, persisted, returned.
         framing = "disabled"
-        if result == "completed" and self._config.persona_enabled:
+        # Fast-path turns are never re-voiced: persona framing is another
+        # model call and could break an exact-reply contract.
+        if result == "completed" and self._config.persona_enabled and not fast_direct:
             persona = self._ensure_persona()
             if persona is not None:
                 framing_meta: dict[str, Any] = {}
@@ -886,6 +966,35 @@ class ButlerService:
                 engine.summarize_prefix(owner, thread_id)
         except Exception:  # noqa: BLE001 — summarization must not block turns.
             self._log.debug("butler.summarize_failed", thread_id=thread_id)
+
+    async def _fast_direct_agent(self, text: str) -> Agent | None:
+        """Return the keyword-routed agent for an eligible simple turn.
+
+        ``None`` means "not fast": the caller must use the full
+        :meth:`route` chain (decision model / LLM router / keyword).
+        A keyword-detected domain with no owning agent also falls through,
+        as does any eligible text when a decision model is configured.
+        Only greeting/exact-reply/deterministic-arithmetic patterns may
+        fast-path without an owning keyword domain, and they use the pure
+        keyword router — never an LLM call. (Arithmetic matters here:
+        "what is" detects the research domain, so an arithmetic ask on a
+        roster without a research agent would otherwise miss the fast
+        path entirely.)
+        """
+        if self._config.decision_enabled or not _fast_direct_eligible(text):
+            return None
+        domain = self._router.detect_domain(text)
+        if domain is not None:
+            for agent in self._router.list_agents():
+                if agent.domain.strip().lower() == domain.strip().lower():
+                    return agent
+        if (
+            _FAST_GREETING_RE.match(text)
+            or _FAST_EXACT_REPLY_RE.match(text)
+            or _deterministic_arithmetic_output(text) is not None
+        ):
+            return await self._router.route(text, {})
+        return None
 
     async def route(self, message: str, context: dict[str, Any]) -> Agent:
         """Select the handling agent, preferring the decision model when configured."""

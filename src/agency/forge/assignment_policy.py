@@ -1,10 +1,12 @@
 """Pure policy for Forge worker assignment (Phase 3).
 
-Blacksmith (the manager) binds an approved worker role to one attempt. Only
-two roles are assignable: an external Striker on the external CLI runner, or
-an internal Apprentice on the internal runner at its approved capability
-level. Everything else is refused here — before a work order is rendered or a
-runner is invoked — so a denied assignment performs zero operations.
+Apprentice-preferred Forge (owner decision): the internal Apprentice on the
+internal runner is the first choice for every job. An external Striker on
+the external CLI runner is admitted when the job asks for one (role ==
+"striker") or as the fallback when the apprentice lane cannot work. Role/
+runner mismatches and unknown roles are refused here — before a work order
+is rendered or a runner is invoked — so a denied assignment performs zero
+operations.
 """
 
 from __future__ import annotations

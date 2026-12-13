@@ -637,6 +637,55 @@ def _required_stores_ready(data_dir: Path) -> bool:
     return True
 
 
+def _seed_pilot_roster(orchestrator: Any) -> int:
+    """Seed the inert pilot orchestrator's identity registry from the manifest.
+
+    Roster visibility only (LT-38): the pilot orchestrator stays inert/ECHO
+    with ``:memory:`` stores and no dispatcher, so registering manifest
+    identities cannot enable autonomous dispatch — the owner path executes
+    through the metered admission seam, never the legacy registry queues.
+    Registration mirrors the Butler manifest sync field-for-field; a row
+    that fails identity validation is skipped rather than aborting startup.
+    Returns the number of identities registered.
+    """
+    from agency.factory.manager import AGENTS_FILE, AgentManager
+    from agency.kernel.identity import Agent, Capability
+    from agency.kernel.policies import ActionClass
+
+    identity = getattr(orchestrator, "_identity_registry", None)
+    if identity is None:
+        return 0
+    runtime = getattr(orchestrator, "_runtime_registry", None)
+    try:
+        rows = AgentManager(path=AGENTS_FILE).load()
+    except Exception:  # noqa: BLE001 — roster seeding must never abort pilot startup.
+        return 0
+    seeded = 0
+    for row in rows:
+        agent = Agent(
+            id=row.id,
+            name=row.name,
+            domain=row.domain,
+            capabilities=[Capability(name=row.id, max_level=ActionClass.L0_OBSERVATION)],
+            metadata={"prompt_id": row.prompt_id, "manifest_role": row.role.value},
+            role=row.role,
+            owner_id=row.owner_id,
+            parent_id=row.parent_id,
+            identity_source=row.identity_source,
+        )
+        try:
+            identity.register(agent)
+        except (ValueError, TypeError):
+            continue
+        seeded += 1
+        if runtime is not None:
+            try:
+                runtime.register(agent)
+            except (ValueError, TypeError):
+                pass  # Runtime parent linkage is blueprint-based; best effort.
+    return seeded
+
+
 async def serve(settings: Settings) -> None:
     """Own fresh concrete resources and the Uvicorn app in this loop/thread."""
     import uvicorn
@@ -703,6 +752,7 @@ async def serve(settings: Settings) -> None:
         AgencyOrchestrator.__init__(
             orchestrator, llm=inert, memory_db_path=":memory:", skill_db_path=":memory:"
         )
+        _seed_pilot_roster(orchestrator)
         butler = ButlerService(
             config=cast(Any, ButlerConfig)(
                 _env_file=None,
@@ -717,6 +767,10 @@ async def serve(settings: Settings) -> None:
             orchestrator=orchestrator,
             thread_store=threads,
         )
+        try:
+            butler.sync_manifest_agents()
+        except Exception:  # noqa: BLE001, S110 — router roster is best-effort at startup.
+            pass
         stack.push_async_callback(butler._audit.close)
         coding: Any = None
         coding_factory: Any = None

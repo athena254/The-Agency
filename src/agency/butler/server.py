@@ -35,6 +35,7 @@ from agency.api.authority import (
     attach_grant_authority,
     detach_grant_authority,
     intake_dependency,
+    require_peer_authority,
 )
 from agency.butler.config import ButlerConfig
 from agency.butler.service import ButlerService
@@ -257,8 +258,11 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
         # dependency) when a token registry is configured, and also to callers
         # presenting a signed intake grant (X-Agency-Grant, verified by the
         # route dependency against the pinned grant ledger — gaps.md #18).
-        # Everything else fails closed until peer identity and scoped reads
-        # are implemented.
+        # GET /v1/agents is a peer-scoped read (api.authority.READ_SCOPES):
+        # it passes only with a pinned grant ledger and a presented grant,
+        # and the route dependency verifies it. An owner bearer is
+        # deliberately NOT peer authority (LT-13), so it stays 503 here.
+        # Everything else fails closed.
         path = request.scope["path"]
         root = request.scope.get("root_path", "")
         if root and path.startswith(root + "/"):
@@ -272,6 +276,8 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
         if path == "/v1/message" and (
             getattr(application.state, "token_registry", None) is not None or has_grant_intake
         ):
+            return await call_next(request)
+        if request.method == "GET" and path == "/v1/agents" and has_grant_intake:
             return await call_next(request)
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -330,7 +336,10 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
     @application.get(
         "/v1/agents", response_model=list[AgentResponse], tags=["butler"], summary="List agents"
     )
-    async def list_agents(request: Request) -> list[AgentResponse]:
+    async def list_agents(
+        request: Request,
+        _peer: None = Depends(require_peer_authority),
+    ) -> list[AgentResponse]:
         service = _get_service(request)
         return [
             AgentResponse(

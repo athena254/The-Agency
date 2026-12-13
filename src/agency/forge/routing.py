@@ -18,22 +18,28 @@ class JobRoute:
     gates: tuple[str, ...]
 
 
+# Apprentice-preferred Forge (owner decision): routes assign the internal
+# apprentice first (no route model -- the native forge LLM config
+# AGENCY_FORGE_LLM_* is the model source). When the apprentice lane cannot
+# work, dispatch fails over to an external striker (see dispatch fallback).
+# Risky work is refused to apprentices and blocks at dispatch; no human
+# gate runs it.
 _ROUTES = {
     "trivial": JobRoute(
-        "trivial", "apprentice", "tencent/hy4-flash:free", 12, False, ("inspection", "tests")
+        "trivial", "apprentice", "", 12, False, ("inspection", "tests")
     ),
     "standard": JobRoute(
         "standard",
-        "striker",
-        "tencent/hy4-flash:free",
+        "apprentice",
+        "",
         40,
         False,
         ("inspection", "security", "tests", "review"),
     ),
     "risky": JobRoute(
         "risky",
-        "striker",
-        "deepseek/deepseek-v4.1-flash-1017-free",
+        "apprentice",
+        "",
         60,
         True,
         ("inspection", "security", "tests", "review", "runtime"),

@@ -38,6 +38,7 @@ import {
   EmptyState,
   ErrorBlock,
   LoadingBlock,
+  Notice,
   PageHeader,
   Row,
 } from '../components/ui'
@@ -334,9 +335,11 @@ export function ForgePage() {
     },
   })
 
+  const locked = !token
+
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!effectiveTitle.trim() || !effectiveGoal.trim() || submit.isPending) return
+    if (locked || !effectiveTitle.trim() || !effectiveGoal.trim() || submit.isPending) return
     submit.mutate({
       request_id: requestId.trim(),
       title: effectiveTitle.trim(),
@@ -858,25 +861,36 @@ export function ForgePage() {
             <RefreshCw size={13} className={status.isFetching ? 'animate-spin' : ''} />
           </button>
         </div>
+        {locked ? (
+          <div className="mb-3">
+            <Notice tone="info">
+              Owner token required — submitting a work order is disabled until you{' '}
+              <Link className="mc-link" to="/settings">
+                unlock in Settings
+              </Link>
+              .
+            </Notice>
+          </div>
+        ) : null}
         <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
           <div>
             <label htmlFor="work-request" className="mc-label mb-1 block">Request ID</label>
-            <input id="work-request" className="mc-input" value={requestId} onChange={(e) => setRequestId(e.target.value)} />
+            <input id="work-request" className="mc-input" value={requestId} disabled={locked} onChange={(e) => setRequestId(e.target.value)} />
           </div>
           <div>
             <label htmlFor="work-title" className="mc-label mb-1 block">Title</label>
-            <input id="work-title" className="mc-input" value={effectiveTitle} onChange={(e) => setTitle(e.target.value)} />
+            <input id="work-title" className="mc-input" value={effectiveTitle} disabled={locked} onChange={(e) => setTitle(e.target.value)} />
           </div>
           <div className="sm:col-span-2">
             <label htmlFor="work-goal" className="mc-label mb-1 block">Task</label>
-            <textarea id="work-goal" aria-label="Task" className="mc-textarea" value={effectiveGoal} onChange={(e) => setGoal(e.target.value)} placeholder="Describe the bounded change" />
+            <textarea id="work-goal" aria-label="Task" className="mc-textarea" value={effectiveGoal} disabled={locked} onChange={(e) => setGoal(e.target.value)} placeholder="Describe the bounded change" />
           </div>
           <div className="sm:col-span-2">
             <label htmlFor="work-acceptance" className="mc-label mb-1 block">Acceptance criteria (one per line)</label>
-            <textarea id="work-acceptance" className="mc-textarea" value={acceptance} onChange={(e) => setAcceptance(e.target.value)} />
+            <textarea id="work-acceptance" className="mc-textarea" value={acceptance} disabled={locked} onChange={(e) => setAcceptance(e.target.value)} />
           </div>
           <div className="sm:col-span-2">
-            <button type="submit" className="mc-btn mc-btn-primary" disabled={!effectiveTitle.trim() || !effectiveGoal.trim() || submit.isPending}>
+            <button type="submit" className="mc-btn mc-btn-primary" disabled={locked || !effectiveTitle.trim() || !effectiveGoal.trim() || submit.isPending}>
               Submit work order
             </button>
           </div>
