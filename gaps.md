@@ -653,7 +653,11 @@ operator watches, records gaps here, and routes fixes to specialist subagents.
   Sentinel Rust agent fails at link time (`link.exe not found`; needs Visual
   Studio Build Tools with the C++ option). Code reaches the link step only.
   Rust component is authored and statically reviewed, not executed, until a
-  linker exists.
+  linker exists. — RESOLVED in practice 2026-12-10: the rustup GNU toolchain
+  (`stable-x86_64-pc-windows-gnu`) was already installed, but a separate MSVC
+  Rust install (`C:\Program Files\Rust stable MSVC 1.99`) shadows it in PATH,
+  and its stale `target/` artifacts poisoned the first GNU build. Using the
+  GNU toolchain binaries directly + `cargo clean`, all 5 Rust tests pass.
 - **SG-8. Striker fallback audits instead of writing (PHP component).** Sentinel
   PHP job: 3 dispatch attempts (2 jobs) produced zero component files; the
   striker spent attempts inspecting the repo/ports. Apprentice edit lane also
