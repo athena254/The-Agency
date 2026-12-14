@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import sys
 from pathlib import Path
 
@@ -129,3 +130,62 @@ def test_mcp_pipeline_timeout_is_explicit(tmp_path: Path, monkeypatch) -> None:
     body = response["result"]["structuredContent"]
     assert body["ok"] is False
     assert "pipeline_timeout" in body["caveats"]
+
+
+class _RecordingStream:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    def reconfigure(self, *, encoding: str, errors: str) -> None:
+        self.calls.append((encoding, errors))
+
+
+class _RaisingStream:
+    def reconfigure(self, *, encoding: str, errors: str) -> None:
+        raise OSError("reconfigure unsupported")
+
+
+def test_ensure_utf8_console_reconfigures_stdout_and_stderr(monkeypatch) -> None:
+    stdout = _RecordingStream()
+    stderr = _RecordingStream()
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", stderr)
+
+    forge_cli._ensure_utf8_console()
+
+    assert stdout.calls == [("utf-8", "replace")]
+    assert stderr.calls == [("utf-8", "replace")]
+
+
+def test_ensure_utf8_console_noops_without_reconfigure(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    monkeypatch.setattr(sys, "stderr", object())
+
+    forge_cli._ensure_utf8_console()  # must not raise
+
+
+def test_ensure_utf8_console_swallows_reconfigure_errors(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "stdout", _RaisingStream())
+    monkeypatch.setattr(sys, "stderr", _RaisingStream())
+
+    forge_cli._ensure_utf8_console()  # must not raise
+
+
+def test_ensure_utf8_console_continues_past_failing_stream(monkeypatch) -> None:
+    stderr = _RecordingStream()
+    monkeypatch.setattr(sys, "stdout", _RaisingStream())
+    monkeypatch.setattr(sys, "stderr", stderr)
+
+    forge_cli._ensure_utf8_console()  # must not raise
+
+    assert stderr.calls == [("utf-8", "replace")]
+
+
+def test_forge_cli_main_ensures_utf8_console(monkeypatch) -> None:
+    calls: list[bool] = []
+    monkeypatch.setattr(forge_cli, "_ensure_utf8_console", lambda: calls.append(True), raising=True)
+    monkeypatch.setattr(sys, "argv", ["forge", "--help"])
+
+    forge_cli.main()
+
+    assert calls == [True]

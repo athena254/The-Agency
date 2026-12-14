@@ -12,6 +12,18 @@ import os
 import sys
 
 
+def _ensure_utf8_console() -> None:
+    """Make console output UTF-8-safe under cp1252 (SG-4); never raise."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001,S110 - odd/redirected streams must not break the CLI
+            pass
+
+
 def _strip_yolo(argv: list[str]) -> tuple[bool, list[str]]:
     yolo = False
     rest: list[str] = []
@@ -26,6 +38,7 @@ def _strip_yolo(argv: list[str]) -> tuple[bool, list[str]]:
 
 
 def main() -> None:
+    _ensure_utf8_console()
     yolo, argv = _strip_yolo(sys.argv[1:])
     if argv and argv[0] in (
         "plan",
