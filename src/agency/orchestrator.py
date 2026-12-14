@@ -1741,16 +1741,12 @@ class AgencyOrchestrator:
                     claimed_task = (
                         await claim_fn(task_id_str)
                         if callable(claim_fn)
-                        else await self._task_manager.update_status(
-                            task_id_str, TaskStatus.RUNNING
-                        )
+                        else await self._task_manager.update_status(task_id_str, TaskStatus.RUNNING)
                     )
                     if claimed_task is None:
                         # Another claimer won the CAS: never execute as owner.
                         claim_lost = True
-                        raise ValueError(
-                            f"task {task_id_str!r} claim lost: no longer pending"
-                        )
+                        raise ValueError(f"task {task_id_str!r} claim lost: no longer pending")
                     task = claimed_task
                     expected_lease_owner = getattr(task, "lease_owner", None)
                     expected_lease_gen = getattr(task, "lease_gen", None)
@@ -1773,9 +1769,7 @@ class AgencyOrchestrator:
                                 except asyncio.CancelledError:
                                     raise
                                 except Exception:  # noqa: BLE001 - renewal must not kill execution
-                                    self._log.warning(
-                                        "task.heartbeat_failed", task_id=task_id_str
-                                    )
+                                    self._log.warning("task.heartbeat_failed", task_id=task_id_str)
 
                         heartbeat_task = asyncio.create_task(_heartbeat_loop())
                 elif task.status is not TaskStatus.RUNNING:

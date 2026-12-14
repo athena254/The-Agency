@@ -385,9 +385,7 @@ class TaskManager:
                     lease_stale = (
                         expected_lease_owner is not None
                         and task.lease_owner != expected_lease_owner
-                    ) or (
-                        expected_lease_gen is not None and task.lease_gen != expected_lease_gen
-                    )
+                    ) or (expected_lease_gen is not None and task.lease_gen != expected_lease_gen)
                     if lease_stale:
                         raise ValueError(
                             f"stale task write: {task_id!r} lease snapshot "

@@ -239,9 +239,7 @@ async def test_cross_process_child_result_lands_on_parent(tmp_path) -> None:
     )
 
     async def complete(task: Task) -> None:
-        await manager_b.update_status(
-            task.task_id, TaskStatus.COMPLETED, output={"summary": "ok"}
-        )
+        await manager_b.update_status(task.task_id, TaskStatus.COMPLETED, output={"summary": "ok"})
 
     async def noop(task: Task) -> None:
         return None

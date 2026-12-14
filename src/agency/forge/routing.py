@@ -25,9 +25,7 @@ class JobRoute:
 # Risky work is refused to apprentices and blocks at dispatch; no human
 # gate runs it.
 _ROUTES = {
-    "trivial": JobRoute(
-        "trivial", "apprentice", "", 12, False, ("inspection", "tests")
-    ),
+    "trivial": JobRoute("trivial", "apprentice", "", 12, False, ("inspection", "tests")),
     "standard": JobRoute(
         "standard",
         "apprentice",

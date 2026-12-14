@@ -74,7 +74,9 @@ def _report(gate="PASS", *, changed=("src/x.py",), failure=""):
 def _pass_review():
     from agency.forge.reviewer import ReviewReport
 
-    return ReviewReport(report_id=str(uuid4()), created_at=datetime.now(UTC), root=".", gate="PASS", score=5)
+    return ReviewReport(
+        report_id=str(uuid4()), created_at=datetime.now(UTC), root=".", gate="PASS", score=5
+    )
 
 
 def _edits(edits):
@@ -105,7 +107,9 @@ def _repo(tmp_path):
         "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n", encoding="utf-8"
     )
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True
+    )
     return repo
 
 
@@ -239,7 +243,9 @@ def test_retry_prompt_carries_previous_gate_breakdown(tmp_path, monkeypatch):
         import subprocess
 
         subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(repo), "commit", "-m", "t"], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(repo), "commit", "-m", "t"], check=True, capture_output=True
+        )
         ops.submit(
             "add farewell",
             "add farewell",

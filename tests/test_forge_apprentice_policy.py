@@ -49,7 +49,10 @@ def test_standard_class_admitted_by_apprentice_only_default() -> None:
     assert can_take("apprentice", "standard") is True
     narrowed = ApprenticePolicy(allowed_classes=("trivial",))
     assert can_take("apprentice", "standard", policy=narrowed) is False
-    assert can_take("apprentice", "standard", promotion_evidence=PromotionEvidence(), policy=narrowed) is False
+    assert (
+        can_take("apprentice", "standard", promotion_evidence=PromotionEvidence(), policy=narrowed)
+        is False
+    )
     assert can_take("apprentice", "standard", promotion_evidence=_PROMOTED, policy=narrowed) is True
     assert "apprentice_requires_promotion_evidence" in refusal_reasons(
         "apprentice", "standard", policy=narrowed
