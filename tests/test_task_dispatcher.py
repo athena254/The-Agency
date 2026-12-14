@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from agency.dispatch import TaskDispatcher
-from agency.kernel.tasks import TaskManager, TaskStatus
+from agency.kernel.tasks import Task, TaskManager, TaskStatus
 
 
 class ConcurrencyProbe:
@@ -19,12 +19,12 @@ class ConcurrencyProbe:
         self.peak = 0
         self.completed: list[str] = []
 
-    async def __call__(self, task_id: str) -> None:
+    async def __call__(self, task: Task) -> None:
         self.current += 1
         self.peak = max(self.peak, self.current)
         await asyncio.sleep(self._delay)
         self.current -= 1
-        self.completed.append(task_id)
+        self.completed.append(task.task_id)
 
 
 @pytest.mark.asyncio
@@ -66,7 +66,7 @@ async def test_wait_before_claim_and_unknown_task_timeout() -> None:
     manager = TaskManager()
     started = asyncio.Event()
 
-    async def slow_execute(task_id: str) -> None:
+    async def slow_execute(task: Task) -> None:
         started.set()
         await asyncio.sleep(0.15)
 
@@ -111,7 +111,7 @@ async def test_wait_returns_terminal_state_after_prune_window_is_irrelevant() ->
 async def test_execute_failure_is_contained() -> None:
     manager = TaskManager()
 
-    async def failing(task_id: str) -> None:
+    async def failing(task: Task) -> None:
         raise RuntimeError("boom")
 
     dispatcher = TaskDispatcher(manager, failing, max_concurrency=1, poll_interval=0.01)
@@ -133,7 +133,7 @@ async def test_invalid_concurrency_rejected() -> None:
     manager = TaskManager()
     with pytest.raises(ValueError, match="max_concurrency"):
 
-        async def noop(task_id: str) -> None:
+        async def noop(task: Task) -> None:
             return None
 
         TaskDispatcher(manager, noop, max_concurrency=0)
@@ -153,13 +153,13 @@ async def test_dispatcher_renews_in_flight_leases(tmp_path) -> None:
     manager = TaskManager(store)
     samples: list[datetime] = []
 
-    async def sampling_run(task_id: str) -> None:
+    async def sampling_run(task: Task) -> None:
         for _ in range(4):
             await asyncio.sleep(0.12)
             conn = sqlite3.connect(db)
             try:
                 row = conn.execute(
-                    "SELECT lease_expires_at FROM tasks WHERE task_id = ?", (task_id,)
+                    "SELECT lease_expires_at FROM tasks WHERE task_id = ?", (task.task_id,)
                 ).fetchone()
             finally:
                 conn.close()
@@ -194,12 +194,12 @@ async def test_wait_resolves_work_done_by_another_dispatcher(tmp_path) -> None:
     await store_b.initialize()
     manager_b = TaskManager(store_b)
 
-    async def complete(task_id: str) -> None:
+    async def complete(task: Task) -> None:
         await manager_a.update_status(
-            task_id, TaskStatus.COMPLETED, output={"summary": "done elsewhere"}
+            task.task_id, TaskStatus.COMPLETED, output={"summary": "done elsewhere"}
         )
 
-    async def noop(task_id: str) -> None:
+    async def noop(task: Task) -> None:
         return None
 
     task = await manager_a.create_task(title="cross", created_by="u")
@@ -238,10 +238,12 @@ async def test_cross_process_child_result_lands_on_parent(tmp_path) -> None:
         title="child", created_by="worker", parent_id=parent.task_id
     )
 
-    async def complete(task_id: str) -> None:
-        await manager_b.update_status(task_id, TaskStatus.COMPLETED, output={"summary": "ok"})
+    async def complete(task: Task) -> None:
+        await manager_b.update_status(
+            task.task_id, TaskStatus.COMPLETED, output={"summary": "ok"}
+        )
 
-    async def noop(task_id: str) -> None:
+    async def noop(task: Task) -> None:
         return None
 
     runner = TaskDispatcher(manager_b, complete, poll_interval=0.01)
@@ -266,5 +268,92 @@ async def test_cross_process_child_result_lands_on_parent(tmp_path) -> None:
         assert len(results) == 1
         assert results[0].content["child_task_id"] == child.task_id
         assert results[0].content["summary"] == "ok"
+    finally:
+        await reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_passes_claimed_task_and_zombie_snapshot_is_fenced(tmp_path) -> None:
+    """Dispatcher A claims gen 1 and blocks (hung zombie: heartbeat parked);
+    its lease lapses, process B requeues + reclaims gen 2 and completes
+    live. When A wakes, its terminal write carrying the claim snapshot it
+    received from the dispatcher is refused stale."""
+    from agency.kernel.task_store import TaskStore
+
+    db = str(tmp_path / "tasks.db")
+    store_a = TaskStore(db, owner_id="proc-a", lease_seconds=1)
+    await store_a.initialize()
+    manager_a = TaskManager(store_a)
+    store_b = TaskStore(db, owner_id="proc-b", lease_seconds=60)
+    await store_b.initialize()
+    manager_b = TaskManager(store_b)
+
+    claimed_seen: list[Task] = []
+    zombie_errors: list[ValueError] = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def zombie_execute(task: Task) -> None:
+        claimed_seen.append(task)
+        started.set()
+        await release.wait()
+        try:
+            await manager_a.update_status(
+                task.task_id,
+                TaskStatus.COMPLETED,
+                output={"summary": "zombie"},
+                expected_lease_owner=task.lease_owner,
+                expected_lease_gen=task.lease_gen,
+            )
+        except ValueError as exc:
+            zombie_errors.append(exc)
+
+    dispatcher = TaskDispatcher(
+        manager_a,
+        zombie_execute,
+        max_concurrency=1,
+        poll_interval=0.25,
+        heartbeat_interval=60.0,  # hung claimer never renews
+    )
+    task = await manager_a.create_task(title="t", created_by="u")
+    dispatcher.start()
+    try:
+        await asyncio.wait_for(started.wait(), timeout=10)
+        assert claimed_seen[0].lease_owner == "proc-a"
+        assert claimed_seen[0].lease_gen == 1
+
+        await asyncio.sleep(1.1)  # gen-1 lease lapses
+        assert await store_b.requeue_running(note="recover", expired_only=True) == 1
+        claimed_b = await manager_b.take_next_pending()
+        assert claimed_b is not None
+        assert (claimed_b.lease_owner, claimed_b.lease_gen) == ("proc-b", 2)
+
+        # Zombie wakes while the live gen-2 attempt is still RUNNING: its
+        # terminal write carrying the gen-1 snapshot must fence STALE.
+        release.set()
+        await dispatcher.wait(task.task_id, timeout=10)
+        assert len(zombie_errors) == 1
+        assert "stale task write" in str(zombie_errors[0])
+
+        await manager_b.update_status(
+            task.task_id,
+            TaskStatus.COMPLETED,
+            output={"summary": "live"},
+            expected_lease_owner=claimed_b.lease_owner,
+            expected_lease_gen=claimed_b.lease_gen,
+        )
+    finally:
+        await dispatcher.stop()
+        await store_a.close()
+        await store_b.close()
+
+    assert len(zombie_errors) == 1
+    assert "stale task write" in str(zombie_errors[0])
+    reopened = TaskStore(db, owner_id="proc-c")
+    await reopened.initialize()
+    try:
+        final = await TaskManager(reopened).get_task(task.task_id)
+        assert final is not None and final.status is TaskStatus.COMPLETED
+        assert final.output == {"summary": "live"}
     finally:
         await reopened.close()

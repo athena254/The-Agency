@@ -88,7 +88,7 @@ CREATE INDEX IF NOT EXISTS idx_task_messages_task
 
 _TASK_COLUMNS = (
     "task_id, title, status, created_by, input, output, error, "
-    "parent_id, priority, seq, created_at, updated_at"
+    "parent_id, priority, seq, created_at, updated_at, lease_owner, lease_gen"
 )
 
 _TERMINAL_STATUSES = frozenset({TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.BLOCKED})
@@ -232,6 +232,8 @@ class TaskStore:
         for column in ("lease_owner", "lease_expires_at"):
             if column not in existing:
                 await conn.execute(f"ALTER TABLE tasks ADD COLUMN {column} TEXT")
+        if "lease_gen" not in existing:
+            await conn.execute("ALTER TABLE tasks ADD COLUMN lease_gen INTEGER NOT NULL DEFAULT 0")
 
     async def close(self) -> None:
         """Close the connection. Safe to call more than once."""
@@ -255,8 +257,8 @@ class TaskStore:
             row = await cursor.fetchone()
             seq = int(row[0]) if row is not None else 1
             await conn.execute(
-                f"INSERT INTO tasks ({_TASK_COLUMNS}, lease_owner, lease_expires_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
+                f"INSERT INTO tasks ({_TASK_COLUMNS}, lease_expires_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
                 (
                     task.task_id,
                     task.title,
@@ -270,6 +272,8 @@ class TaskStore:
                     seq,
                     _iso(task.created_at),
                     _iso(task.updated_at),
+                    task.lease_owner,
+                    int(task.lease_gen or 0),
                 ),
             )
 
@@ -321,6 +325,8 @@ class TaskStore:
         output: dict[str, Any] | None = None,
         set_error: bool = False,
         expected_status: TaskStatus | None = None,
+        expected_lease_owner: str | None = None,
+        expected_lease_gen: int | None = None,
     ) -> TaskWriteResult:
         """Update mutable task fields under a status compare-and-set.
 
@@ -341,9 +347,17 @@ class TaskStore:
         ``set_error`` distinguishes "leave error untouched" from "clear it"
         (``error=None`` + ``set_error=True``).
 
+        ``expected_lease_owner`` / ``expected_lease_gen`` optionally extend
+        the CAS guard to the claim lease: when supplied, the write applies
+        only while the stored lease still matches. A zombie claimer whose
+        lease expired and was reclaimed holds an older generation, so its
+        terminal write is refused ``STALE`` even though the status returned
+        to RUNNING under the live claim. ``None`` (the default) leaves that
+        dimension unguarded, preserving the previous behaviour.
+
         Returns the typed outcome: ``APPLIED``, ``YIELDED_TERMINAL``,
-        ``STALE`` (row exists at a different non-terminal status), or
-        ``MISSING``.
+        ``STALE`` (row exists at a different non-terminal status, or the
+        lease guard no longer matches), or ``MISSING``.
         """
 
         await self.initialize()
@@ -363,6 +377,8 @@ class TaskStore:
             if output is not None:
                 assignments.append("output = ?")
                 params.append(_dump(output))
+            guards: list[str] = []
+            guard_params: list[Any] = []
             if expected_status is not None:
                 if expected_status in _IMMUTABLE_STATUSES:
                     # CAS against an immutable row is a write to it.
@@ -373,13 +389,19 @@ class TaskStore:
                         attempted=status.value if status else None,
                     )
                     return TaskWriteResult.YIELDED_TERMINAL
-                guard, guard_params = "AND status = ?", [expected_status.value]
+                guards.append("status = ?")
+                guard_params.append(expected_status.value)
             else:
                 # Unguarded writes still never touch immutable rows.
-                guard, guard_params = (
-                    f"AND status NOT IN ({_IMMUTABLE_PLACEHOLDERS})",
-                    [terminal.value for terminal in _IMMUTABLE_STATUSES],
-                )
+                guards.append(f"status NOT IN ({_IMMUTABLE_PLACEHOLDERS})")
+                guard_params.extend(terminal.value for terminal in _IMMUTABLE_STATUSES)
+            if expected_lease_owner is not None:
+                guards.append("lease_owner = ?")
+                guard_params.append(expected_lease_owner)
+            if expected_lease_gen is not None:
+                guards.append("COALESCE(lease_gen, 0) = ?")
+                guard_params.append(expected_lease_gen)
+            guard = "".join(f" AND {clause}" for clause in guards)
             cursor = await conn.execute(
                 f"UPDATE tasks SET {', '.join(assignments)} WHERE task_id = ? {guard}",
                 [*params, task_id, *guard_params],
@@ -388,7 +410,9 @@ class TaskStore:
                 return TaskWriteResult.APPLIED
             # Refused: classify honestly for the caller (we hold the write
             # lock, so this read sees the row that caused the refusal).
-            cursor = await conn.execute("SELECT status FROM tasks WHERE task_id = ?", (task_id,))
+            cursor = await conn.execute(
+                "SELECT status, lease_owner, lease_gen FROM tasks WHERE task_id = ?", (task_id,)
+            )
             row = await cursor.fetchone()
             if row is None:
                 return TaskWriteResult.MISSING
@@ -407,6 +431,10 @@ class TaskStore:
                 current=current.value,
                 expected=expected_status.value if expected_status else None,
                 attempted=status.value if status else None,
+                current_lease_owner=row["lease_owner"],
+                current_lease_gen=int(row["lease_gen"] or 0),
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
             )
             return TaskWriteResult.STALE
 
@@ -417,7 +445,10 @@ class TaskStore:
         so concurrent dispatcher processes serialize on SQLite's write lock.
         The claim is stamped with this store's ``owner_id`` and a lease
         deadline (``lease_seconds`` from now); the claimer renews it via
-        :meth:`heartbeat` while the task executes.
+        :meth:`heartbeat` while the task executes. Every claim also
+        increments ``lease_gen`` so a reclaimed attempt fences the previous
+        claimer's writes (see :meth:`update_task`); heartbeat leaves the
+        generation untouched.
         """
 
         await self.initialize()
@@ -436,14 +467,16 @@ class TaskStore:
                     return None
                 now = utcnow()
                 lease_expires_at = _iso(now + timedelta(seconds=self._lease_seconds))
+                lease_gen = int(row["lease_gen"] or 0) + 1
                 await conn.execute(
                     "UPDATE tasks SET status = ?, updated_at = ?, lease_owner = ?, "
-                    "lease_expires_at = ? WHERE task_id = ?",
+                    "lease_expires_at = ?, lease_gen = ? WHERE task_id = ?",
                     (
                         TaskStatus.RUNNING.value,
                         _iso(now),
                         self._owner_id,
                         lease_expires_at,
+                        lease_gen,
                         row["task_id"],
                     ),
                 )
@@ -456,6 +489,62 @@ class TaskStore:
                 raise
         task = _task_from_row(row)
         task.status = TaskStatus.RUNNING
+        task.lease_owner = self._owner_id
+        task.lease_gen = lease_gen
+        task.updated_at = now
+        task.messages = await self.list_messages(task.task_id)
+        return task
+
+    async def claim_task(self, task_id: str) -> Task | None:
+        """Atomically claim one PENDING task by id (PENDING -> RUNNING).
+
+        Same transaction discipline and lease stamp as
+        :meth:`claim_next_pending` (owner, expiry, ``lease_gen`` bump), but
+        addressed to a specific task — inline executors use it instead of a
+        lease-less status write. Returns the claimed task, or ``None`` when
+        the row is missing or no longer PENDING (another claimer won).
+        """
+
+        await self.initialize()
+        conn = self.connection
+        async with self._tx_lock:  # serialize with the other explicit transactions
+            await conn.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = await conn.execute(
+                    f"SELECT {_TASK_COLUMNS} FROM tasks WHERE task_id = ? AND status = ?",
+                    (task_id, TaskStatus.PENDING.value),
+                )
+                row = await cursor.fetchone()
+                if row is None:
+                    await conn.execute("COMMIT")
+                    return None
+                now = utcnow()
+                lease_expires_at = _iso(now + timedelta(seconds=self._lease_seconds))
+                lease_gen = int(row["lease_gen"] or 0) + 1
+                await conn.execute(
+                    "UPDATE tasks SET status = ?, updated_at = ?, lease_owner = ?, "
+                    "lease_expires_at = ?, lease_gen = ? WHERE task_id = ? AND status = ?",
+                    (
+                        TaskStatus.RUNNING.value,
+                        _iso(now),
+                        self._owner_id,
+                        lease_expires_at,
+                        lease_gen,
+                        row["task_id"],
+                        TaskStatus.PENDING.value,
+                    ),
+                )
+                await conn.execute("COMMIT")
+            except BaseException:
+                try:
+                    await conn.execute("ROLLBACK")
+                except aiosqlite.Error:
+                    pass
+                raise
+        task = _task_from_row(row)
+        task.status = TaskStatus.RUNNING
+        task.lease_owner = self._owner_id
+        task.lease_gen = lease_gen
         task.updated_at = now
         task.messages = await self.list_messages(task.task_id)
         return task
@@ -636,6 +725,8 @@ def _task_from_row(row: aiosqlite.Row) -> Task:
         error=row["error"],
         parent_id=row["parent_id"],
         priority=int(row["priority"]),
+        lease_owner=row["lease_owner"],
+        lease_gen=int(row["lease_gen"] or 0),
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
     )

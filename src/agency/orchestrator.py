@@ -1654,7 +1654,7 @@ class AgencyOrchestrator:
 
     async def execute_task(
         self,
-        task_id: str,
+        task_id: str | Task,
         context: dict[str, Any] | None = None,
         *,
         beta_principal: BetaPrincipal | None = None,
@@ -1683,9 +1683,18 @@ class AgencyOrchestrator:
         # Malformed caller-supplied recall context is rejected before any task
         # lookup or store effect (contract: no side effects on bad input).
         recalled_context = _render_recalled_context(context)
-        task = await self._task_manager.get_task(task_id)
+        # Dispatcher executions hand us the claimed Task: its lease snapshot
+        # (owner/gen at claim) fences every terminal write below, even if
+        # the row is reclaimed under a newer generation mid-execution.
+        if isinstance(task_id, Task):
+            snapshot_task: Task | None = task_id
+            task_id_str = task_id.task_id
+        else:
+            snapshot_task = None
+            task_id_str = task_id
+        task = await self._task_manager.get_task(task_id_str)
         if task is None:
-            raise ValueError(f"Task not found: {task_id}")
+            raise ValueError(f"Task not found: {task_id_str}")
         if context is None:
             # Dispatcher executions carry the submitter's turn context on the
             # task itself (submit_task stored it) so memory recall and prompt
@@ -1704,26 +1713,104 @@ class AgencyOrchestrator:
         if agent_model:
             context = {**(context or {}), "model": agent_model}
 
-        task_lock = self._task_locks.setdefault(task_id, asyncio.Lock())
+        task_lock = self._task_locks.setdefault(task_id_str, asyncio.Lock())
         if task_lock.locked():
-            raise ValueError(f"task {task_id!r} is already executing")
+            raise ValueError(f"task {task_id_str!r} is already executing")
+        # Lease snapshot fencing this execution's status writes. The claimed
+        # Task handed in by the dispatcher wins; a RUNNING task reached by id
+        # snapshots its lease at execution start; a PENDING task snapshots
+        # the lease claim_task stamps below.
+        if snapshot_task is not None:
+            expected_lease_owner: str | None = snapshot_task.lease_owner
+            expected_lease_gen: int | None = snapshot_task.lease_gen
+        elif task.status is TaskStatus.RUNNING:
+            expected_lease_owner = getattr(task, "lease_owner", None)
+            expected_lease_gen = getattr(task, "lease_gen", None)
+        else:
+            expected_lease_owner, expected_lease_gen = None, None
+        heartbeat_task: asyncio.Task[None] | None = None
+        claim_lost = False
         async with task_lock:
             try:
                 # The dispatcher claims tasks RUNNING before calling us;
-                # direct callers transition PENDING -> RUNNING here.
-                if task.status is not TaskStatus.RUNNING:
-                    task = await self._task_manager.update_status(task_id, TaskStatus.RUNNING)
-                return await self._execute_fenced(task, context, recalled_context)
+                # direct callers claim PENDING -> RUNNING here, WITH a lease
+                # (a lease-less RUNNING stamp looks expired to recovery and
+                # invites dual execution).
+                if task.status is TaskStatus.PENDING:
+                    claim_fn = getattr(self._task_manager, "claim_task", None)
+                    claimed_task = (
+                        await claim_fn(task_id_str)
+                        if callable(claim_fn)
+                        else await self._task_manager.update_status(
+                            task_id_str, TaskStatus.RUNNING
+                        )
+                    )
+                    if claimed_task is None:
+                        # Another claimer won the CAS: never execute as owner.
+                        claim_lost = True
+                        raise ValueError(
+                            f"task {task_id_str!r} claim lost: no longer pending"
+                        )
+                    task = claimed_task
+                    expected_lease_owner = getattr(task, "lease_owner", None)
+                    expected_lease_gen = getattr(task, "lease_gen", None)
+                    # Inline-claimed tasks are not in any dispatcher's
+                    # in-flight set, so renew their lease here while running.
+                    store = getattr(self._task_manager, "store", None)
+                    if store is not None:
+                        lease_seconds = getattr(store, "lease_seconds", None)
+                        interval = (
+                            max(0.05, lease_seconds / 3)
+                            if isinstance(lease_seconds, int) and lease_seconds > 0
+                            else 30.0
+                        )
+
+                        async def _heartbeat_loop() -> None:
+                            while True:
+                                await asyncio.sleep(interval)
+                                try:
+                                    await self._task_manager.heartbeat_many([task_id_str])
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception:  # noqa: BLE001 - renewal must not kill execution
+                                    self._log.warning(
+                                        "task.heartbeat_failed", task_id=task_id_str
+                                    )
+
+                        heartbeat_task = asyncio.create_task(_heartbeat_loop())
+                elif task.status is not TaskStatus.RUNNING:
+                    # Non-PENDING/non-RUNNING states keep the existing
+                    # transition guard (illegal-transition ValueError).
+                    task = await self._task_manager.update_status(task_id_str, TaskStatus.RUNNING)
+                    expected_lease_owner = getattr(task, "lease_owner", None)
+                    expected_lease_gen = getattr(task, "lease_gen", None)
+                return await self._execute_fenced(
+                    task,
+                    context,
+                    recalled_context,
+                    expected_lease_owner=expected_lease_owner,
+                    expected_lease_gen=expected_lease_gen,
+                )
             except (Exception, asyncio.CancelledError):
                 # COMPLETED is terminal. Keep RUNNING until required writes finish;
                 # cleanup failure must not replace the original exception/cancellation.
-                with suppress(Exception, asyncio.CancelledError):
-                    current = await self._task_manager.get_task(task_id)
-                    if current is not None and current.status is TaskStatus.RUNNING:
-                        await self._task_manager.update_status(task_id, TaskStatus.FAILED)
+                # A lost claim never owned the task: no cleanup write at all.
+                if not claim_lost:
+                    with suppress(Exception, asyncio.CancelledError):
+                        current = await self._task_manager.get_task(task_id_str)
+                        if current is not None and current.status is TaskStatus.RUNNING:
+                            await self._task_manager.update_status(
+                                task_id_str,
+                                TaskStatus.FAILED,
+                                expected_lease_owner=expected_lease_owner,
+                                expected_lease_gen=expected_lease_gen,
+                            )
                 raise
             finally:
-                self._task_locks.pop(task_id, None)
+                if heartbeat_task is not None:
+                    heartbeat_task.cancel()
+                    await asyncio.gather(heartbeat_task, return_exceptions=True)
+                self._task_locks.pop(task_id_str, None)
 
     async def _validate_delegation_at_dispatch(self, task: Task) -> str | None:
         """Re-check the admitted relationship at queue dispatch time.
@@ -1765,6 +1852,9 @@ class AgencyOrchestrator:
         task: Task,
         context: dict[str, Any] | None,
         recalled_context: str,
+        *,
+        expected_lease_owner: str | None = None,
+        expected_lease_gen: int | None = None,
     ) -> ExecutionResult:
         """Fence grant-admitted tasks around the consequential execution (gaps.md #18).
 
@@ -1781,35 +1871,77 @@ class AgencyOrchestrator:
 
         refusal = await self._validate_delegation_at_dispatch(task)
         if refusal is not None:
-            return await self._refuse_fenced(task, "delegation dispatch refused: " + refusal)
+            return await self._refuse_fenced(
+                task,
+                "delegation dispatch refused: " + refusal,
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
+            )
         refusal = await self._validate_assignment_at_dispatch(task)
         if refusal is not None:
-            return await self._refuse_fenced(task, "capability assignment refused: " + refusal)
+            return await self._refuse_fenced(
+                task,
+                "capability assignment refused: " + refusal,
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
+            )
         executor_id = self._resolve_execution_agent(task)
         live_executor = self._identity_registry.get(executor_id) if executor_id else None
         if live_executor is not None:
             try:
                 self._check_assignment_lease(live_executor)
             except ValueError as exc:
-                return await self._refuse_fenced(task, "capability assignment refused: " + str(exc))
+                return await self._refuse_fenced(
+                    task,
+                    "capability assignment refused: " + str(exc),
+                    expected_lease_owner=expected_lease_owner,
+                    expected_lease_gen=expected_lease_gen,
+                )
 
         fencer = self._grant_fencing
         digest = task.input.get("grant_digest") if isinstance(task.input, dict) else None
         if not isinstance(digest, str) or not digest:
-            return await self._execute_running(task, context, recalled_context)
+            return await self._execute_running(
+                task,
+                context,
+                recalled_context,
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
+            )
         if fencer is None:
-            return await self._refuse_fenced(task, "grant fencing unavailable; execution refused")
+            return await self._refuse_fenced(
+                task,
+                "grant fencing unavailable; execution refused",
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
+            )
         fence = fencer.begin(grant_digest=digest, resource_id=task.task_id)
         if fence.outcome is FencingCommitOutcome.REPLAYED:
             assert fence.receipt is not None  # REPLAYED always carries the receipt
-            return await self._complete_from_receipt(task.task_id, fence.receipt)
+            return await self._complete_from_receipt(
+                task.task_id,
+                fence.receipt,
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
+            )
         if fence.outcome is not FencingCommitOutcome.COMMITTED or fence.token is None:
             reason = "grant fencing refused: " + fence.outcome.value
             if fence.detail:
                 reason += f" ({fence.detail})"
-            return await self._refuse_fenced(task, reason)
+            return await self._refuse_fenced(
+                task,
+                reason,
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
+            )
         token = fence.token
-        result = await self._execute_running(task, context, recalled_context)
+        result = await self._execute_running(
+            task,
+            context,
+            recalled_context,
+            expected_lease_owner=expected_lease_owner,
+            expected_lease_gen=expected_lease_gen,
+        )
         try:
             fencer.finalize(
                 grant_digest=digest,
@@ -1822,19 +1954,35 @@ class AgencyOrchestrator:
             # concurrent attempt committed this digest first). Fail closed; a
             # terminal record another writer already stored stands (CAS).
             return await self._refuse_fenced(
-                task, f"grant fencing receipt refused: {exc}", attempts=result.attempts
+                task,
+                f"grant fencing receipt refused: {exc}",
+                attempts=result.attempts,
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
             )
         return result
 
     async def _refuse_fenced(
-        self, task: Task, reason: str, *, attempts: int = 0
+        self,
+        task: Task,
+        reason: str,
+        *,
+        attempts: int = 0,
+        expected_lease_owner: str | None = None,
+        expected_lease_gen: int | None = None,
     ) -> ExecutionResult:
         """Record an honest FAILED outcome for a fenced-off execution attempt."""
 
         with suppress(ValueError):
             # A concurrent writer's terminal record stands (CAS discipline,
             # gaps.md #19); refusal never overwrites a stored outcome blind.
-            await self._task_manager.update_status(task.task_id, TaskStatus.FAILED, error=reason)
+            await self._task_manager.update_status(
+                task.task_id,
+                TaskStatus.FAILED,
+                error=reason,
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
+            )
         self._log.warning("task.grant_fencing_refused", task_id=task.task_id, reason=reason)
         return ExecutionResult(
             task_id=task.task_id,
@@ -1846,7 +1994,12 @@ class AgencyOrchestrator:
         )
 
     async def _complete_from_receipt(
-        self, task_id: str, receipt: FinalityReceipt
+        self,
+        task_id: str,
+        receipt: FinalityReceipt,
+        *,
+        expected_lease_owner: str | None = None,
+        expected_lease_gen: int | None = None,
     ) -> ExecutionResult:
         """Replayed execution: this grant's receipt already records the outcome."""
 
@@ -1864,6 +2017,8 @@ class AgencyOrchestrator:
                 if executed_ok
                 else None,
                 error=None if executed_ok else reason,
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
             )
         self._log.info("task.grant_fencing_replayed", task_id=task_id, outcome=receipt.outcome)
         return ExecutionResult(
@@ -1875,7 +2030,13 @@ class AgencyOrchestrator:
             duration_s=0.0,
         )
 
-    async def _execute_forge(self, task: Task) -> ExecutionResult:
+    async def _execute_forge(
+        self,
+        task: Task,
+        *,
+        expected_lease_owner: str | None = None,
+        expected_lease_gen: int | None = None,
+    ) -> ExecutionResult:
         """Forge-domain work is managed by BlacksmithOps — never the chat path.
 
         Submits one bounded job and dispatches it through the real Forge
@@ -1891,7 +2052,12 @@ class AgencyOrchestrator:
         elif not self._config.get("forge_repo"):
             reason = "no forge_repo configured; build not dispatched"
         if reason:
-            await self._task_manager.update_status(task_id, TaskStatus.FAILED)
+            await self._task_manager.update_status(
+                task_id,
+                TaskStatus.FAILED,
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
+            )
             return ExecutionResult(
                 task_id=task_id,
                 status=ExecutionStatus.FAILED,
@@ -1907,7 +2073,12 @@ class AgencyOrchestrator:
         done = ops.dispatch_next()
         if done is None:
             reason = "forge job was not dispatched; claim fenced or queue empty"
-            await self._task_manager.update_status(task_id, TaskStatus.FAILED)
+            await self._task_manager.update_status(
+                task_id,
+                TaskStatus.FAILED,
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
+            )
             return ExecutionResult(
                 task_id=task_id,
                 status=ExecutionStatus.FAILED,
@@ -1946,7 +2117,10 @@ class AgencyOrchestrator:
             passed = False
             output = "forge result withheld: beta audit unavailable"
         await self._task_manager.update_status(
-            task_id, TaskStatus.COMPLETED if passed else TaskStatus.FAILED
+            task_id,
+            TaskStatus.COMPLETED if passed else TaskStatus.FAILED,
+            expected_lease_owner=expected_lease_owner,
+            expected_lease_gen=expected_lease_gen,
         )
         return ExecutionResult(
             task_id=task_id,
@@ -1978,6 +2152,9 @@ class AgencyOrchestrator:
         task: Task,
         context: dict[str, Any] | None,
         recalled_context: str,
+        *,
+        expected_lease_owner: str | None = None,
+        expected_lease_gen: int | None = None,
     ) -> ExecutionResult:
         """Legacy execution only; reports confer neither acceptance nor authority."""
         task_id = task.task_id
@@ -2027,7 +2204,11 @@ class AgencyOrchestrator:
         if agent_domain == "forge":
             # The Blacksmith manages builds through BlacksmithOps; forge work
             # never takes the conversational LLM path.
-            return await self._execute_forge(task)
+            return await self._execute_forge(
+                task,
+                expected_lease_owner=expected_lease_owner,
+                expected_lease_gen=expected_lease_gen,
+            )
         if tool_capable:
             assert tool_driver is not None
             if issued_prompt:
@@ -2462,6 +2643,8 @@ class AgencyOrchestrator:
                 "verification": str(report.verification.value),
                 "risk": str(report.risk_status),
             },
+            expected_lease_owner=expected_lease_owner,
+            expected_lease_gen=expected_lease_gen,
         )
 
         self._log.info(

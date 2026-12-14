@@ -36,7 +36,7 @@ class FactoryWorkerPool:
     def __init__(
         self,
         task_manager: TaskManager,
-        execute: Callable[[str], Awaitable[object]],
+        execute: Callable[[Task], Awaitable[object]],
         *,
         max_workers: int | None = None,
         max_pending: int | None = None,
