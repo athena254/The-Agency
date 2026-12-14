@@ -6,6 +6,14 @@ inside a ``*-worktrees`` area are considered, changed paths are taken from
 git, protected/unsafe paths are refused, an optional verification command
 must pass in the worktree, and only the listed files are copied back into
 the repo. Nothing is ever deleted and failures are reported, never raised.
+
+Callers may pass ``declared_paths`` to scope the copy to the job's intended
+files (a worktree branched from an older base can carry unrelated drift).
+Only changed paths matching a declared entry — an exact file path or a
+directory prefix — are copied; the rest are still reported in
+``changed_paths`` and counted as skipped in the detail. An empty or
+degenerate declared scope is refused rather than silently copying nothing
+or everything.
 """
 
 from __future__ import annotations
@@ -95,22 +103,49 @@ def _unsafe_or_protected(path_text: str) -> str | None:
     return None
 
 
+def _normalize_scope_path(path_text: str) -> str:
+    normalized = path_text.replace("\\", "/").rstrip("/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized
+
+
+def _in_declared_scope(path_text: str, declared_scope: tuple[str, ...]) -> bool:
+    normalized = _normalize_scope_path(path_text)
+    return any(
+        normalized == entry or normalized.startswith(f"{entry}/") for entry in declared_scope
+    )
+
+
 def salvage_worktree(
     repo_root: Path,
     worktree_path: Path,
     *,
     verify_command: tuple[str, ...] | None = None,
     timeout_s: int = 300,
+    declared_paths: tuple[str, ...] | None = None,
 ) -> SalvageReport:
     """Copy verified changed files from ``worktree_path`` into ``repo_root``.
 
     Refuses worktrees outside a ``*-worktrees`` area, unsafe or protected
     changed paths, and worktrees with no changes. When ``verify_command``
     is given it must exit 0 in the worktree before anything is copied.
+
+    ``declared_paths=None`` (default) copies every changed path, as before.
+    When given, only changed paths matching a declared entry — an exact
+    file path or a directory prefix, with ``\\`` normalised to ``/`` and a
+    trailing ``/`` tolerated — are copied; non-matching paths still appear
+    in ``changed_paths`` and the detail reports how many were skipped as
+    outside the declared scope. An empty or degenerate ``declared_paths``
+    (e.g. ``"."``, a ``..`` segment, or an absolute path) is a caller error
+    and is refused (nothing copied). Safety checks still apply to
+    the whole changed set, declared or not.
     All failures are returned as a report; this never raises.
     """
     try:
-        return _salvage_worktree(repo_root, worktree_path, verify_command, timeout_s)
+        return _salvage_worktree(
+            repo_root, worktree_path, verify_command, timeout_s, declared_paths
+        )
     except Exception as exc:  # noqa: BLE001 - never raise: surface as a refusal report
         return _report("REFUSED", worktree_path, detail=f"salvage failed unexpectedly: {exc}")
 
@@ -120,6 +155,7 @@ def _salvage_worktree(
     worktree_path: Path,
     verify_command: tuple[str, ...] | None,
     timeout_s: int,
+    declared_paths: tuple[str, ...] | None,
 ) -> SalvageReport:
     if not worktree_path.is_dir():
         return _report(
@@ -194,6 +230,42 @@ def _salvage_worktree(
                 changed_paths=changed_paths,
             )
 
+    declared_scope: tuple[str, ...] | None = None
+    if declared_paths is not None:
+        declared_scope = tuple(_normalize_scope_path(entry) for entry in declared_paths)
+        if not declared_scope:
+            return _report(
+                "REFUSED",
+                worktree_path,
+                detail=(
+                    "refusing salvage with empty declared_paths scope: "
+                    "nothing declared, nothing copied"
+                ),
+                changed_paths=changed_paths,
+            )
+        invalid_entry = next(
+            (
+                entry
+                for entry in declared_scope
+                if not entry
+                or entry == "."
+                or entry.startswith(("/", "\\"))
+                or (len(entry) >= 2 and entry[1] == ":")
+                or ".." in entry.split("/")
+            ),
+            None,
+        )
+        if invalid_entry is not None:
+            return _report(
+                "REFUSED",
+                worktree_path,
+                detail=(
+                    "refusing salvage with invalid declared_paths scope: "
+                    f"{invalid_entry!r} is not a usable declared path"
+                ),
+                changed_paths=changed_paths,
+            )
+
     if verify_command:
         verify_detail = _run_verification(worktree_resolved, verify_command, timeout_s)
         if verify_detail is not None:
@@ -205,21 +277,29 @@ def _salvage_worktree(
             )
 
     copied: list[str] = []
+    skipped_changed = 0
     try:
         for path_text in changed_paths:
             source = worktree_resolved / path_text
+            copied_before = len(copied)
             if source.is_dir() and not source.is_symlink():
                 for file in sorted(p for p in source.rglob("*") if p.is_file()):
                     relative = file.relative_to(worktree_resolved).as_posix()
+                    if declared_scope is not None and not _in_declared_scope(
+                        relative, declared_scope
+                    ):
+                        continue
                     destination = repo_resolved / relative
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(file, destination)
                     copied.append(relative)
-            else:
+            elif declared_scope is None or _in_declared_scope(path_text, declared_scope):
                 destination = repo_resolved / path_text
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, destination)
                 copied.append(path_text)
+            if declared_scope is not None and len(copied) == copied_before:
+                skipped_changed += 1
     except OSError as exc:
         return _report(
             "REFUSED",
@@ -230,10 +310,15 @@ def _salvage_worktree(
         )
 
     prefix = "verification passed; " if verify_command else ""
+    scope_note = ""
+    if declared_scope is not None:
+        scope_note = (
+            f"; declared scope: skipped {skipped_changed} changed path(s) outside declared scope"
+        )
     return _report(
         "SALVAGED",
         worktree_path,
-        detail=f"{prefix}salvaged {len(copied)} file(s) from worktree into repo",
+        detail=f"{prefix}salvaged {len(copied)} file(s) from worktree into repo{scope_note}",
         changed_paths=changed_paths,
         copied_paths=tuple(copied),
     )
