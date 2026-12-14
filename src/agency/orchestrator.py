@@ -1820,11 +1820,16 @@ class AgencyOrchestrator:
         between admission and execution. Non-delegated tasks are unchanged.
         """
         facts = task.input.get("_delegation") if isinstance(task.input, dict) else None
-        if not isinstance(facts, dict):
-            return None
-        if facts.get("typed") is False:
-            # Legacy untyped plumbing was admitted under the depth guard only;
-            # do not re-validate it as a typed relationship at dispatch.
+        if not isinstance(facts, dict) or facts.get("typed") is not True:
+            # A Subagent leaf may only receive work through a typed
+            # delegation admission. Outside one (direct submission, store
+            # creation, fallback routing) it receives no work at all, even
+            # when its lease binding is otherwise valid. Legacy untyped
+            # plumbing to non-Subagent targets stays unchanged.
+            executor_id = self._resolve_execution_agent(task)
+            executor = self._identity_registry.get(executor_id) if executor_id else None
+            if executor is not None and executor.role is Role.SUBAGENT:
+                return "subagent requires typed delegation"
             return None
         if task.parent_id is None or facts.get("parent_task_id") != task.parent_id:
             return "recorded delegation does not match the task's parent"
