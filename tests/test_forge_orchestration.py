@@ -363,6 +363,7 @@ def test_dispatch_renders_work_order_with_rules(tmp_path) -> None:
             role="striker",
             acceptance=("x adds two numbers",),
             test_paths=("tests/test_x.py",),
+            scope="docs",
         )
         done = ops.dispatch_next()
         assert done is not None and done.state is JobState.AWAITING_HUMAN

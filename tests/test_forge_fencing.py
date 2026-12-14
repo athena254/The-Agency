@@ -328,6 +328,90 @@ def test_spec_gate_holdout_actually_runs_at_dispatch(tmp_path: Path) -> None:
         ops.close()
 
 
+def test_submit_derives_code_scope_for_web_app_and_blocks(tmp_path: Path) -> None:
+    calls: list[int] = []
+    ops = BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=lambda *_a, **_k: calls.append(1) or _report(),
+    )
+    try:
+        job = ops.submit(
+            "Build a web app", "Implement a weather web application with a UI", FAKE_REPO
+        )
+        assert job.scope == "code"
+        assert job.contract_sha256 == ""
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.BLOCKED
+        assert "contract" in done.failure_detail
+        assert calls == []
+    finally:
+        ops.close()
+
+
+def test_submit_derives_docs_for_docs_work(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        job = ops.submit("Update README", "Fix typo in the documentation", str(tmp_path))
+        assert job.scope == "docs"
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.AWAITING_HUMAN
+    finally:
+        ops.close()
+
+
+def test_submit_once_derives_code_scope_and_replay_preserves_it(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        job, replayed = ops.submit_once(
+            request_key="web-app-1",
+            fingerprint="web-app-v1",
+            title="Build a web app",
+            task="Implement a weather web application",
+            repo=FAKE_REPO,
+            test_paths=("tests/test_app.py",),
+            acceptance_ids=("ACC-1",),
+            contract_sha256=CONTRACT,
+        )
+        assert replayed is False
+        assert job.scope == "code"
+        assert job.contract_sha256 == CONTRACT
+        assert job.acceptance_ids == ("ACC-1",)
+        again, replayed_again = ops.submit_once(
+            request_key="web-app-1",
+            fingerprint="web-app-v1",
+            title="Build a web app",
+            task="Implement a weather web application",
+            repo=FAKE_REPO,
+            test_paths=("tests/test_app.py",),
+            acceptance_ids=("ACC-1",),
+            contract_sha256=CONTRACT,
+        )
+        assert replayed_again is True
+        assert again.job_id == job.job_id
+        assert again.scope == "code"
+        assert again.contract_sha256 == CONTRACT
+        assert again.acceptance_ids == ("ACC-1",)
+    finally:
+        ops.close()
+
+
+def test_submit_explicit_scope_is_honored_and_validated(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        job = ops.submit(
+            "Build a web app", "Implement a weather web application", FAKE_REPO, scope="docs"
+        )
+        assert job.scope == "docs"
+        try:
+            ops.submit("t", "task", FAKE_REPO, scope="bogus")  # type: ignore[arg-type]
+        except ValueError:
+            pass
+        else:  # pragma: no cover
+            raise AssertionError("bogus scope accepted")
+    finally:
+        ops.close()
+
+
 def test_contract_digest_is_bound_to_work_order_and_evidence(tmp_path: Path) -> None:
     orders: list[str] = []
     report = _report()

@@ -43,10 +43,22 @@ class FakeForgeGateway:
         self.dispatch_calls = 0
 
     def submit(
-        self, *, request_id: str, fingerprint: str, payload: Any
+        self,
+        *,
+        request_id: str,
+        fingerprint: str,
+        payload: Any,
+        scope: Any = "MISSING",
+        approving_owner: Any = "MISSING",
     ) -> tuple[dict[str, Any], bool]:
         self.calls.append(
-            {"request_id": request_id, "fingerprint": fingerprint, "payload": payload}
+            {
+                "request_id": request_id,
+                "fingerprint": fingerprint,
+                "payload": payload,
+                "scope": scope,
+                "approving_owner": approving_owner,
+            }
         )
         job = {"job_id": "job-1", "state": "QUEUED", "title": payload.title}
         return job, len(self.calls) > 1
@@ -191,6 +203,10 @@ async def test_weather_tool_draft_queues_exactly_once_after_owner_approval(env) 
     )
     gateway.approve_draft(binding, request_id, decision.sequence)
     result = gateway.submit_approved_draft(binding, draft, forge, request_id=request_id)
+    # The bridge must pass the payload scope (derived server-side downstream
+    # when None) and the approving owner into the same forge submit call.
+    assert forge.calls[0]["scope"] == forge.calls[0]["payload"].scope
+    assert forge.calls[0]["approving_owner"] == "owner-1"
     assert result["replayed"] is False
     assert result["status_link"] == receipt.status_link
     assert forge.dispatch_calls == 0  # no implicit dispatch or release

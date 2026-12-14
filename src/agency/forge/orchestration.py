@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -52,6 +53,7 @@ from agency.forge.repository_map_jobs import (
 )
 from agency.forge.repository_map_store import RepositoryMapStore
 from agency.forge.reviewer import ReviewReport
+from agency.forge.routing import _is_code_path, _is_doc_path, route_job
 from agency.forge.work_order import WorkOrder, render_work_order
 
 if TYPE_CHECKING:
@@ -79,6 +81,60 @@ DEFAULT_HEARTBEAT_INTERVAL_S = 1.0
 MAX_HEARTBEAT_INTERVAL_S = 30.0
 DEFAULT_LEASE_TTL_S = 90.0
 MAX_HEARTBEAT_JOIN_S = 2.0
+
+_CODE_INTENT_RE = re.compile(
+    r"\b(?:web\s?app|website|web\sapplication)\b"
+    r"|\b(?:build|create|develop|make|implement|add)\s+(?:a|an|the|me)\b[^.;]{0,80}"
+    r"\b(?:app|application|tool|website|webpage|page|service|cli|script|program|feature|"
+    r"component|module|library|game|bot)\b",
+    re.IGNORECASE,
+)
+_CODE_FILE_RE = re.compile(
+    r"[A-Za-z0-9_./\\-]+\.(?:py|ts|tsx|js|jsx|go|rs|java|kt|cs|rb|php|c|h|cpp|swift)\b",
+    re.IGNORECASE,
+)
+_DOC_TEXT_RE = re.compile(r"\b(?:docs?|documentation|readme|typo|changelog)\b", re.IGNORECASE)
+
+
+def derive_intake_scope(
+    title: str,
+    task: str,
+    *,
+    test_paths: tuple[str, ...] | list[str] = (),
+    acceptance_ids: tuple[str, ...] | list[str] = (),
+    contract_sha256: str = "",
+    route: str = "",
+    job_class: str = "",
+) -> Literal["docs", "code"]:
+    """Derive the execution scope server-side from intake signals.
+
+    Positive code signals (an approved contract, code test paths, a risky
+    route, a code filename, or code-building intent) yield ``"code"`` so the
+    dispatch contract gate applies. Genuine docs work and signal-free
+    free-text work keep the lightweight ``"docs"`` route.
+    """
+    if str(contract_sha256 or "").strip() or any(str(a).strip() for a in acceptance_ids):
+        return "code"
+    paths = tuple(str(p).replace("\\", "/").lower() for p in test_paths if str(p).strip())
+    if any(_is_code_path(p) for p in paths):
+        return "code"
+    if (
+        str(route or "").strip().lower() == "risky"
+        or str(job_class or "").strip().lower() == "risky"
+    ):
+        return "code"
+    if route_job(title, task, changed_paths=paths).job_class == "risky":
+        return "code"
+    if paths and all(_is_doc_path(p) for p in paths):
+        return "docs"
+    text = f"{title} {task}"
+    if _CODE_FILE_RE.search(text):
+        return "code"
+    if _DOC_TEXT_RE.search(text):
+        return "docs"
+    if _CODE_INTENT_RE.search(text):
+        return "code"
+    return "docs"
 
 
 class JobState(str, Enum):
@@ -508,7 +564,7 @@ class BlacksmithOps:
         holdout_scenarios: tuple[dict[str, object], ...] = (),
         risky_gold_file: str = "",
         risky_results_file: str = "",
-        scope: str = "docs",
+        scope: str | None = None,
         acceptance_ids: tuple[str, ...] | list[str] = (),
         contract_sha256: str = "",
         job_class: str = "",
@@ -521,8 +577,8 @@ class BlacksmithOps:
             raise ValueError("title must be a nonblank string.")
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task must be a nonblank string.")
-        scope_text = str(scope or "docs").strip()
-        if scope_text not in ("docs", "code"):
+        explicit_scope = str(scope).strip() if scope is not None else ""
+        if explicit_scope and explicit_scope not in ("docs", "code"):
             raise ValueError("scope must be 'docs' or 'code'.")
         # The manager only assigns approved worker roles. Unknown roles are
         # refused at submission, before a job row or any work can exist.
@@ -536,6 +592,19 @@ class BlacksmithOps:
         )
         acc = tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE]
         tests = tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS]
+        ids = tuple(
+            str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS] for x in acceptance_ids if str(x).strip()
+        )[:MAX_ACCEPTANCE_IDS]
+        contract = str(contract_sha256 or "").strip()[:MAX_CONTRACT_CHARS]
+        scope_text = explicit_scope or derive_intake_scope(
+            title,
+            task,
+            test_paths=tests,
+            acceptance_ids=ids,
+            contract_sha256=contract,
+            route=route,
+            job_class=resolved_class,
+        )
         if apprentice_scaffold and (
             normalized_role != "apprentice"
             or route != "trivial"
@@ -545,10 +614,6 @@ class BlacksmithOps:
             raise ValueError(
                 "an Apprentice scaffold needs explicit code scope, trivial route, and tests."
             )
-        ids = tuple(
-            str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS] for x in acceptance_ids if str(x).strip()
-        )[:MAX_ACCEPTANCE_IDS]
-        contract = str(contract_sha256 or "").strip()[:MAX_CONTRACT_CHARS]
         now = _now()
         job = ForgeJob(
             job_id=str(uuid4()),
@@ -600,8 +665,8 @@ class BlacksmithOps:
         acceptance: tuple[str, ...] | list[str] = (),
         test_paths: tuple[str, ...] | list[str] = (),
         language: str = "",
-        scope: Literal["docs", "code"] = "docs",
-        acceptance_ids: tuple[str, ...] = (),
+        scope: Literal["docs", "code"] | None = None,
+        acceptance_ids: tuple[str, ...] | list[str] = (),
         contract_sha256: str = "",
         apprentice_scaffold: bool = False,
     ) -> tuple[ForgeJob, bool]:
@@ -638,7 +703,20 @@ class BlacksmithOps:
             if not isinstance(task, str) or not task.strip():
                 raise ValueError("task must be a nonblank string.")
             normalized_test_paths = tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS]
-            if apprentice_scaffold and (scope != "code" or not normalized_test_paths):
+            normalized_ids = tuple(
+                str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS] for x in acceptance_ids if str(x).strip()
+            )[:MAX_ACCEPTANCE_IDS]
+            normalized_contract = str(contract_sha256 or "").strip()[:MAX_CONTRACT_CHARS]
+            if scope is not None and scope not in ("docs", "code"):
+                raise ValueError("scope must be 'docs' or 'code'.")
+            effective_scope = scope or derive_intake_scope(
+                title,
+                task,
+                test_paths=normalized_test_paths,
+                acceptance_ids=normalized_ids,
+                contract_sha256=normalized_contract,
+            )
+            if apprentice_scaffold and (effective_scope != "code" or not normalized_test_paths):
                 raise ValueError(
                     "an Apprentice scaffold needs explicit code scope, trivial route, and tests."
                 )
@@ -651,9 +729,9 @@ class BlacksmithOps:
                 acceptance=tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE],
                 test_paths=normalized_test_paths,
                 language=str(language or "").strip()[:32],
-                scope=scope,
-                acceptance_ids=acceptance_ids[:MAX_ACCEPTANCE_IDS],
-                contract_sha256=contract_sha256,
+                scope=effective_scope,
+                acceptance_ids=normalized_ids,
+                contract_sha256=normalized_contract,
                 state=JobState.QUEUED,
                 created_at=now,
                 updated_at=now,
@@ -690,15 +768,15 @@ class BlacksmithOps:
         repo: str,
         *,
         test_paths: tuple[str, ...] | list[str] = (),
-        scope: str = "docs",
+        scope: str | None = None,
         acceptance_ids: tuple[str, ...] | list[str] = (),
         contract_sha256: str = "",
     ) -> tuple[ForgeJob, ...]:
         """Slice a PRD into bounded backlog items and queue one job per item.
 
-        Scope is carried through so code items without an approved contract
-        still block at dispatch; the default docs route keeps backlog intake
-        dispatching as before.
+        An explicit scope is carried through; otherwise each item's scope is
+        derived at submit so code items without an approved contract still
+        block at dispatch.
         """
         report = slice_prd(prd_text)
         self.backlog.save(report)

@@ -81,6 +81,62 @@ def test_forge_gateway_replays_without_second_job(tmp_path: Path) -> None:
         gateway.close()
 
 
+def test_forge_gateway_derives_code_scope_and_replay_preserves_contract(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        payload = ForgeJobRequest(
+            request_id="web-app-draft",
+            title="Build a web app",
+            task="Implement a weather web application",
+            acceptance=["tests pass"],
+            test_paths=["tests/test_app.py"],
+            authorize_code=True,
+        )
+        first, replayed = gateway.submit(
+            request_id="web-app-draft", fingerprint="fp-web", payload=payload, scope="code",
+            approving_owner="owner-1",
+        )
+        assert replayed is False
+        assert first["scope"] == "code"
+        assert len(first["contract_sha256"]) == 64
+        assert first["acceptance_ids"]
+        assert first["test_paths"] == ["tests/test_app.py"]
+        second, replayed_again = gateway.submit(
+            request_id="web-app-draft", fingerprint="fp-web", payload=payload, scope="code",
+            approving_owner="owner-1",
+        )
+        assert replayed_again is True
+        assert second == first
+        raw = gateway.raw_job(first["job_id"])
+        assert raw.scope == "code"
+        assert gateway._ops.status().total == 1
+    finally:
+        gateway.close()
+
+
+def test_forge_gateway_derives_scope_when_caller_omits_it(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        payload = ForgeJobRequest(
+            request_id="web-app-derived",
+            title="Build a web app",
+            task="Implement a weather web application",
+            test_paths=["tests/test_app.py"],
+        )
+        job, _replayed = gateway.submit(request_id="web-app-derived", fingerprint="fp-derived", payload=payload)
+        assert job["scope"] == "code"
+        assert job["contract_sha256"] == ""
+        blocked = gateway._ops.dispatch_next()
+        assert blocked is not None and blocked.state is JobState.BLOCKED
+        assert "contract" in blocked.failure_detail
+    finally:
+        gateway.close()
+
+
 def _pass_report() -> ExternalAgentReport:
     now = datetime.now(UTC)
     return ExternalAgentReport(
@@ -230,7 +286,7 @@ def test_claim_is_compare_and_swapped_and_verdict_is_attempt_fenced(
     other = BlacksmithOps(str(db), runner=blocking_runner)
     worker: threading.Thread | None = None
     try:
-        job = ops.submit("Weather tool", "build a weather tool", str(tmp_path))
+        job = ops.submit("Weather tool", "build a weather tool", str(tmp_path), scope="docs")
         stale = other.get(job.job_id)  # snapshot taken before the claim
         done: dict[str, Any] = {}
 

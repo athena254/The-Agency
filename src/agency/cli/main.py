@@ -1374,7 +1374,7 @@ def forge_submit(
     apprentice_scaffold: bool = typer.Option(
         False, "--apprentice-scaffold", help="Submit an internal Apprentice scaffold job."
     ),
-    scope: str = typer.Option("docs", "--scope", help="docs or code."),
+    scope: str = typer.Option("", "--scope", help="docs or code; omit to derive from the work."),
     contract_sha256: str = typer.Option("", "--contract-sha256", help="Approved contract digest."),
     acceptance_ids: str = typer.Option(
         "", "--acceptance-ids", help="Comma-separated acceptance ids."
@@ -1382,7 +1382,7 @@ def forge_submit(
     language: str = typer.Option("", "--language", help="Worker language hint."),
 ) -> None:
     """Submit one bounded job to the Blacksmith queue (QUEUED, not dispatched)."""
-    from agency.forge.orchestration import BlacksmithOps
+    from agency.forge.orchestration import BlacksmithOps, derive_intake_scope
     from agency.forge.routing import resolve_route, route_job
 
     # Validate before routing: the old code fed "trivial"/"risky" through the
@@ -1390,18 +1390,26 @@ def forge_submit(
     key = str(job_class or "").strip().lower()
     if key not in ("auto", "trivial", "standard", "risky"):
         raise typer.BadParameter("--class must be auto, trivial, standard or risky")
+    explicit_scope = str(scope or "").strip()
+    if explicit_scope and explicit_scope not in ("docs", "code"):
+        raise typer.BadParameter("--scope must be docs or code")
     parsed_test_paths = tuple(x.strip() for x in test_paths.split(",") if x.strip())
+    parsed_acceptance_ids = tuple(x.strip() for x in acceptance_ids.split(",") if x.strip())
+    effective_scope = explicit_scope or derive_intake_scope(
+        title,
+        task,
+        test_paths=parsed_test_paths,
+        acceptance_ids=parsed_acceptance_ids,
+        contract_sha256=contract_sha256,
+        job_class=key if key in ("trivial", "risky") else "",
+    )
     if apprentice_scaffold:
         if key in ("standard", "risky"):
-            raise typer.BadParameter(
-                "--apprentice-scaffold requires --class trivial (or auto)"
-            )
+            raise typer.BadParameter("--apprentice-scaffold requires --class trivial (or auto)")
         if role and str(role).strip().lower() != "apprentice":
             raise typer.BadParameter("--apprentice-scaffold requires --role apprentice")
-        if str(scope or "docs").strip() != "code" or not parsed_test_paths:
-            raise typer.BadParameter(
-                "--apprentice-scaffold requires --scope code and --test-paths"
-            )
+        if effective_scope != "code" or not parsed_test_paths:
+            raise typer.BadParameter("--apprentice-scaffold requires --scope code and --test-paths")
         chosen = resolve_route("trivial", task)
         effective_role = "apprentice"
         effective_model = ""
@@ -1417,11 +1425,9 @@ def forge_submit(
             repo,
             acceptance=tuple(x.strip() for x in acceptance.split(",") if x.strip()),
             test_paths=parsed_test_paths,
-            scope=scope,
+            scope=effective_scope,
             contract_sha256=contract_sha256,
-            acceptance_ids=tuple(
-                x.strip() for x in acceptance_ids.split(",") if x.strip()
-            ),
+            acceptance_ids=parsed_acceptance_ids,
             language=language,
             apprentice_scaffold=apprentice_scaffold,
             role=effective_role,

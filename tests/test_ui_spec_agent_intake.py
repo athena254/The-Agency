@@ -629,6 +629,143 @@ def test_threaded_replay_and_decision_are_atomic(tmp_path: Path) -> None:
     assert len(store._all("SELECT * FROM destinations", ())) == 1
 
 
+def _intake_row(tmp_path: Path, **extra: Any) -> dict[str, Any]:
+    from agency.prototype.agent_intake_api import NewConnection, NewIntakeRequest
+
+    store = IntakeStore(tmp_path / "intake-scope.db")
+    connection, _token = store.create_connection(
+        "owner",
+        NewConnection.model_validate(
+            {
+                "request_id": "conn-scope",
+                "display_name": "Scope client",
+                "connector_type": "generic",
+                "workspace_id": WS_A,
+                "allowed_work_types": ["software_build"],
+            }
+        ),
+    )
+    payload = NewIntakeRequest.model_validate(
+        {
+            "request_id": "build-1",
+            "title": "Build a web app",
+            "goal": "Implement a weather web application",
+            "work_type": "software_build",
+            "acceptance_criteria": ["tests pass"],
+            **extra,
+        }
+    )
+    _receipt, _replayed = store.submit(
+        connection=connection, payload=payload, fingerprint="fp-scope", refs=[]
+    )
+    row = store._one("SELECT * FROM requests WHERE request_id='build-1'", ())
+    assert row is not None
+    return row
+
+
+def _forge_request(app: FastAPI, tmp_path: Path) -> Any:
+    app.state.forge_db = tmp_path / "forge.db"
+    app.state.forge_repo = tmp_path
+    return Request(
+        {
+            "type": "http",
+            "app": app,
+            "headers": [],
+            "method": "POST",
+            "path": "/",
+            "query_string": b"",
+            "scheme": "http",
+            "server": ("test", 80),
+            "client": ("127.0.0.1", 1234),
+        }
+    )
+
+
+async def test_intake_persists_contract_fields(concrete: Any, tmp_path: Path) -> None:
+    contract = "a" * 64
+    row = _intake_row(
+        tmp_path,
+        test_paths=["tests/test_app.py"],
+        acceptance_ids=["ACC-1"],
+        contract_sha256=contract,
+    )
+    import json as _json
+
+    assert _json.loads(row["test_paths"]) == ["tests/test_app.py"]
+    assert _json.loads(row["acceptance_ids"]) == ["ACC-1"]
+    assert row["contract_sha256"] == contract
+
+
+async def test_intake_rejects_malformed_contract() -> None:
+    from pydantic import ValidationError
+
+    from agency.prototype.agent_intake_api import NewIntakeRequest
+
+    with pytest.raises(ValidationError):
+        NewIntakeRequest.model_validate(
+            {
+                "request_id": "build-bad",
+                "title": "Build a web app",
+                "goal": "Implement it",
+                "work_type": "software_build",
+                "contract_sha256": "not-a-digest",
+            }
+        )
+
+
+async def test_intake_code_without_contract_queues_blocked_job(
+    concrete: Any, tmp_path: Path
+) -> None:
+    from agency.forge.orchestration import JobState
+    from agency.prototype.forge_api import ForgeGateway
+
+    app = FastAPI()
+    app.state.pilot = make_service(concrete)
+    request = _forge_request(app, tmp_path)
+    row = _intake_row(tmp_path)
+    gateway = ForgeGateway(tmp_path / "forge.db", tmp_path)
+    app.state.forge_gateway = gateway
+    try:
+        result = await IntakeDispatcher().route(request, concrete["owner"], row)
+        job = gateway.raw_job(result["id"])
+        assert job.scope == "code"
+        assert job.contract_sha256 == ""
+        replay = await IntakeDispatcher().route(request, concrete["owner"], row)
+        assert replay["id"] == result["id"]
+        assert gateway._ops.status().total == 1
+        blocked = gateway._ops.dispatch_next()
+        assert blocked is not None and blocked.state is JobState.BLOCKED
+        assert "contract" in blocked.failure_detail
+    finally:
+        gateway.close()
+
+
+async def test_intake_code_with_contract_binds_it_to_job(concrete: Any, tmp_path: Path) -> None:
+    from agency.prototype.forge_api import ForgeGateway
+
+    contract = "b" * 64
+    app = FastAPI()
+    app.state.pilot = make_service(concrete)
+    request = _forge_request(app, tmp_path)
+    row = _intake_row(
+        tmp_path,
+        test_paths=["tests/test_app.py"],
+        acceptance_ids=["ACC-9"],
+        contract_sha256=contract,
+    )
+    gateway = ForgeGateway(tmp_path / "forge.db", tmp_path)
+    app.state.forge_gateway = gateway
+    try:
+        result = await IntakeDispatcher().route(request, concrete["owner"], row)
+        job = gateway.raw_job(result["id"])
+        assert job.scope == "code"
+        assert job.contract_sha256 == contract
+        assert job.acceptance_ids == ("ACC-9",)
+        assert job.test_paths == ("tests/test_app.py",)
+    finally:
+        gateway.close()
+
+
 async def test_state_survives_store_restart(api: Any) -> None:
     h: Harness = api
     _conn, token = await provision(h)
