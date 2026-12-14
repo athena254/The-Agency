@@ -672,3 +672,14 @@ operator watches, records gaps here, and routes fixes to specialist subagents.
   salvage also lands unrelated drift (modified Go/Rust/TS files, build junk)
   alongside the intended component. Fix: scope salvage to the job's declared
   paths (e.g. `components/php-users/**`) when provided.
+- **SG-10. Subagent upstream saturation is invisible.** 2026-12-14: two parallel
+  specialist subagents (dashboard + alerts wiring) both died with "Upstream
+  request failed: Endpoint is unavailable" while direct probes of both the
+  NVIDIA-integrate and Felo endpoints returned 200 — provider capacity
+  saturation, not an outage — and the work was silently lost (no retry queue,
+  no record). Tuning: (a) `fleet._INFRA_MARKERS` gains capacity markers
+  ("endpoint is unavailable", "upstream request failed", "overloaded",
+  "try again later") so such failures classify as infrastructure everywhere the
+  fleet logic is reused; (b) operator rule — when a subagent dies this way,
+  relaunch it once after a backoff and log the incident here instead of
+  proceeding as if nothing happened.

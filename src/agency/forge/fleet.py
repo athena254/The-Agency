@@ -37,6 +37,12 @@ _INFRA_MARKERS: tuple[re.Pattern[str], ...] = (
     re.compile(r"free usage limit", re.IGNORECASE),
     re.compile(r"rate.?limit", re.IGNORECASE),
     re.compile(r"failed to launch (agent|cli)", re.IGNORECASE),
+    # Provider capacity saturation (SG-10): upstream alive but overloaded.
+    re.compile(r"endpoint is unavailable", re.IGNORECASE),
+    re.compile(r"upstream request failed", re.IGNORECASE),
+    re.compile(r"overloaded", re.IGNORECASE),
+    re.compile(r"try again later", re.IGNORECASE),
+    re.compile(r"service unavailable", re.IGNORECASE),
 )
 
 
