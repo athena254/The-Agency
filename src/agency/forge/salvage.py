@@ -11,8 +11,9 @@ Callers may pass ``declared_paths`` to scope the copy to the job's intended
 files (a worktree branched from an older base can carry unrelated drift).
 Only changed paths matching a declared entry — an exact file path or a
 directory prefix — are copied; the rest are still reported in
-``changed_paths`` and counted as skipped in the detail. An empty declared
-scope is refused rather than silently copying nothing or everything.
+``changed_paths`` and counted as skipped in the detail. An empty or
+degenerate declared scope is refused rather than silently copying nothing
+or everything.
 """
 
 from __future__ import annotations
@@ -135,8 +136,9 @@ def salvage_worktree(
     file path or a directory prefix, with ``\\`` normalised to ``/`` and a
     trailing ``/`` tolerated — are copied; non-matching paths still appear
     in ``changed_paths`` and the detail reports how many were skipped as
-    outside the declared scope. An empty ``declared_paths`` is a caller
-    error and is refused (nothing copied). Safety checks still apply to
+    outside the declared scope. An empty or degenerate ``declared_paths``
+    (e.g. ``"."``, a ``..`` segment, or an absolute path) is a caller error
+    and is refused (nothing copied). Safety checks still apply to
     the whole changed set, declared or not.
     All failures are returned as a report; this never raises.
     """
@@ -230,9 +232,7 @@ def _salvage_worktree(
 
     declared_scope: tuple[str, ...] | None = None
     if declared_paths is not None:
-        declared_scope = tuple(
-            normalized for entry in declared_paths if (normalized := _normalize_scope_path(entry))
-        )
+        declared_scope = tuple(_normalize_scope_path(entry) for entry in declared_paths)
         if not declared_scope:
             return _report(
                 "REFUSED",
@@ -240,6 +240,28 @@ def _salvage_worktree(
                 detail=(
                     "refusing salvage with empty declared_paths scope: "
                     "nothing declared, nothing copied"
+                ),
+                changed_paths=changed_paths,
+            )
+        invalid_entry = next(
+            (
+                entry
+                for entry in declared_scope
+                if not entry
+                or entry == "."
+                or entry.startswith(("/", "\\"))
+                or (len(entry) >= 2 and entry[1] == ":")
+                or ".." in entry.split("/")
+            ),
+            None,
+        )
+        if invalid_entry is not None:
+            return _report(
+                "REFUSED",
+                worktree_path,
+                detail=(
+                    "refusing salvage with invalid declared_paths scope: "
+                    f"{invalid_entry!r} is not a usable declared path"
                 ),
                 changed_paths=changed_paths,
             )

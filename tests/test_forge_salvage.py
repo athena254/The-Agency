@@ -154,6 +154,65 @@ def test_salvage_empty_declared_paths_refused(tmp_path: Path) -> None:
     assert not (repo / "src" / "new.txt").exists()
 
 
+def test_salvage_declared_dot_refused(tmp_path: Path) -> None:
+    repo, worktree = _make_worktree(tmp_path)
+    _dirty_worktree(worktree)
+
+    report = salvage_worktree(repo, worktree, declared_paths=(".",))
+
+    assert report.status == "REFUSED"
+    assert "declared" in report.detail.lower()
+    assert report.copied_paths == ()
+    assert set(report.changed_paths) == {"README.md", "src/new.txt"}
+    assert (repo / "README.md").read_text(encoding="utf-8") == "demo\n"
+    assert not (repo / "src" / "new.txt").exists()
+
+
+def test_salvage_declared_dotdot_refused(tmp_path: Path) -> None:
+    repo, worktree = _make_worktree(tmp_path)
+    _dirty_worktree(worktree)
+
+    report = salvage_worktree(repo, worktree, declared_paths=("../",))
+
+    assert report.status == "REFUSED"
+    assert "declared" in report.detail.lower()
+    assert report.copied_paths == ()
+    assert set(report.changed_paths) == {"README.md", "src/new.txt"}
+    assert (repo / "README.md").read_text(encoding="utf-8") == "demo\n"
+    assert not (repo / "src" / "new.txt").exists()
+
+
+def test_salvage_declared_src_dotdot_refused(tmp_path: Path) -> None:
+    repo, worktree = _make_worktree(tmp_path)
+    _dirty_worktree(worktree)
+
+    report = salvage_worktree(repo, worktree, declared_paths=("src/..",))
+
+    assert report.status == "REFUSED"
+    assert "declared" in report.detail.lower()
+    assert report.copied_paths == ()
+    assert set(report.changed_paths) == {"README.md", "src/new.txt"}
+    assert (repo / "README.md").read_text(encoding="utf-8") == "demo\n"
+    assert not (repo / "src" / "new.txt").exists()
+
+
+def test_salvage_declared_prefix_boundary(tmp_path: Path) -> None:
+    repo, worktree = _make_worktree(tmp_path)
+    _dirty_worktree(worktree)
+    drift = worktree / "src2" / "file.txt"
+    drift.parent.mkdir(parents=True, exist_ok=True)
+    drift.write_text("drift\n", encoding="utf-8")
+
+    report = salvage_worktree(repo, worktree, declared_paths=("src",))
+
+    assert report.status == "SALVAGED", report.detail
+    assert set(report.changed_paths) == {"README.md", "src/new.txt", "src2/file.txt"}
+    assert report.copied_paths == ("src/new.txt",)
+    assert (repo / "src" / "new.txt").read_text(encoding="utf-8") == "new content\n"
+    assert not (repo / "src2" / "file.txt").exists()
+    assert (repo / "README.md").read_text(encoding="utf-8") == "demo\n"
+
+
 def test_salvage_protected_path_refused_even_outside_scope(tmp_path: Path) -> None:
     repo, worktree = _make_worktree(tmp_path)
     _dirty_worktree(worktree)
