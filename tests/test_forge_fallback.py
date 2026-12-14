@@ -256,6 +256,74 @@ def test_retry_prompt_carries_previous_gate_breakdown(tmp_path, monkeypatch):
         ops.close()
 
 
+def _apprentice_lane_boom(*args, **kwargs):
+    raise RuntimeError("apprentice lane exploded")
+
+
+def test_apprentice_exception_fails_over_to_striker(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    monkeypatch.setattr(apprentice_module, "run_apprentice_edit", _apprentice_lane_boom)
+    calls = []
+    strike_report = _report()
+    ops = BlacksmithOps(tmp_path / "q.db", runner=_striker_stub(calls, strike_report))
+    try:
+        ops.submit("add farewell", "add farewell", str(repo), role="apprentice", route="standard")
+        done = ops.dispatch_next()
+        assert done is not None
+        assert len(calls) == 1  # striker ran as fallback after the lane raised
+        assert done.report_id == strike_report.report_id
+        assert done.state is JobState.AWAITING_HUMAN
+    finally:
+        ops.close()
+
+
+def test_apprentice_and_striker_exceptions_fail_honestly(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    monkeypatch.setattr(apprentice_module, "run_apprentice_edit", _apprentice_lane_boom)
+    calls = []
+
+    def striker_boom(*args, **kwargs):
+        calls.append(1)
+        raise RuntimeError("striker exploded")
+
+    ops = BlacksmithOps(tmp_path / "q.db", runner=striker_boom)
+    try:
+        ops.submit("add farewell", "add farewell", str(repo), role="apprentice", route="standard")
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.FAILED
+        assert len(calls) == 1  # exactly one bounded striker attempt, no loop
+        assert "apprentice lane exploded" in done.failure_detail
+        assert "striker exploded" in done.failure_detail
+    finally:
+        ops.close()
+
+
+def test_apprentice_exception_fallback_bounded_to_one_strike(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    monkeypatch.setattr(apprentice_module, "run_apprentice_edit", _apprentice_lane_boom)
+    calls = []
+
+    def always_fail(*args, **kwargs):
+        calls.append(1)
+        return _report("FAIL", changed=(), failure="striker exploded")
+
+    ops = BlacksmithOps(tmp_path / "q.db", runner=always_fail, max_retries=2)
+    try:
+        ops.submit("add farewell", "add farewell", str(repo), role="apprentice", route="standard")
+        first = ops.dispatch_next()
+        assert first is not None and len(calls) == 1
+        assert "apprentice_fallback" in first.failure_detail
+        second = ops.dispatch_next()
+        assert second is not None and second.state is JobState.FAILED
+        assert len(calls) == 1  # strike already spent: no second fallback
+        assert "apprentice lane exploded" in second.failure_detail
+        third = ops.dispatch_next()
+        assert third is not None and third.state is JobState.BLOCKED
+        assert len(calls) == 1
+    finally:
+        ops.close()
+
+
 def test_genuine_verdict_no_failover(tmp_path, monkeypatch):
     import subprocess
 
