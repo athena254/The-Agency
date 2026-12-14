@@ -118,6 +118,30 @@ DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# B-3 forge intents (deterministic, checked before keyword scoring):
+# release ("ship/deploy/release my/the/it …") wins over draft, and draft
+# requires a build/create/make verb naming a product noun (tool/app/…).
+# Plain debug ("fix the bug") has neither shape and stays `coding` below.
+FORGE_DRAFT_DOMAIN = "forge-draft"
+FORGE_RELEASE_DOMAIN = "forge-release"
+
+_FORGE_RELEASE_PHRASES: tuple[str, ...] = (
+    "ship my",
+    "ship the",
+    "ship it",
+    "deploy my",
+    "deploy the",
+    "deploy it",
+    "release my",
+    "release the",
+    "release it",
+)
+_FORGE_DRAFT_RE = re.compile(
+    r"\b(?:build|create|make)\s+(?:me\s+)?(?:a|an|the)\s+"
+    r"(?:[a-z0-9][a-z0-9 _-]{0,60}?\s)?"
+    r"(?:tool|app|application|project|dashboard|website|service|cli)\b"
+)
+
 _WORD_RE = re.compile(r"[a-z0-9]+(?:[ _-][a-z0-9]+)*")
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 # Tokens shared by nearly every agent name/id: they carry no routing signal.
@@ -171,6 +195,13 @@ class MessageRouter:
         text = message.strip().lower()
         if not text:
             return None
+        # Forge intents first: release is decision-required (never a draft),
+        # draft requires the product-noun shape above. Neither reuses the
+        # generic scoring below, so "build a feature" cannot draft by score.
+        if any(phrase in text for phrase in _FORGE_RELEASE_PHRASES):
+            return FORGE_RELEASE_DOMAIN
+        if _FORGE_DRAFT_RE.search(text):
+            return FORGE_DRAFT_DOMAIN
         words = set(_WORD_RE.findall(text))
         phrases = text  # multi-word keywords matched by substring
         best_domain: str | None = None
@@ -257,4 +288,4 @@ class MessageRouter:
         return score
 
 
-__all__ = ["DOMAIN_KEYWORDS", "MessageRouter"]
+__all__ = ["DOMAIN_KEYWORDS", "FORGE_DRAFT_DOMAIN", "FORGE_RELEASE_DOMAIN", "MessageRouter"]

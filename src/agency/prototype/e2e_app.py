@@ -448,6 +448,11 @@ def create_e2e_app() -> FastAPI:
     app.state.forge_repository_map_enabled = True
     forge_db = directory / "forge_jobs.db"
     app.state.forge_gateway = ForgeGateway(forge_db, repository, ops=_ClaimOnlyForgeOps(forge_db))
+    # Keep the Butler forge handoff bound to this same gateway instance
+    # (create_app wired the production one; the fixture replaces it).
+    _butler_gateway = getattr(app.state, "butler_gateway", None)
+    if _butler_gateway is not None:
+        butler.attach_forge_gateway(_butler_gateway, app.state.forge_gateway)
 
     @app.post("/api/e2e/admit-owner-task", status_code=201)
     async def admit_owner_task(

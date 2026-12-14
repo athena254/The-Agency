@@ -208,6 +208,8 @@ class ForgeGateway:
         # derived "code" scope. Trusted in-process BlacksmithOps.submit /
         # submit_once and the local CLI keep honoring explicit scope; this
         # wire choke point resolves the effective scope before delegating.
+        # Callers that omit scope inherit the payload's explicit scope (the
+        # bridge draft path, whose payload now always sets scope explicitly).
         effective_scope = "code" if derived_scope == "code" else (requested_scope or derived_scope)
         criteria: tuple[str, ...] = ()
         contract_digest = ""

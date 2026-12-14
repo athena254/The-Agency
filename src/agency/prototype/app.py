@@ -59,12 +59,14 @@ from agency.agents.assessment import ExecutionAssessment, bound_assessment
 from agency.butler.service import ButlerAuditError, ButlerService
 from agency.forge.repository_map_config import RepositoryMapConfigError
 from agency.forge.repository_map_config import load_config as load_repository_map_config
+from agency.gateway.bridge import ButlerGateway
+from agency.gateway.contract import GatewayStore
 from agency.orchestrator import AgencyOrchestrator
 from agency.prototype.agent_capabilities_api import router as agent_capabilities_router
 from agency.prototype.agent_intake_api import machine_router, review_router
 from agency.prototype.calendar_api import router as calendar_router
 from agency.prototype.channels_api import router as channels_router
-from agency.prototype.forge_api import close_forge
+from agency.prototype.forge_api import ForgeGateway, close_forge
 from agency.prototype.forge_api import router as forge_router
 from agency.prototype.forge_records_api import router as forge_records_router
 from agency.prototype.inventories_api import router as inventories_router
@@ -338,6 +340,57 @@ class SessionResponse(BaseModel):
 # --------------------------------------------------------------------------- #
 
 
+def _wire_butler_forge_gateway(application: FastAPI) -> None:
+    """Compose the B-3 forge-draft gateway into the app's ButlerService.
+
+    Only compositions that explicitly configure Forge storage
+    (``forge_db``) get a :class:`ButlerGateway`; the draft ledger lives
+    beside the Forge DB and the job gateway is the *same* instance the
+    owner Forge submit routes use (``forge_api._gateway`` reuses
+    ``app.state.forge_gateway``). A service the caller already wired is
+    left untouched, and apps without Forge storage keep today's
+    fail-closed draft behavior.
+    """
+    if not getattr(application.state, "forge_db_configured", False):
+        return
+    service = getattr(application.state, "butler", None)
+    if not isinstance(service, ButlerService):
+        return
+    if getattr(application.state, "butler_gateway", None) is not None:
+        return
+    if getattr(service, "_forge_gateway", None) is not None:
+        return
+    db = getattr(application.state, "forge_db", None)
+    base = db if isinstance(db, Path) else Path.cwd() / "forge_jobs.db"
+    store = GatewayStore(str(base.with_name("butler_gateway.db")))
+    gateway = ButlerGateway(store, service, service.thread_store)
+    forge = getattr(application.state, "forge_gateway", None)
+    if not isinstance(forge, ForgeGateway):
+        repo = getattr(application.state, "forge_repo", None)
+        if (
+            isinstance(db, Path)
+            and db.is_absolute()
+            and isinstance(repo, Path)
+            and repo.is_absolute()
+            and repo.is_dir()
+        ):
+            forge = ForgeGateway(db, repo)
+            application.state.forge_gateway = forge
+        else:
+            forge = None
+    service.attach_forge_gateway(gateway, forge)
+    application.state.butler_gateway = gateway
+    application.state.butler_gateway_store = store
+
+
+def _close_butler_gateway(application: FastAPI) -> None:
+    """Close the composed gateway ledger store, if this app built one."""
+    store = getattr(application.state, "butler_gateway_store", None)
+    if store is not None:
+        store.close()
+        application.state.butler_gateway_store = None
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Start only the selected lifecycle; owner mode never starts legacy services."""
@@ -358,11 +411,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             finally:
                 application.state.pilot_started = False
                 close_forge(application)
+                _close_butler_gateway(application)
         return
     service: ButlerService | None = getattr(application.state, "butler", None)
     if service is None:
         service = ButlerService(orchestrator=AgencyOrchestrator())
         application.state.butler = service
+    _wire_butler_forge_gateway(application)
     await service.start()
     application.state.butler_started = True
     log.info("prototype.api_startup", version=__version__)
@@ -374,6 +429,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         finally:
             application.state.butler_started = False
             close_forge(application)
+            _close_butler_gateway(application)
         application.state.chat_history.clear()
         log.info("prototype.api_shutdown")
 
@@ -417,6 +473,10 @@ def create_app(
         repository if repository.is_absolute() and repository.is_dir() else None
     )
     application.state.forge_gateway = None
+    application.state.forge_db_configured = forge_db is not None
+    application.state.butler_gateway = None
+    application.state.butler_gateway_store = None
+    _wire_butler_forge_gateway(application)
     try:
         application.state.forge_repository_map_enabled = load_repository_map_config().enabled
     except RepositoryMapConfigError:
