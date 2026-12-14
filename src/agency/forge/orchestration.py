@@ -84,9 +84,21 @@ MAX_HEARTBEAT_JOIN_S = 2.0
 
 _CODE_INTENT_RE = re.compile(
     r"\b(?:web\s?app|website|web\sapplication)\b"
-    r"|\b(?:build|create|develop|make|implement|add)\s+(?:a|an|the|me)\b[^.;]{0,80}"
+    # Verb + article + code noun ("write the authentication flow",
+    # "add a function"): the article keeps bare internal phrasing such as
+    # "Add function x" on the lightweight docs route.
+    r"|\b(?:build|create|develop|make|implement|add|write|fix)\s+"
+    r"(?:a|an|the|me|my|our)\b[^.;]{0,80}?"
     r"\b(?:app|application|tool|website|webpage|page|service|cli|script|program|feature|"
-    r"component|module|library|game|bot)\b",
+    r"component|module|library|game|bot|endpoint|auth\w*|login|function|export|importer|"
+    r"import|flow)\b"
+    # Verb + strong code noun without an article ("add CSV export to the
+    # importer").
+    r"|\b(?:build|create|develop|make|implement|add|write|fix)\b[^.;]{0,80}?"
+    r"\b(?:endpoint|auth\w*|login|export|importer|service)\b"
+    # Strong code nouns alone are code signals even under doc wording
+    # ("document the login endpoint") -- the safe direction.
+    r"|\b(?:endpoints?|logins?|auth\w*)\b",
     re.IGNORECASE,
 )
 _CODE_FILE_RE = re.compile(
@@ -108,10 +120,14 @@ def derive_intake_scope(
 ) -> Literal["docs", "code"]:
     """Derive the execution scope server-side from intake signals.
 
-    Positive code signals (an approved contract, code test paths, a risky
-    route, a code filename, or code-building intent) yield ``"code"`` so the
-    dispatch contract gate applies. Genuine docs work and signal-free
-    free-text work keep the lightweight ``"docs"`` route.
+    Positive code signals are evaluated FIRST (an approved contract, code
+    test paths, a risky route, a code filename, or code-building intent) so
+    doc-looking paths/text can never mask them; doc signals only classify
+    work when no code signal fired. Genuine docs work and signal-free
+    free-text work keep the lightweight ``"docs"`` route. The signal-free
+    default stays ``"docs"`` for trusted in-process submitters, who can also
+    pass an explicit scope; the wire layer resolves effective scope before
+    calling submit, so wire callers cannot downgrade a derived code scope.
     """
     if str(contract_sha256 or "").strip() or any(str(a).strip() for a in acceptance_ids):
         return "code"
@@ -125,15 +141,15 @@ def derive_intake_scope(
         return "code"
     if route_job(title, task, changed_paths=paths).job_class == "risky":
         return "code"
-    if paths and all(_is_doc_path(p) for p in paths):
-        return "docs"
     text = f"{title} {task}"
     if _CODE_FILE_RE.search(text):
         return "code"
-    if _DOC_TEXT_RE.search(text):
-        return "docs"
     if _CODE_INTENT_RE.search(text):
         return "code"
+    if paths and all(_is_doc_path(p) for p in paths):
+        return "docs"
+    if _DOC_TEXT_RE.search(text):
+        return "docs"
     return "docs"
 
 

@@ -186,7 +186,11 @@ class ForgeGateway:
             acceptance_ids=caller_ids,
             contract_sha256=caller_contract,
         )
-        effective_scope = requested_scope or derived_scope
+        # Wire trust split: a wire-supplied "docs" can never downgrade a
+        # derived "code" scope. Trusted in-process BlacksmithOps.submit /
+        # submit_once and the local CLI keep honoring explicit scope; this
+        # wire choke point resolves the effective scope before delegating.
+        effective_scope = "code" if derived_scope == "code" else (requested_scope or derived_scope)
         criteria: tuple[str, ...] = ()
         contract_digest = ""
         if payload.authorize_code:

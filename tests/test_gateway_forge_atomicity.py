@@ -137,6 +137,82 @@ def test_forge_gateway_derives_scope_when_caller_omits_it(tmp_path: Path) -> Non
         gateway.close()
 
 
+def test_forge_gateway_wire_docs_scope_cannot_downgrade_derived_code(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        payload = ForgeJobRequest(
+            request_id="wire-downgrade",
+            title="Build a web app",
+            task="Implement a weather web application",
+            test_paths=["tests/test_app.py"],
+            scope="docs",
+        )
+        job, _ = gateway.submit(
+            request_id="wire-downgrade", fingerprint="fp-wire", payload=payload, scope="docs"
+        )
+        assert job["scope"] == "code"
+        assert job["contract_sha256"] == ""
+        blocked = gateway._ops.dispatch_next()
+        assert blocked is not None and blocked.state is JobState.BLOCKED
+        assert "contract" in blocked.failure_detail
+    finally:
+        gateway.close()
+
+
+def test_forge_gateway_wire_code_intent_beats_doc_paths_and_doc_text(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        cases = (
+            ("wire-docpaths-codeintent", "docs/guide.md", "Write the authentication flow"),
+            ("wire-doc-login-endpoint", "README.md", "document the login endpoint"),
+        )
+        for request_id, test_path, task in cases:
+            payload = ForgeJobRequest(
+                request_id=request_id,
+                title="Docs update",
+                task=task,
+                test_paths=[test_path],
+                scope="docs",
+            )
+            job, _ = gateway.submit(
+                request_id=request_id, fingerprint=f"fp-{request_id}", payload=payload
+            )
+            assert job["scope"] == "code", request_id
+            assert job["contract_sha256"] == ""
+            blocked = gateway._ops.dispatch_next()
+            assert blocked is not None and blocked.state is JobState.BLOCKED
+            assert "contract" in blocked.failure_detail
+    finally:
+        gateway.close()
+
+
+def test_forge_gateway_wire_genuine_docs_proceeds_as_docs(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        payload = ForgeJobRequest(
+            request_id="wire-genuine-docs",
+            title="Update README",
+            task="Fix typo in the documentation",
+            test_paths=["README.md"],
+            scope="docs",
+        )
+        job, _ = gateway.submit(
+            request_id="wire-genuine-docs", fingerprint="fp-docs", payload=payload, scope="docs"
+        )
+        assert job["scope"] == "docs"
+        assert job["contract_sha256"] == ""
+    finally:
+        gateway.close()
+
+
 def _pass_report() -> ExternalAgentReport:
     now = datetime.now(UTC)
     return ExternalAgentReport(

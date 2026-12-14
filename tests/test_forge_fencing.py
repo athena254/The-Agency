@@ -10,7 +10,7 @@ from pathlib import Path
 
 from agency.forge.evidence import EvidenceStore
 from agency.forge.merge_queue import MergeQueueStore
-from agency.forge.orchestration import BlacksmithOps, ForgeJob, JobState
+from agency.forge.orchestration import BlacksmithOps, ForgeJob, JobState, derive_intake_scope
 from tests._fake_paths import FAKE_REPO
 from tests.test_forge_orchestration import _report
 
@@ -396,12 +396,20 @@ def test_submit_once_derives_code_scope_and_replay_preserves_it(tmp_path: Path) 
 
 
 def test_submit_explicit_scope_is_honored_and_validated(tmp_path: Path) -> None:
+    """Trusted in-process submit honors explicit scope (wire layer differs)."""
     ops = _ops(tmp_path, lambda *_a, **_k: _report())
     try:
+        # In-process BlacksmithOps.submit is the trusted path: an explicit
+        # scope from local code is honored even over derived code signals.
+        # The wire choke point (prototype.forge_api) must not downgrade --
+        # see test_gateway_forge_atomicity wire tests.
         job = ops.submit(
             "Build a web app", "Implement a weather web application", FAKE_REPO, scope="docs"
         )
         assert job.scope == "docs"
+        assert (
+            derive_intake_scope("Build a web app", "Implement a weather web application") == "code"
+        )
         try:
             ops.submit("t", "task", FAKE_REPO, scope="bogus")  # type: ignore[arg-type]
         except ValueError:
@@ -410,6 +418,37 @@ def test_submit_explicit_scope_is_honored_and_validated(tmp_path: Path) -> None:
             raise AssertionError("bogus scope accepted")
     finally:
         ops.close()
+
+
+def test_derive_intake_scope_code_signals_beat_doc_signals() -> None:
+    # Paraphrased code intent (verb + code noun, no article-noun template).
+    assert derive_intake_scope("Auth flow", "Write the authentication flow") == "code"
+    assert derive_intake_scope("Importer", "Add CSV export to the importer") == "code"
+    # Code intent in text beats all-doc test paths (no doc early-return).
+    assert (
+        derive_intake_scope(
+            "Auth flow",
+            "Write the authentication flow",
+            test_paths=("docs/guide.md", "README.md"),
+        )
+        == "code"
+    )
+    # Doc wording with a code noun is the safe direction: code.
+    assert derive_intake_scope("Docs", "document the login endpoint") == "code"
+    assert derive_intake_scope("Docs", "update docs for the auth endpoint") == "code"
+    # Code filename in text beats doc text.
+    assert derive_intake_scope("Docs", "document src/app.py behaviour") == "code"
+
+
+def test_derive_intake_scope_genuine_docs_stays_docs() -> None:
+    assert derive_intake_scope("Update README", "Fix typo in the documentation") == "docs"
+    assert (
+        derive_intake_scope(
+            "Update README", "Fix typo in the documentation", test_paths=("README.md",)
+        )
+        == "docs"
+    )
+    assert derive_intake_scope("Changelog", "update the changelog") == "docs"
 
 
 def test_contract_digest_is_bound_to_work_order_and_evidence(tmp_path: Path) -> None:
