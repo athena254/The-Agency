@@ -247,6 +247,10 @@ def test_retry_prompt_carries_previous_gate_breakdown(tmp_path, monkeypatch):
             role="apprentice",
             route="standard",
             test_paths=("test_greet.py",),
+            # Trusted in-process fixture: explicit scope keeps this verdict-path
+            # test independent of intake derivation (code test-paths with no
+            # contract now correctly BLOCK at dispatch under FGA-3).
+            scope="docs",
         )
         first = ops.dispatch_next()
         assert first is not None and first.state is JobState.FAILED
@@ -410,6 +414,8 @@ def test_genuine_verdict_no_failover(tmp_path, monkeypatch):
             role="apprentice",
             route="standard",
             test_paths=("test_greet.py",),
+            # Trusted in-process fixture: see scope rationale above.
+            scope="docs",
         )
         done = ops.dispatch_next()
         assert done is not None
