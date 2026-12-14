@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -37,6 +38,11 @@ __all__ = [
 ]
 
 _MAX_FORGE_TEXT = 8000
+# Product nouns mirror the router's forge-draft intent (butler.router):
+# a draft naming one is code work; anything else is a docs draft.
+_CODE_PRODUCT_RE = re.compile(
+    r"\b(?:tool|app|application|project|dashboard|website|service|cli)\b", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -51,8 +57,14 @@ class ForgeDraft:
     decision: str
 
     def payload(self) -> dict[str, Any]:
+        scope = (
+            "code"
+            if _CODE_PRODUCT_RE.search(self.product) or _CODE_PRODUCT_RE.search(self.user_goal)
+            else "docs"
+        )
         return {
             "request_id": self.request_id,
+            "scope": scope,
             "title": self.product[:200],
             "task": (
                 f"Product: {self.product}\nUser goal: {self.user_goal}\n"

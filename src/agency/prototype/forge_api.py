@@ -162,14 +162,17 @@ class ForgeGateway:
         request_id: str,
         fingerprint: str,
         payload: ForgeJobRequest,
-        scope: Literal["docs", "code"] = "docs",
+        scope: Literal["docs", "code"] | None = None,
         approving_owner: str = "",
     ) -> tuple[dict[str, Any], bool]:
+        # Callers that omit scope inherit the payload's explicit scope (the
+        # bridge draft path); explicit callers keep winning.
+        effective_scope = scope if scope is not None else payload.scope
         criteria: tuple[str, ...] = ()
         contract_digest = ""
         if payload.authorize_code:
             if (
-                scope != "code"
+                effective_scope != "code"
                 or not approving_owner
                 or not payload.acceptance
                 or not payload.test_paths
@@ -196,7 +199,7 @@ class ForgeGateway:
                     acceptance=payload.acceptance,
                     test_paths=payload.test_paths,
                     language=payload.language,
-                    scope=scope,
+                    scope=effective_scope,
                     acceptance_ids=criteria,
                     contract_sha256=contract_digest,
                 )
