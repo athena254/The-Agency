@@ -57,6 +57,32 @@ def test_review_persistence(tmp_path: Path):
     assert loaded.gate == report.gate
 
 
+def test_review_fails_closed_on_baseline_invalid(tmp_path: Path, monkeypatch):
+    from agency.forge.security_scan import SECURITY_BASELINE_ENV
+
+    _write(tmp_path, "ok.py", "x = 1\n")
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("not json", encoding="utf-8")
+    monkeypatch.setenv(SECURITY_BASELINE_ENV, str(baseline))
+    report = run_review(tmp_path, ["ok.py"])
+    assert report.gate == "FAIL"
+    assert report.unresolved_high >= 1
+    assert any(f.rule_id == "SEC900" for f in report.findings)
+
+
+def test_llm_review_fails_closed_on_baseline_invalid(tmp_path: Path, monkeypatch):
+    from agency.forge.security_scan import SECURITY_BASELINE_ENV
+
+    _write(tmp_path, "ok.py", "x = 1\n")
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("not json", encoding="utf-8")
+    monkeypatch.setenv(SECURITY_BASELINE_ENV, str(baseline))
+    report = run_review(tmp_path, ["ok.py"], use_llm=True, llm=_FakeLLM())
+    assert report.gate == "FAIL"
+    assert report.unresolved_high >= 1
+    assert any(f.rule_id == "SEC900" for f in report.findings)
+
+
 def test_max_rounds_bound(tmp_path: Path):
     _write(tmp_path, "ok.py", "x = 1\n")
     report = run_review(tmp_path, ["ok.py"], max_rounds=2)

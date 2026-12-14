@@ -207,6 +207,11 @@ CAVEATS: tuple[str, ...] = (
 
 _LLM_FAILURE_RULE = "LLM_REVIEW_FAILED"
 _LLM_FAILURE_MESSAGE = "LLM reviewer did not produce a usable verdict; gate failed closed."
+_SEC_GATE_RULE = "SEC900"
+_SEC_GATE_MESSAGE = "SEC900 security scan gate FAIL; review failed closed."
+_SEC_GATE_BASELINE_MESSAGE = (
+    "SEC900 security scan gate FAIL (baseline_invalid); review failed closed."
+)
 _LLM_FINDING_MESSAGE = "LLM reviewer finding."
 _REFUSAL_MARKERS: tuple[str, ...] = (
     "i cannot",
@@ -268,6 +273,17 @@ class ReviewReport(BaseModel):
     shadow_findings: tuple[ReviewFinding, ...] = ()
     caveats: tuple[str, ...] = CAVEATS
     note: str = "Heuristic review; not a human review; does not authorize merge or deploy."
+
+
+def _sec_gate_finding(note: str) -> ReviewFinding:
+    message = _SEC_GATE_BASELINE_MESSAGE if "baseline_invalid" in note else _SEC_GATE_MESSAGE
+    return ReviewFinding(
+        path="",
+        line=1,
+        rule_id=_SEC_GATE_RULE,
+        severity="high",
+        message=message,
+    )
 
 
 _SCHEMA = """
@@ -443,6 +459,13 @@ def _one_round(
                     message=f.message,
                 )
             )
+        # Fail closed on the scan's own gate: a FAIL with no high/critical
+        # blocking finding (e.g. baseline_invalid on a clean tree) is not
+        # represented above, so surface it as one unresolved high finding.
+        if sec.gate == "FAIL" and not any(
+            f.severity in ("high", "critical") for f in sec.findings
+        ):
+            findings.append(_sec_gate_finding(sec.note))
 
     # Inspection-derived syntax failures
     try:
@@ -588,6 +611,8 @@ def _llm_review_one_round(
     from agency.forge.inspection import inspect_changes
     from agency.forge.security_scan import scan_changes
 
+    sec_gate_failed = False
+    sec_gate_note = ""
     try:
         reviewed_paths = changed_paths
         if delta_base_sha:
@@ -596,11 +621,15 @@ def _llm_review_one_round(
                 reviewed_paths = list(delta)
         insp = inspect_changes(root, reviewed_paths)
         sec = scan_changes(root, reviewed_paths)
+        sec_gate_failed = sec.gate == "FAIL"
+        sec_gate_note = sec.note
         bundle = build_diff_bundle(root, reviewed_paths)
         findings_summary: dict[str, Any] = {
             "changed_paths": reviewed_paths,
             "review_scope": "delta" if delta_base_sha else "full",
             "inspection_rejected": [r.reason for r in insp.rejected],
+            "security_gate": sec.gate,
+            "security_baseline_invalid": "baseline_invalid" in sec.note,
             "security_findings": [
                 {
                     "path": f.path,
@@ -712,6 +741,14 @@ def _llm_review_one_round(
                 resolved=bool(raw.get("resolved", False)),
             )
         )
+
+    # Fail closed on the scan's own gate (incl. baseline_invalid): the LLM
+    # seeing sec.gate in its prompt is not enforcement. If it reported no
+    # blocking finding of its own, surface the scan failure as unresolved high.
+    if sec_gate_failed and not any(
+        f.severity in ("high", "critical") and not f.resolved for f in llm_findings
+    ):
+        llm_findings.append(_sec_gate_finding(sec_gate_note))
 
     tests_ran = tests_report is not None or bool(run_tests_flag and test_paths)
     if tests_ran:
