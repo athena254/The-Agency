@@ -2,6 +2,9 @@
 
 Updated November 22, 2026. Pre-production prototype; not daily-driver-qualified or a production-ready decentralized runtime. The target remains `SOURCE_CONSOLIDATED_BRIEF.md`. The approved policy inputs are recorded in `OWNER_DECISIONS_D01_D05.md`; the gated engineering plan is `PRODUCTION_READINESS_PLAN.md`. Older status/resume/audit files (including `archive/STATUS_AND_RESUME_20261018.md` and `archive/research-evidence/status-audit-20261018.json`) are historical and are not current acceptance. Dated handoffs, research, qualification and review records now live under `archive/`; see `archive/README.md`.
 
+> **2026-12-14 addendum:** Wave 1+2 lanes merged (see `gaps.md` reconciliation);
+> main at `ed620ed` + merge commits; pre-production status unchanged.
+
 ## November 29, 2026 — first capability release slice (build branch)
 
 Tasks 1-4 of `plans/2026-11-29-unified-agency-capability-layer.md` shipped as one slice on
