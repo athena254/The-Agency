@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import sqlite3
 from datetime import datetime, timedelta
+from typing import Any
 
 import pytest
 
 from agency.kernel.task_store import TaskStore
-from agency.kernel.tasks import TaskManager, TaskMessage, TaskStatus
+from agency.kernel.tasks import TaskManager, TaskMessage, TaskStatus, TaskWriteResult
 
 
 @pytest.mark.asyncio
@@ -124,3 +127,214 @@ async def test_timestamps_roundtrip_timezone_aware(tmp_path) -> None:
         assert seen.created_at.tzinfo is not None
         assert abs(seen.created_at - task.created_at) < timedelta(seconds=1)
         assert isinstance(seen.created_at, datetime)
+
+
+@pytest.mark.asyncio
+async def test_lease_gen_increments_per_claim_across_reclaim(tmp_path) -> None:
+    db = str(tmp_path / "tasks.db")
+    async with (
+        TaskStore(db, owner_id="proc-a", lease_seconds=60) as store_a,
+        TaskStore(db, owner_id="proc-b", lease_seconds=60) as store_b,
+    ):
+        manager_a = TaskManager(store_a)
+        task = await manager_a.create_task(title="t", created_by="u")
+        assert task.lease_gen == 0
+        assert task.lease_owner is None
+
+        claimed_a = await manager_a.take_next_pending()
+        assert claimed_a is not None
+        assert (claimed_a.lease_owner, claimed_a.lease_gen) == ("proc-a", 1)
+
+        # Heartbeat renews the lease without changing the generation.
+        assert await store_a.heartbeat([task.task_id]) == 1
+        after_hb = await manager_a.get_task(task.task_id)
+        assert after_hb is not None and after_hb.lease_gen == 1
+
+        # Requeue clears the owner but the generation stays; next claim bumps it.
+        manager_b = TaskManager(store_b)
+        assert await store_b.requeue_running(note="recover", expired_only=False) == 1
+        requeued = await manager_b.get_task(task.task_id)
+        assert requeued is not None
+        assert (requeued.lease_owner, requeued.lease_gen) == (None, 1)
+
+        claimed_b = await manager_b.take_next_pending()
+        assert claimed_b is not None
+        assert (claimed_b.lease_owner, claimed_b.lease_gen) == ("proc-b", 2)
+
+
+@pytest.mark.asyncio
+async def test_zombie_lease_gen_write_refused_live_attempt_wins(tmp_path) -> None:
+    db = str(tmp_path / "tasks.db")
+    async with (
+        TaskStore(db, owner_id="proc-a", lease_seconds=1) as store_a,
+        TaskStore(db, owner_id="proc-b", lease_seconds=60) as store_b,
+    ):
+        manager_a = TaskManager(store_a)
+        manager_b = TaskManager(store_b)
+        task = await manager_a.create_task(title="t", created_by="u")
+        claimed_a = await manager_a.take_next_pending()
+        assert claimed_a is not None
+        assert (claimed_a.lease_owner, claimed_a.lease_gen) == ("proc-a", 1)
+
+        await asyncio.sleep(1.1)  # let proc-a's lease lapse
+        assert await store_b.requeue_running(note="recover", expired_only=True) == 1
+        claimed_b = await manager_b.take_next_pending()
+        assert claimed_b is not None
+        assert (claimed_b.lease_owner, claimed_b.lease_gen) == ("proc-b", 2)
+
+        # Zombie proc-a terminal write under its old generation: refused stale,
+        # even though the status guard (RUNNING) still matches.
+        assert (
+            await store_a.update_task(
+                task.task_id,
+                status=TaskStatus.COMPLETED,
+                output={"summary": "zombie"},
+                expected_status=TaskStatus.RUNNING,
+                expected_lease_owner="proc-a",
+                expected_lease_gen=1,
+            )
+            is TaskWriteResult.STALE
+        )
+        # The generation alone fences: right owner, wrong generation.
+        assert (
+            await store_b.update_task(
+                task.task_id,
+                status=TaskStatus.COMPLETED,
+                output={"summary": "zombie"},
+                expected_status=TaskStatus.RUNNING,
+                expected_lease_owner="proc-b",
+                expected_lease_gen=1,
+            )
+            is TaskWriteResult.STALE
+        )
+        seen = await manager_b.get_task(task.task_id)
+        assert seen is not None and seen.status is TaskStatus.RUNNING and seen.output == {}
+
+        # The live attempt (proc-b, generation 2) terminalizes successfully.
+        assert (
+            await store_b.update_task(
+                task.task_id,
+                status=TaskStatus.COMPLETED,
+                output={"summary": "live"},
+                expected_status=TaskStatus.RUNNING,
+                expected_lease_owner="proc-b",
+                expected_lease_gen=2,
+            )
+            is TaskWriteResult.APPLIED
+        )
+        final = await manager_a.get_task(task.task_id)
+        assert final is not None and final.status is TaskStatus.COMPLETED
+        assert final.output == {"summary": "live"}
+
+
+@pytest.mark.asyncio
+async def test_update_without_lease_gen_params_still_applies(tmp_path) -> None:
+    """Backwards compat: no expected lease params -> status CAS as before."""
+    async with TaskStore(str(tmp_path / "tasks.db"), owner_id="proc-a") as store:
+        manager = TaskManager(store)
+        task = await manager.create_task(title="t", created_by="u")
+        await manager.take_next_pending()
+        assert (
+            await store.update_task(
+                task.task_id,
+                status=TaskStatus.COMPLETED,
+                output={"summary": "done"},
+                expected_status=TaskStatus.RUNNING,
+            )
+            is TaskWriteResult.APPLIED
+        )
+
+
+@pytest.mark.asyncio
+async def test_manager_running_write_fenced_by_stale_lease_gen(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Manager threads its read record's lease into the CAS: a snapshot taken
+    under generation 1 cannot terminalize generation 2's RUNNING attempt."""
+    db = str(tmp_path / "tasks.db")
+    async with (
+        TaskStore(db, owner_id="proc-a", lease_seconds=60) as store_a,
+        TaskStore(db, owner_id="proc-b", lease_seconds=60) as store_b,
+    ):
+        manager_a = TaskManager(store_a)
+        manager_b = TaskManager(store_b)
+        task = await manager_a.create_task(title="t", created_by="u")
+        await manager_a.take_next_pending()
+        stale_snapshot = await manager_a.get_task(task.task_id)
+        assert stale_snapshot is not None
+        assert (stale_snapshot.lease_owner, stale_snapshot.lease_gen) == ("proc-a", 1)
+
+        # Reclaim by proc-b: status returns to RUNNING under generation 2.
+        assert await store_b.requeue_running(note="recover", expired_only=False) == 1
+        claimed_b = await manager_b.take_next_pending()
+        assert claimed_b is not None and claimed_b.lease_gen == 2
+
+        real_get = manager_a.get_task
+        used = {"done": False}
+
+        async def stale_then_real(task_id: str, **kwargs: Any) -> Any:
+            if not used["done"]:
+                used["done"] = True
+                return stale_snapshot
+            return await real_get(task_id, **kwargs)
+
+        monkeypatch.setattr(manager_a, "get_task", stale_then_real)
+        with pytest.raises(ValueError, match="stale task write"):
+            await manager_a.update_status(
+                task.task_id, TaskStatus.COMPLETED, output={"summary": "zombie"}
+            )
+
+        seen = await manager_b.get_task(task.task_id)
+        assert seen is not None and seen.status is TaskStatus.RUNNING and seen.output == {}
+        await manager_b.update_status(
+            task.task_id, TaskStatus.COMPLETED, output={"summary": "live"}
+        )
+        final = await manager_b.get_task(task.task_id)
+        assert final is not None and final.status is TaskStatus.COMPLETED
+        assert final.output == {"summary": "live"}
+
+
+@pytest.mark.asyncio
+async def test_pre_lease_gen_database_migrates_and_claims(tmp_path) -> None:
+    """Old-schema DB (no lease columns at all) opens unchanged; claims start gen at 1."""
+    db = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db)
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE tasks (
+                task_id    TEXT PRIMARY KEY,
+                title      TEXT NOT NULL DEFAULT '',
+                status     TEXT NOT NULL DEFAULT 'pending',
+                created_by TEXT NOT NULL DEFAULT '',
+                input      TEXT NOT NULL DEFAULT '{}',
+                output     TEXT NOT NULL DEFAULT '{}',
+                error      TEXT,
+                parent_id  TEXT,
+                priority   INTEGER NOT NULL DEFAULT 0,
+                seq        INTEGER,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO tasks (task_id, title, status, created_by, seq, created_at, updated_at)
+            VALUES ('legacy-1', 'old', 'pending', 'u', 1,
+                    '2026-11-20T00:00:00+00:00', '2026-11-20T00:00:00+00:00');
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    async with TaskStore(str(db), owner_id="proc-b") as store:
+        manager = TaskManager(store)
+        seen = await manager.get_task("legacy-1")
+        assert seen is not None
+        assert (seen.lease_owner, seen.lease_gen) == (None, 0)
+        claimed = await manager.take_next_pending()
+        assert claimed is not None and claimed.task_id == "legacy-1"
+        assert (claimed.lease_owner, claimed.lease_gen) == ("proc-b", 1)
+        # New inserts also work against the migrated schema.
+        await manager.create_task(task_id="new-1", title="new", created_by="u")
+        claimed_new = await manager.take_next_pending()
+        assert claimed_new is not None and claimed_new.task_id == "new-1"
+        assert claimed_new.lease_gen == 1

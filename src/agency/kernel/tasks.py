@@ -111,6 +111,12 @@ class Task(BaseModel):
     )
     parent_id: str | None = Field(default=None, description="Parent task id for hierarchy.")
     priority: int = Field(default=0, ge=0, le=10)
+    lease_owner: str | None = Field(
+        default=None, description="Store claim owner while RUNNING (None when unclaimed)."
+    )
+    lease_gen: int = Field(
+        default=0, ge=0, description="Claim generation; increments on every (re)claim."
+    )
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -307,6 +313,12 @@ class TaskManager:
         applied = False
         async with self._lock:
             if self._store is not None:
+                # Fence lease-carrying / RUNNING-origin writes on the claim
+                # generation read here: a snapshot taken under an older
+                # generation (zombie claimer) is refused STALE at the store
+                # even though the status has returned to RUNNING under a
+                # newer claim. Records with no lease pass no lease guard.
+                has_lease = current.lease_owner is not None or current.status is TaskStatus.RUNNING
                 outcome = await self._store.update_task(
                     task_id,
                     status=status,
@@ -314,6 +326,8 @@ class TaskManager:
                     output=output,
                     set_error=error is not None,
                     expected_status=current.status,
+                    expected_lease_owner=current.lease_owner if has_lease else None,
+                    expected_lease_gen=current.lease_gen if has_lease else None,
                 )
                 if outcome is TaskWriteResult.MISSING:
                     raise KeyError(f"unknown task {task_id!r}")
