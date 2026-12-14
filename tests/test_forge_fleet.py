@@ -68,6 +68,37 @@ def test_infrastructure_failure_detection() -> None:
     assert is_infrastructure_failure(verdict) is False
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "endpoint is unavailable",
+        "Endpoint Is Unavailable",
+        "upstream request failed",
+        "Upstream Request Failed",
+        "overloaded",
+        "Provider OVERLOADED",
+        "try again later",
+        "Please Try Again Later",
+    ],
+)
+def test_sg10_capacity_saturation_is_infrastructure(failure: str) -> None:
+    report = _report("FAIL", failure=failure)
+    assert is_infrastructure_failure(report) is True
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "AssertionError: expected 1, got 2",
+        "review findings: src/x.py:3 LLM901 (high)",
+        "1 failed, 25 passed",
+    ],
+)
+def test_ordinary_task_failure_is_not_infrastructure(failure: str) -> None:
+    report = _report("FAIL", failure=failure)
+    assert is_infrastructure_failure(report) is False
+
+
 def test_fleet_failover_on_infrastructure_failure() -> None:
     calls: list[str] = []
     down = _runner(
