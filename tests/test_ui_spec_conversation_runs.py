@@ -15,12 +15,14 @@ from pydantic import SecretStr
 
 from agency.admission.auth import OwnerAuthenticator
 from agency.admission.models import OwnerPrincipal, PilotError
+from agency.prototype import collaboration as collaboration_module
 from agency.prototype.app import create_app
 from agency.prototype.collaboration import (
     AgentEligibility,
     CollaborationEngine,
     ConversationStore,
     RunLimits,
+    summary_of,
 )
 from tests.test_owner_service import concrete as concrete_fixture
 from tests.test_owner_service import make_service
@@ -961,3 +963,128 @@ async def test_collaboration_run_records_actual_executor_and_rejects_unbound(
     run = await fresh.get_run(principal, group, created.json()["id"])
     assert run["executor_kind"] == "butler"
     assert run["executor_agent_id"] is None
+
+
+async def test_run_summary_projection_surfaces_actual_executor(
+    harness: Harness,
+) -> None:
+    """MC-P0 projection: run detail/list (``summary_of`` via ``_run_body``)
+    must surface the actual executor, not strip it, and the executor must
+    differ from the requested target (``research``) that actually ran.
+    ``executor_agent_id`` is None, so ``exclude_none`` omits it on the wire.
+    """
+    client = harness.client
+    harness.state["script"] = [final("run answer")]
+    group = await new_thread(
+        client,
+        "mc-run-projection",
+        "Group",
+        kind="group",
+        participants=["research", "coding"],
+    )
+    created = await client.post(
+        f"/api/pilot/threads/{group}/runs",
+        json={
+            "request_id": "mc-run-projection-1",
+            "goal": "one research turn",
+            "initial_agent_ids": ["research"],
+        },
+    )
+    assert created.status_code == 202, created.text
+    settled = await terminal_run(client, group, created.json()["id"])
+    assert settled["run"]["state"] == "completed"
+
+    messages = await read_messages(client, group)
+    assistant = [row for row in messages if row["role"] == "assistant"][-1]
+    assert assistant["requested_target_agent_id"] == "research"
+
+    run = settled["run"]
+    assert run["executor_kind"] == "butler"
+    assert run.get("executor_agent_id") is None
+    assert run.get("executor_agent_id") != assistant["requested_target_agent_id"]
+
+    listed = await client.get(f"/api/pilot/threads/{group}/runs")
+    assert listed.status_code == 200, listed.text
+    listed_run = next(row for row in listed.json()["runs"] if row["id"] == created.json()["id"])
+    assert listed_run["executor_kind"] == "butler"
+    assert listed_run.get("executor_agent_id") is None
+    assert listed_run.get("executor_agent_id") != assistant["requested_target_agent_id"]
+
+
+def test_run_summary_defaults_executor_fields_when_absent() -> None:
+    """Persisted/constructed summaries without executor keys (pre-MC-P0 run
+    state) project with safe defaults instead of raising.
+    """
+    summary = summary_of(
+        {
+            "id": "run1",
+            "thread_id": "thread1",
+            "request_id": "req1",
+            "state": "queued",
+            "participant_agent_ids": ["research"],
+            "completed_turns": 0,
+            "limits": {
+                "max_agents": 4,
+                "max_turns": 6,
+                "max_handoffs": 2,
+                "deadline_seconds": 300,
+            },
+            "stop_requested": False,
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "updated_at": "2026-01-01T00:00:00+00:00",
+        }
+    )
+    assert summary.executor_kind is None
+    assert summary.executor_agent_id is None
+
+
+async def test_collaboration_turn_resolves_executor_before_submit(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MC-P0 ordering: executor resolution must precede ``pilot.submit`` in
+    ``_run_turn`` — if resolution fails, no task may have been submitted.
+    The first resolution (in ``_drive``, when dispatching the turn) succeeds;
+    the second (in ``_run_turn``) raises. Pre-fix that second call happens
+    after submit, so submit is invoked; post-fix it happens before.
+    """
+    calls: list[int] = []
+
+    def flaky_resolve(pilot: Any) -> tuple[str, str | None]:
+        calls.append(1)
+        if len(calls) > 1:
+            raise PilotError("disabled")
+        return "butler", None
+
+    monkeypatch.setattr(collaboration_module, "resolve_actual_executor", flaky_resolve)
+    service = harness.app.state.pilot
+    original_submit = service.submit
+    submit_calls: list[Any] = []
+
+    async def counting_submit(principal: Any, request: Any) -> Any:
+        submit_calls.append(request)
+        return await original_submit(principal, request)
+
+    monkeypatch.setattr(service, "submit", counting_submit)
+    client = harness.client
+    harness.state["script"] = [final("must not run")]
+    group = await new_thread(
+        client,
+        "mc-run-resolve-order",
+        "Group",
+        kind="group",
+        participants=["research", "coding"],
+    )
+    created = await client.post(
+        f"/api/pilot/threads/{group}/runs",
+        json={
+            "request_id": "mc-run-resolve-order-1",
+            "goal": "one research turn",
+            "initial_agent_ids": ["research"],
+        },
+    )
+    assert created.status_code == 202, created.text
+    settled = await terminal_run(client, group, created.json()["id"])
+    assert settled["run"]["state"] in _TERMINAL
+    assert len(calls) >= 2
+    assert submit_calls == []
+    assert harness.state["prompts"] == []

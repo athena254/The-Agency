@@ -58,6 +58,8 @@ class RunSummary(_Wire):
     created_at: str
     updated_at: str
     current_agent_id: str | None = None
+    executor_kind: str | None = None
+    executor_agent_id: str | None = None
     stop_reason: str | None = None
 
 
@@ -791,6 +793,8 @@ def summary_of(data: dict[str, Any]) -> RunSummary:
         state=data["state"],
         participant_agent_ids=list(data["participant_agent_ids"]),
         current_agent_id=data.get("current_agent_id"),
+        executor_kind=data.get("executor_kind"),
+        executor_agent_id=data.get("executor_agent_id"),
         completed_turns=int(data["completed_turns"]),
         limits=RunLimitsView(**data["limits"]),
         stop_requested=bool(data["stop_requested"]),
@@ -1138,6 +1142,7 @@ class CollaborationEngine:
         if successor is not None:
             lines.append(f"Handoff payload: {_safe(successor['summary'], 2000)}")
         prompt = "\n".join(lines)[:8000]
+        executor_kind, executor_agent_id = resolve_actual_executor(self._pilot)
         try:
             view = await self._pilot.submit(
                 principal,
@@ -1148,7 +1153,6 @@ class CollaborationEngine:
                 return "uncertain"
             return "failed"
         row = await self._pilot._store.get(principal, view.task_id)
-        executor_kind, executor_agent_id = resolve_actual_executor(self._pilot)
         identity = {
             "author_kind": "agent",
             "author_id": target,
