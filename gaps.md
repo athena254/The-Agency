@@ -3,15 +3,12 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
-**Status 2026-11-22 (full-gap sweep + build session):** 18 of 20 closed — gaps 1-9, 11-16,
-19 and 20; gap 10 is CLOSED (the last open leg — a second live provider for comparison —
-was qualified the same day; details below); gap 18 is partially closed (§12 grant path live
-on the authed intake routes, fenced downstream at the executor, live 4-peer actuator demo
-PASS; an optional fail-closed TLS-termination path with a local test-CA harness landed
-`0fe1d0c`/`4810b82`/`5d328fa`; real-PKI certificates remain external). Gap 17 is CLOSED 2026-11-28 (`b238386`) after
-wiring a real catalog; gaps 18-20 were added by
-the intake workstream (2026-11-20). Gap 21 is partially closed: (d) and now (f) are closed
-(commit references below); (e) stays deliberately blocked.
+**Status 2026-12-14 (merge reconciliation; main at `ed620ed`):** gaps 1-9, 11-16, 19,
+20*, 21d and 21f closed (*20 sequential-dispatch residual noted at §20); gap 10 partial
+(live evidence external, not re-run); gap 17 code-closed/contested-text (see §17 note);
+gap 18 partial (real PKI external); gap 21e blocked-owner. Post-2026-11-28 sections
+(FGA/FR/B/MC/FA/FM/H/C/SG) were updated at their sections during the 2026-12-14 merge
+reconciliation; statuses not noted there are unchanged.
 
 ## 1. Capability ⇄ Factory circular import (structural) — CLOSED `5399d37`
 `canonical_sha256` moved to the neutral `src/agency/core/hashing.py`; `factory.coding_models`
@@ -206,6 +203,10 @@ It is optional and bring-your-own: no catalog is loaded at startup, and with nei
 Live probe: 268 agents parsed, 11 non-agent documents skipped. Tests: 4 passed;
 ruff/format/mypy green. No startup requirement was added — Agency starts normally
 without a PAK repository.
+**2026-12-14 note:** the consolidated-sweep bullet below (formerly line 523) claiming
+no real PAK repository is reachable is superseded — the catalog adapter above is
+present + tested (`src/agency/factory/pak_catalog.py`); the live re-probe was not
+re-run, and the catalog remains optional/BYO.
 
 ## 18. External HTTP intake — route swap live on the authed intake routes — PARTIALLY CLOSED `8604f8a`, `11854fa`, `37095b9`, `f981282`, `fada9cb`, `2566588`
 Landed: the §12 actuator-side enforcement primitives — a grant-verifying HTTP dependency,
@@ -306,6 +307,8 @@ task's record is safe either way — the zombie's late terminal write fails clos
 record moved (PENDING/BLOCKED), but when recovery already re-claimed it RUNNING the status
 guard cannot tell two RUNNING claims apart (lease ownership is deliberately not part of the
 guard; wave F lease/heartbeat semantics unchanged), so first terminal write wins there.
+**Closed 2026-12-14 (merge `b730342`):** gap 19 lease threading — lanes `b19f1a0` +
+`d84f2c5` merged; residual: the API PATCH path re-reads by design (documented).
 
 ## 20. Autonomy-engine assignments still never execute — CLOSED `f68d62f` (2026-11-21)
 `run_autonomous` still stops after assign/spawn/forge/proof, but the new
@@ -398,6 +401,7 @@ Recorded after main reached `ada31e8`, following the parallel-build proof and th
 Cross-cutting rule for all 22+: no secrets in files or logs, no push/merge/deploy from workers, focused tests plus Ruff/Mypy gates, commit on own branch.
 
 Resolution: all eight gaps above are closed on branch `factory/autonomy-loop` (commits `5a0bff1`, `0ee6691`, `185aed3`, `b91f09f`, `b72e7a2`) and documented as a closed loop in `docs/AUTONOMY_LOOP.md`. Verification: 579 Forge tests passed, 1 skipped; Ruff and Mypy clean. Merge to main is tracked by the PR created from this branch.
+**2026-12-14 reconciliation:** Apprentice fallback Closed 2026-12-14 (merge `4e636d9`, lanes `ebdcd01` + `86a44b9`) — resolves the 22.1/22.6/FGA-2 test blockers; the fencing legacy-DB `job_class` refusal remains a separate pre-existing failure. In flight, NOT merged at `ed620ed` (statuses unchanged): 22.5 metering (`ecc/metering`), FM-1 (`ecc/fm1-checkpoints`), FA-5 (`ecc/fa5-promotion`), H-2/H-3/H-4 (`ecc/h23-proof`).
 ## Forge gap assessment against the ideal software factory · 2026-11-28
 
 **Verdict.** Forge has a useful **L1, human-in-the-loop builder**, with parts of an **L2, supervised factory** in newer worktrees. A trusted operator can commission bounded repository work, run quality gates and collect evidence. The largest jump is from a verified patch to a service that can accept a product goal, prove the outcome, deploy it, recover from a failed rollout, and keep operating it. I found no single checked revision with evidence that qualifies L2 end to end, or that qualifies L3 or L4.
@@ -474,6 +478,7 @@ Read on the ideal-orchestrator working copy at `4aa51d1`. These findings extend 
 5. **Make status factual and progress easy to find.** Expose the current project and thread, the last verified step, any decision needed, and links or IDs for existing evidence. Preserve structured status, failures, and release receipts through any optional persona framing. Track one-turn latency, route agreement and repeated submissions to decide where a more capable classifier would help. [Butler response framing](<D:/ideal-orchestrator/src/agency/butler/service.py:438>) · [Forge job status](<D:/ideal-orchestrator/src/agency/prototype/forge_api.py:275>)
 
 **First improvement to qualify.** Fix double routing and add one owner-only journey for “build me a weather tool.” Butler drafts the work order in the active thread. A human confirms it. Forge queues exactly one job, even across a bounced connection, and the same thread can recover its status and evidence by ID. Exercise an interrupted wait, a duplicate submission, a blocked job and an approval boundary. Extend the flow to Telegram after the local path is verified.
+**B-3 status 2026-12-14:** Closed 2026-12-14 (merge `71d1009`, lanes `3cad30e` + `887d2fd`; `forge_api` conflict resolved keep-FGA3) — chat draft intent + production wiring closed; residuals remain open: `admit_turn` transport caller + draft restart persistence.
 
 **Verification.** The keyword probe was offline. The focused pytest run on the newer working copy passed 120 tests and skipped one socket test explicitly marked pending coding pilot wiring. It covered Butler routing, decision, context, thread integration and transport, HTTP auth, and the owner Forge API with fixtures. This was a local audit. Live Telegram, real model routing quality and production delivery were outside the test run.
 
@@ -553,6 +558,7 @@ This review covers the working tree based on `1721072`, including the uncommitte
 The current tree contains the Agent Capabilities view, machine intake, shared-workspace UI, and scoped Butler query keys with cancellation and eviction. These advances update MC-1 through MC-4 above. Capability discovery now distinguishes planning and Calendar route availability, while scheduling still requires a durable feed. Complete the scoped end-to-end checks before closing the corresponding gaps. [Capabilities view](gui/src/routes/Agents.tsx) · [Intake API](src/agency/prototype/agent_intake_api.py) · [Scoped queries](gui/src/components/Butler/queries.ts) · [Capability map](src/agency/prototype/pilot.py)
 
 - **P0 · Agent attribution.** Direct and group requests can display the selected agent while the shared owner provider executes the turn. Show the actual executor and require backend binding before enabling targeted execution. Verify identity, grants and transcript after reload. [Direct requests](src/agency/prototype/pilot.py) · [Group execution](src/agency/prototype/collaboration.py)
+  **Closed 2026-12-14 (merge `1490527`):** MC-P0 executor binding — lanes `82daf7d` + `278b494` merged; the shared butler executor is disclosed honestly, and targeted execution requires registry binding.
 - **P1 · Operator trust and keyboard access.** Verify the owner token before showing connected status. Fix mobile drawer focus entry, containment and return. Normalize collaboration capability data and show aggregate runs, actual executor and settled cancellation. [Settings](gui/src/routes/Settings.tsx) · [Navigation](gui/src/components/Sidebar.tsx) · [Tasks](gui/src/routes/Tasks.tsx)
 - **P1 · Calendar and planning durability.** Persist owner events and planning records across restart, give users a scoped related-record picker and show scheduler availability in plain language. Verify that generated schedule artifacts never appear as booked runs. [Planning store](src/agency/prototype/planning_api.py) · [Calendar](gui/src/routes/Calendar.tsx)
 
@@ -572,8 +578,10 @@ The current implementation only covers parts of that model. Its trivial-job rout
 | **FA-2. Apprentice policy runs after execution** | The default Blacksmith runner is the external CLI. It launches the worker before evaluating Apprentice policy. The runner reports `effective_tool_budget`, while the process invocation has a timeout and no tool-call meter for the Apprentice cap. [Default runner](src/agency/forge/orchestration.py:316) · [Execution order](src/agency/forge/external_agent.py:672) | Enforce job eligibility before launching. Route Apprentice work through the internal runner with scoped tools and enforced call counts. Attribute work sent to an authorized external CLI to its Striker. Keep the worktree and post-run gates in place. Verify a denied assignment never launches and call 13 is refused under a 12-call budget. |
 | **FA-3. Generic coding can select a scaffold generator** | Auto-mode selects the native Apprentice when the request contains neither exact edits nor a worker command. A simple existing-function repair resolved to this backend in a local probe. The builder uses a fixed file plan and per-file prompts that omit the submitted task and acceptance criteria. [Auto-mode](src/agency/forge/coding_router.py:123) · [Native generation](src/agency/forge/apprentice.py:582) | Make scaffold generation an explicit supported profile and validate its target. Put bounded approved requirements in each relevant file prompt. Send normal repository edits through the appropriate gated edit or worker path, or return the missing input. Test that two different scaffold requirements produce different prompts and that a generic repair cannot enter the scaffold path. |
 | **FA-4. Model and cost attribution are incomplete** | Default Blacksmith command already pins a model, and the route model helper preserves it. A local probe returned `already-set` when applying the trivial route model. The native builder configures its LLM separately and stamps a fixed model label into the report. External attempt accounting records a worker label without measured usage. [Route model binding](src/agency/forge/routing.py) · [Native LLM loader](src/agency/forge/apprentice.py:433) · [Native report](src/agency/forge/apprentice.py:712) · [Attempt ledger](src/agency/forge/orchestration.py:853) | Define operator-pin precedence at the runner boundary. Record requested and actual model, provider and runner independently, with usage and cost marked unknown when unavailable. Verify the command and attempt record agree for a default role, an explicit pin and a native build. |
-| **FA-5. Promotion retry and progression are unfinished** | The A1 helper creates a draft before approval, then activates it and revokes the previous version through separate calls. A denied approval on a temporary Factory left `1.0.1` in `DRAFT`. Retrying as the authorized approver refused that draft. The approved staged A2/A3 path is still open. The legacy worker-promotion ledger has a CLI writer with no Blacksmith eligibility reader. [A1 helper](src/agency/factory/apprentice.py:28) · [Promotion ledger](src/agency/forge/promotion_ledger.py) · [Owner decisions](docs/OWNER_DECISIONS_APPRENTICE.md) | Make Apprentice capability promotion authorized and resumable from a persisted transition, keeping the old version active until cutover succeeds. Verify retry after approval denial and interruptions during activation and revocation. A promotion expands the internal agent's granted capabilities. External Striker authorization follows the connection and assignment policy separately. |
+| **FA-5. Promotion retry and progression are unfinished** | The A1 helper creates a draft before approval, then activates it and revokes the previous version through separate calls. A denied approval on a temporary Factory left `1.0.1` in `DRAFT`. Retrying as the authorized approver refused that draft. The approved staged A2/A3 path is still open. The legacy worker-promotion ledger has a CLI writer with no Blacksmith eligibility reader. [A1 helper](src/agency/factory/apprentice.py:28) · [Promotion ledger](src/agency/forge/promotion_ledger.py) · [Owner decisions](docs/OWNER_DECISIONS_APPRENTICE.md) | Make Apprentice capability promotion authorized and resumable from a persisted transition, keeping the old version active until cutover succeeds. Verify retry after approval denial and interruptions during activation and revocation. A promotion expands the internal agent's granted capabilities. External Striker authorization follows the connection and assignment policy separately. In flight 2026-12-14 on `ecc/fa5-promotion` (not merged at `ed620ed`; status unchanged). |
 | **FA-6. Blacksmith needs an internal assignment path and optional external dispatch** | Blacksmith's default dispatch hands the work order to one shared external runner. The native scaffold and A1 read paths do not establish that Blacksmith can split a build into internal Apprentice assignments and coordinate eligible Strikers on the same work order. [Blacksmith dispatch](src/agency/forge/orchestration.py:729) | Keep Blacksmith as the only build dispatcher. Plan work as scoped assignments with dependencies and explicit worker capabilities, using the existing Forge attempt and evidence stores. Wire the internal Apprentice path with the approved limits and add eligible Strikers when available and authorized. Prove an Apprentice-only software build, a mixed build, and a blocked assignment when no worker has the required grant. Verify the console attributes every assignment to the worker that actually performed it. |
+
+**FGA-3/FA-1 status 2026-12-14:** Closed 2026-12-14 (merge `106e36c`, lanes `549ab51` + `10db0ea` + `cce931b` + `aec74c2`) — derivation/no-downgrade/verified-contracts closed; residual LOW: novel paraphrases + trusted-path explicit scope by design.
 
 **Verification.** The focused run passed all 113 cases covering Apprentice generation and policy, A1 promotion and reads, routing, Blacksmith orchestration, coding-domain selection, and Forge owner records. The additional probes used temporary databases and local route selection. Live model work, live deployment and release were outside this check.
 
@@ -585,6 +593,7 @@ Blacksmith dispatched four Hermes Striker work orders against an isolated snapsh
 - **Live outcomes.** Intake, Apprentice maintenance, and policy jobs each exhausted two attempts and ended `BLOCKED` after worker timeouts. The assignments job ended `FAILED` with a missing required test. Its saved result survived a Windows console-encoding error in the exercise driver. The configured Apprentice model answered a short probe and generated one file during the first scaffold run. The corrected bounded scaffold run failed on provider read timeouts before writing files or running tests. None of these live attempts produced a full gate pass.
 - **Maintenance quality.** The queue kept attempt state, active lease heartbeats and separate retry worktrees. Failed worker attempts were visible and a new attempt received the failure tail. Continuation starts from the original base, so prior edits are preserved for inspection without being carried into the next attempt. Native generation accumulates files in memory while waiting for later model calls. A parallel test process was observed completing after its attempt verdict. To support reliable continuation, store completed substep checkpoints, bind them to the approved contract and current lease, and recover only independently verified checkpoints. Emit timestamped progress and wait-state events. Keep a failed attempt visible as settling until started checks complete or confirm termination. Prove restart recovery and no duplicate successor dispatch.
 - **Gate evidence.** The recovery fixture passed 31 tests. The repair candidate passed 141 focused tests, Ruff on changed files, and mypy on eight changed source files. Forge inspection passed. Forge's whole-file security scan failed with the same 10 findings on the base and candidate, with zero new findings. The static gate remains a blocker for Forge integration. Fix or explicitly adjudicate the existing findings against an approved baseline before enabling a candidate-aware comparison. Preserve blocking behavior for new findings and prove that with a controlled test.
+- **FM-2 status 2026-12-14:** mechanism Closed 2026-12-14 (merge `17d18ff`, lanes `fa8624f` + `e16ec14`); real baseline population pending owner adjudication — 64 findings / 42 fingerprints over `src/**/*.py` enumerated in the lane report at merge (SEC002/SEC003 at `forge_auto.py:116` + SEC100s flagged fix-or-justify). FM-2: mechanism merged, baseline pending owner.
 
 ## Agent hierarchy and capability lifecycle audit · 2026-11-29
 
@@ -634,6 +643,8 @@ operator watches, records gaps here, and routes fixes to specialist subagents.
   row. Fix: persist the gate breakdown (plan/inspection/security/tests/review)
   on the job/report, and make the CLI print UTF-8-safely (`PYTHONIOENCODING`
   guard or `errors="replace"` on console output).
+  **Closed 2026-12-14 (merge `6cb6c22`):** SG-4 closed both legs — gate-breakdown
+  leg pre-existing `6d6aa18` + CLI UTF-8 leg `9d324e4`.
 - **SG-5. Striker fallback stops after exploring.** Sentinel Go attempt 1: the
   apprentice lane produced nothing usable, the striker fallback read files and
   stopped (0 edits, same class as SG-3). Forge correctly recorded FAILED
@@ -672,6 +683,8 @@ operator watches, records gaps here, and routes fixes to specialist subagents.
   salvage also lands unrelated drift (modified Go/Rust/TS files, build junk)
   alongside the intended component. Fix: scope salvage to the job's declared
   paths (e.g. `components/php-users/**`) when provided.
+  **Closed 2026-12-14 (merge `fe8f1f0`):** SG-9 closed — salvage-scoping lanes
+  `b470ff3` + `912eb5f` merged.
 - **SG-10. Subagent upstream saturation is invisible.** 2026-12-14: two parallel
   specialist subagents (dashboard + alerts wiring) both died with "Upstream
   request failed: Endpoint is unavailable" while direct probes of both the
@@ -683,3 +696,6 @@ operator watches, records gaps here, and routes fixes to specialist subagents.
   fleet logic is reused; (b) operator rule — when a subagent dies this way,
   relaunch it once after a backoff and log the incident here instead of
   proceeding as if nothing happened.
+  **Closed 2026-12-14 (merge `945982f`):** SG-10 code+tests closed — markers
+  `e2f6e58` + tests `8e03fd7` merged; the operator relaunch rule remains a process
+  note (not code).
