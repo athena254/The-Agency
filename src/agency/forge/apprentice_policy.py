@@ -133,6 +133,27 @@ def tool_budget(role: str, requested: int, *, policy: ApprenticePolicy | None = 
     return min(value, MAX_TOOL_BUDGET_CAP)
 
 
+class ToolBudgetMeter:
+    """Counts tool calls against a limit, refusing the call over the cap.
+
+    One unit is one tool call (see :func:`render_apprentice_policy`).
+    ``acquire`` reserves a call before it is made: it returns True once per
+    call up to ``limit`` and False for every call beyond it; a refused call
+    is not counted, so ``used`` never exceeds ``limit``.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self.limit = _as_int(limit)
+        self.used = 0
+
+    def acquire(self) -> bool:
+        """Reserve one tool call; False when the budget is already spent."""
+        if self.used >= self.limit:
+            return False
+        self.used += 1
+        return True
+
+
 @dataclass(frozen=True)
 class EnforcementResult:
     """Outcome of an apprentice-policy check, safe to fold into a gate report."""
@@ -220,6 +241,7 @@ __all__ = [
     "ApprenticePolicy",
     "EnforcementResult",
     "PromotionEvidence",
+    "ToolBudgetMeter",
     "can_take",
     "enforce_apprentice_policy",
     "refusal_reasons",

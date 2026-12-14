@@ -1206,6 +1206,7 @@ class BlacksmithOps:
                             test_paths=list(job.test_paths),
                             language=job.language,
                             acceptance=job.acceptance,
+                            tool_budget=effective_budget,
                         )
                     from agency.forge.apprentice import run_apprentice_edit
 
@@ -1220,6 +1221,7 @@ class BlacksmithOps:
                         language=job.language,
                         acceptance=job.acceptance,
                         failure_tail=job.failure_detail if job.attempts > 1 else "",
+                        tool_budget=effective_budget,
                     )
 
                 def _strike_fallback(reason: str, detail: str) -> ExternalAgentReport:
