@@ -96,3 +96,6 @@ dist-installer/
 
 # Ephemeral per-restart service logs (reports/live + reports/ui-audit are committed evidence)
 reports/restart/
+
+# Ephemeral per-restart service pid files
+pids/
