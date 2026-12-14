@@ -1028,10 +1028,60 @@ class BlacksmithOps:
             )
             return disabled, ""
 
+    def _validate_assignment(self, job: ForgeJob) -> Any:
+        """Assignment-policy decision for a job (pure; safe pre- or post-claim)."""
+        available, worker_reason = self._worker_available(job)
+        # FA-5 promotion-gated work: an internal Apprentice standard/code
+        # assignment that claims a promoted rung (sufficient evidence, or a
+        # ledger configured on this ops) must be recorded as promoted in
+        # the ledger. Docs/trivial/striker work is never ledger-gated.
+        promotion_required = bool(
+            job.role == "apprentice"
+            and job.job_class == "standard"
+            and job.scope == "code"
+            and (
+                self._promotion_ledger is not None
+                or self._apprentice_identity
+                or (job.promotion_evidence is not None and job.promotion_evidence.is_sufficient())
+            )
+        )
+        return validate_forge_assignment(
+            role=job.role,
+            runner_kind=(
+                RUNNER_INTERNAL
+                if job.role == "apprentice" or job.apprentice_scaffold
+                else self._runner_kind
+            ),
+            worker_available=available,
+            worker_reason=worker_reason,
+            job_class=job.job_class,
+            promotion_evidence=job.promotion_evidence,
+            tool_budget=job.tool_budget,
+            promotion_required=promotion_required,
+            promotion_ledger=self._promotion_ledger,
+            apprentice_identity=self._apprentice_identity,
+        )
+
     def dispatch_next(self) -> ForgeJob | None:
         job = self._peek_next()
         if job is None:
             return None
+        # Policy refusal surfaces before the contract gate: a job the
+        # assignment policy would refuse outright (wrong runner, risky
+        # apprentice class, unpromoted rung) should say so, not hide behind
+        # a missing-contract message it could never satisfy usefully. This
+        # pre-claim check is advisory only — the post-claim validation below
+        # remains authoritative under the role-swap fence.
+        pre_decision = self._validate_assignment(job)
+        if not pre_decision.admitted:
+            detail = f"{pre_decision.code}: {pre_decision.reason}"[:MAX_DETAIL_CHARS]
+            logger.warning("blacksmith.assignment_refused", job_id=job.job_id, reason=detail)
+            return self._transition(
+                job.model_copy(update={"failure_detail": detail}),
+                JobState.BLOCKED,
+                "assignment_refused",
+                detail,
+            )
         if job.scope == "code" and not job.contract_sha256:
             detail = "code-scope job requires an approved contract_sha256 before dispatch"
             return self._transition(
@@ -1090,37 +1140,7 @@ class BlacksmithOps:
         # Validate the worker, its runner binding and its capability policy
         # BEFORE rendering a work order or launching any runner. Denials are
         # zero-operation: no worktree, no CLI, no ledger write beyond BLOCKED.
-        available, worker_reason = self._worker_available(job)
-        # FA-5 promotion-gated work: an internal Apprentice standard/code
-        # assignment that claims a promoted rung (sufficient evidence, or a
-        # ledger configured on this ops) must be recorded as promoted in
-        # the ledger. Docs/trivial/striker work is never ledger-gated.
-        promotion_required = bool(
-            job.role == "apprentice"
-            and job.job_class == "standard"
-            and job.scope == "code"
-            and (
-                self._promotion_ledger is not None
-                or self._apprentice_identity
-                or (job.promotion_evidence is not None and job.promotion_evidence.is_sufficient())
-            )
-        )
-        decision = validate_forge_assignment(
-            role=job.role,
-            runner_kind=(
-                RUNNER_INTERNAL
-                if job.role == "apprentice" or job.apprentice_scaffold
-                else self._runner_kind
-            ),
-            worker_available=available,
-            worker_reason=worker_reason,
-            job_class=job.job_class,
-            promotion_evidence=job.promotion_evidence,
-            tool_budget=job.tool_budget,
-            promotion_required=promotion_required,
-            promotion_ledger=self._promotion_ledger,
-            apprentice_identity=self._apprentice_identity,
-        )
+        decision = self._validate_assignment(job)
         if not decision.admitted:
             detail = f"{decision.code}: {decision.reason}"[:MAX_DETAIL_CHARS]
             logger.warning("blacksmith.assignment_refused", job_id=job.job_id, reason=detail)
