@@ -8,11 +8,25 @@ executes, imports, shells out, or mutates the repository.
 This is a *best-effort* heuristic scanner, not a certified security review.
 A ``PASS`` means no HIGH/CRITICAL findings were raised; it never authorizes
 merge or deploy on its own.
+
+Adjudicated baseline (FM-2): an optional versioned JSON file suppresses
+*blocking* on previously adjudicated findings only. Schema (version 1)::
+
+    {"version": 1, "findings": [{"rule_id": "...", "path": "...",
+     "message": "...", "fingerprint": "<64-hex sha256>"}]}
+
+Load it via the ``baseline_path`` argument or the
+``AGENCY_FORGE_SECURITY_BASELINE`` environment variable. No baseline
+configured means behavior is unchanged. Baselined findings are reported in
+``SecurityReport.baselined_findings`` (never dropped); any new finding
+blocks exactly as before. A missing/malformed baseline fails closed.
 """
 
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
 import os
 import re
 import stat
@@ -38,6 +52,10 @@ logger = structlog.get_logger(__name__)
 
 Severity = Literal["low", "medium", "high", "critical"]
 ScanGate = Literal["PASS", "FAIL"]
+
+SECURITY_BASELINE_ENV = "AGENCY_FORGE_SECURITY_BASELINE"
+_BASELINE_VERSION = 1
+_MAX_BASELINE_BYTES = 2_000_000
 
 # Dangerous call names (direct, unqualified).
 _DANGEROUS_CALLS: dict[str, tuple[Severity, str]] = {
@@ -89,9 +107,82 @@ class SecurityReport(BaseModel):
     root: str
     gate: ScanGate
     findings: tuple[SecurityFinding, ...] = ()
+    baselined_findings: tuple[SecurityFinding, ...] = ()
     scanned_files: int = Field(ge=0)
     skipped_files: int = Field(ge=0)
     note: str = Field(default="Heuristic static scan; not a certified security review.")
+
+    @property
+    def baselined_count(self) -> int:
+        return len(self.baselined_findings)
+
+
+def _normalize_path(path: str) -> str:
+    normalized = path.replace("\\", "/").strip()
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized
+
+
+def _fingerprint_parts(rule_id: str, path: str, message: str) -> str:
+    payload = "\x00".join(
+        [rule_id.strip(), _normalize_path(path), " ".join(message.split())]
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def finding_fingerprint(finding: SecurityFinding) -> str:
+    """Stable fingerprint of a finding: rule_id + path + normalized message.
+
+    Line number is deliberately excluded so adjudicated findings do not
+    resurrect when code moves. Tradeoff: the message is the scanner's fixed
+    rule text (the model carries no source snippet), so rewording the
+    offending expression under the same rule in the same file stays
+    baselined, while a changed rule/message or a finding in another file
+    is new and blocks.
+    """
+    return _fingerprint_parts(finding.rule_id, finding.path, finding.message)
+
+
+def _load_baseline(path: Path) -> set[str]:
+    """Return baseline fingerprints, raising ValueError on any problem."""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise ValueError("unreadable") from exc
+    if len(raw) > _MAX_BASELINE_BYTES:
+        raise ValueError("too_large")
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid_json") from exc
+    if not isinstance(doc, dict):
+        raise ValueError("invalid_shape")  # noqa: TRY004
+    version = doc.get("version")
+    if not isinstance(version, int) or isinstance(version, bool) or version != _BASELINE_VERSION:
+        raise ValueError("unsupported_version")
+    entries = doc.get("findings")
+    if not isinstance(entries, list):
+        raise ValueError("invalid_shape")  # noqa: TRY004
+    fingerprints: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("invalid_entry")  # noqa: TRY004
+        rule_id = entry.get("rule_id")
+        entry_path = entry.get("path")
+        message = entry.get("message")
+        fingerprint = entry.get("fingerprint")
+        if not all(
+            isinstance(v, str) and v.strip()
+            for v in (rule_id, entry_path, message, fingerprint)
+        ):
+            raise ValueError("invalid_entry")
+        assert isinstance(rule_id, str) and isinstance(entry_path, str)
+        assert isinstance(message, str) and isinstance(fingerprint, str)
+        if fingerprint != _fingerprint_parts(rule_id, entry_path, message):
+            raise ValueError("fingerprint_mismatch")
+        fingerprints.add(fingerprint)
+    return fingerprints
 
 
 class _ScanResult:
@@ -184,7 +275,12 @@ def _scan_python(path: str, source: str) -> list[SecurityFinding]:
     return findings
 
 
-def scan_changes(root: str | Path, changed_paths: list[str]) -> SecurityReport:
+def scan_changes(
+    root: str | Path,
+    changed_paths: list[str],
+    *,
+    baseline_path: str | Path | None = None,
+) -> SecurityReport:
     real_root = _resolve_root(root)
     if not isinstance(changed_paths, list) or any(not isinstance(p, str) for p in changed_paths):
         raise ValueError("changed_paths must be a list of strings")
@@ -192,6 +288,23 @@ def scan_changes(root: str | Path, changed_paths: list[str]) -> SecurityReport:
     report_id = str(uuid4())
     created_at = datetime.now(UTC)
     result = _ScanResult()
+
+    resolved_baseline: str | Path | None = baseline_path
+    if resolved_baseline is None:
+        env_value = os.environ.get(SECURITY_BASELINE_ENV, "").strip()
+        resolved_baseline = env_value or None
+    baseline_fingerprints: set[str] | None = None
+    baseline_error: str | None = None
+    if resolved_baseline is not None:
+        try:
+            baseline_fingerprints = _load_baseline(Path(resolved_baseline))
+        except ValueError as exc:
+            baseline_error = str(exc)
+
+    def _early_note(reason: str) -> str:
+        if baseline_error is not None:
+            return f"{reason}; baseline_invalid: {baseline_error}"
+        return reason
 
     if len(changed_paths) > MAX_FILES:
         # mirror inspection gate: bounded failure
@@ -203,7 +316,7 @@ def scan_changes(root: str | Path, changed_paths: list[str]) -> SecurityReport:
             findings=(),
             scanned_files=0,
             skipped_files=len(changed_paths),
-            note=f"file count exceeds limit {MAX_FILES}",
+            note=_early_note(f"file count exceeds limit {MAX_FILES}"),
         )
 
     if not changed_paths:
@@ -215,7 +328,7 @@ def scan_changes(root: str | Path, changed_paths: list[str]) -> SecurityReport:
             findings=(),
             scanned_files=0,
             skipped_files=0,
-            note="empty change set",
+            note=_early_note("empty change set"),
         )
 
     seen: set[str] = set()
@@ -304,13 +417,30 @@ def scan_changes(root: str | Path, changed_paths: list[str]) -> SecurityReport:
                             )
                         )
 
-    has_high = any(f.severity in ("high", "critical") for f in result.findings)
-    gate: ScanGate = "FAIL" if has_high else "PASS"
+    blocking: list[SecurityFinding] = []
+    baselined: list[SecurityFinding] = []
+    for finding in result.findings:
+        if (
+            baseline_fingerprints is not None
+            and finding_fingerprint(finding) in baseline_fingerprints
+        ):
+            baselined.append(finding)
+        else:
+            blocking.append(finding)
+
+    has_high = any(f.severity in ("high", "critical") for f in blocking)
+    gate: ScanGate = "FAIL" if has_high or baseline_error is not None else "PASS"
+    note = "Heuristic static scan; not a certified security review."
+    if baseline_error is not None:
+        note = f"baseline_invalid: {baseline_error}; {note}"
+    elif baselined:
+        note = f"{note} {len(baselined)} finding(s) adjudicated in baseline (see baselined_findings)."
     logger.info(
         "forge.scanned",
         root=str(real_root),
         scanned=result.scanned,
-        findings=len(result.findings),
+        findings=len(blocking),
+        baselined=len(baselined),
         gate=gate,
     )
     return SecurityReport(
@@ -318,7 +448,9 @@ def scan_changes(root: str | Path, changed_paths: list[str]) -> SecurityReport:
         created_at=created_at,
         root=str(real_root),
         gate=gate,
-        findings=tuple(result.findings),
+        findings=tuple(blocking),
+        baselined_findings=tuple(baselined),
         scanned_files=result.scanned,
         skipped_files=result.skipped,
+        note=note,
     )

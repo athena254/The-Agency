@@ -42,6 +42,35 @@ def test_pipeline_with_tests(tmp_path: Path):
     assert "tests_not_run" not in report.caveats
 
 
+def test_pipeline_security_baseline_allows_adjudicated_finding(tmp_path: Path):
+    import json
+
+    from agency.forge.security_scan import finding_fingerprint, scan_changes
+
+    _write(tmp_path, "bad.py", "result = eval(user_input)\n")
+    findings = scan_changes(tmp_path, ["bad.py"]).findings
+    entries = [
+        {
+            "rule_id": f.rule_id,
+            "path": f.path,
+            "message": f.message,
+            "fingerprint": finding_fingerprint(f),
+        }
+        for f in findings
+    ]
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps({"version": 1, "findings": entries}), encoding="utf-8")
+    report = run_pipeline(
+        tmp_path,
+        ["bad.py"],
+        run_review_flag=False,
+        security_baseline_path=baseline,
+    )
+    assert report.security.gate == "PASS"
+    assert len(report.security.baselined_findings) == 1
+    assert report.gate == "PASS"
+
+
 def test_pipeline_persistence(tmp_path: Path):
     from agency.forge.pipeline import ForgePipelineStore
 

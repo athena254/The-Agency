@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -128,6 +129,118 @@ def test_secret_in_nonpython_flagged(tmp_path: Path):
     _write(tmp_path, "config.env", 'PASSWORD = "hunter2hunter2"\n')
     report = scan_changes(tmp_path, ["config.env"])
     assert report.gate == "FAIL"
+
+
+def _baseline_for(tmp_path: Path, findings, name: str = "baseline.json") -> Path:
+    from agency.forge.security_scan import finding_fingerprint
+
+    entries = [
+        {
+            "rule_id": f.rule_id,
+            "path": f.path,
+            "message": f.message,
+            "fingerprint": finding_fingerprint(f),
+        }
+        for f in findings
+    ]
+    target = tmp_path / name
+    target.write_text(json.dumps({"version": 1, "findings": entries}), encoding="utf-8")
+    return target
+
+
+def test_baselined_finding_passes_and_is_listed(tmp_path: Path):
+    _write(tmp_path, "bad.py", "result = eval(user_input)\n")
+    baseline = _baseline_for(tmp_path, scan_changes(tmp_path, ["bad.py"]).findings)
+    report = scan_changes(tmp_path, ["bad.py"], baseline_path=baseline)
+    assert report.gate == "PASS"
+    assert report.findings == ()
+    assert len(report.baselined_findings) == 1
+    assert report.baselined_findings[0].rule_id == "SEC001"
+    assert report.baselined_findings[0].path == "bad.py"
+
+
+def test_baseline_ignores_line_movement(tmp_path: Path):
+    _write(tmp_path, "bad.py", "result = eval(user_input)\n")
+    baseline = _baseline_for(tmp_path, scan_changes(tmp_path, ["bad.py"]).findings)
+    _write(tmp_path, "bad.py", "# header\n# more\nresult = eval(user_input)\n")
+    report = scan_changes(tmp_path, ["bad.py"], baseline_path=baseline)
+    assert report.gate == "PASS"
+    assert report.baselined_findings[0].line == 3
+
+
+def test_new_finding_blocks_despite_baseline(tmp_path: Path):
+    _write(tmp_path, "bad.py", "result = eval(user_input)\n")
+    baseline = _baseline_for(tmp_path, scan_changes(tmp_path, ["bad.py"]).findings)
+    _write(tmp_path, "run.py", "import subprocess\nsubprocess.run(['ls'])\n")
+    report = scan_changes(tmp_path, ["bad.py", "run.py"], baseline_path=baseline)
+    assert report.gate == "FAIL"
+    assert len(report.baselined_findings) == 1
+    assert [f.rule_id for f in report.findings] == ["SEC007"]
+
+
+def test_baseline_entry_for_other_path_does_not_match(tmp_path: Path):
+    _write(tmp_path, "bad.py", "result = eval(user_input)\n")
+    _write(tmp_path, "other.py", "result = eval(user_input)\n")
+    baseline = _baseline_for(tmp_path, scan_changes(tmp_path, ["other.py"]).findings)
+    report = scan_changes(tmp_path, ["bad.py"], baseline_path=baseline)
+    assert report.gate == "FAIL"
+    assert report.baselined_findings == ()
+
+
+def test_no_baseline_unchanged_blocking(tmp_path: Path):
+    _write(tmp_path, "bad.py", "result = eval(user_input)\n")
+    report = scan_changes(tmp_path, ["bad.py"])
+    assert report.gate == "FAIL"
+    assert report.baselined_findings == ()
+    assert [f.rule_id for f in report.findings] == ["SEC001"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        json.dumps({"version": 2, "findings": []}),
+        json.dumps(
+            {
+                "version": 1,
+                "findings": [
+                    {
+                        "rule_id": "SEC001",
+                        "path": "ok.py",
+                        "message": "SEC001 eval() executes arbitrary code",
+                        "fingerprint": "0" * 64,
+                    }
+                ],
+            }
+        ),
+    ],
+)
+def test_malformed_baseline_fails_closed(tmp_path: Path, content: str):
+    _write(tmp_path, "ok.py", "x = 1\n")
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(content, encoding="utf-8")
+    report = scan_changes(tmp_path, ["ok.py"], baseline_path=baseline)
+    assert report.gate == "FAIL"
+    assert "baseline" in report.note.lower()
+    assert report.baselined_findings == ()
+
+
+def test_missing_baseline_fails_closed(tmp_path: Path):
+    _write(tmp_path, "ok.py", "x = 1\n")
+    report = scan_changes(tmp_path, ["ok.py"], baseline_path=tmp_path / "nope.json")
+    assert report.gate == "FAIL"
+    assert "baseline" in report.note.lower()
+
+
+def test_baseline_from_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from agency.forge.security_scan import SECURITY_BASELINE_ENV
+
+    _write(tmp_path, "bad.py", "result = eval(user_input)\n")
+    baseline = _baseline_for(tmp_path, scan_changes(tmp_path, ["bad.py"]).findings)
+    monkeypatch.setenv(SECURITY_BASELINE_ENV, str(baseline))
+    report = scan_changes(tmp_path, ["bad.py"])
+    assert report.gate == "PASS"
+    assert len(report.baselined_findings) == 1
 
 
 def test_persistence_not_required_here(tmp_path: Path):

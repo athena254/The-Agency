@@ -111,13 +111,14 @@ def run_pipeline(
     llm: Any = None,
     shadow_llm: Any = None,
     store: ForgePipelineStore | None = None,
+    security_baseline_path: str | Path | None = None,
 ) -> ForgePipelineReport:
     real_root = Path(root)
     if not real_root.is_absolute():
         raise ValueError("root must be an absolute path")
 
     inspection = inspect_changes(real_root, changed_paths)
-    security = scan_changes(real_root, changed_paths)
+    security = scan_changes(real_root, changed_paths, baseline_path=security_baseline_path)
 
     tests: TestReport | None = None
     if run_tests_flag:

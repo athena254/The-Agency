@@ -169,8 +169,10 @@ from agency.forge.security_audit import (
     run_security_audit,
 )
 from agency.forge.security_scan import (
+    SECURITY_BASELINE_ENV,
     SecurityFinding,
     SecurityReport,
+    finding_fingerprint,
     scan_changes,
 )
 from agency.forge.ship import ShipReport, ship_branch
@@ -212,6 +214,7 @@ __all__ = [
     "REA_TOOL_PARAM_NAMES",
     "REVIEW_LOOP_CAVEATS",
     "SECOND_CRITIC_UNAVAILABLE",
+    "SECURITY_BASELINE_ENV",
     "STRIKER",
     "AdapterDraft",
     "AdapterManifest",
@@ -298,6 +301,7 @@ __all__ = [
     "evaluate_slo_halts",
     "evaluate_trigger",
     "execute_deployment_step",
+    "finding_fingerprint",
     "forge_tool_params",
     "format_metrics",
     "generate_app",
