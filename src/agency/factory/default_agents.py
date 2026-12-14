@@ -11,8 +11,10 @@ through the governed :class:`~agency.factory.service.AgentFactory`
 create → approve → activate transitions, so an explicit authorizer and a
 distinct approver are mandatory inputs (fail closed: no authorizer, blank
 approver, or self-approval aborts the seeding). The authorizer must accept
-``approver`` for ``agent.approve`` (new seeding) and ``agent.recover``
-(restart rehydration); anything else is denied fail-closed by the factory.
+``approver`` for ``agent.approve`` (new seeding), ``agent.classify``
+(explicit startup classification of a pre-upgrade unclassified row) and
+``agent.recover`` (restart rehydration); anything else is denied
+fail-closed by the factory.
 
 The caller must wire ``factory`` for prompts: ``is_prompt_published`` and
 ``prompt_resolver`` pointed at ``prompt_registry`` — approval re-validates
@@ -161,6 +163,25 @@ def _seed_domain(
     active = [bp for bp in versions if bp.status is BlueprintStatus.ACTIVE]
     if active:
         bp = active[-1]
+        if bp.role is Role.UNCLASSIFIED:
+            # Pre-upgrade legacy row: classify it explicitly through the
+            # governed factory path (owner-approved evidence, authorizer
+            # re-checked for agent.classify) instead of letting recovery
+            # abort startup. The canonical default classification is fixed.
+            factory.classify(
+                blueprint_id,
+                bp.version,
+                role=Role.DOMAIN,
+                owner_id=DEFAULT_AGENT_OWNER,
+                actor=approver,
+                evidence=(f"Legacy default {domain} agent classified at startup reconciliation"),
+                identity_source=IdentitySource.FACTORY_BLUEPRINT,
+            )
+            versions = factory.list_versions(blueprint_id)
+            active = [
+                candidate for candidate in versions if candidate.status is BlueprintStatus.ACTIVE
+            ]
+            bp = active[-1]
         prepared = [
             candidate
             for candidate in versions

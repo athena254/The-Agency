@@ -81,17 +81,22 @@ class AgentRegistry:
                 # Parent linkage mirrors identity_admission._resolve_parent:
                 # a factory-issued parent is found by blueprint id, a plain
                 # registered parent by its agent id.
+                matches = [
+                    candidate
+                    for candidate in self._agents.values()
+                    if instance.parent_id
+                    and (
+                        candidate.id == instance.parent_id
+                        or candidate.metadata.get("blueprint_id") == instance.parent_id
+                    )
+                ]
+                # After a version replacement several revisions share one
+                # blueprint id; the live (non-revoked) revision is the
+                # parent. A revoked match is only surfaced when no active
+                # revision exists, so validation still refuses it by name.
                 parent = next(
-                    (
-                        candidate
-                        for candidate in self._agents.values()
-                        if instance.parent_id
-                        and (
-                            candidate.id == instance.parent_id
-                            or candidate.metadata.get("blueprint_id") == instance.parent_id
-                        )
-                    ),
-                    None,
+                    (candidate for candidate in matches if not candidate.revoked),
+                    matches[0] if matches else None,
                 )
                 validate_agent_role(instance, parent=parent)
             self._agents[instance.id] = instance
