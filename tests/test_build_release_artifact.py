@@ -17,7 +17,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_PATH = ROOT / "scripts" / "build_release_artifact.py"
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 
 
 @pytest.fixture

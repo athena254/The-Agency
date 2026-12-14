@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.6 — 2026-12-15
+
+Release cut from `main` after the Wave 1 + Wave 2 and remaining-work lane merges (`gaps.md` reconciled 2026-12-14).
+
+- Kernel: lease-generation CAS fencing threaded from dispatcher claim through orchestrator terminal writes; orchestrator claims stamp leases; legacy default-agent classification at startup, singleton activation and active-parent resolution proven (gap 19, H-2/H-3/H-4).
+- Forge: apprentice-exception striker fallback (bounded once; policy refusals never fall back); intake scope derived server-side code-first with no wire docs-downgrade; caller contracts recomputed server-side (forged digests rejected) and assignment-policy refusals surface before the contract gate (FGA-3); internal apprentice tool-budget metering enforced pre-call (22.5); contract-bound substep checkpoints with verified replay across restarts (FM-1); atomic apprentice promotion cutover with ledger eligibility reader (FA-5, A1; A2/A3 remain open); salvage scoped to declared paths (SG-9).
+- Security scan baseline (FM-2 mechanism): occurrence-aware fingerprints (content hash, golden-vector pinned), schema v2 fail-closed loading, and audit/reviewer consumers that honor baseline state. Populating the approved baseline is an owner adjudication step and is not included.
+- Pilot/Butler: actual executor backend-bound and recorded on direct, group and collaboration turns, surfaced in run summaries (MC-P0); Butler forge-draft intent (chat → draft → explicit confirm → exactly one job) wired into the composed app with owner-checked ledger appends (B-3).
+- CLI/hygiene: UTF-8-safe forge console output (SG-4); SG-10 capacity-saturation markers covered by tests; `ruff format` debt cleared (17 files, AST-identical).
+- Verification: combined post-merge focused suites for all merged lanes pass; `ruff check` and `ruff format --check` pass. Pre-existing failures unchanged and not introduced by this release (owner-pilot-forge-api fixture errors from a stale `run_external_agent` monkeypatch binding).
+- Known remaining, deliberately not in this release: peer PKI and `POST /v1/agents` enablement (owner decisions, 18/21e), FM-2 baseline population, live rollout/rollback and multi-day soak qualification (FGA-6/R-2), cross-channel adapters beyond Telegram (B-6), skill-bundle/workflow lifecycle completion (C-1/C-2).
+
 ## 0.3.5 — 2026-11-29
 
 Release cut from `release/0.3.5-packaging`.

@@ -6,7 +6,7 @@
 ; across upgrade/uninstall (only the app dir itself is removed on uninstall).
 
 #define MyAppName "The Agency"
-#define MyAppVersion "0.3.5"
+#define MyAppVersion "0.3.6"
 #define MyAppPublisher "Danny Dis"
 #define MyAppExeName "Agency.exe"
 
@@ -23,7 +23,7 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 MinVersion=10.0
 OutputDir=..\dist-installer
-OutputBaseFilename=Setup_TheAgency_v0.3.5
+OutputBaseFilename=Setup_TheAgency_v0.3.6
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

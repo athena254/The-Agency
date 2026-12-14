@@ -8,9 +8,9 @@ fixture and is **not** part of the packaged app.
 | Item | Value |
 |---|---|
 | App / publisher | The Agency / Danny Dis |
-| Version | 0.3.5 (see `pyproject.toml`) |
+| Version | 0.3.6 (see `pyproject.toml`) |
 | Executable | `Agency.exe` (64-bit, PyInstaller onedir) |
-| Installer | `dist-installer\Setup_TheAgency_v0.3.5.exe` (Inno Setup, LZMA2) |
+| Installer | `dist-installer\Setup_TheAgency_v0.3.6.exe` (Inno Setup, LZMA2) |
 | Install dir | `{autopf}\The Agency` (admin, per-machine) |
 | Runtime data | `%LOCALAPPDATA%\TheAgency\` — never under `Program Files` |
 
@@ -41,7 +41,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build_installer.ps1 `
 ```
 
 Outputs under `dist-installer\`: `Agency\Agency.exe` (+ `_internal\`) and,
-when Inno Setup is available, `Setup_TheAgency_v0.3.5.exe`. The script
+when Inno Setup is available, `Setup_TheAgency_v0.3.6.exe`. The script
 slims `__pycache__`/`.pdb` files (dist-info metadata is kept).
 
 Why onedir, not onefile: the supervisor re-execs itself per service
@@ -66,7 +66,7 @@ it is bundled and installed silently; if absent the installer still builds
 
 ## Install & first run
 
-Run `Setup_TheAgency_v0.3.5.exe`, accept the admin prompt, optionally tick
+Run `Setup_TheAgency_v0.3.6.exe`, accept the admin prompt, optionally tick
 the desktop shortcut, optionally launch at the end. Start Menu →
 **The Agency** launches the supervised app and opens the pilot UI at
 <http://127.0.0.1:47110/pilot> (Mission Control: `/mission-control`).
