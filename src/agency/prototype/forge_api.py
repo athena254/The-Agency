@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import re
 import sqlite3
@@ -18,7 +19,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from agency.admission.models import PilotError
 from agency.forge.external_agent import ExternalAgentReport, ExternalAgentStore
 from agency.forge.metrics import compute_metrics
-from agency.forge.orchestration import BlacksmithOps, BlacksmithStatus, ForgeJob
+from agency.forge.orchestration import (
+    BlacksmithOps,
+    BlacksmithStatus,
+    ForgeJob,
+    derive_intake_scope,
+)
 from agency.forge.repository_map_jobs import store_paths
 from agency.forge.repository_map_store import RepositoryMapStore
 from agency.prototype.pilot import _boundary
@@ -55,12 +61,29 @@ class ForgeJobRequest(BaseModel):
     language: Annotated[str, Field(max_length=32)] = ""
     acceptance: Annotated[list[_BoundedText], Field(max_length=16)] = Field(default_factory=list)
     test_paths: Annotated[list[_BoundedText], Field(max_length=16)] = Field(default_factory=list)
-    scope: Literal["docs", "code"] = "code"
+    scope: Literal["docs", "code"] | None = None
     authorize_code: bool = False
 
 
 class DispatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+def _contract_digest(
+    repo: str,
+    approving_owner: str,
+    criteria: tuple[str, ...],
+    payload: ForgeJobRequest,
+) -> str:
+    """The one server-side contract digest computation (authorize + verify)."""
+    return hashlib.sha256(
+        json.dumps(
+            [repo, approving_owner, criteria, payload.model_dump(mode="json")],
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
 
 
 def _safe_error(exc: Exception) -> str:
@@ -162,29 +185,72 @@ class ForgeGateway:
         request_id: str,
         fingerprint: str,
         payload: ForgeJobRequest,
-        scope: Literal["docs", "code"] = "docs",
+        scope: Literal["docs", "code"] | None = None,
         approving_owner: str = "",
+        contract_sha256: str = "",
+        acceptance_ids: tuple[str, ...] | list[str] = (),
     ) -> tuple[dict[str, Any], bool]:
+        caller_ids = tuple(str(item).strip()[:64] for item in acceptance_ids if str(item).strip())[
+            :16
+        ]
+        caller_contract = str(contract_sha256 or "").strip()
+        if caller_contract and re.fullmatch(r"[0-9a-fA-F]{64}", caller_contract) is None:
+            raise PilotError("invalid_request")
+        requested_scope = scope if scope is not None else payload.scope
+        derived_scope = derive_intake_scope(
+            payload.title,
+            payload.task,
+            test_paths=tuple(payload.test_paths),
+            acceptance_ids=caller_ids,
+            contract_sha256=caller_contract,
+        )
+        # Wire trust split: a wire-supplied "docs" can never downgrade a
+        # derived "code" scope. Trusted in-process BlacksmithOps.submit /
+        # submit_once and the local CLI keep honoring explicit scope; this
+        # wire choke point resolves the effective scope before delegating.
+        effective_scope = "code" if derived_scope == "code" else (requested_scope or derived_scope)
         criteria: tuple[str, ...] = ()
         contract_digest = ""
         if payload.authorize_code:
+            if caller_contract:
+                raise PilotError("invalid_request")
+            # An explicit docs scope contradicts code authorization; an
+            # omitted scope is upgraded to code by the authorization itself.
+            if requested_scope == "docs" or (
+                requested_scope is None and derived_scope != "code" and not payload.test_paths
+            ):
+                raise PilotError("invalid_request")
             if (
-                scope != "code"
-                or not approving_owner
+                not approving_owner
                 or not payload.acceptance
                 or not payload.test_paths
                 or not all(item.strip() for item in (*payload.acceptance, *payload.test_paths))
             ):
                 raise PilotError("invalid_request")
+            effective_scope = "code"
             criteria = tuple(f"acceptance-{index}" for index, _ in enumerate(payload.acceptance, 1))
-            contract_digest = hashlib.sha256(
-                json.dumps(
-                    [self._repo, approving_owner, criteria, payload.model_dump(mode="json")],
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                    sort_keys=True,
-                ).encode("utf-8")
-            ).hexdigest()
+            contract_digest = _contract_digest(self._repo, approving_owner, criteria, payload)
+        elif caller_contract:
+            # A caller-supplied contract is never trusted verbatim: recompute
+            # the expected digest server-side (same computation as the
+            # authorize_code branch) from server-held repo/owner values and
+            # the derived criteria, and compare in constant time. Missing
+            # authorize inputs reject, forcing the authorize_code path.
+            if requested_scope == "docs":
+                raise PilotError("invalid_request")
+            if (
+                not approving_owner
+                or not payload.acceptance
+                or not payload.test_paths
+                or not all(item.strip() for item in (*payload.acceptance, *payload.test_paths))
+            ):
+                raise PilotError("invalid_request")
+            effective_scope = "code"
+            criteria = tuple(f"acceptance-{index}" for index, _ in enumerate(payload.acceptance, 1))
+            expected_digest = _contract_digest(self._repo, approving_owner, criteria, payload)
+            if not hmac.compare_digest(caller_contract.lower(), expected_digest):
+                raise PilotError("invalid_request")
+            contract_digest = expected_digest
         with self._lock:
             try:
                 job, replayed = self._ops.submit_once(
@@ -196,8 +262,8 @@ class ForgeGateway:
                     acceptance=payload.acceptance,
                     test_paths=payload.test_paths,
                     language=payload.language,
-                    scope=scope,
-                    acceptance_ids=criteria,
+                    scope=effective_scope,
+                    acceptance_ids=criteria or caller_ids,
                     contract_sha256=contract_digest,
                 )
             except ValueError:

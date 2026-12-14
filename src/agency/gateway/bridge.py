@@ -420,7 +420,11 @@ class ButlerGateway:
 
         payload = ForgeJobRequest.model_validate(draft.payload())
         job, replayed = forge_gateway.submit(
-            request_id=request_id, fingerprint=draft.fingerprint(), payload=payload
+            request_id=request_id,
+            fingerprint=draft.fingerprint(),
+            payload=payload,
+            scope=payload.scope,
+            approving_owner=binding.owner_id,
         )
         self._store.append_event(
             request_id,

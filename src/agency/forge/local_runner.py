@@ -82,6 +82,7 @@ def seed_local_metrics(
                 root,
                 test_paths=(SEED_TEST_PATH,),
                 language="local-deterministic",
+                scope="docs",
             )
         for _ in range(jobs):
             ops.dispatch_next()

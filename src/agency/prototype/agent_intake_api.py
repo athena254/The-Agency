@@ -107,6 +107,21 @@ class NewIntakeRequest(BaseModel):
         | None
     ) = None
     resource_refs: Annotated[list[ResourceRef], Field(max_length=8)] | None = None
+    test_paths: (
+        Annotated[
+            list[Annotated[str, Field(min_length=1, max_length=1000)]],
+            Field(max_length=16),
+        ]
+        | None
+    ) = None
+    acceptance_ids: (
+        Annotated[
+            list[Annotated[str, Field(min_length=1, max_length=64)]],
+            Field(max_length=16),
+        ]
+        | None
+    ) = None
+    contract_sha256: Annotated[str, Field(pattern=r"^([0-9a-fA-F]{64})?$", max_length=64)] = ""
 
 
 class CancelIntakeRequest(BaseModel):
@@ -221,7 +236,10 @@ class IntakeStore:
                 "client_id TEXT NOT NULL, request_id TEXT NOT NULL, operation TEXT NOT NULL, "
                 "fingerprint TEXT NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, "
                 "work_type TEXT NOT NULL, acceptance_criteria TEXT NOT NULL, "
-                "resource_refs TEXT NOT NULL, requested_by TEXT NOT NULL, source TEXT NOT NULL, "
+                "resource_refs TEXT NOT NULL, test_paths TEXT NOT NULL DEFAULT '[]', "
+                "acceptance_ids TEXT NOT NULL DEFAULT '[]', "
+                "contract_sha256 TEXT NOT NULL DEFAULT '', "
+                "requested_by TEXT NOT NULL, source TEXT NOT NULL, "
                 "requester_kind TEXT NOT NULL DEFAULT 'external_agent', "
                 "proposed_destination TEXT NOT NULL, state TEXT NOT NULL, version INTEGER NOT NULL, "
                 "decision TEXT, decision_reason TEXT, decided_by TEXT, "
@@ -237,6 +255,23 @@ class IntakeStore:
                 "CREATE INDEX IF NOT EXISTS idx_intake_requests_connection "
                 "ON requests(connection_id);"
             )
+            columns = {str(r[1]) for r in conn.execute("PRAGMA table_info(requests)").fetchall()}
+            for column, ddl in (
+                (
+                    "test_paths",
+                    "ALTER TABLE requests ADD COLUMN test_paths TEXT NOT NULL DEFAULT '[]'",
+                ),
+                (
+                    "acceptance_ids",
+                    "ALTER TABLE requests ADD COLUMN acceptance_ids TEXT NOT NULL DEFAULT '[]'",
+                ),
+                (
+                    "contract_sha256",
+                    "ALTER TABLE requests ADD COLUMN contract_sha256 TEXT NOT NULL DEFAULT ''",
+                ),
+            ):
+                if column not in columns:
+                    conn.execute(ddl)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -432,6 +467,9 @@ class IntakeStore:
                     "work_type": payload.work_type,
                     "acceptance_criteria": json.dumps(payload.acceptance_criteria or []),
                     "resource_refs": json.dumps(refs),
+                    "test_paths": json.dumps(payload.test_paths or []),
+                    "acceptance_ids": json.dumps(payload.acceptance_ids or []),
+                    "contract_sha256": payload.contract_sha256 or "",
                     "requested_by": connection["display_name"],
                     "source": connection["connector_type"],
                     "requester_kind": "external_agent",
@@ -701,6 +739,9 @@ def incoming_view(row: dict[str, Any]) -> dict[str, Any]:
         "scope": json.loads(row["resource_refs"]),
         "resource_refs": json.loads(row["resource_refs"]),
         "acceptance_criteria": json.loads(row["acceptance_criteria"]),
+        "test_paths": json.loads(row.get("test_paths") or "[]"),
+        "acceptance_ids": json.loads(row.get("acceptance_ids") or "[]"),
+        "contract_sha256": row.get("contract_sha256") or "",
         "decision": row["decision"],
         "decision_reason": row["decision_reason"],
         "decided_by": row["decided_by"],
@@ -887,21 +928,32 @@ class IntakeDispatcher:
         bound = f"intake-{row['id']}"
         task_bound = f"intake-task-{row['id']}"
         if row["work_type"] == "software_build":
+            acceptance = [str(item)[:1000] for item in json.loads(row["acceptance_criteria"])][:16]
+            test_paths = [str(item)[:1000] for item in json.loads(row.get("test_paths") or "[]")][
+                :16
+            ]
+            # Intake never mints authorization from agent-supplied strings:
+            # no authorize_code and no forwarded contract/acceptance_ids.
+            # The job queues code-scope without a contract, so dispatch
+            # blocks awaiting owner authorization via the owner forge_api
+            # path. Agent-supplied fields stay stored/visible in intake.
             payload = ForgeJobRequest(
                 request_id=bound,
                 title=str(row["title"])[:200],
                 task=str(row["goal"])[:8000],
-                acceptance=[str(item)[:1000] for item in json.loads(row["acceptance_criteria"])][
-                    :16
-                ],
-                test_paths=[],
+                acceptance=acceptance,
+                test_paths=test_paths,
                 language="",
+                authorize_code=False,
             )
             fingerprint = canonical_digest(payload.model_dump(mode="json"))
             job, _ = _call(
                 request,
                 lambda gateway: gateway.submit(
-                    request_id=bound, fingerprint=fingerprint, payload=payload, scope="code"
+                    request_id=bound,
+                    fingerprint=fingerprint,
+                    payload=payload,
+                    scope="code",
                 ),
             )
             return {"id": job["job_id"], "state": "queued", "output_summary": "work order queued"}

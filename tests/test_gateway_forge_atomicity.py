@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 import threading
 import time
@@ -77,6 +79,236 @@ def test_forge_gateway_replays_without_second_job(tmp_path: Path) -> None:
         with pytest.raises(PilotError) as conflict:
             gateway.submit(request_id="weather-draft", fingerprint="fp-2", payload=payload)
         assert conflict.value.code == "conflict"
+    finally:
+        gateway.close()
+
+
+def test_forge_gateway_derives_code_scope_and_replay_preserves_contract(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        payload = ForgeJobRequest(
+            request_id="web-app-draft",
+            title="Build a web app",
+            task="Implement a weather web application",
+            acceptance=["tests pass"],
+            test_paths=["tests/test_app.py"],
+            authorize_code=True,
+        )
+        first, replayed = gateway.submit(
+            request_id="web-app-draft", fingerprint="fp-web", payload=payload, scope="code",
+            approving_owner="owner-1",
+        )
+        assert replayed is False
+        assert first["scope"] == "code"
+        assert len(first["contract_sha256"]) == 64
+        assert first["acceptance_ids"]
+        assert first["test_paths"] == ["tests/test_app.py"]
+        second, replayed_again = gateway.submit(
+            request_id="web-app-draft", fingerprint="fp-web", payload=payload, scope="code",
+            approving_owner="owner-1",
+        )
+        assert replayed_again is True
+        assert second == first
+        raw = gateway.raw_job(first["job_id"])
+        assert raw.scope == "code"
+        assert gateway._ops.status().total == 1
+    finally:
+        gateway.close()
+
+
+def test_forge_gateway_derives_scope_when_caller_omits_it(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        payload = ForgeJobRequest(
+            request_id="web-app-derived",
+            title="Build a web app",
+            task="Implement a weather web application",
+            test_paths=["tests/test_app.py"],
+        )
+        job, _replayed = gateway.submit(request_id="web-app-derived", fingerprint="fp-derived", payload=payload)
+        assert job["scope"] == "code"
+        assert job["contract_sha256"] == ""
+        blocked = gateway._ops.dispatch_next()
+        assert blocked is not None and blocked.state is JobState.BLOCKED
+        assert "contract" in blocked.failure_detail
+    finally:
+        gateway.close()
+
+
+def test_forge_gateway_wire_docs_scope_cannot_downgrade_derived_code(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        payload = ForgeJobRequest(
+            request_id="wire-downgrade",
+            title="Build a web app",
+            task="Implement a weather web application",
+            test_paths=["tests/test_app.py"],
+            scope="docs",
+        )
+        job, _ = gateway.submit(
+            request_id="wire-downgrade", fingerprint="fp-wire", payload=payload, scope="docs"
+        )
+        assert job["scope"] == "code"
+        assert job["contract_sha256"] == ""
+        blocked = gateway._ops.dispatch_next()
+        assert blocked is not None and blocked.state is JobState.BLOCKED
+        assert "contract" in blocked.failure_detail
+    finally:
+        gateway.close()
+
+
+def test_forge_gateway_wire_code_intent_beats_doc_paths_and_doc_text(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        cases = (
+            ("wire-docpaths-codeintent", "docs/guide.md", "Write the authentication flow"),
+            ("wire-doc-login-endpoint", "README.md", "document the login endpoint"),
+        )
+        for request_id, test_path, task in cases:
+            payload = ForgeJobRequest(
+                request_id=request_id,
+                title="Docs update",
+                task=task,
+                test_paths=[test_path],
+                scope="docs",
+            )
+            job, _ = gateway.submit(
+                request_id=request_id, fingerprint=f"fp-{request_id}", payload=payload
+            )
+            assert job["scope"] == "code", request_id
+            assert job["contract_sha256"] == ""
+            blocked = gateway._ops.dispatch_next()
+            assert blocked is not None and blocked.state is JobState.BLOCKED
+            assert "contract" in blocked.failure_detail
+    finally:
+        gateway.close()
+
+
+def _server_contract_digest(repo: Path, owner: str, payload: ForgeJobRequest) -> str:
+    """Mirror the server authorize_code computation over this exact payload."""
+    criteria = tuple(f"acceptance-{index}" for index, _ in enumerate(payload.acceptance, 1))
+    return hashlib.sha256(
+        json.dumps(
+            [str(repo), owner, criteria, payload.model_dump(mode="json")],
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def test_forge_gateway_rejects_forged_caller_contract(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        for index, forged in enumerate(("00" * 32, "f" * 64)):
+            payload = ForgeJobRequest(
+                request_id=f"forged-{index}",
+                title="Build a web app",
+                task="Implement a weather web application",
+                acceptance=["tests pass"],
+                test_paths=["tests/test_app.py"],
+            )
+            with pytest.raises(PilotError) as rejected:
+                gateway.submit(
+                    request_id=f"forged-{index}",
+                    fingerprint=f"fp-forged-{index}",
+                    payload=payload,
+                    scope="code",
+                    approving_owner="owner-1",
+                    contract_sha256=forged,
+                )
+            assert rejected.value.code == "invalid_request"
+        assert gateway._ops.status().total == 0
+    finally:
+        gateway.close()
+
+
+def test_forge_gateway_rejects_caller_contract_without_authorize_inputs(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        payload = ForgeJobRequest(
+            request_id="contract-no-owner",
+            title="Build a web app",
+            task="Implement a weather web application",
+            acceptance=["tests pass"],
+            test_paths=["tests/test_app.py"],
+        )
+        digest = _server_contract_digest(repo, "owner-1", payload)
+        with pytest.raises(PilotError) as rejected:
+            gateway.submit(
+                request_id="contract-no-owner",
+                fingerprint="fp-no-owner",
+                payload=payload,
+                scope="code",
+                contract_sha256=digest,
+            )
+        assert rejected.value.code == "invalid_request"
+        assert gateway._ops.status().total == 0
+    finally:
+        gateway.close()
+
+
+def test_forge_gateway_accepts_server_computed_caller_contract(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        payload = ForgeJobRequest(
+            request_id="verified-contract",
+            title="Build a web app",
+            task="Implement a weather web application",
+            acceptance=["tests pass"],
+            test_paths=["tests/test_app.py"],
+        )
+        digest = _server_contract_digest(repo, "owner-1", payload)
+        job, replayed = gateway.submit(
+            request_id="verified-contract",
+            fingerprint="fp-verified",
+            payload=payload,
+            scope="code",
+            approving_owner="owner-1",
+            contract_sha256=digest,
+        )
+        assert replayed is False
+        assert job["scope"] == "code"
+        assert job["contract_sha256"] == digest
+    finally:
+        gateway.close()
+
+
+def test_forge_gateway_wire_genuine_docs_proceeds_as_docs(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gateway = ForgeGateway(tmp_path / "gateway.db", repo)
+    try:
+        payload = ForgeJobRequest(
+            request_id="wire-genuine-docs",
+            title="Update README",
+            task="Fix typo in the documentation",
+            test_paths=["README.md"],
+            scope="docs",
+        )
+        job, _ = gateway.submit(
+            request_id="wire-genuine-docs", fingerprint="fp-docs", payload=payload, scope="docs"
+        )
+        assert job["scope"] == "docs"
+        assert job["contract_sha256"] == ""
     finally:
         gateway.close()
 
@@ -230,7 +462,7 @@ def test_claim_is_compare_and_swapped_and_verdict_is_attempt_fenced(
     other = BlacksmithOps(str(db), runner=blocking_runner)
     worker: threading.Thread | None = None
     try:
-        job = ops.submit("Weather tool", "build a weather tool", str(tmp_path))
+        job = ops.submit("Weather tool", "build a weather tool", str(tmp_path), scope="docs")
         stale = other.get(job.job_id)  # snapshot taken before the claim
         done: dict[str, Any] = {}
 

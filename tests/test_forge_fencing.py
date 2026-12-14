@@ -10,7 +10,7 @@ from pathlib import Path
 
 from agency.forge.evidence import EvidenceStore
 from agency.forge.merge_queue import MergeQueueStore
-from agency.forge.orchestration import BlacksmithOps, ForgeJob, JobState
+from agency.forge.orchestration import BlacksmithOps, ForgeJob, JobState, derive_intake_scope
 from tests._fake_paths import FAKE_REPO
 from tests.test_forge_orchestration import _report
 
@@ -326,6 +326,152 @@ def test_spec_gate_holdout_actually_runs_at_dispatch(tmp_path: Path) -> None:
         assert any(e == "spec_holdout_blocked" for e, _ in events)
     finally:
         ops.close()
+
+
+def test_submit_derives_code_scope_for_web_app_and_blocks(tmp_path: Path) -> None:
+    calls: list[int] = []
+    ops = BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=lambda *_a, **_k: calls.append(1) or _report(),
+    )
+    try:
+        job = ops.submit(
+            "Build a web app", "Implement a weather web application with a UI", FAKE_REPO
+        )
+        assert job.scope == "code"
+        assert job.contract_sha256 == ""
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.BLOCKED
+        assert "contract" in done.failure_detail
+        assert calls == []
+    finally:
+        ops.close()
+
+
+def test_submit_derives_docs_for_docs_work(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        job = ops.submit("Update README", "Fix typo in the documentation", str(tmp_path))
+        assert job.scope == "docs"
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.AWAITING_HUMAN
+    finally:
+        ops.close()
+
+
+def test_submit_once_derives_code_scope_and_replay_preserves_it(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        job, replayed = ops.submit_once(
+            request_key="web-app-1",
+            fingerprint="web-app-v1",
+            title="Build a web app",
+            task="Implement a weather web application",
+            repo=FAKE_REPO,
+            test_paths=("tests/test_app.py",),
+            acceptance_ids=("ACC-1",),
+            contract_sha256=CONTRACT,
+        )
+        assert replayed is False
+        assert job.scope == "code"
+        assert job.contract_sha256 == CONTRACT
+        assert job.acceptance_ids == ("ACC-1",)
+        again, replayed_again = ops.submit_once(
+            request_key="web-app-1",
+            fingerprint="web-app-v1",
+            title="Build a web app",
+            task="Implement a weather web application",
+            repo=FAKE_REPO,
+            test_paths=("tests/test_app.py",),
+            acceptance_ids=("ACC-1",),
+            contract_sha256=CONTRACT,
+        )
+        assert replayed_again is True
+        assert again.job_id == job.job_id
+        assert again.scope == "code"
+        assert again.contract_sha256 == CONTRACT
+        assert again.acceptance_ids == ("ACC-1",)
+    finally:
+        ops.close()
+
+
+def test_submit_explicit_scope_is_honored_and_validated(tmp_path: Path) -> None:
+    """Trusted in-process submit honors explicit scope (wire layer differs)."""
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        # In-process BlacksmithOps.submit is the trusted path: an explicit
+        # scope from local code is honored even over derived code signals.
+        # The wire choke point (prototype.forge_api) must not downgrade --
+        # see test_gateway_forge_atomicity wire tests.
+        job = ops.submit(
+            "Build a web app", "Implement a weather web application", FAKE_REPO, scope="docs"
+        )
+        assert job.scope == "docs"
+        assert (
+            derive_intake_scope("Build a web app", "Implement a weather web application") == "code"
+        )
+        try:
+            ops.submit("t", "task", FAKE_REPO, scope="bogus")  # type: ignore[arg-type]
+        except ValueError:
+            pass
+        else:  # pragma: no cover
+            raise AssertionError("bogus scope accepted")
+    finally:
+        ops.close()
+
+
+def test_submit_once_rejects_malformed_contract_digest(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        for index, malformed in enumerate(("not-a-digest", "00" * 31, "g" * 64, "a" * 65)):
+            try:
+                ops.submit_once(
+                    request_key=f"malformed-{index}",
+                    fingerprint=f"fp-malformed-{index}",
+                    title="t",
+                    task="task",
+                    repo=FAKE_REPO,
+                    scope="code",
+                    contract_sha256=malformed,
+                )
+            except ValueError:
+                pass
+            else:  # pragma: no cover
+                raise AssertionError(f"malformed contract accepted: {malformed!r}")
+        assert ops.status().total == 0
+    finally:
+        ops.close()
+
+
+def test_derive_intake_scope_code_signals_beat_doc_signals() -> None:
+    # Paraphrased code intent (verb + code noun, no article-noun template).
+    assert derive_intake_scope("Auth flow", "Write the authentication flow") == "code"
+    assert derive_intake_scope("Importer", "Add CSV export to the importer") == "code"
+    # Code intent in text beats all-doc test paths (no doc early-return).
+    assert (
+        derive_intake_scope(
+            "Auth flow",
+            "Write the authentication flow",
+            test_paths=("docs/guide.md", "README.md"),
+        )
+        == "code"
+    )
+    # Doc wording with a code noun is the safe direction: code.
+    assert derive_intake_scope("Docs", "document the login endpoint") == "code"
+    assert derive_intake_scope("Docs", "update docs for the auth endpoint") == "code"
+    # Code filename in text beats doc text.
+    assert derive_intake_scope("Docs", "document src/app.py behaviour") == "code"
+
+
+def test_derive_intake_scope_genuine_docs_stays_docs() -> None:
+    assert derive_intake_scope("Update README", "Fix typo in the documentation") == "docs"
+    assert (
+        derive_intake_scope(
+            "Update README", "Fix typo in the documentation", test_paths=("README.md",)
+        )
+        == "docs"
+    )
+    assert derive_intake_scope("Changelog", "update the changelog") == "docs"
 
 
 def test_contract_digest_is_bound_to_work_order_and_evidence(tmp_path: Path) -> None:
