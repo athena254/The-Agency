@@ -349,13 +349,17 @@ class RequestedAgentService:
         if parent_id is not None:
             parent = self._kernel.get(parent_id)
             if parent is None:
+                # Several revisions share one blueprint id after a version
+                # replacement; prefer the live revision over a revoked one
+                # (list order alone is not a safe tie-break).
+                matches = [
+                    candidate
+                    for candidate in self._kernel.list_agents(include_revoked=True)
+                    if candidate.metadata.get("blueprint_id") == parent_id
+                ]
                 parent = next(
-                    (
-                        candidate
-                        for candidate in self._kernel.list_agents(include_revoked=True)
-                        if candidate.metadata.get("blueprint_id") == parent_id
-                    ),
-                    None,
+                    (candidate for candidate in matches if not candidate.revoked),
+                    matches[0] if matches else None,
                 )
             if parent is None or parent.role is not Role.DOMAIN or parent.revoked:
                 raise ValueError("parent must be an active DOMAIN agent.")
