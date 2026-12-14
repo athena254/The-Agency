@@ -1423,7 +1423,10 @@ class BlacksmithOps:
             # Bounded-strike ledger: once the striker fallback has been spent
             # for this job, the marker survives retry overwrites so the next
             # attempt does not strike again (see dispatch fallback budget).
-            if "apprentice_fallback" in (job.failure_detail or "") and "apprentice_fallback" not in detail:
+            if (
+                "apprentice_fallback" in (job.failure_detail or "")
+                and "apprentice_fallback" not in detail
+            ):
                 detail = f"apprentice_fallback | {detail}"
             citations = _review_citations(report.review)
             if citations:

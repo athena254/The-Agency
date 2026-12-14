@@ -115,9 +115,7 @@ def run_security_audit(
     evidence["candidate_validation"] += (f"candidates:{len(findings)}",)
     evidence["neutral_reporting"] += ("heuristic_only",)
 
-    baselined = tuple(
-        f for f in scan_report.baselined_findings if f.path.strip() and f.line >= 1
-    )
+    baselined = tuple(f for f in scan_report.baselined_findings if f.path.strip() and f.line >= 1)
     caveats: tuple[str, ...] = CAVEATS
     if baselined:
         evidence["candidate_validation"] += (f"baselined:{len(baselined)}",)

@@ -121,7 +121,9 @@ def test_detect_php_in_component_when_root_is_python(tmp_path: Path) -> None:
     (comp / "composer.json").write_text('{"name":"x/y"}', encoding="utf-8")
     (comp / "tests" / "store_test.php").write_text('<?php echo "PASS";\n', encoding="utf-8")
 
-    report = test_runner.run_tests(repo_root(tmp_path), ["components/php-users/tests/store_test.php"])
+    report = test_runner.run_tests(
+        repo_root(tmp_path), ["components/php-users/tests/store_test.php"]
+    )
 
     assert report.language == "php"
     if shutil.which("php"):
@@ -146,7 +148,9 @@ def test_detect_cpp_in_component_when_root_is_python(tmp_path: Path) -> None:
     )
     (comp / "tests" / "parser_test.cpp").write_text("int main(){return 0;}\n", encoding="utf-8")
 
-    report = test_runner.run_tests(repo_root(tmp_path), ["components/cpp-logparser/tests/parser_test.cpp"])
+    report = test_runner.run_tests(
+        repo_root(tmp_path), ["components/cpp-logparser/tests/parser_test.cpp"]
+    )
 
     assert report.language == "cpp"
     if shutil.which("cmake") is None or shutil.which("g++") is None:

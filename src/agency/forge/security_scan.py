@@ -168,9 +168,7 @@ def finding_fingerprint(finding: SecurityFinding) -> str:
     still share one fingerprint, so baselining one suppresses the other;
     that residual collision is accepted (see FM-2 review notes).
     """
-    return _fingerprint_parts(
-        finding.rule_id, finding.path, finding.message, finding.content_sha
-    )
+    return _fingerprint_parts(finding.rule_id, finding.path, finding.message, finding.content_sha)
 
 
 def _load_baseline(path: Path) -> set[str]:
@@ -215,15 +213,13 @@ def _load_baseline(path: Path) -> set[str]:
         content_sha = entry.get("content_sha")
         fingerprint = entry.get("fingerprint")
         if not all(
-            isinstance(v, str) and v.strip()
-            for v in (rule_id, entry_path, message, fingerprint)
+            isinstance(v, str) and v.strip() for v in (rule_id, entry_path, message, fingerprint)
         ):
             raise ValueError("invalid_entry")
         if not isinstance(content_sha, str) or (
             content_sha != ""
             and not (
-                len(content_sha) == 64
-                and all(c in "0123456789abcdefABCDEF" for c in content_sha)
+                len(content_sha) == 64 and all(c in "0123456789abcdefABCDEF" for c in content_sha)
             )
         ):
             raise ValueError("invalid_entry")
@@ -491,7 +487,9 @@ def scan_changes(
     if baseline_error is not None:
         note = f"baseline_invalid: {baseline_error}; {note}"
     elif baselined:
-        note = f"{note} {len(baselined)} finding(s) adjudicated in baseline (see baselined_findings)."
+        note = (
+            f"{note} {len(baselined)} finding(s) adjudicated in baseline (see baselined_findings)."
+        )
     logger.info(
         "forge.scanned",
         root=str(real_root),

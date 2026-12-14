@@ -1037,7 +1037,9 @@ def forge_code(
     task: str = typer.Argument(..., help="Natural-language coding task."),
     repo: str = typer.Option("", "--repo", "-r", help="Repository root (must be a git repo)."),
     agent: str = typer.Option("opencode", "--agent", help="Coding agent: opencode."),
-    model: str = typer.Option("opencode/muse-ember-1.1-free", "--model", "-m", help="Model for opencode."),
+    model: str = typer.Option(
+        "opencode/muse-ember-1.1-free", "--model", "-m", help="Model for opencode."
+    ),
     run_tests: bool = typer.Option(False, "--run-tests", help="Run repository tests after edits."),
     test_path: str = typer.Option("", "--test-path", help="Test path(s) to run (comma-separated)."),
     cleanup: bool = typer.Option(False, "--cleanup", help="Remove the worktree after the run."),

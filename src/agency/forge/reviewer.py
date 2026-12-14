@@ -462,9 +462,7 @@ def _one_round(
         # Fail closed on the scan's own gate: a FAIL with no high/critical
         # blocking finding (e.g. baseline_invalid on a clean tree) is not
         # represented above, so surface it as one unresolved high finding.
-        if sec.gate == "FAIL" and not any(
-            f.severity in ("high", "critical") for f in sec.findings
-        ):
+        if sec.gate == "FAIL" and not any(f.severity in ("high", "critical") for f in sec.findings):
             findings.append(_sec_gate_finding(sec.note))
 
     # Inspection-derived syntax failures

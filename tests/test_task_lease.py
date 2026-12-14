@@ -214,9 +214,7 @@ async def test_orchestrator_pending_to_running_stamps_lease(tmp_path) -> None:
     await orch.start()
     try:
         agent = await orch.register_agent(name="analyst", domain="security", capabilities=["x"])
-        task = await orch.submit_task(
-            title="lease me", description="scan it", agent_id=agent.id
-        )
+        task = await orch.submit_task(title="lease me", description="scan it", agent_id=agent.id)
         seen_at_execution: dict[str, object] = {}
         real_running = orch._execute_running
 
@@ -224,8 +222,7 @@ async def test_orchestrator_pending_to_running_stamps_lease(tmp_path) -> None:
             conn = sqlite3.connect(db)
             try:
                 row = conn.execute(
-                    "SELECT lease_owner, lease_gen, lease_expires_at FROM tasks "
-                    "WHERE task_id = ?",
+                    "SELECT lease_owner, lease_gen, lease_expires_at FROM tasks WHERE task_id = ?",
                     (task.task_id,),
                 ).fetchone()
             finally:
@@ -268,9 +265,7 @@ async def test_orchestrator_zombie_snapshot_cannot_terminalize_reclaimed_task(
     await orch.start()
     try:
         agent = await orch.register_agent(name="analyst", domain="security", capabilities=["x"])
-        task = await orch.submit_task(
-            title="doomed", description="scan it", agent_id=agent.id
-        )
+        task = await orch.submit_task(title="doomed", description="scan it", agent_id=agent.id)
         claimed_a = await manager_a.take_next_pending()
         assert claimed_a is not None and claimed_a.lease_gen == 1
 

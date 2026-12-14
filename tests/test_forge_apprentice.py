@@ -443,9 +443,7 @@ def test_apprentice_edit_strips_bom_head_patch(tmp_path: Path, monkeypatch) -> N
         b"\xef\xbb\xbfdef greet(name: str) -> str:\r\n    return f'Hello, {name}!'\r\n"
     )
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
-    subprocess.run(
-        ["git", "-C", str(repo), "commit", "-m", "bom"], check=True, capture_output=True
-    )
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "bom"], check=True, capture_output=True)
     stub = _StubLLM(
         [
             _edits_json(
@@ -814,9 +812,7 @@ def test_apprentice_edit_patch_still_single_call(tmp_path: Path, monkeypatch) ->
         ]
     )
     monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
-    report = run_apprentice_edit(
-        repo, [], "add farewell", llm=stub, run_review_flag=True
-    )
+    report = run_apprentice_edit(repo, [], "add farewell", llm=stub, run_review_flag=True)
     assert report.gate == "PASS", report.failure_detail
     assert report.changed_paths == ("greet.py",)
     assert len(stub.prompts) == 1

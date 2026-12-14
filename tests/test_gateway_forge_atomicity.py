@@ -97,7 +97,10 @@ def test_forge_gateway_derives_code_scope_and_replay_preserves_contract(tmp_path
             authorize_code=True,
         )
         first, replayed = gateway.submit(
-            request_id="web-app-draft", fingerprint="fp-web", payload=payload, scope="code",
+            request_id="web-app-draft",
+            fingerprint="fp-web",
+            payload=payload,
+            scope="code",
             approving_owner="owner-1",
         )
         assert replayed is False
@@ -106,7 +109,10 @@ def test_forge_gateway_derives_code_scope_and_replay_preserves_contract(tmp_path
         assert first["acceptance_ids"]
         assert first["test_paths"] == ["tests/test_app.py"]
         second, replayed_again = gateway.submit(
-            request_id="web-app-draft", fingerprint="fp-web", payload=payload, scope="code",
+            request_id="web-app-draft",
+            fingerprint="fp-web",
+            payload=payload,
+            scope="code",
             approving_owner="owner-1",
         )
         assert replayed_again is True
@@ -129,7 +135,9 @@ def test_forge_gateway_derives_scope_when_caller_omits_it(tmp_path: Path) -> Non
             task="Implement a weather web application",
             test_paths=["tests/test_app.py"],
         )
-        job, _replayed = gateway.submit(request_id="web-app-derived", fingerprint="fp-derived", payload=payload)
+        job, _replayed = gateway.submit(
+            request_id="web-app-derived", fingerprint="fp-derived", payload=payload
+        )
         assert job["scope"] == "code"
         assert job["contract_sha256"] == ""
         blocked = gateway._ops.dispatch_next()

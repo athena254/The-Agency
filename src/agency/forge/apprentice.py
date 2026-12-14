@@ -558,9 +558,7 @@ def _parse_edits(response: str) -> list[dict[str, str]] | None:
             new = item.get("new_string")
             if not isinstance(old, str) or not isinstance(new, str) or not old:
                 return None
-            edits.append(
-                {"op": "patch", "path": path, "old_string": old, "new_string": new}
-            )
+            edits.append({"op": "patch", "path": path, "old_string": old, "new_string": new})
         else:
             return None
     return edits or None
@@ -807,7 +805,7 @@ _EDIT_CONTRACT = (
     "\n\nOUTPUT FORMAT (binding): respond with ONLY one JSON object, no prose,"
     ' no code fences:\n{"edits": [{"op": "patch", "path": "relative/path",'
     ' "old_string": "<exact existing text>", "new_string": "<replacement>"}]}'
-    " or {\"op\": \"write_file\", \"path\": \"relative/path\", \"content\": \"<full file>\\\"}."
+    ' or {"op": "write_file", "path": "relative/path", "content": "<full file>\\"}.'
     " patch requires the exact current file text, single occurrence. Full file"
     " contents only for write_file — no shell commands, no diffs."
     " Use patch edits for existing files. If the task needs new files, return"
@@ -928,18 +926,14 @@ def run_apprentice_edit(
             reply = _generate(llm, prompt)
         except Exception as exc:  # noqa: BLE001 - provider bursts fail honestly
             last_error = f"LLM call failed: {type(exc).__name__}"
-            logger.warning(
-                "forge.apprentice_edit_call_failed", error_class=type(exc).__name__
-            )
+            logger.warning("forge.apprentice_edit_call_failed", error_class=type(exc).__name__)
             return None
         saw_response = True
         last_error = None
         return reply
 
     def _edits_from_files(files: list[tuple[str, str]]) -> list[dict[str, str]]:
-        return [
-            {"op": "write_file", "path": path, "content": content} for path, content in files
-        ]
+        return [{"op": "write_file", "path": path, "content": content} for path, content in files]
 
     # Phase 1 (patch, one call): patch-style single edits to existing files
     # work live; a {"files": [...]} reply to the same prompt is accepted too.

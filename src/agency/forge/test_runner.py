@@ -322,9 +322,7 @@ def run_tests(
     if timeout_s <= 0 or timeout_s > MAX_TEST_TIMEOUT_S:
         raise ValueError(f"timeout_s must be in (0, {MAX_TEST_TIMEOUT_S}]")
     if language is not None and language not in {"python", "node", "go", "rust", "php", "cpp", "c"}:
-        raise ValueError(
-            f"language must be one of python/node/go/rust/php/cpp/c, got {language!r}"
-        )
+        raise ValueError(f"language must be one of python/node/go/rust/php/cpp/c, got {language!r}")
 
     report_id = str(uuid4())
     created_at = datetime.now(UTC)
