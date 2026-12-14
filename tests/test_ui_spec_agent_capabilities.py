@@ -655,3 +655,60 @@ async def test_factory_identity_shows_effective_assignment_evidence(api: Any) ->
     assert delegation_row("Parent task")["value"] == parent.task_id
     assert delegation_row("Parent identity")["value"] == "coding-domain"
     assert c["requests"] == []
+
+
+async def test_factory_identity_pin_resolves_in_capability_view(api: Any, tmp_path: Path) -> None:
+    """H-4(c): a real factory-issued identity's dual-written ``skills`` pins
+    resolve in the read path — no saved assignment, no "Unknown" skill."""
+    client, c, _app = api
+    orch = c["orch"]
+    digest = _publish_skill(orch, "h4-count", "1.0.0", "h4.count")
+    pin = _approved_pin("h4-count", "1.0.0", digest)
+    profile = ProfileResolution(
+        profile_id="gov-profile",
+        version="1.0.0",
+        role=Role.DOMAIN.value,
+        profile_digest="a" * 64,
+        pins=[pin],
+    ).to_dict()
+    factory = AgentFactory(
+        str(tmp_path / "h4-factory.db"),
+        authorizer=lambda _actor, permission: permission == "agent.approve",
+        allowed_capabilities={"inspect"},
+        is_skill_published=lambda _sid, _ver: True,
+    )
+    try:
+        factory.create(
+            "h4-agent",
+            "1.0.0",
+            "H4 Agent",
+            domain="research",
+            capabilities=["inspect"],
+            skill_refs=[("h4-count", "1.0.0")],
+            role=Role.DOMAIN,
+            owner_id="owner",
+            identity_source=IdentitySource.FACTORY_BLUEPRINT,
+            skill_profile=profile,
+            creator="maker",
+        )
+        factory.approve("h4-agent", "1.0.0", approver="approver-1", evidence="approved")
+        agent = factory.activate("h4-agent", "1.0.0")
+        # Dual-write: legacy pin check reads skill_refs, the view reads skills.
+        assert agent.metadata["skill_refs"] == [["h4-count", "1.0.0"]]
+        assert agent.metadata["skills"][0]["skill_id"] == "h4-count"
+        orch._factory = factory
+        orch._identity_registry.register(agent)
+        orch._runtime_registry.register(agent)
+
+        response = await client.get(f"/api/pilot/agents/{agent.id}/capabilities?workspace=ws-1")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        rows = body["sections"]["skills"]["rows"]
+        effective = next(row for row in rows if row["label"] == "Effective skills")
+        skill = next(row for row in rows if row["label"] == "Skill: h4-count@1.0.0")
+        assert effective["value"] == "h4-count@1.0.0"
+        assert effective["source"] != "Unknown"
+        assert skill["value"] != "Unknown"
+        assert skill["source"] != "Unknown"
+    finally:
+        factory.close()
