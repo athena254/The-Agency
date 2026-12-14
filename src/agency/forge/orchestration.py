@@ -41,6 +41,7 @@ from agency.forge.evidence import EvidenceReport, EvidenceStore
 from agency.forge.external_agent import ExternalAgentReport, _failure_detail
 from agency.forge.merge_queue import MergeQueueReport, MergeQueueStore, evaluate_merge
 from agency.forge.observability import JobTrace, make_trace
+from agency.forge.promotion_ledger import PromotionLedger
 from agency.forge.repository_map_config import load_config
 from agency.forge.repository_map_jobs import (
     FORGE_WORKSPACE_ID,
@@ -396,6 +397,8 @@ class BlacksmithOps:
         lease_ttl_s: float = DEFAULT_LEASE_TTL_S,
         runner_kind: str = RUNNER_EXTERNAL,
         worker_available: Callable[[ForgeJob], tuple[bool, str]] | None = None,
+        promotion_ledger: PromotionLedger | None = None,
+        apprentice_identity: str = "",
     ) -> None:
         if max_retries < 0 or max_retries > 5:
             raise ValueError("max_retries must be in [0, 5].")
@@ -411,6 +414,8 @@ class BlacksmithOps:
 
         self._runner = runner if runner is not None else run_external_agent
         self._worker_available = worker_available or (lambda _job: (True, ""))
+        self._promotion_ledger = promotion_ledger
+        self._apprentice_identity = apprentice_identity
         self._db_path = Path(db_path)
         self._conn = open_store(self._db_path, _SCHEMA)
         # Independent controllers share the file: wait for the write lock
@@ -1079,6 +1084,20 @@ class BlacksmithOps:
         # BEFORE rendering a work order or launching any runner. Denials are
         # zero-operation: no worktree, no CLI, no ledger write beyond BLOCKED.
         available, worker_reason = self._worker_available(job)
+        # FA-5 promotion-gated work: an internal Apprentice standard/code
+        # assignment that claims a promoted rung (sufficient evidence, or a
+        # ledger configured on this ops) must be recorded as promoted in
+        # the ledger. Docs/trivial/striker work is never ledger-gated.
+        promotion_required = bool(
+            job.role == "apprentice"
+            and job.job_class == "standard"
+            and job.scope == "code"
+            and (
+                self._promotion_ledger is not None
+                or self._apprentice_identity
+                or (job.promotion_evidence is not None and job.promotion_evidence.is_sufficient())
+            )
+        )
         decision = validate_forge_assignment(
             role=job.role,
             runner_kind=(
@@ -1091,6 +1110,9 @@ class BlacksmithOps:
             job_class=job.job_class,
             promotion_evidence=job.promotion_evidence,
             tool_budget=job.tool_budget,
+            promotion_required=promotion_required,
+            promotion_ledger=self._promotion_ledger,
+            apprentice_identity=self._apprentice_identity,
         )
         if not decision.admitted:
             detail = f"{decision.code}: {decision.reason}"[:MAX_DETAIL_CHARS]

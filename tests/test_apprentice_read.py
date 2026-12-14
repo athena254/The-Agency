@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -124,6 +125,84 @@ def test_promotion_can_resume_after_denied_approval(tmp_path: Path) -> None:
         assert len(versions) == 2
         assert versions[0].status is BlueprintStatus.REVOKED
         assert versions[1].runtime_agent_id == promoted
+    finally:
+        factory.close()
+        prompts.close()
+
+
+def test_promotion_cutover_does_not_use_separate_revoke_call(tmp_path: Path) -> None:
+    """FA-5: cutover is one transaction; a failing separate revoke cannot
+    strand a half-promoted state (old code activated, then revoked)."""
+    prompts = PromptRegistry(str(tmp_path / "prompts.db"))
+    ensure_builtin_prompts(prompts)
+    factory, _, _ = _factory(tmp_path, prompts=prompts)
+    revoke_calls: list[tuple[object, ...]] = []
+    try:
+        _base_blueprint(factory)
+        old_agent_id = factory.get("apprentice", "1.0.0").runtime_agent_id
+
+        def _exploding_revoke(*args: object, **kwargs: object) -> None:
+            revoke_calls.append(args)
+            raise RuntimeError("injected separate-revoke failure")
+
+        factory.revoke = _exploding_revoke  # type: ignore[method-assign]
+        new_id = promote_apprentice_a1(
+            factory, "apprentice", approver="lead", evidence="A1 promotion"
+        )
+        assert revoke_calls == []
+        versions = factory.list_versions("apprentice")
+        assert versions[0].status is BlueprintStatus.REVOKED
+        assert versions[0].runtime_agent_id == old_agent_id
+        assert versions[1].status is BlueprintStatus.ACTIVE
+        assert versions[1].runtime_agent_id == new_id
+    finally:
+        factory.close()
+        prompts.close()
+
+
+def test_promotion_rolls_back_when_cutover_transaction_fails(tmp_path: Path) -> None:
+    """FA-5 fault injection: failure on the revoke-old UPDATE inside the
+    cutover transaction leaves the old version ACTIVE and the new version
+    not active (no partial state)."""
+    prompts = PromptRegistry(str(tmp_path / "prompts.db"))
+    ensure_builtin_prompts(prompts)
+    factory, kernels, _ = _factory(tmp_path, prompts=prompts)
+    try:
+        _base_blueprint(factory)
+        old_agent_id = factory.get("apprentice", "1.0.0").runtime_agent_id
+        assert old_agent_id is not None
+        real_conn = factory._conn
+
+        class _FlakyConn:
+            def __init__(self, conn: Any) -> None:
+                self._conn = conn
+
+            def execute(self, sql: str, parameters: tuple[Any, ...] = ()) -> Any:
+                if "SET status = ?, evidence = ?, updated_at = ?" in sql:
+                    raise sqlite3.OperationalError("injected cutover failure")
+                return self._conn.execute(sql, parameters)
+
+            def __enter__(self) -> Any:
+                return self._conn.__enter__()
+
+            def __exit__(self, *exc: object) -> Any:
+                return self._conn.__exit__(*exc)
+
+        factory._conn = _FlakyConn(real_conn)  # type: ignore[assignment]
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="injected cutover failure"):
+                promote_apprentice_a1(
+                    factory, "apprentice", approver="lead", evidence="A1 promotion"
+                )
+        finally:
+            factory._conn = real_conn  # type: ignore[assignment]
+        old = factory.get("apprentice", "1.0.0")
+        assert old.status is BlueprintStatus.ACTIVE
+        assert old.runtime_agent_id == old_agent_id
+        assert kernels.get_required(old_agent_id).revoked is False
+        candidate = factory.get("apprentice", "1.0.1")
+        assert candidate.status is BlueprintStatus.APPROVED
+        assert candidate.runtime_agent_id is None
     finally:
         factory.close()
         prompts.close()
