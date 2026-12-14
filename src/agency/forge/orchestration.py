@@ -1240,6 +1240,7 @@ class BlacksmithOps:
                             contract_sha256=job.contract_sha256,
                             attempt_no=job.attempts,
                             lease_gen=job.lease_gen,
+                            tool_budget=effective_budget,
                         )
                     from agency.forge.apprentice import run_apprentice_edit
 
@@ -1259,6 +1260,7 @@ class BlacksmithOps:
                         contract_sha256=job.contract_sha256,
                         attempt_no=job.attempts,
                         lease_gen=job.lease_gen,
+                        tool_budget=effective_budget,
                     )
 
                 def _strike_fallback(reason: str, detail: str) -> ExternalAgentReport:

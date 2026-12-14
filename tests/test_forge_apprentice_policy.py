@@ -17,6 +17,7 @@ from agency.forge.apprentice_policy import (
     PROMOTION_TASK_THRESHOLD,
     ApprenticePolicy,
     PromotionEvidence,
+    ToolBudgetMeter,
     can_take,
     enforce_apprentice_policy,
     refusal_reasons,
@@ -83,6 +84,16 @@ def test_tool_budget_is_capped_for_apprentices() -> None:
     assert tool_budget("striker", 40) == 40
     custom = ApprenticePolicy(tool_budget_cap=5)
     assert tool_budget("apprentice", 999, policy=custom) == 5
+
+
+def test_tool_budget_meter_refuses_the_call_that_would_exceed_the_limit() -> None:
+    meter = ToolBudgetMeter(2)
+    assert meter.acquire() is True
+    assert meter.acquire() is True
+    assert meter.acquire() is False  # call 3 under a 2-cap: refused, not counted
+    assert meter.used == 2
+    assert meter.limit == 2
+    assert ToolBudgetMeter(0).acquire() is False
 
 
 def test_enforcement_result_exposes_reasons_budget_and_caveats() -> None:

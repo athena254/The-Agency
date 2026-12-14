@@ -833,3 +833,134 @@ def test_apprentice_edit_fails_when_both_phases_unparsable(tmp_path: Path) -> No
     assert report.gate == "FAIL"
     assert "unparsable" in report.failure_detail
     assert len(stub.prompts) <= 4
+
+
+# --------------------------------------------------------------------------- #
+# 22.5/FA-2: internal apprentice tool-budget metering (generation calls)
+# --------------------------------------------------------------------------- #
+_GREET = "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n"
+_GREET_PATCH = {
+    "op": "patch",
+    "path": "greet.py",
+    "old_string": "def greet(name: str) -> str:\n    return f'Hello, {name}!'",
+    "new_string": (
+        "def greet(name: str) -> str:\n    return f'Hello, {name}!'\n\n\n"
+        "def farewell(name: str) -> str:\n    return f'Goodbye, {name}!'"
+    ),
+}
+
+
+def _greet_repo(tmp_path: Path) -> Path:
+    repo = _git_repo(tmp_path)
+    (repo / "greet.py").write_text(_GREET, encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "greet"], check=True, capture_output=True
+    )
+    return repo
+
+
+def _three_call_stub() -> _StubLLM:
+    """Two garbage answers, then a valid patch: success needs a 3rd call."""
+    return _StubLLM(["no json phase one", "no json phase two", _edits_json([_GREET_PATCH])])
+
+
+def test_apprentice_edit_refuses_call_over_tool_budget(tmp_path: Path, monkeypatch) -> None:
+    repo = _greet_repo(tmp_path)
+    stub = _three_call_stub()
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    report = run_apprentice_edit(
+        repo, [], "add farewell", llm=stub, run_review_flag=True, tool_budget=2
+    )
+    assert report.gate == "FAIL", report.failure_detail
+    assert "tool_budget_exceeded" in report.failure_detail
+    assert "used=2" in report.failure_detail
+    assert "limit=2" in report.failure_detail
+    assert report.effective_tool_budget == 2
+    assert "tool_budget_used=2" in report.caveats
+    assert len(stub.prompts) == 2  # the 3rd generation was refused, never made
+    assert report.changed_paths == ()
+    assert (repo / "greet.py").read_text(encoding="utf-8") == _GREET  # nothing written
+
+
+def test_apprentice_edit_under_tool_budget_passes(tmp_path: Path, monkeypatch) -> None:
+    repo = _greet_repo(tmp_path)
+    stub = _three_call_stub()
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+    report = run_apprentice_edit(
+        repo, [], "add farewell", llm=stub, run_review_flag=True, tool_budget=3
+    )
+    assert report.gate == "PASS", report.failure_detail
+    assert report.effective_tool_budget == 3
+    assert "tool_budget_used=3" in report.caveats
+    assert len(stub.prompts) == 3
+    assert report.changed_paths == ("greet.py",)
+
+
+def test_apprentice_scaffold_refuses_call_over_tool_budget(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    stub = _StubLLM(
+        [
+            _file("VALUE = 41\n"),
+            _file("import app\n\ndef test_value():\n    assert app.VALUE == 41\n"),
+        ]
+    )
+    report = run_apprentice(
+        repo, ["unused"], "build a minimal module", run_review_flag=False, llm=stub, tool_budget=1
+    )
+    assert report.gate == "FAIL", report.failure_detail
+    assert "tool_budget_exceeded" in report.failure_detail
+    assert "used=1" in report.failure_detail
+    assert "limit=1" in report.failure_detail
+    assert report.effective_tool_budget == 1
+    assert len(stub.prompts) == 1  # second planned file's call was refused
+    assert not (repo / "app.py").exists()  # coding agent never ran: nothing written
+
+
+def test_orchestration_threads_tool_budget_into_apprentice_lane(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from agency.forge.orchestration import BlacksmithOps, JobState
+
+    repo = _greet_repo(tmp_path)
+    stub = _three_call_stub()
+    monkeypatch.setattr(apprentice_module, "build_apprentice_llm", lambda: stub)
+    monkeypatch.setattr(apprentice_module, "run_review", lambda *a, **k: _pass_review())
+
+    striker_kwargs: list[dict[str, object]] = []
+
+    def fake_striker(*_args: object, **kwargs: object) -> object:
+        striker_kwargs.append(dict(kwargs))
+        return _fake_report().model_copy(
+            update={
+                "gate": "FAIL",
+                "exit_code": 1,
+                "failure_detail": "striker stub failed",
+            }
+        )
+
+    ops = BlacksmithOps(tmp_path / "queue.db", runner=fake_striker)
+    try:
+        job = ops.submit(
+            "Code: add farewell",
+            "add farewell to greet.py",
+            str(repo),
+            role="apprentice",
+            route="standard",
+            scope="docs",
+            tool_budget=2,
+        )
+        outcome = ops.dispatch_next()
+        assert outcome is not None and outcome.job_id == job.job_id
+        assert outcome.state not in (JobState.AWAITING_HUMAN, JobState.PASSED), (
+            outcome.failure_detail
+        )
+        # Plumbing, not just a unit: effective budget 2 reached the apprentice
+        # lane, so its 3rd generation was refused before being made.
+        assert len(stub.prompts) == 2
+        assert "tool_budget_exceeded" in (outcome.failure_detail or "")
+        assert "used=2" in (outcome.failure_detail or "")
+        assert "limit=2" in (outcome.failure_detail or "")
+        assert (repo / "greet.py").read_text(encoding="utf-8") == _GREET
+    finally:
+        ops.close()

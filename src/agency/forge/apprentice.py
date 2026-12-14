@@ -25,6 +25,8 @@ from uuid import uuid4
 
 import structlog
 
+from agency.forge.apprentice_policy import DEFAULT_TOOL_BUDGET_CAP, ToolBudgetMeter
+from agency.forge.apprentice_policy import tool_budget as _policy_tool_budget
 from agency.forge.checkpoints import CheckpointStore, digest_matches
 from agency.forge.coding_agent import MAX_EDITS, run_coding_agent
 from agency.forge.external_agent import ExternalAgentReport, _failure_detail
@@ -447,6 +449,23 @@ def build_apprentice_llm() -> Any | None:
         return None
 
 
+def _budget_meter(requested: int) -> ToolBudgetMeter:
+    """Meter for one run: the policy cap applied to the requested budget.
+
+    One metered unit is one LLM generation call — the apprentice loop's tool
+    invocation (policy: "at most N tool calls"). 0 means unset and falls back
+    to the default cap, mirroring the external runner's convention.
+    """
+    return ToolBudgetMeter(_policy_tool_budget("apprentice", requested or DEFAULT_TOOL_BUDGET_CAP))
+
+
+def _budget_detail(meter: ToolBudgetMeter) -> str:
+    return (
+        "tool_budget_exceeded: apprentice tool call refused before exceeding "
+        f"budget (used={meter.used}, limit={meter.limit})"
+    )
+
+
 def _generate(llm: Any, prompt: str) -> str:
     """Bridge the async LLM adapter from sync code (reviewer's pattern)."""
     reply: str
@@ -659,13 +678,16 @@ def run_apprentice(
     contract_sha256: str = "",
     attempt_no: int = 0,
     lease_gen: int = 0,
+    tool_budget: int = DEFAULT_TOOL_BUDGET_CAP,
     **kwargs: Any,
 ) -> ExternalAgentReport:
     """One apprentice build: LLM files -> gated coding agent -> LLM review.
 
     Signature-compatible with the external-agent runner so BlacksmithOps can
     dispatch apprentices exactly like strikers; ``command`` is accepted but
-    ignored (the apprentice is in-process).
+    ignored (the apprentice is in-process). ``tool_budget`` meters LLM
+    generation calls: the call that would exceed the (policy-capped) budget
+    is refused before it is made and the run fails honestly.
     """
     del command  # in-process builder; the CLI command does not apply
     real_repo = Path(repo_root)
@@ -673,12 +695,14 @@ def run_apprentice(
     created_at = datetime.now(UTC)
     model_name = ""
     provider_name = ""
+    meter = _budget_meter(tool_budget)
 
     def _fail(detail: str, *, review: ReviewReport | None = None) -> ExternalAgentReport:
         inspection, security = _empty_reports(real_repo)
         caveats = list(_BASE_CAVEATS)
         if review is not None:
             caveats = [c for c in caveats if c != "review_not_run"]
+        caveats.append(f"tool_budget_used={meter.used}")
         return ExternalAgentReport(
             report_id=report_id,
             created_at=created_at,
@@ -694,6 +718,7 @@ def run_apprentice(
             exit_code=1,
             changed_paths=(),
             failure_detail=detail[:500],
+            effective_tool_budget=meter.limit,
             inspection=inspection,
             security=security,
             review=review,
@@ -746,6 +771,8 @@ def run_apprentice(
         response: str | None = None
         last_error: str | None = None
         for attempt in range(2):
+            if not meter.acquire():
+                return _fail(f"{path}: {_budget_detail(meter)}")
             try:
                 response = _generate(llm, prompt)
                 last_error = None
@@ -826,11 +853,12 @@ def run_apprentice(
             exit_code=1,
             changed_paths=applied_paths,
             failure_detail=_failure_detail(detail, "", limit=500) or detail[:500],
+            effective_tool_budget=meter.limit,
             inspection=inspection,
             security=security,
             tests=coding.tests,
             gate="FAIL",
-            caveats=_BASE_CAVEATS,
+            caveats=(*_BASE_CAVEATS, f"tool_budget_used={meter.used}"),
         )
 
     review: ReviewReport | None = None
@@ -865,6 +893,7 @@ def run_apprentice(
         caveats = [c for c in caveats if c != "review_not_run"]
     if review_error:
         caveats.append("review_error")
+    caveats.append(f"tool_budget_used={meter.used}")
 
     report = ExternalAgentReport(
         report_id=report_id,
@@ -881,6 +910,7 @@ def run_apprentice(
         exit_code=0 if overall == "PASS" else 1,
         changed_paths=applied_paths,
         failure_detail=review_note,
+        effective_tool_budget=meter.limit,
         inspection=coding.inspection,
         security=coding.security,
         tests=coding.tests,
@@ -939,6 +969,7 @@ def run_apprentice_edit(
     contract_sha256: str = "",
     attempt_no: int = 0,
     lease_gen: int = 0,
+    tool_budget: int = DEFAULT_TOOL_BUDGET_CAP,
     **kwargs: Any,
 ) -> ExternalAgentReport:
     """Apprentice edit lane: LLM bounded edits -> gated coding agent -> review.
@@ -951,6 +982,9 @@ def run_apprentice_edit(
     bounded ``{"files": [...]}`` shape converted to ``write_file`` edits.
     Signature-compatible with the runner so Blacksmith can dispatch
     apprentice jobs of any class through it; ``command`` is ignored.
+    ``tool_budget`` meters LLM generation calls: the call that would exceed
+    the (policy-capped) budget is refused before it is made, so no file is
+    ever partially written at the refusal boundary.
     """
     del command, kwargs
     real_repo = Path(repo_root)
@@ -958,6 +992,7 @@ def run_apprentice_edit(
     created_at = datetime.now(UTC)
     model_name = ""
     provider_name = ""
+    meter = _budget_meter(tool_budget)
 
     def _fail(detail: str) -> ExternalAgentReport:
         inspection, security = _empty_reports(real_repo)
@@ -976,10 +1011,11 @@ def run_apprentice_edit(
             exit_code=1,
             changed_paths=(),
             failure_detail=detail[:500],
+            effective_tool_budget=meter.limit,
             inspection=inspection,
             security=security,
             gate="FAIL",
-            caveats=_BASE_CAVEATS,
+            caveats=(*_BASE_CAVEATS, f"tool_budget_used={meter.used}"),
         )
 
     llm = llm if llm is not None else build_apprentice_llm()
@@ -1019,10 +1055,17 @@ def run_apprentice_edit(
     )
     edits: list[dict[str, str]] | None = None
     saw_response = False
+    budget_refused = False
     last_error: str | None = None
 
     def _call(prompt: str) -> str | None:
-        nonlocal last_error, saw_response
+        nonlocal last_error, saw_response, budget_refused
+        if not meter.acquire():
+            budget_refused = True
+            logger.warning(
+                "forge.apprentice_tool_budget_refused", used=meter.used, limit=meter.limit
+            )
+            return None
         try:
             reply = _generate(llm, prompt)
         except Exception as exc:  # noqa: BLE001 - provider bursts fail honestly
@@ -1065,7 +1108,7 @@ def run_apprentice_edit(
     # Phase 2 (files, up to 2 calls): multi-file creation through the edit
     # contract reliably returned prose/partial JSON live, so ask for the
     # scaffold lane's bounded {"files": [...]} shape instead.
-    if edits is None:
+    if edits is None and not budget_refused:
         for attempt in range(2):
             response = _call(f"{base_prompt}{_FILE_PHASE_CONTRACT}")
             if response is not None:
@@ -1076,12 +1119,16 @@ def run_apprentice_edit(
                 edits = _parse_edits(response)
                 if edits is not None:
                     break
+            if budget_refused:
+                break
             if attempt == 0:
                 import time as _time
 
                 _time.sleep(_FILE_RETRY_DELAY_S)
 
     if edits is None:
+        if budget_refused:
+            return _fail(_budget_detail(meter))
         if last_error is not None and not saw_response:
             return _fail(last_error)
         return _fail("apprentice returned unparsable output (edit contract)")
@@ -1140,11 +1187,12 @@ def run_apprentice_edit(
             exit_code=1,
             changed_paths=applied_paths,
             failure_detail=_failure_detail(detail, "", limit=500) or detail[:500],
+            effective_tool_budget=meter.limit,
             inspection=inspection,
             security=security,
             tests=coding.tests,
             gate="FAIL",
-            caveats=_BASE_CAVEATS,
+            caveats=(*_BASE_CAVEATS, f"tool_budget_used={meter.used}"),
         )
 
     review: ReviewReport | None = None
@@ -1177,6 +1225,7 @@ def run_apprentice_edit(
         caveats = [c for c in caveats if c != "review_not_run"]
     if review_error:
         caveats.append("review_error")
+    caveats.append(f"tool_budget_used={meter.used}")
 
     report = ExternalAgentReport(
         report_id=report_id,
@@ -1193,6 +1242,7 @@ def run_apprentice_edit(
         exit_code=0 if overall == "PASS" else 1,
         changed_paths=applied_paths,
         failure_detail=review_note,
+        effective_tool_budget=meter.limit,
         inspection=coding.inspection,
         security=coding.security,
         tests=coding.tests,
