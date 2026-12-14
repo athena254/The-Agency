@@ -932,10 +932,11 @@ class IntakeDispatcher:
             test_paths = [str(item)[:1000] for item in json.loads(row.get("test_paths") or "[]")][
                 :16
             ]
-            acceptance_ids = tuple(
-                str(item)[:64] for item in json.loads(row.get("acceptance_ids") or "[]")
-            )[:16]
-            contract = str(row.get("contract_sha256") or "")
+            # Intake never mints authorization from agent-supplied strings:
+            # no authorize_code and no forwarded contract/acceptance_ids.
+            # The job queues code-scope without a contract, so dispatch
+            # blocks awaiting owner authorization via the owner forge_api
+            # path. Agent-supplied fields stay stored/visible in intake.
             payload = ForgeJobRequest(
                 request_id=bound,
                 title=str(row["title"])[:200],
@@ -943,22 +944,16 @@ class IntakeDispatcher:
                 acceptance=acceptance,
                 test_paths=test_paths,
                 language="",
-                authorize_code=bool(
-                    test_paths and acceptance and all(x.strip() for x in acceptance)
-                )
-                and not contract,
+                authorize_code=False,
             )
             fingerprint = canonical_digest(payload.model_dump(mode="json"))
-            submit_kwargs: dict[str, Any] = {"scope": "code"}
-            if contract:
-                submit_kwargs["contract_sha256"] = contract
-                submit_kwargs["acceptance_ids"] = acceptance_ids
-            elif payload.authorize_code:
-                submit_kwargs["approving_owner"] = principal.owner_id
             job, _ = _call(
                 request,
                 lambda gateway: gateway.submit(
-                    request_id=bound, fingerprint=fingerprint, payload=payload, **submit_kwargs
+                    request_id=bound,
+                    fingerprint=fingerprint,
+                    payload=payload,
+                    scope="code",
                 ),
             )
             return {"id": job["job_id"], "state": "queued", "output_summary": "work order queued"}

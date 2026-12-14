@@ -420,6 +420,29 @@ def test_submit_explicit_scope_is_honored_and_validated(tmp_path: Path) -> None:
         ops.close()
 
 
+def test_submit_once_rejects_malformed_contract_digest(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        for index, malformed in enumerate(("not-a-digest", "00" * 31, "g" * 64, "a" * 65)):
+            try:
+                ops.submit_once(
+                    request_key=f"malformed-{index}",
+                    fingerprint=f"fp-malformed-{index}",
+                    title="t",
+                    task="task",
+                    repo=FAKE_REPO,
+                    scope="code",
+                    contract_sha256=malformed,
+                )
+            except ValueError:
+                pass
+            else:  # pragma: no cover
+                raise AssertionError(f"malformed contract accepted: {malformed!r}")
+        assert ops.status().total == 0
+    finally:
+        ops.close()
+
+
 def test_derive_intake_scope_code_signals_beat_doc_signals() -> None:
     # Paraphrased code intent (verb + code noun, no article-noun template).
     assert derive_intake_scope("Auth flow", "Write the authentication flow") == "code"

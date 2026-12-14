@@ -703,6 +703,11 @@ class BlacksmithOps:
             or not set(fingerprint) <= allowed
         ):
             raise ValueError("invalid request key or fingerprint")
+        # Choke-point digest validation: a non-empty contract must be exactly
+        # a lowercase 64-hex SHA-256 digest (no silent truncation).
+        normalized_contract = str(contract_sha256 or "").strip()
+        if normalized_contract and re.fullmatch(r"[0-9a-f]{64}", normalized_contract) is None:
+            raise ValueError("contract_sha256 must be a 64-character lowercase hex digest.")
         with self._conn:
             row = self._conn.execute(
                 "SELECT job_id, fingerprint FROM forge_request_keys WHERE request_key = ?",
@@ -722,7 +727,6 @@ class BlacksmithOps:
             normalized_ids = tuple(
                 str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS] for x in acceptance_ids if str(x).strip()
             )[:MAX_ACCEPTANCE_IDS]
-            normalized_contract = str(contract_sha256 or "").strip()[:MAX_CONTRACT_CHARS]
             if scope is not None and scope not in ("docs", "code"):
                 raise ValueError("scope must be 'docs' or 'code'.")
             effective_scope = scope or derive_intake_scope(

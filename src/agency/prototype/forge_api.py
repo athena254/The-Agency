@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import re
 import sqlite3
@@ -66,6 +67,23 @@ class ForgeJobRequest(BaseModel):
 
 class DispatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+def _contract_digest(
+    repo: str,
+    approving_owner: str,
+    criteria: tuple[str, ...],
+    payload: ForgeJobRequest,
+) -> str:
+    """The one server-side contract digest computation (authorize + verify)."""
+    return hashlib.sha256(
+        json.dumps(
+            [repo, approving_owner, criteria, payload.model_dump(mode="json")],
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
 
 
 def _safe_error(exc: Exception) -> str:
@@ -211,20 +229,28 @@ class ForgeGateway:
                 raise PilotError("invalid_request")
             effective_scope = "code"
             criteria = tuple(f"acceptance-{index}" for index, _ in enumerate(payload.acceptance, 1))
-            contract_digest = hashlib.sha256(
-                json.dumps(
-                    [self._repo, approving_owner, criteria, payload.model_dump(mode="json")],
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                    sort_keys=True,
-                ).encode("utf-8")
-            ).hexdigest()
+            contract_digest = _contract_digest(self._repo, approving_owner, criteria, payload)
         elif caller_contract:
+            # A caller-supplied contract is never trusted verbatim: recompute
+            # the expected digest server-side (same computation as the
+            # authorize_code branch) from server-held repo/owner values and
+            # the derived criteria, and compare in constant time. Missing
+            # authorize inputs reject, forcing the authorize_code path.
             if requested_scope == "docs":
                 raise PilotError("invalid_request")
+            if (
+                not approving_owner
+                or not payload.acceptance
+                or not payload.test_paths
+                or not all(item.strip() for item in (*payload.acceptance, *payload.test_paths))
+            ):
+                raise PilotError("invalid_request")
             effective_scope = "code"
-            criteria = caller_ids
-            contract_digest = caller_contract
+            criteria = tuple(f"acceptance-{index}" for index, _ in enumerate(payload.acceptance, 1))
+            expected_digest = _contract_digest(self._repo, approving_owner, criteria, payload)
+            if not hmac.compare_digest(caller_contract.lower(), expected_digest):
+                raise PilotError("invalid_request")
+            contract_digest = expected_digest
         with self._lock:
             try:
                 job, replayed = self._ops.submit_once(

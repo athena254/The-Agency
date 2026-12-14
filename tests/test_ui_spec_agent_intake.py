@@ -740,7 +740,12 @@ async def test_intake_code_without_contract_queues_blocked_job(
         gateway.close()
 
 
-async def test_intake_code_with_contract_binds_it_to_job(concrete: Any, tmp_path: Path) -> None:
+async def test_intake_agent_contract_is_stored_not_trusted_as_authorization(
+    concrete: Any, tmp_path: Path
+) -> None:
+    """Agent-supplied contract fields stay visible in intake, never authorize."""
+    from agency.forge.orchestration import JobState
+    from agency.prototype.agent_intake_api import incoming_view
     from agency.prototype.forge_api import ForgeGateway
 
     contract = "b" * 64
@@ -759,9 +764,44 @@ async def test_intake_code_with_contract_binds_it_to_job(concrete: Any, tmp_path
         result = await IntakeDispatcher().route(request, concrete["owner"], row)
         job = gateway.raw_job(result["id"])
         assert job.scope == "code"
-        assert job.contract_sha256 == contract
-        assert job.acceptance_ids == ("ACC-9",)
+        # No server-verified contract: queued awaiting owner authorization,
+        # so dispatch blocks instead of running on the agent's digest.
+        assert job.contract_sha256 == ""
         assert job.test_paths == ("tests/test_app.py",)
+        blocked = gateway._ops.dispatch_next()
+        assert blocked is not None and blocked.state is JobState.BLOCKED
+        assert "contract" in blocked.failure_detail
+        # The agent-supplied fields remain stored and visible in intake.
+        view = incoming_view(row)
+        assert view["contract_sha256"] == contract
+        assert view["acceptance_ids"] == ["ACC-9"]
+        assert view["test_paths"] == ["tests/test_app.py"]
+    finally:
+        gateway.close()
+
+
+async def test_intake_accept_never_mints_authorize_code_from_agent_fields(
+    concrete: Any, tmp_path: Path
+) -> None:
+    from agency.forge.orchestration import JobState
+    from agency.prototype.forge_api import ForgeGateway
+
+    app = FastAPI()
+    app.state.pilot = make_service(concrete)
+    request = _forge_request(app, tmp_path)
+    # Agent supplies test_paths + acceptance criteria but no verified
+    # contract: route must not mint authorize_code from those strings.
+    row = _intake_row(tmp_path, test_paths=["tests/test_app.py"])
+    gateway = ForgeGateway(tmp_path / "forge.db", tmp_path)
+    app.state.forge_gateway = gateway
+    try:
+        result = await IntakeDispatcher().route(request, concrete["owner"], row)
+        job = gateway.raw_job(result["id"])
+        assert job.scope == "code"
+        assert job.contract_sha256 == ""
+        blocked = gateway._ops.dispatch_next()
+        assert blocked is not None and blocked.state is JobState.BLOCKED
+        assert "contract" in blocked.failure_detail
     finally:
         gateway.close()
 
