@@ -295,6 +295,81 @@ async def test_manager_running_write_fenced_by_stale_lease_gen(
 
 
 @pytest.mark.asyncio
+async def test_claim_task_stamps_lease_and_only_one_winner(tmp_path) -> None:
+    """claim_task CAS-claims one PENDING task by id, stamping owner/gen/expiry."""
+    db = str(tmp_path / "tasks.db")
+    async with (
+        TaskStore(db, owner_id="proc-a", lease_seconds=60) as store_a,
+        TaskStore(db, owner_id="proc-b", lease_seconds=60) as store_b,
+    ):
+        manager_a = TaskManager(store_a)
+        manager_b = TaskManager(store_b)
+        task = await manager_a.create_task(title="t", created_by="u")
+
+        claimed = await manager_a.claim_task(task.task_id)
+        assert claimed is not None
+        assert claimed.status is TaskStatus.RUNNING
+        assert (claimed.lease_owner, claimed.lease_gen) == ("proc-a", 1)
+
+        # Second claim (either process) loses: the task is no longer PENDING.
+        assert await manager_a.claim_task(task.task_id) is None
+        assert await manager_b.claim_task(task.task_id) is None
+        assert await manager_b.claim_task("no-such-task") is None
+
+        seen = await manager_b.get_task(task.task_id)
+        assert seen is not None and seen.status is TaskStatus.RUNNING
+        assert (seen.lease_owner, seen.lease_gen) == ("proc-a", 1)
+
+
+@pytest.mark.asyncio
+async def test_manager_update_status_caller_snapshot_fences_zombie_writer(tmp_path) -> None:
+    """REAL path (no monkeypatching): the claim snapshot captured by the
+    original claimer fences its terminal write after expiry + reclaim,
+    while the live claimer's snapshot terminalizes successfully."""
+    db = str(tmp_path / "tasks.db")
+    async with (
+        TaskStore(db, owner_id="proc-a", lease_seconds=1) as store_a,
+        TaskStore(db, owner_id="proc-b", lease_seconds=60) as store_b,
+    ):
+        manager_a = TaskManager(store_a)
+        manager_b = TaskManager(store_b)
+        task = await manager_a.create_task(title="t", created_by="u")
+        claimed_a = await manager_a.take_next_pending()
+        assert claimed_a is not None
+        assert (claimed_a.lease_owner, claimed_a.lease_gen) == ("proc-a", 1)
+
+        await asyncio.sleep(1.1)  # proc-a's lease lapses; its claimer is a zombie
+        assert await store_b.requeue_running(note="recover", expired_only=True) == 1
+        claimed_b = await manager_b.take_next_pending()
+        assert claimed_b is not None
+        assert (claimed_b.lease_owner, claimed_b.lease_gen) == ("proc-b", 2)
+
+        # Zombie terminal write carrying ITS claim snapshot: refused stale.
+        with pytest.raises(ValueError, match="stale task write"):
+            await manager_a.update_status(
+                task.task_id,
+                TaskStatus.COMPLETED,
+                output={"summary": "zombie"},
+                expected_lease_owner=claimed_a.lease_owner,
+                expected_lease_gen=claimed_a.lease_gen,
+            )
+        seen = await manager_b.get_task(task.task_id)
+        assert seen is not None and seen.status is TaskStatus.RUNNING and seen.output == {}
+
+        # Live claimer carrying ITS claim snapshot: applies.
+        done = await manager_b.update_status(
+            task.task_id,
+            TaskStatus.COMPLETED,
+            output={"summary": "live"},
+            expected_lease_owner=claimed_b.lease_owner,
+            expected_lease_gen=claimed_b.lease_gen,
+        )
+        assert done.status is TaskStatus.COMPLETED
+        final = await manager_a.get_task(task.task_id)
+        assert final is not None and final.output == {"summary": "live"}
+
+
+@pytest.mark.asyncio
 async def test_pre_lease_gen_database_migrates_and_claims(tmp_path) -> None:
     """Old-schema DB (no lease columns at all) opens unchanged; claims start gen at 1."""
     db = tmp_path / "legacy.db"

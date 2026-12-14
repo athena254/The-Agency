@@ -196,3 +196,104 @@ def test_default_owner_id_is_unique_per_instance() -> None:
     first, second = _default_owner_id(), _default_owner_id()
     assert first != second
     assert ":" in first
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_pending_to_running_stamps_lease(tmp_path) -> None:
+    """Inline execute_task on a PENDING store-backed task claims it with a
+    lease (owner/gen/expiry) instead of a lease-less RUNNING stamp."""
+    from agency.orchestrator import AgencyOrchestrator
+
+    db = str(tmp_path / "tasks.db")
+    store = TaskStore(db, owner_id="proc-orch", lease_seconds=60)
+    await store.initialize()
+    manager = TaskManager(store)
+    orch = AgencyOrchestrator(
+        task_manager=manager, memory_db_path=":memory:", skill_db_path=":memory:"
+    )
+    await orch.start()
+    try:
+        agent = await orch.register_agent(name="analyst", domain="security", capabilities=["x"])
+        task = await orch.submit_task(
+            title="lease me", description="scan it", agent_id=agent.id
+        )
+        seen_at_execution: dict[str, object] = {}
+        real_running = orch._execute_running
+
+        async def spy_running(*args: object, **kwargs: object) -> object:
+            conn = sqlite3.connect(db)
+            try:
+                row = conn.execute(
+                    "SELECT lease_owner, lease_gen, lease_expires_at FROM tasks "
+                    "WHERE task_id = ?",
+                    (task.task_id,),
+                ).fetchone()
+            finally:
+                conn.close()
+            assert row is not None
+            seen_at_execution.update(owner=row[0], gen=row[1], expires=row[2])
+            return await real_running(*args, **kwargs)
+
+        orch._execute_running = spy_running
+        result = await orch.execute_task(task.task_id)
+        assert result.status.value == "completed"
+    finally:
+        await orch.stop()
+        await store.close()
+
+    assert seen_at_execution["owner"] == "proc-orch"
+    assert isinstance(seen_at_execution["gen"], int) and seen_at_execution["gen"] >= 1
+    assert seen_at_execution["expires"] is not None
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_zombie_snapshot_cannot_terminalize_reclaimed_task(
+    tmp_path,
+) -> None:
+    """The orchestrator carries the claim snapshot it was handed: after the
+    task is reclaimed under gen 2, a gen-1 execution's terminal write is
+    refused and the live record stands."""
+    from agency.orchestrator import AgencyOrchestrator
+
+    db = str(tmp_path / "tasks.db")
+    store_a = TaskStore(db, owner_id="proc-a", lease_seconds=60)
+    await store_a.initialize()
+    manager_a = TaskManager(store_a)
+    store_b = TaskStore(db, owner_id="proc-b", lease_seconds=60)
+    await store_b.initialize()
+    manager_b = TaskManager(store_b)
+    orch = AgencyOrchestrator(
+        task_manager=manager_a, memory_db_path=":memory:", skill_db_path=":memory:"
+    )
+    await orch.start()
+    try:
+        agent = await orch.register_agent(name="analyst", domain="security", capabilities=["x"])
+        task = await orch.submit_task(
+            title="doomed", description="scan it", agent_id=agent.id
+        )
+        claimed_a = await manager_a.take_next_pending()
+        assert claimed_a is not None and claimed_a.lease_gen == 1
+
+        # Lease lapses administratively: requeue + reclaim under gen 2.
+        assert await store_b.requeue_running(note="recover", expired_only=False) == 1
+        claimed_b = await manager_b.take_next_pending()
+        assert claimed_b is not None and claimed_b.lease_gen == 2
+
+        with pytest.raises(ValueError, match="stale task write"):
+            await orch.execute_task(claimed_a)
+
+        seen = await manager_b.get_task(task.task_id)
+        assert seen is not None and seen.status is TaskStatus.RUNNING and seen.output == {}
+        await manager_b.update_status(
+            task.task_id,
+            TaskStatus.COMPLETED,
+            output={"summary": "live"},
+            expected_lease_owner=claimed_b.lease_owner,
+            expected_lease_gen=claimed_b.lease_gen,
+        )
+        final = await manager_b.get_task(task.task_id)
+        assert final is not None and final.output == {"summary": "live"}
+    finally:
+        await orch.stop()
+        await store_a.close()
+        await store_b.close()

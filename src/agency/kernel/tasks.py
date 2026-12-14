@@ -169,6 +169,9 @@ class TaskManager:
         self._sequence = 0
         self._lock = asyncio.Lock()
         self._log = structlog.get_logger(__name__)
+        # Claim owner for in-memory claim_task stamps (no store expiry exists
+        # in-memory; owner/gen still fence caller-snapshot writes).
+        self._local_owner_id = f"in-memory:{uuid4().hex[:8]}"
 
     @property
     def store(self) -> TaskStore | None:
@@ -276,6 +279,8 @@ class TaskManager:
         *,
         error: str | None = None,
         output: dict[str, Any] | None = None,
+        expected_lease_owner: str | None = None,
+        expected_lease_gen: int | None = None,
     ) -> Task:
         """Transition a task into a new lifecycle state.
 
@@ -291,6 +296,14 @@ class TaskManager:
         outcome is logged (``task.status_write_yielded``) and the stored
         record is returned — no exception, and no duplicate parent
         notification.
+
+        ``expected_lease_owner`` / ``expected_lease_gen`` fence the write on
+        the *caller's* claim snapshot: when supplied (either one), those
+        values — never a fresh re-read — guard the CAS, so a zombie claimer
+        whose lease expired and was reclaimed cannot terminalize the live
+        attempt. When not supplied, the values read here guard the write
+        (compat for API PATCH and other by-id writers; that path still
+        re-reads at write time and is a known residual).
 
         When the task is a child (``parent_id`` set) and the target state is
         terminal, the result is also recorded on the parent's task record as
@@ -310,15 +323,27 @@ class TaskManager:
         if current is None:
             raise KeyError(f"unknown task {task_id!r}")
         self._assert_transition(current.status, status)
+        # Caller-supplied claim snapshot wins over the fresh re-read: the
+        # re-read alone always compares the current generation against
+        # itself, so a reclaimed zombie would fence with the live gen.
+        supplied = expected_lease_owner is not None or expected_lease_gen is not None
         applied = False
         async with self._lock:
             if self._store is not None:
                 # Fence lease-carrying / RUNNING-origin writes on the claim
-                # generation read here: a snapshot taken under an older
+                # generation: the caller's snapshot when supplied, else the
+                # generation read here. A snapshot taken under an older
                 # generation (zombie claimer) is refused STALE at the store
                 # even though the status has returned to RUNNING under a
                 # newer claim. Records with no lease pass no lease guard.
-                has_lease = current.lease_owner is not None or current.status is TaskStatus.RUNNING
+                if supplied:
+                    fence_owner, fence_gen = expected_lease_owner, expected_lease_gen
+                else:
+                    has_lease = (
+                        current.lease_owner is not None or current.status is TaskStatus.RUNNING
+                    )
+                    fence_owner = current.lease_owner if has_lease else None
+                    fence_gen = current.lease_gen if has_lease else None
                 outcome = await self._store.update_task(
                     task_id,
                     status=status,
@@ -326,18 +351,23 @@ class TaskManager:
                     output=output,
                     set_error=error is not None,
                     expected_status=current.status,
-                    expected_lease_owner=current.lease_owner if has_lease else None,
-                    expected_lease_gen=current.lease_gen if has_lease else None,
+                    expected_lease_owner=fence_owner,
+                    expected_lease_gen=fence_gen,
                 )
                 if outcome is TaskWriteResult.MISSING:
                     raise KeyError(f"unknown task {task_id!r}")
                 if outcome is TaskWriteResult.STALE:
                     fresh = await self._store.get_task(task_id)
                     actual = fresh.status.value if fresh is not None else "gone"
+                    lease_note = (
+                        f"; lease snapshot (owner={fence_owner!r}, gen={fence_gen!r}) is stale"
+                        if supplied
+                        else ""
+                    )
                     raise ValueError(
                         f"stale task write: {task_id!r} is {actual!r}, not "
                         f"{current.status.value!r}; transition to "
-                        f"{status.value!r} refused"
+                        f"{status.value!r} refused{lease_note}"
                     )
                 applied = outcome is TaskWriteResult.APPLIED
                 if not applied:
@@ -351,6 +381,21 @@ class TaskManager:
             else:
                 applied = True
                 task = self._tasks.get(task_id)
+                if task is not None and supplied:
+                    lease_stale = (
+                        expected_lease_owner is not None
+                        and task.lease_owner != expected_lease_owner
+                    ) or (
+                        expected_lease_gen is not None and task.lease_gen != expected_lease_gen
+                    )
+                    if lease_stale:
+                        raise ValueError(
+                            f"stale task write: {task_id!r} lease snapshot "
+                            f"(owner={expected_lease_owner!r}, gen={expected_lease_gen!r}) "
+                            f"does not match current lease "
+                            f"(owner={task.lease_owner!r}, gen={task.lease_gen!r}); "
+                            f"transition to {status.value!r} refused"
+                        )
                 if task is not None and task.status is not current.status:
                     # Without a store, ``current`` is the live cached object;
                     # its status moved while we awaited the lock (the store
@@ -481,6 +526,35 @@ class TaskManager:
             self._tasks[entry.task.task_id].updated_at = utcnow()
         self._log.info("task.taken", task_id=entry.task.task_id, priority=entry.priority)
         return entry.task
+
+    async def claim_task(self, task_id: str) -> Task | None:
+        """Claim one specific PENDING task (PENDING -> RUNNING with lease).
+
+        Inline executors use this instead of a lease-less
+        ``update_status(task_id, RUNNING)`` stamp, so the RUNNING row carries
+        an owner/gen/expiry the recovery sweep respects and terminal writes
+        can fence on. Returns the claimed task, or ``None`` when the task is
+        missing or no longer PENDING (another claimer won — the caller must
+        not execute as owner).
+        """
+        if self._store is not None:
+            task = await self._store.claim_task(task_id)
+            if task is not None:
+                async with self._lock:
+                    self._tasks[task.task_id] = task
+                self._log.info("task.claimed", task_id=task.task_id)
+            return task
+        async with self._lock:
+            task = self._tasks.get(task_id)
+            if task is None or task.status is not TaskStatus.PENDING:
+                return None
+            self._drop_from_pending(task_id)
+            task.status = TaskStatus.RUNNING
+            task.lease_owner = self._local_owner_id
+            task.lease_gen += 1
+            task.updated_at = utcnow()
+        self._log.info("task.claimed", task_id=task.task_id)
+        return task
 
     # ------------------------------------------------------------------ #
     # Internals

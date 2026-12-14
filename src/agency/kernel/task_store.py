@@ -495,6 +495,60 @@ class TaskStore:
         task.messages = await self.list_messages(task.task_id)
         return task
 
+    async def claim_task(self, task_id: str) -> Task | None:
+        """Atomically claim one PENDING task by id (PENDING -> RUNNING).
+
+        Same transaction discipline and lease stamp as
+        :meth:`claim_next_pending` (owner, expiry, ``lease_gen`` bump), but
+        addressed to a specific task — inline executors use it instead of a
+        lease-less status write. Returns the claimed task, or ``None`` when
+        the row is missing or no longer PENDING (another claimer won).
+        """
+
+        await self.initialize()
+        conn = self.connection
+        async with self._tx_lock:  # serialize with the other explicit transactions
+            await conn.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = await conn.execute(
+                    f"SELECT {_TASK_COLUMNS} FROM tasks WHERE task_id = ? AND status = ?",
+                    (task_id, TaskStatus.PENDING.value),
+                )
+                row = await cursor.fetchone()
+                if row is None:
+                    await conn.execute("COMMIT")
+                    return None
+                now = utcnow()
+                lease_expires_at = _iso(now + timedelta(seconds=self._lease_seconds))
+                lease_gen = int(row["lease_gen"] or 0) + 1
+                await conn.execute(
+                    "UPDATE tasks SET status = ?, updated_at = ?, lease_owner = ?, "
+                    "lease_expires_at = ?, lease_gen = ? WHERE task_id = ? AND status = ?",
+                    (
+                        TaskStatus.RUNNING.value,
+                        _iso(now),
+                        self._owner_id,
+                        lease_expires_at,
+                        lease_gen,
+                        row["task_id"],
+                        TaskStatus.PENDING.value,
+                    ),
+                )
+                await conn.execute("COMMIT")
+            except BaseException:
+                try:
+                    await conn.execute("ROLLBACK")
+                except aiosqlite.Error:
+                    pass
+                raise
+        task = _task_from_row(row)
+        task.status = TaskStatus.RUNNING
+        task.lease_owner = self._owner_id
+        task.lease_gen = lease_gen
+        task.updated_at = now
+        task.messages = await self.list_messages(task.task_id)
+        return task
+
     async def heartbeat(self, task_ids: Sequence[str]) -> int:
         """Renew the lease on ``task_ids`` claimed by this store's owner.
 

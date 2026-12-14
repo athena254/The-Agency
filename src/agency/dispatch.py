@@ -33,7 +33,10 @@ _TERMINAL: Final[frozenset[TaskStatus]] = frozenset(
     {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.BLOCKED}
 )
 
-ExecuteFn = Callable[[str], Awaitable[object]]
+# The executor receives the *claimed* Task (RUNNING, lease stamped at
+# claim) so its terminal writes can fence on the claim snapshot
+# (``lease_owner``/``lease_gen``) instead of a fresh re-read.
+ExecuteFn = Callable[[Task], Awaitable[object]]
 
 
 class TaskDispatcher:
@@ -179,7 +182,7 @@ class TaskDispatcher:
 
         async def runner() -> None:
             try:
-                await self._execute(task.task_id)
+                await self._execute(task)
             except asyncio.CancelledError:
                 raise
             except Exception:  # execute_fn owns task status

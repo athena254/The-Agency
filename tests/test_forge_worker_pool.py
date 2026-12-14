@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from agency.forge.worker_pool import DEFAULT_WORKERS, FactoryQueueFull, FactoryWorkerPool
-from agency.kernel.tasks import TaskManager, TaskStatus
+from agency.kernel.tasks import Task, TaskManager, TaskStatus
 
 
 def test_defaults_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -25,9 +25,9 @@ def test_submit_claims_and_completes() -> None:
         manager = TaskManager()
         seen: list[str] = []
 
-        async def execute(task_id: str) -> None:
-            seen.append(task_id)
-            await manager.update_status(task_id, TaskStatus.COMPLETED)
+        async def execute(task: Task) -> None:
+            seen.append(task.task_id)
+            await manager.update_status(task.task_id, TaskStatus.COMPLETED)
 
         pool = FactoryWorkerPool(manager, execute, max_workers=2, poll_interval=0.01)
         task = await pool.submit(created_by="test", title="one")
