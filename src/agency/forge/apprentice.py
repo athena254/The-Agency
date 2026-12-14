@@ -25,9 +25,10 @@ from uuid import uuid4
 
 import structlog
 
+from agency.forge.checkpoints import CheckpointStore, digest_matches
 from agency.forge.coding_agent import MAX_EDITS, run_coding_agent
 from agency.forge.external_agent import ExternalAgentReport, _failure_detail
-from agency.forge.inspection import MAX_FILES, inspect_changes
+from agency.forge.inspection import MAX_FILE_BYTES, MAX_FILES, inspect_changes
 from agency.forge.pipeline import CAVEATS as _PIPELINE_CAVEATS
 from agency.forge.reviewer import ReviewReport, build_hermes_judge, run_review
 from agency.forge.security_scan import scan_changes
@@ -568,6 +569,77 @@ def _empty_reports(root: Path) -> tuple[Any, Any]:
     return inspect_changes(root, []), scan_changes(root, [])
 
 
+def _checkpoint_binding(store: Any, job_id: str, contract_sha256: str) -> bool:
+    """Checkpoints exist only bound to a job AND an approved contract."""
+    return (
+        store is not None
+        and bool(str(job_id or "").strip())
+        and bool(str(contract_sha256 or "").strip())
+    )
+
+
+def _replay_checkpoint(
+    store: CheckpointStore | None, job_id: str, contract_sha256: str, step_key: str
+) -> str | None:
+    """Verified, digest-valid checkpoint content for one step, else None.
+
+    A digest mismatch or unverified row is refused (logged) and the caller
+    regenerates the step — replay never trusts stored bytes blindly.
+    """
+    if not _checkpoint_binding(store, job_id, contract_sha256):
+        return None
+    assert store is not None
+    checkpoint = store.load(job_id, contract_sha256, step_key)
+    if checkpoint is None:
+        return None
+    if not checkpoint.verified or not digest_matches(checkpoint):
+        logger.warning(
+            "forge.apprentice_checkpoint_refused",
+            file=step_key,
+            verified=checkpoint.verified,
+            digest_ok=digest_matches(checkpoint),
+        )
+        return None
+    if len(checkpoint.content.encode("utf-8")) > MAX_FILE_BYTES:
+        logger.warning("forge.apprentice_checkpoint_oversized", file=step_key)
+        return None
+    return checkpoint.content
+
+
+def _record_checkpoint(
+    store: CheckpointStore | None,
+    *,
+    job_id: str,
+    contract_sha256: str,
+    step_key: str,
+    content: str,
+    attempt_no: int,
+    lease_gen: int,
+) -> None:
+    """Record a completed substep; recording never fails the build itself."""
+    if not _checkpoint_binding(store, job_id, contract_sha256):
+        return
+    if len(content.encode("utf-8")) > MAX_FILE_BYTES:
+        return
+    assert store is not None
+    try:
+        store.record(
+            job_id=job_id,
+            contract_sha256=contract_sha256,
+            step_key=step_key,
+            content=content,
+            attempt_no=attempt_no,
+            lease_gen=lease_gen,
+            verified=True,
+        )
+    except Exception as exc:  # noqa: BLE001 - checkpointing is best-effort
+        logger.warning(
+            "forge.apprentice_checkpoint_record_failed",
+            file=step_key,
+            error_class=type(exc).__name__,
+        )
+
+
 def run_apprentice(
     repo_root: str | Path,
     command: str | list[str],
@@ -582,6 +654,11 @@ def run_apprentice(
     llm: Any = None,
     language: str = "",
     acceptance: tuple[str, ...] | list[str] = (),
+    checkpoint_store: CheckpointStore | None = None,
+    job_id: str = "",
+    contract_sha256: str = "",
+    attempt_no: int = 0,
+    lease_gen: int = 0,
     **kwargs: Any,
 ) -> ExternalAgentReport:
     """One apprentice build: LLM files -> gated coding agent -> LLM review.
@@ -653,6 +730,14 @@ def run_apprentice(
             files.append((path, static_content))
             logger.info("forge.apprentice_static_file", file=path)
             continue
+        # FM-1 replay: a verified checkpoint for this exact (job, contract,
+        # file) skips the LLM call; its content still goes through the same
+        # gated run_coding_agent batch below in this attempt.
+        replayed = _replay_checkpoint(checkpoint_store, job_id, contract_sha256, path)
+        if replayed is not None:
+            files.append((path, replayed))
+            logger.info("forge.apprentice_checkpoint_replayed", file=path)
+            continue
         prompt = (
             f"{COMPACT_CONTRACT}\nApproved scaffold goal: {goal}\n"
             f"Acceptance criteria:\n{criteria or 'Use the scaffold contract above.'}\n"
@@ -681,6 +766,17 @@ def run_apprentice(
         if content is None:
             return _fail(f"{path}: apprentice returned unparsable output (file contract)")
         files.append((path, content))
+        # The substep's immediate check (parsed per-file contract, bounded)
+        # passed: checkpoint now so a later file's failure cannot lose it.
+        _record_checkpoint(
+            checkpoint_store,
+            job_id=job_id,
+            contract_sha256=contract_sha256,
+            step_key=path,
+            content=content,
+            attempt_no=attempt_no,
+            lease_gen=lease_gen,
+        )
         logger.info("forge.apprentice_file_generated", file=path, chars=len(content))
 
     # run_coding_agent enforces worktree isolation, protected paths, size caps
@@ -838,6 +934,11 @@ def run_apprentice_edit(
     llm: Any = None,
     acceptance: tuple[str, ...] | list[str] = (),
     failure_tail: str = "",
+    checkpoint_store: CheckpointStore | None = None,
+    job_id: str = "",
+    contract_sha256: str = "",
+    attempt_no: int = 0,
+    lease_gen: int = 0,
     **kwargs: Any,
 ) -> ExternalAgentReport:
     """Apprentice edit lane: LLM bounded edits -> gated coding agent -> review.
@@ -935,15 +1036,31 @@ def run_apprentice_edit(
     def _edits_from_files(files: list[tuple[str, str]]) -> list[dict[str, str]]:
         return [{"op": "write_file", "path": path, "content": content} for path, content in files]
 
+    # FM-1 replay (edit lane): verified write_file checkpoints for this exact
+    # (job, contract) replace the LLM calls; they still go through the same
+    # gated run_coding_agent below. Patch ops are never checkpointed (their
+    # old_string anchor is attempt-specific), so an all-patch job simply
+    # regenerates here as before.
+    if _checkpoint_binding(checkpoint_store, job_id, contract_sha256):
+        assert checkpoint_store is not None
+        replayed = checkpoint_store.load_verified(job_id, contract_sha256)
+        if replayed:
+            edits = [
+                {"op": "write_file", "path": path, "content": cp.content}
+                for path, cp in sorted(replayed.items())
+            ]
+            logger.info("forge.apprentice_checkpoints_replayed", files=len(edits))
+
     # Phase 1 (patch, one call): patch-style single edits to existing files
     # work live; a {"files": [...]} reply to the same prompt is accepted too.
-    response = _call(f"{base_prompt}{_EDIT_CONTRACT}")
-    if response is not None:
-        edits = _parse_edits(response)
-        if edits is None:
-            parsed_files = _parse_files(response)
-            if parsed_files is not None:
-                edits = _edits_from_files(parsed_files)
+    if edits is None:
+        response = _call(f"{base_prompt}{_EDIT_CONTRACT}")
+        if response is not None:
+            edits = _parse_edits(response)
+            if edits is None:
+                parsed_files = _parse_files(response)
+                if parsed_files is not None:
+                    edits = _edits_from_files(parsed_files)
 
     # Phase 2 (files, up to 2 calls): multi-file creation through the edit
     # contract reliably returned prose/partial JSON live, so ask for the
@@ -968,6 +1085,20 @@ def run_apprentice_edit(
         if last_error is not None and not saw_response:
             return _fail(last_error)
         return _fail("apprentice returned unparsable output (edit contract)")
+
+    # FM-1: parsed write_file ops are completed substeps; checkpoint each so a
+    # failed gate/attempt can replay them without another LLM call.
+    for edit in edits:
+        if edit.get("op") == "write_file":
+            _record_checkpoint(
+                checkpoint_store,
+                job_id=job_id,
+                contract_sha256=contract_sha256,
+                step_key=str(edit.get("path", "")),
+                content=str(edit.get("content", "")),
+                attempt_no=attempt_no,
+                lease_gen=lease_gen,
+            )
 
     try:
         coding = run_coding_agent(
