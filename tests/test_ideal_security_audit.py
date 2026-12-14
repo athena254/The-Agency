@@ -33,7 +33,7 @@ def _finding(
     )
 
 
-def _scanner(findings=(), gate="PASS") -> Callable:
+def _scanner(findings=(), gate="PASS", baselined=(), note="") -> Callable:
     def scan(root, changed_paths):
         return SecurityReport(
             report_id="scan-test",
@@ -41,8 +41,10 @@ def _scanner(findings=(), gate="PASS") -> Callable:
             root=str(root),
             gate=gate,
             findings=tuple(findings),
+            baselined_findings=tuple(baselined),
             scanned_files=len(changed_paths),
             skipped_files=0,
+            note=note or "Heuristic static scan; not a certified security review.",
         )
 
     return scan
@@ -110,6 +112,49 @@ def test_path_and_finding_caps_are_recorded(tmp_path: Path) -> None:
     assert len(report.findings) == 3
     assert any("paths_capped" in e for e in report.phases[0].evidence)
     assert any("findings_capped" in e for e in report.phases[2].evidence)
+
+
+def test_scan_gate_fail_with_zero_blocking_findings_fails_audit(tmp_path: Path) -> None:
+    # baseline_invalid on a clean tree: scan gate FAIL, no blocking findings.
+    report = run_security_audit(
+        tmp_path,
+        ["a.py"],
+        scanner=_scanner(gate="FAIL", note="baseline_invalid: invalid_json; heuristic"),
+    )
+
+    assert report.gate == "FAIL"
+    assert report.findings == ()
+    assert any("baseline_invalid" in c for c in report.caveats)
+
+
+def test_baselined_findings_are_surfaced_in_audit_output(tmp_path: Path) -> None:
+    baselined = _finding(severity="critical")
+    report = run_security_audit(
+        tmp_path,
+        ["a.py"],
+        scanner=_scanner(baselined=[baselined]),
+    )
+
+    assert report.gate == "PASS"
+    assert report.baselined_findings == (baselined,)
+    assert any("baselined_findings" in c for c in report.caveats)
+
+
+def test_malformed_baseline_env_fails_real_audit_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agency.forge.security_scan import SECURITY_BASELINE_ENV
+
+    (tmp_path / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("not json", encoding="utf-8")
+    monkeypatch.setenv(SECURITY_BASELINE_ENV, str(baseline))
+
+    report = run_security_audit(tmp_path, ["ok.py"])
+
+    assert report.gate == "FAIL"
+    assert report.findings == ()
+    assert any("baseline_invalid" in c for c in report.caveats)
 
 
 def test_audit_source_has_no_process_execution() -> None:

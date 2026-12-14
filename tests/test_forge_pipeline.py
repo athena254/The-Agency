@@ -54,12 +54,13 @@ def test_pipeline_security_baseline_allows_adjudicated_finding(tmp_path: Path):
             "rule_id": f.rule_id,
             "path": f.path,
             "message": f.message,
+            "content_sha": f.content_sha,
             "fingerprint": finding_fingerprint(f),
         }
         for f in findings
     ]
     baseline = tmp_path / "baseline.json"
-    baseline.write_text(json.dumps({"version": 1, "findings": entries}), encoding="utf-8")
+    baseline.write_text(json.dumps({"version": 2, "findings": entries}), encoding="utf-8")
     report = run_pipeline(
         tmp_path,
         ["bad.py"],

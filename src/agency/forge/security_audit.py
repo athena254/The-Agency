@@ -60,6 +60,7 @@ class SecurityAuditReport(BaseModel):
     gate: GateStatus
     phases: tuple[AuditPhaseResult, ...]
     findings: tuple[SecurityFinding, ...] = ()
+    baselined_findings: tuple[SecurityFinding, ...] = ()
     caveats: tuple[str, ...] = CAVEATS
 
 
@@ -114,8 +115,27 @@ def run_security_audit(
     evidence["candidate_validation"] += (f"candidates:{len(findings)}",)
     evidence["neutral_reporting"] += ("heuristic_only",)
 
+    baselined = tuple(
+        f for f in scan_report.baselined_findings if f.path.strip() and f.line >= 1
+    )
+    caveats: tuple[str, ...] = CAVEATS
+    if baselined:
+        evidence["candidate_validation"] += (f"baselined:{len(baselined)}",)
+        caveats += (f"baselined_findings:{len(baselined)}",)
+    # Fail-closed on the scan's own gate: a FAIL with zero blocking findings
+    # (e.g. baseline_invalid on a clean tree) must not re-derive to PASS here.
+    scan_gate_failed = scan_report.gate == "FAIL"
+    if scan_gate_failed:
+        caveats += ("scan_gate_fail",)
+        evidence["coverage_led_hunting"] += ("scan_gate:FAIL",)
+        if "baseline_invalid" in scan_report.note:
+            caveats += ("baseline_invalid",)
+            evidence["coverage_led_hunting"] += ("baseline_invalid",)
+
     gate: GateStatus = (
-        "FAIL" if any(f.severity in ("high", "critical") for f in findings) else "PASS"
+        "FAIL"
+        if scan_gate_failed or any(f.severity in ("high", "critical") for f in findings)
+        else "PASS"
     )
     phases = tuple(
         AuditPhaseResult(
@@ -136,9 +156,14 @@ def run_security_audit(
         gate=gate,
         phases=phases,
         findings=findings,
-        caveats=CAVEATS,
+        baselined_findings=baselined,
+        caveats=caveats,
     )
     restored = SecurityAuditReport.model_validate_json(report.model_dump_json())
-    if restored.findings != report.findings or restored.phases != report.phases:
+    if (
+        restored.findings != report.findings
+        or restored.baselined_findings != report.baselined_findings
+        or restored.phases != report.phases
+    ):
         raise RuntimeError("record verification failed: report did not survive round-trip")
     return report

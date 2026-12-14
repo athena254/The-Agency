@@ -10,10 +10,17 @@ A ``PASS`` means no HIGH/CRITICAL findings were raised; it never authorizes
 merge or deploy on its own.
 
 Adjudicated baseline (FM-2): an optional versioned JSON file suppresses
-*blocking* on previously adjudicated findings only. Schema (version 1)::
+*blocking* on previously adjudicated findings only. Schema (version 2)::
 
-    {"version": 1, "findings": [{"rule_id": "...", "path": "...",
-     "message": "...", "fingerprint": "<64-hex sha256>"}]}
+    {"version": 2, "findings": [{"rule_id": "...", "path": "...",
+     "message": "...", "content_sha": "<64-hex sha256 of the whitespace-"
+     "normalized source line, or ''>",
+     "fingerprint": "<64-hex sha256>"}]}
+
+Only the exact current version is accepted. Version 1 baselines (which had
+no occurrence component, so every occurrence of a rule in a file shared one
+fingerprint) are invalidated fail-closed as ``unsupported_version``; no v1
+baseline is committed in this repo, so none needs migration here.
 
 Load it via the ``baseline_path`` argument or the
 ``AGENCY_FORGE_SECURITY_BASELINE`` environment variable. No baseline
@@ -54,7 +61,7 @@ Severity = Literal["low", "medium", "high", "critical"]
 ScanGate = Literal["PASS", "FAIL"]
 
 SECURITY_BASELINE_ENV = "AGENCY_FORGE_SECURITY_BASELINE"
-_BASELINE_VERSION = 1
+_BASELINE_VERSION = 2
 _MAX_BASELINE_BYTES = 2_000_000
 
 # Dangerous call names (direct, unqualified).
@@ -97,6 +104,10 @@ class SecurityFinding(BaseModel):
     rule_id: str
     severity: Severity
     message: str
+    # sha256 of the whitespace-normalized matched source line ("" when the
+    # line text is unavailable). Defaulted so persisted pre-FM-2 reports
+    # without the field still load.
+    content_sha: str = ""
 
 
 class SecurityReport(BaseModel):
@@ -124,28 +135,56 @@ def _normalize_path(path: str) -> str:
     return normalized
 
 
-def _fingerprint_parts(rule_id: str, path: str, message: str) -> str:
+def _content_sha(line_text: str) -> str:
+    normalized = " ".join(line_text.split())
+    if not normalized:
+        return ""
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _line_text_at(lines: list[str], lineno: int) -> str:
+    if 1 <= lineno <= len(lines):
+        return lines[lineno - 1]
+    return ""
+
+
+def _fingerprint_parts(rule_id: str, path: str, message: str, content_sha: str = "") -> str:
     payload = "\x00".join(
-        [rule_id.strip(), _normalize_path(path), " ".join(message.split())]
+        [rule_id.strip(), _normalize_path(path), " ".join(message.split()), content_sha.strip()]
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def finding_fingerprint(finding: SecurityFinding) -> str:
-    """Stable fingerprint of a finding: rule_id + path + normalized message.
+    """Stable fingerprint: rule_id + path + normalized message + content_sha.
 
-    Line number is deliberately excluded so adjudicated findings do not
-    resurrect when code moves. Tradeoff: the message is the scanner's fixed
-    rule text (the model carries no source snippet), so rewording the
-    offending expression under the same rule in the same file stays
-    baselined, while a changed rule/message or a finding in another file
-    is new and blocks.
+    ``content_sha`` is the hash of the matched source line with whitespace
+    normalized, so different occurrences of the same rule in one file (e.g.
+    ``eval(a)`` vs ``eval(user_input)``) fingerprint differently, while the
+    same normalized line moved to another line number (or re-indented)
+    still matches. Line number is deliberately excluded so adjudicated
+    findings do not resurrect when code moves. Known tradeoff: two
+    occurrences with identical normalized line content in the same file
+    still share one fingerprint, so baselining one suppresses the other;
+    that residual collision is accepted (see FM-2 review notes).
     """
-    return _fingerprint_parts(finding.rule_id, finding.path, finding.message)
+    return _fingerprint_parts(
+        finding.rule_id, finding.path, finding.message, finding.content_sha
+    )
 
 
 def _load_baseline(path: Path) -> set[str]:
     """Return baseline fingerprints, raising ValueError on any problem."""
+    try:
+        st = path.stat()
+    except OSError as exc:
+        raise ValueError("unreadable") from exc
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError("unreadable")
+    # Size-cap BEFORE reading any content: an oversize file is rejected
+    # from stat alone, never loaded into memory.
+    if st.st_size > _MAX_BASELINE_BYTES:
+        raise ValueError("too_large")
     try:
         raw = path.read_bytes()
     except OSError as exc:
@@ -171,15 +210,26 @@ def _load_baseline(path: Path) -> set[str]:
         rule_id = entry.get("rule_id")
         entry_path = entry.get("path")
         message = entry.get("message")
+        if "content_sha" not in entry:
+            raise ValueError("invalid_entry")
+        content_sha = entry.get("content_sha")
         fingerprint = entry.get("fingerprint")
         if not all(
             isinstance(v, str) and v.strip()
             for v in (rule_id, entry_path, message, fingerprint)
         ):
             raise ValueError("invalid_entry")
+        if not isinstance(content_sha, str) or (
+            content_sha != ""
+            and not (
+                len(content_sha) == 64
+                and all(c in "0123456789abcdefABCDEF" for c in content_sha)
+            )
+        ):
+            raise ValueError("invalid_entry")
         assert isinstance(rule_id, str) and isinstance(entry_path, str)
         assert isinstance(message, str) and isinstance(fingerprint, str)
-        if fingerprint != _fingerprint_parts(rule_id, entry_path, message):
+        if fingerprint != _fingerprint_parts(rule_id, entry_path, message, content_sha):
             raise ValueError("fingerprint_mismatch")
         fingerprints.add(fingerprint)
     return fingerprints
@@ -224,6 +274,7 @@ def _is_test_file(path: str) -> bool:
 
 def _scan_python(path: str, source: str) -> list[SecurityFinding]:
     findings: list[SecurityFinding] = []
+    lines = source.splitlines()
     is_test_file = _is_test_file(path)
     try:
         tree = ast.parse(source, filename=path)
@@ -238,25 +289,29 @@ def _scan_python(path: str, source: str) -> list[SecurityFinding]:
                 rule_id = msg.split()[0]
                 if is_test_file and rule_id in _SUBPROCESS_RULE_IDS:
                     continue
+                _line = getattr(node, "lineno", 1) or 1
                 findings.append(
                     SecurityFinding(
                         path=path,
-                        line=getattr(node, "lineno", 1) or 1,
+                        line=_line,
                         rule_id=rule_id,
                         severity=sev,
                         message=msg,
+                        content_sha=_content_sha(_line_text_at(lines, _line)),
                     )
                 )
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name in ("pickle", "marshal"):
+                    _line = getattr(node, "lineno", 1) or 1
                     findings.append(
                         SecurityFinding(
                             path=path,
-                            line=getattr(node, "lineno", 1) or 1,
+                            line=_line,
                             rule_id="SEC020",
                             severity="medium",
                             message=f"SEC020 import of {alias.name} (review usage)",
+                            content_sha=_content_sha(_line_text_at(lines, _line)),
                         )
                     )
     # secret patterns (line-based)
@@ -270,6 +325,7 @@ def _scan_python(path: str, source: str) -> list[SecurityFinding]:
                         rule_id=msg.split()[0],
                         severity="high",
                         message=msg,
+                        content_sha=_content_sha(line),
                     )
                 )
     return findings
@@ -414,6 +470,7 @@ def scan_changes(
                                 rule_id=msg.split()[0],
                                 severity="high",
                                 message=msg,
+                                content_sha=_content_sha(line),
                             )
                         )
 
