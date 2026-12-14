@@ -36,6 +36,7 @@ from agency.forge.assignment_policy import (
     validate_forge_assignment,
 )
 from agency.forge.backlog import BacklogStore, slice_prd
+from agency.forge.checkpoints import CheckpointStore
 from agency.forge.cost import CostStore, record_cost
 from agency.forge.evidence import EvidenceReport, EvidenceStore
 from agency.forge.external_agent import ExternalAgentReport, _failure_detail
@@ -396,6 +397,7 @@ class BlacksmithOps:
         lease_ttl_s: float = DEFAULT_LEASE_TTL_S,
         runner_kind: str = RUNNER_EXTERNAL,
         worker_available: Callable[[ForgeJob], tuple[bool, str]] | None = None,
+        checkpoints: CheckpointStore | None = None,
     ) -> None:
         if max_retries < 0 or max_retries > 5:
             raise ValueError("max_retries must be in [0, 5].")
@@ -437,6 +439,11 @@ class BlacksmithOps:
         self._audit_sink = audit_sink
         self._owned: list[Any] = []
         self.evidence = evidence if evidence is not None else self._own(EvidenceStore(":memory:"))
+        # FM-1 checkpoints live in this same jobs db file (own table/connection)
+        # so a fresh BlacksmithOps over the db recovers them after a restart.
+        self.checkpoints = (
+            checkpoints if checkpoints is not None else self._own(CheckpointStore(self._db_path))
+        )
         self.merge_queue = (
             merge_queue if merge_queue is not None else self._own(MergeQueueStore(":memory:"))
         )
@@ -1206,6 +1213,11 @@ class BlacksmithOps:
                             test_paths=list(job.test_paths),
                             language=job.language,
                             acceptance=job.acceptance,
+                            checkpoint_store=self.checkpoints,
+                            job_id=job.job_id,
+                            contract_sha256=job.contract_sha256,
+                            attempt_no=job.attempts,
+                            lease_gen=job.lease_gen,
                         )
                     from agency.forge.apprentice import run_apprentice_edit
 
@@ -1220,6 +1232,11 @@ class BlacksmithOps:
                         language=job.language,
                         acceptance=job.acceptance,
                         failure_tail=job.failure_detail if job.attempts > 1 else "",
+                        checkpoint_store=self.checkpoints,
+                        job_id=job.job_id,
+                        contract_sha256=job.contract_sha256,
+                        attempt_no=job.attempts,
+                        lease_gen=job.lease_gen,
                     )
 
                 def _strike_fallback(reason: str, detail: str) -> ExternalAgentReport:
