@@ -83,16 +83,38 @@ def promote_apprentice_a1(
                 "only the recorded authorized approver may resume this promotion."
             )
     if candidate.status is BlueprintStatus.APPROVED:
-        agent_id = factory.activate(candidate.blueprint_id, candidate.version).id
+        if previous.status is BlueprintStatus.ACTIVE:
+            # FA-5 atomic cutover: activate + revoke-old commit in ONE
+            # BEGIN IMMEDIATE transaction (reversion); the old version
+            # stays ACTIVE until that transaction commits.
+            agent_id = factory.reversion(
+                candidate.blueprint_id,
+                candidate.version,
+                previous.version,
+                evidence="superseded by A1 promotion",
+            ).id
+        else:
+            agent_id = factory.activate(candidate.blueprint_id, candidate.version).id
+            factory.revoke(
+                previous.blueprint_id,
+                previous.version,
+                evidence="superseded by A1 promotion",
+            )
     elif candidate.status is BlueprintStatus.ACTIVE and candidate.runtime_agent_id:
         agent_id = candidate.runtime_agent_id
+        if previous.version != candidate.version and previous.status in (
+            BlueprintStatus.ACTIVE,
+            BlueprintStatus.APPROVED,
+        ):
+            # Resume after a legacy interrupted cutover (candidate already
+            # ACTIVE): finish revoking the superseded version only.
+            factory.revoke(
+                previous.blueprint_id,
+                previous.version,
+                evidence="superseded by A1 promotion",
+            )
     else:
         raise ValueError("promotion candidate cannot be activated or resumed.")
-    factory.revoke(
-        previous.blueprint_id,
-        previous.version,
-        evidence="superseded by A1 promotion",
-    )
     return agent_id
 
 

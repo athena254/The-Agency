@@ -24,6 +24,7 @@ from agency.forge.apprentice_policy import (
     tool_budget,
 )
 from agency.forge.orchestration import BlacksmithOps, JobState
+from agency.forge.promotion_ledger import PromotionLedger
 from agency.forge.work_order import WorkOrder, render_work_order
 from tests._fake_paths import FAKE_REPO
 from tests.test_forge_orchestration import _report
@@ -255,5 +256,85 @@ def test_role_swap_after_claim_is_refused_before_launch(tmp_path: Path) -> None:
         assert done is not None and done.state is JobState.BLOCKED
         assert "role_swap" in (done.failure_detail or "")
         assert calls == []
+    finally:
+        ops.close()
+
+
+def test_unpromoted_gated_apprentice_blocked_before_runner_promoted_runs(
+    tmp_path: Path,
+) -> None:
+    calls: list[int] = []
+
+    def runner(*_a: object, **_k: object) -> object:
+        calls.append(1)
+        return _report()
+
+    ledger = PromotionLedger(tmp_path / "promotions.jsonl")
+    ops = BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=runner,
+        promotion_ledger=ledger,
+        apprentice_identity="apprentice-1",
+    )
+    try:
+        ops.submit(
+            "Build",
+            "do work",
+            FAKE_REPO,
+            role="apprentice",
+            job_class="standard",
+            scope="code",
+            contract_sha256="abc123",
+            promotion_evidence=_PROMOTED,
+        )
+        blocked = ops.dispatch_next()
+        assert blocked is not None and blocked.state is JobState.BLOCKED
+        assert "promotion_ledger_refused" in (blocked.failure_detail or "")
+        assert calls == []
+
+        ledger.record_promotion("apprentice-1", approver="human-lead")
+        ops.submit(
+            "Build again",
+            "do work",
+            FAKE_REPO,
+            role="apprentice",
+            job_class="standard",
+            scope="code",
+            contract_sha256="abc123",
+            promotion_evidence=_PROMOTED,
+        )
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.AWAITING_HUMAN
+        assert len(calls) == 1
+    finally:
+        ops.close()
+
+
+def test_docs_apprentice_work_is_not_gated_on_promotion_ledger(tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    def runner(*_a: object, **_k: object) -> object:
+        calls.append(1)
+        return _report()
+
+    ops = BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=runner,
+        promotion_ledger=PromotionLedger(tmp_path / "promotions.jsonl"),
+        apprentice_identity="apprentice-1",
+    )
+    try:
+        ops.submit(
+            "Tidy docs",
+            "fix a typo",
+            FAKE_REPO,
+            role="apprentice",
+            job_class="standard",
+            scope="docs",
+            promotion_evidence=_PROMOTED,
+        )
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.AWAITING_HUMAN
+        assert len(calls) == 1
     finally:
         ops.close()

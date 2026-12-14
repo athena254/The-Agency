@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from agency.forge.apprentice_policy import PROMOTION_TASK_THRESHOLD, PromotionEvidence
@@ -14,6 +16,7 @@ from agency.forge.assignment_policy import (
     validate_forge_assignment,
     validate_forge_role,
 )
+from agency.forge.promotion_ledger import PromotionLedger
 
 _PROMOTED = PromotionEvidence(
     passed_tasks=PROMOTION_TASK_THRESHOLD, isolation_violations=0, approver="human-lead"
@@ -88,6 +91,48 @@ def test_apprentice_capability_policy_refused_before_launch() -> None:
         promotion_evidence=_PROMOTED,
     )
     assert promoted.admitted is True
+
+
+def test_promotion_gated_apprentice_requires_ledger_promotion(tmp_path: Path) -> None:
+    ledger = PromotionLedger(tmp_path / "promotions.jsonl")
+    gated = {
+        "role": "apprentice",
+        "runner_kind": RUNNER_INTERNAL,
+        "job_class": "standard",
+        "promotion_required": True,
+        "apprentice_identity": "apprentice-1",
+    }
+    unpromoted = validate_forge_assignment(promotion_ledger=ledger, **gated)
+    assert unpromoted.admitted is False
+    assert unpromoted.code == "promotion_ledger_refused"
+
+    missing_ledger = validate_forge_assignment(promotion_ledger=None, **gated)
+    assert missing_ledger.admitted is False
+    assert missing_ledger.code == "promotion_ledger_refused"
+
+    ledger.record_promotion("apprentice-1", approver="human-lead")
+    promoted = validate_forge_assignment(promotion_ledger=ledger, **gated)
+    assert promoted.admitted is True
+
+
+def test_ledger_does_not_gate_non_promotion_work(tmp_path: Path) -> None:
+    ledger = PromotionLedger(tmp_path / "promotions.jsonl")
+    striker = validate_forge_assignment(
+        role="striker",
+        runner_kind=RUNNER_EXTERNAL,
+        promotion_required=True,
+        promotion_ledger=ledger,
+        apprentice_identity="apprentice-1",
+    )
+    assert striker.admitted is True
+    trivial = validate_forge_assignment(
+        role="apprentice",
+        runner_kind=RUNNER_INTERNAL,
+        job_class="trivial",
+        promotion_ledger=ledger,
+        apprentice_identity="apprentice-1",
+    )
+    assert trivial.admitted is True
 
 
 def test_require_forge_assignment_raises_zero_operation_decision() -> None:
