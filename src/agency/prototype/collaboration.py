@@ -144,6 +144,19 @@ class RuntimeAgentDirectory:
         return AgentEligibility(True)
 
 
+def resolve_actual_executor(pilot: OwnerPilotService) -> tuple[str, str | None]:
+    """Resolve who actually executes a pilot turn, from server state only.
+
+    Pilot turns always run through the shared owner pilot (ButlerService ->
+    orchestrator.execute_owner_request with the server-configured metered
+    model); no per-agent executor is bound on this service. The result is a
+    kind with no agent id and must never be derived from client input.
+    """
+    if getattr(pilot, "_butler", None) is None or getattr(pilot, "_dispatch", None) is None:
+        raise PilotError("disabled")
+    return "butler", None
+
+
 def _iso(moment: float) -> str:
     return datetime.fromtimestamp(moment, UTC).isoformat()
 
@@ -966,14 +979,15 @@ class CollaborationEngine:
                 turn = int(data["next_turn"])
                 pending = [value for value in data["pending"] if value != target]
                 queued = None
+                executor_kind, executor_agent_id = resolve_actual_executor(self._pilot)
                 if handoff:
                     pair = [data.get("last_agent_id") or target, target]
                     updated = {
                         **data,
                         "state": "running",
                         "current_agent_id": target,
-                        "executor_kind": "butler",
-                        "executor_agent_id": None,
+                        "executor_kind": executor_kind,
+                        "executor_agent_id": executor_agent_id,
                         "completed_turns": int(data["completed_turns"]),
                         "pending": pending,
                         "queued_successor": queued,
@@ -987,8 +1001,8 @@ class CollaborationEngine:
                         **data,
                         "state": "running",
                         "current_agent_id": target,
-                        "executor_kind": "butler",
-                        "executor_agent_id": None,
+                        "executor_kind": executor_kind,
+                        "executor_agent_id": executor_agent_id,
                         "pending": pending,
                         "queued_successor": None,
                         "next_turn": turn + 1,
@@ -1134,14 +1148,16 @@ class CollaborationEngine:
                 return "uncertain"
             return "failed"
         row = await self._pilot._store.get(principal, view.task_id)
+        executor_kind, executor_agent_id = resolve_actual_executor(self._pilot)
         identity = {
             "author_kind": "agent",
             "author_id": target,
             "author_display_name": target,
+            "requested_target_agent_id": target,
             "run_id": run_id,
             "task_id": view.task_id,
-            "executor_kind": "butler",
-            "executor_agent_id": None,
+            "executor_kind": executor_kind,
+            "executor_agent_id": executor_agent_id,
         }
         await self._store.link_task(
             principal,
@@ -1284,6 +1300,7 @@ __all__ = [
     "StartRunRequest",
     "event_of",
     "paginate",
+    "resolve_actual_executor",
     "summary_of",
     "validate_thread_metadata",
 ]

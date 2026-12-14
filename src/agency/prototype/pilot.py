@@ -21,6 +21,7 @@ from agency.admission.models import (
 from agency.admission.service import OwnerPilotService
 from agency.factory.coding_models import FactoryCodingRequest
 from agency.prototype.collaboration import (
+    AgentDirectory,
     CancelRunRequest,
     CollaborationEngine,
     ConversationStore,
@@ -29,6 +30,7 @@ from agency.prototype.collaboration import (
     StartRunRequest,
     event_of,
     paginate,
+    resolve_actual_executor,
     summary_of,
     validate_thread_metadata,
 )
@@ -131,6 +133,22 @@ async def _engine(request: Request, pilot: OwnerPilotService) -> CollaborationEn
             await engine.reconcile()
             request.app.state.collaboration_engine = engine
         return engine
+
+
+def _agent_directory(request: Request, pilot: OwnerPilotService) -> AgentDirectory:
+    """Server-side registry used to bind a requested target (MC-P0).
+
+    Prefers the directory already bound to the collaboration engine, then an
+    explicitly injected directory, then the runtime identity registry. The
+    client never supplies this; an unbound or revoked target fails closed.
+    """
+    engine = getattr(request.app.state, "collaboration_engine", None)
+    if type(engine) is CollaborationEngine:
+        return engine._directory
+    directory = getattr(request.app.state, "collaboration_directory", None)
+    if directory is not None and callable(getattr(directory, "describe", None)):
+        return directory
+    return RuntimeAgentDirectory(pilot)
 
 
 def _resolve_target(ext: dict[str, Any], supplied: str | None) -> str | None:
@@ -420,6 +438,11 @@ async def submit(request: Request) -> JSONResponse:
         raise PilotError("not_found")
     ext = await store.thread_ext(principal, payload.thread_id)
     target = _resolve_target(ext, payload.target_agent_id)
+    if target is not None and not _agent_directory(request, pilot).describe(target).eligible:
+        # Targeted execution requires a server-side binding (MC-P0): never run
+        # the shared provider silently under an unbound agent's name.
+        raise PilotError("forbidden")
+    executor_kind, executor_agent_id = resolve_actual_executor(pilot)
     if payload.reply_to_message_id is not None:
         messages = await pilot.list_messages(principal, payload.thread_id)
         if not any(row.id == payload.reply_to_message_id for row in messages):
@@ -446,9 +469,11 @@ async def submit(request: Request) -> JSONResponse:
             "author_id": target,
             "author_display_name": target,
             "task_id": view.task_id,
-            "executor_kind": "butler",
-            "executor_agent_id": None,
+            "executor_kind": executor_kind,
+            "executor_agent_id": executor_agent_id,
         }
+        if target is not None:
+            assistant_fields["requested_target_agent_id"] = target
         await store.link_task(
             principal,
             payload.thread_id,

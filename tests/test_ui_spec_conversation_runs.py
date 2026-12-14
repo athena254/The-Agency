@@ -786,3 +786,178 @@ async def test_targeted_group_turn_reports_actual_executor(harness: Harness) -> 
         "hello",
         "legacy answer",
     ]
+
+
+async def test_direct_turn_with_unbound_target_rejected(harness: Harness) -> None:
+    """MC-P0: a direct turn naming an agent with no server-side binding must
+    fail closed before execution; nothing runs or is recorded under its name.
+    """
+    client = harness.client
+    harness.state["script"] = [final("must not run")]
+    direct = await new_thread(
+        client, "mc-bound-direct", "Direct", kind="direct", participants=["ghost"]
+    )
+    for payload in (
+        {
+            "request_id": "mc-ghost-explicit",
+            "thread_id": direct,
+            "message": "hello",
+            "target_agent_id": "ghost",
+        },
+        {
+            "request_id": "mc-ghost-implicit",
+            "thread_id": direct,
+            "message": "hello",
+        },
+    ):
+        response = await client.post("/api/pilot/tasks", json=payload)
+        assert response.status_code == 403, (payload, response.text)
+        assert response.json()["code"] == "forbidden"
+    assert harness.state["prompts"] == []
+    assert await read_messages(client, direct) == []
+
+
+async def test_group_turn_with_unbound_target_rejected(harness: Harness) -> None:
+    """MC-P0 group equivalent: an explicit member target that is not bound
+    server-side is rejected before the shared provider executes for it.
+    """
+    client = harness.client
+    harness.state["script"] = [final("must not run")]
+    group = await new_thread(
+        client,
+        "mc-bound-group",
+        "Group",
+        kind="group",
+        participants=["research", "ghost"],
+    )
+    response = await client.post(
+        "/api/pilot/tasks",
+        json={
+            "request_id": "mc-group-ghost",
+            "thread_id": group,
+            "message": "hello",
+            "target_agent_id": "ghost",
+        },
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["code"] == "forbidden"
+    assert harness.state["prompts"] == []
+    assert await read_messages(client, group) == []
+
+    # A client-supplied executor id is never trusted (strict request schema).
+    forged = await client.post(
+        "/api/pilot/tasks",
+        json={
+            "request_id": "mc-forged-executor",
+            "thread_id": group,
+            "message": "hello",
+            "target_agent_id": "research",
+            "executor_agent_id": "research",
+        },
+    )
+    assert forged.status_code == 422, forged.text
+    assert harness.state["prompts"] == []
+
+
+async def test_direct_default_turn_records_actual_executor_after_reload(
+    harness: Harness,
+) -> None:
+    """MC-P0: a bound direct turn still executes via the shared owner pilot.
+    The requested target stays recorded as requested, while the executor
+    fields name the server-resolved actual executor, including after reload.
+    """
+    client = harness.client
+    harness.state["script"] = [final("direct answer")]
+    direct = await new_thread(
+        client, "mc-exec-direct", "Direct", kind="direct", participants=["research"]
+    )
+    sent = await client.post(
+        "/api/pilot/tasks",
+        json={"request_id": "mc-exec-direct-1", "thread_id": direct, "message": "hello"},
+    )
+    assert sent.status_code == 202, sent.text
+    await wait_task(client, sent.json()["task_id"])
+
+    messages = await read_messages(client, direct)
+    assert messages[0]["target_agent_ids"] == ["research"]  # requested, on user row
+    assistant = messages[1]
+    assert assistant["author_id"] == "research"
+    assert assistant["requested_target_agent_id"] == "research"
+    assert assistant["executor_kind"] == "butler"  # actual, server-resolved
+    assert assistant["executor_agent_id"] is None
+    assert assistant["executor_agent_id"] != assistant["requested_target_agent_id"]
+
+    # Reload through a fresh store over the same DB: persisted fields survive.
+    c = harness.concrete
+    fresh = ConversationStore(c["store"]._db_path)
+    await fresh.initialize()
+    principal = OwnerPrincipal("owner", "local", "subject")
+    reloaded = await fresh.decorate_messages(
+        principal, await harness.app.state.pilot.list_messages(principal, direct)
+    )
+    assert reloaded[1]["requested_target_agent_id"] == "research"
+    assert reloaded[1]["executor_kind"] == "butler"
+    assert reloaded[1]["executor_agent_id"] is None
+
+
+async def test_collaboration_run_records_actual_executor_and_rejects_unbound(
+    harness: Harness,
+) -> None:
+    """MC-P0 collaboration path: bound agents run through the shared pilot
+    with the actual executor recorded beside the requested acting agent;
+    an unbound initial agent is refused at run start.
+    """
+    client = harness.client
+    unbound_group = await new_thread(
+        client,
+        "mc-run-unbound",
+        "Group",
+        kind="group",
+        participants=["research", "ghost"],
+    )
+    refused = await client.post(
+        f"/api/pilot/threads/{unbound_group}/runs",
+        json={
+            "request_id": "mc-run-ghost",
+            "goal": "ghost turn",
+            "initial_agent_ids": ["ghost"],
+        },
+    )
+    assert refused.status_code == 403, refused.text
+    assert harness.state["prompts"] == []
+
+    harness.state["script"] = [final("run answer")]
+    group = await new_thread(
+        client,
+        "mc-run-bound",
+        "Group",
+        kind="group",
+        participants=["research", "coding"],
+    )
+    created = await client.post(
+        f"/api/pilot/threads/{group}/runs",
+        json={
+            "request_id": "mc-run-research",
+            "goal": "one research turn",
+            "initial_agent_ids": ["research"],
+        },
+    )
+    assert created.status_code == 202, created.text
+    settled = await terminal_run(client, group, created.json()["id"])
+    assert settled["run"]["state"] == "completed"
+
+    messages = await read_messages(client, group)
+    assistant = [row for row in messages if row["role"] == "assistant"][-1]
+    assert assistant["author_id"] == "research"
+    assert assistant["requested_target_agent_id"] == "research"
+    assert assistant["executor_kind"] == "butler"
+    assert assistant["executor_agent_id"] is None
+    assert assistant["executor_agent_id"] != assistant["requested_target_agent_id"]
+
+    c = harness.concrete
+    fresh = ConversationStore(c["store"]._db_path)
+    await fresh.initialize()
+    principal = OwnerPrincipal("owner", "local", "subject")
+    run = await fresh.get_run(principal, group, created.json()["id"])
+    assert run["executor_kind"] == "butler"
+    assert run["executor_agent_id"] is None
