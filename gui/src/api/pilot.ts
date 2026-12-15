@@ -321,6 +321,8 @@ export function fetchCodingReceipt(csrf: string | null, taskId: string): Promise
 export interface ForgeJob {
   job_id: string
   title: string
+  /** Top-level lease owner reported by status/history projections, when present. */
+  worker?: string | null
   task: string
   repo: string
   acceptance: string[]

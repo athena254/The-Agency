@@ -178,7 +178,7 @@ function JobRow({
         <div className="mc-value text-[10.5px] text-text-3">{job.job_id.slice(0, 12)}</div>
       </td>
       <td className="px-3 py-2.5 text-xs text-text-2">{stageName ?? 'Stage unavailable'}</td>
-      <td className="px-3 py-2.5 text-xs text-text-2">{dash(job.trace?.worker ?? job.role)}</td>
+      <td className="px-3 py-2.5 text-xs text-text-2">{dash(job.worker ?? job.trace?.worker ?? job.role)}</td>
       <td className="px-3 py-2.5 mc-value text-[11px] text-text-3">{formatDateTime(job.updated_at, true)}</td>
       <td className="px-4 py-2.5">
         <Badge tone={job.state === 'UNCERTAIN' || job.state === 'BLOCKED' ? 'amber' : job.state === 'FAILED' ? 'red' : 'muted'}>
@@ -451,6 +451,8 @@ export function ForgePage() {
 
   const embeddedApproval: ForgeApprovalRecord | null = job?.trace?.approval
     ? {
+        available: true,
+        reason: null,
         scope: job.trace.approval.scope ?? null,
         actor: job.trace.approval.actor ?? null,
         result: job.trace.approval.result ?? null,
@@ -461,13 +463,18 @@ export function ForgePage() {
     : null
   const approval = approvalReceipt.data ?? embeddedApproval
   const approvalReason = approval
-    ? null
+    ? (approval.reason ?? FORGE_RECORD_REASONS.approval)
     : approvalReceipt.error
       ? failureLabel(approvalReceipt.error)
       : FORGE_RECORD_REASONS.approval
+  const approvalHasData = Boolean(
+    approval?.scope || approval?.actor || approval?.result || approval?.binding || approval?.at,
+  )
 
   const embeddedDelivery: ForgeDeliveryReceipt | null = job?.trace?.delivery
     ? {
+        available: true,
+        reason: null,
         destination: job.trace.delivery.destination ?? null,
         result: job.trace.delivery.result ?? null,
         receipt: job.trace.delivery.receipt ?? null,
@@ -480,10 +487,19 @@ export function ForgePage() {
     : null
   const delivery = deliveryReceipt.data ?? embeddedDelivery
   const deliveryReason = delivery
-    ? null
+    ? (delivery.reason ?? FORGE_RECORD_REASONS.delivery)
     : deliveryReceipt.error
       ? failureLabel(deliveryReceipt.error)
       : FORGE_RECORD_REASONS.delivery
+  const deliveryHasData = Boolean(
+    delivery?.destination ||
+      delivery?.result ||
+      delivery?.receipt ||
+      delivery?.scope ||
+      delivery?.actor ||
+      delivery?.binding ||
+      delivery?.at,
+  )
 
   return (
     <div className="space-y-4">
@@ -704,7 +720,7 @@ export function ForgePage() {
                     <Row label="Acceptance" value={job.acceptance.join(', ') || '—'} stacked />
                     <Row label="Approved contract" value={job.contract_sha256 || 'not reported'} />
                     <Row label="Repository / base" value={job.repo || 'not disclosed by this surface'} />
-                    <Row label="Worker" value={job.trace?.worker ?? job.role ?? 'Unknown'} />
+                    <Row label="Worker" value={job.worker ?? job.trace?.worker ?? job.role ?? 'Unknown'} />
                     <Row label="Worktree ref" value={job.trace?.worktree_ref ?? 'Not publishable / not reported'} />
                     <Row label="Candidate SHA" value={attemptRecord.data?.candidate_sha ?? job.trace?.candidate_sha ?? job.artifact_sha256 ?? '—'} />
                     <Row label="Forge gate" value={job.gate || 'No gate reported'} />
@@ -813,11 +829,14 @@ export function ForgePage() {
                       and ship actions are unavailable here: {authority.reason}. Use the owner-approved
                       authority route; this console does not expose a sanctioned approval or delivery action.
                     </p>
-                    <div className="mc-panel p-3">
+                    <div className="mc-panel p-3" data-testid="forge-approval">
                       <div className="mc-label mb-1">Human review</div>
-                      {approval ? (
+                      {approval?.available === false ? (
+                        <Notice tone="warning">Approval unavailable — {approvalReason}</Notice>
+                      ) : null}
+                      {approval && approvalHasData ? (
                         <>
-                          <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <dl className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                             <Row label="Scope" value={dash(approval.scope)} />
                             <Row label="Actor" value={dash(approval.actor)} />
                             <Row label="Result" value={dash(approval.result)} />
@@ -826,15 +845,20 @@ export function ForgePage() {
                           </dl>
                           {approval.evidence_id ? <div className="mt-2"><EvidenceLink id={approval.evidence_id} jobId={selectedId} /></div> : null}
                         </>
+                      ) : approval?.available === false ? null : approval ? (
+                        <p className="mc-caption">No approval record reported for this job yet.</p>
                       ) : (
                         <p className="mc-caption">Approval unavailable — {approvalReason}</p>
                       )}
                     </div>
-                    <div className="mc-panel p-3">
+                    <div className="mc-panel p-3" data-testid="forge-delivery">
                       <div className="mc-label mb-1">Delivery</div>
-                      {delivery ? (
+                      {delivery?.available === false ? (
+                        <Notice tone="warning">Delivery unavailable — {deliveryReason}</Notice>
+                      ) : null}
+                      {delivery && deliveryHasData ? (
                         <>
-                          <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <dl className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                             <Row label="Destination" value={dash(delivery.destination)} />
                             <Row label="Result" value={dash(delivery.result)} />
                             <Row label="Receipt" value={dash(delivery.receipt)} />
@@ -845,6 +869,8 @@ export function ForgePage() {
                           </dl>
                           {delivery.evidence_id ? <div className="mt-2"><EvidenceLink id={delivery.evidence_id} jobId={selectedId} /></div> : null}
                         </>
+                      ) : delivery?.available === false ? null : delivery ? (
+                        <p className="mc-caption">No delivery receipt reported for this job yet.</p>
                       ) : (
                         <p className="mc-caption">Delivery unavailable — {deliveryReason}</p>
                       )}

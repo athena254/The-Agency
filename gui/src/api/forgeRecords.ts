@@ -62,15 +62,23 @@ export interface ForgeAttemptRecord {
 }
 
 export interface ForgeApprovalRecord {
+  /** Server envelope flag: false means the approval service is unavailable (see `reason`). */
+  available: boolean
+  reason: string | null
+  /** Summary of the server `scope` object (kind, job_id, required gates), when present. */
   scope: string | null
   actor: string | null
   result: string | null
+  /** Summary of the server `binding` object (report/candidate/contract ids), when present. */
   binding: string | null
   at: string | null
   evidence_id: string | null
 }
 
 export interface ForgeDeliveryReceipt {
+  /** Server envelope flag: false means the delivery service is unavailable (see `reason`). */
+  available: boolean
+  reason: string | null
   destination: string | null
   result: string | null
   receipt: string | null
@@ -99,6 +107,36 @@ function objectOf(value: unknown): Record<string, unknown> | null {
 function first(...values: unknown[]): string | null {
   for (const value of values) {
     if (typeof value === 'string' && value.trim()) return value
+  }
+  return null
+}
+
+/** Render a server object field (scope/binding) as a compact `k: v · k: v` summary. */
+function objectSummary(value: unknown): string | null {
+  const direct = first(value)
+  if (direct) return direct
+  const row = objectOf(value)
+  if (!row) return null
+  const parts: string[] = []
+  for (const [key, entry] of Object.entries(row)) {
+    if (entry === null || entry === undefined || entry === '') continue
+    if (Array.isArray(entry)) {
+      const items = entry.map((item) => String(item)).filter(Boolean)
+      if (items.length) parts.push(`${key}: ${items.join(', ')}`)
+    } else if (typeof entry === 'string' || typeof entry === 'number' || typeof entry === 'boolean') {
+      parts.push(`${key}: ${String(entry)}`)
+    } else {
+      const nested = objectSummary(entry)
+      if (nested) parts.push(`${key}: ${nested}`)
+    }
+  }
+  return parts.length ? parts.join(' · ') : null
+}
+
+function scalarOrSummary(...values: unknown[]): string | null {
+  for (const value of values) {
+    const text = first(value) ?? objectSummary(value)
+    if (text) return text
   }
   return null
 }
@@ -281,45 +319,72 @@ export async function fetchForgeEvidence(
   }
 }
 
+/**
+ * Approval envelope: GET /jobs/{id}/approval returns
+ * `{available, reason, record:{scope:{…},binding:{…},actor,result,recorded_at,…}}`
+ * (`forge_records_api._approval_view`). Unwrap `record`, summarize the
+ * scope/binding objects, and preserve `available`/`reason` so callers can
+ * render an unavailable state instead of dash rows. There is no
+ * `/approvals/{id}` route — only the job-scoped path is requested.
+ */
 export async function fetchForgeApprovalReceipt(
   csrf: string | null,
   jobId: string,
 ): Promise<ForgeApprovalRecord | null> {
   const id = encodeURIComponent(jobId)
   const raw = await firstRecord<Record<string, unknown>>(
-    [`/api/pilot/forge/jobs/${id}/approval`, `/api/pilot/forge/approvals/${id}`],
+    [`/api/pilot/forge/jobs/${id}/approval`],
     csrf,
   )
   if (!raw) return null
+  const enveloped = 'record' in raw || 'available' in raw
+  const record = objectOf(raw.record) ?? (enveloped ? {} : raw)
   return {
-    scope: first(raw.scope, raw.authorized_scope),
-    actor: first(raw.actor, raw.approver, raw.actor_id),
-    result: first(raw.result, raw.decision, raw.verdict),
-    binding: first(raw.binding, raw.binding_sha256, raw.contract_sha256),
-    at: first(raw.at, raw.recorded_at, raw.time),
-    evidence_id: first(raw.evidence_id, raw.evidence_ref, raw.receipt_id),
+    available: typeof raw.available === 'boolean' ? raw.available : !enveloped,
+    reason: first(raw.reason),
+    scope: scalarOrSummary(record.scope, record.authorized_scope),
+    actor: first(record.actor, record.approver, record.actor_id),
+    result: first(record.result, record.decision, record.verdict),
+    binding:
+      scalarOrSummary(record.binding) ??
+      first(record.binding_sha256, record.contract_sha256),
+    at: first(record.at, record.recorded_at, record.time),
+    evidence_id: first(record.evidence_id, record.evidence_ref, record.receipt_id, record.result_ref),
   }
 }
 
+/**
+ * Delivery envelope: GET /jobs/{id}/delivery returns
+ * `{available, reason, receipt:{scope:{…},binding:{…},destination,actor,result,recorded_at,…}}`
+ * (`forge_records_api._delivery_view`); `receipt` is null when no delivery has
+ * been recorded. Unwrap `receipt` and preserve `available`/`reason`. There is
+ * no `/deliveries/{id}` route — only the job-scoped path is requested.
+ */
 export async function fetchForgeDeliveryReceipt(
   csrf: string | null,
   jobId: string,
 ): Promise<ForgeDeliveryReceipt | null> {
   const id = encodeURIComponent(jobId)
   const raw = await firstRecord<Record<string, unknown>>(
-    [`/api/pilot/forge/jobs/${id}/delivery`, `/api/pilot/forge/deliveries/${id}`],
+    [`/api/pilot/forge/jobs/${id}/delivery`],
     csrf,
   )
   if (!raw) return null
+  const enveloped = 'receipt' in raw || 'available' in raw
+  const receipt = objectOf(raw.receipt) ?? (enveloped ? {} : raw)
   return {
-    destination: first(raw.destination, raw.target, raw.expected_destination),
-    result: first(raw.result, raw.status, raw.verdict),
-    receipt: first(raw.receipt, raw.receipt_id, raw.delivery_id),
-    scope: first(raw.scope, raw.authorized_scope),
-    actor: first(raw.actor, raw.actor_id),
-    binding: first(raw.binding, raw.binding_sha256, raw.artifact_sha256),
-    at: first(raw.at, raw.recorded_at, raw.time),
-    evidence_id: first(raw.evidence_id, raw.evidence_ref),
+    available: typeof raw.available === 'boolean' ? raw.available : !enveloped,
+    reason: first(raw.reason),
+    destination: first(receipt.destination, receipt.target, receipt.expected_destination),
+    result: first(receipt.result, receipt.status, receipt.verdict),
+    receipt: first(receipt.receipt, receipt.receipt_id, receipt.delivery_id),
+    scope: scalarOrSummary(receipt.scope, receipt.authorized_scope),
+    actor: first(receipt.actor, receipt.actor_id),
+    binding:
+      scalarOrSummary(receipt.binding) ??
+      first(receipt.binding_sha256, receipt.artifact_sha256),
+    at: first(receipt.at, receipt.recorded_at, receipt.time),
+    evidence_id: first(receipt.evidence_id, receipt.evidence_ref, receipt.result_ref),
   }
 }
 

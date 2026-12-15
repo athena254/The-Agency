@@ -654,6 +654,82 @@ test('Forge fixture submits and dispatches a named job without conflating verify
   await expect(detail).toContainText(/Nothing is shipped by this UI|Delivery unavailable/)
   await expect(page.getByRole('button', { name: /ship|merge|release/i })).toHaveCount(0)
 
+  // Approval/delivery envelopes: the backend returns
+  // {available, reason, record|receipt:{scope:{…},binding:{…},actor,result,…}}.
+  // The UI must unwrap the record, render scope/binding object fields, and —
+  // when available is false — show the server reason instead of dash rows.
+  interface EnvelopeRecord {
+    scope?: { kind?: string; job_id?: string; required_human_gates?: string[] } | string
+    binding?: { candidate_sha?: string | null; report_id?: string | null } | string
+    actor?: string | null
+    result?: string | null
+    destination?: string | null
+    recorded_at?: string | null
+  }
+  interface Envelope {
+    available: boolean
+    reason: string | null
+    record?: EnvelopeRecord | null
+    receipt?: EnvelopeRecord | null
+  }
+  const readEnvelope = async (kind: 'approval' | 'delivery'): Promise<Envelope> => {
+    const response = await page.request.get(
+      `/api/pilot/forge/jobs/${encodeURIComponent(claimed)}/${kind}`,
+      { headers: authHeaders() },
+    )
+    expect(response.ok(), `${kind} envelope must be served: ${response.status()}`).toBeTruthy()
+    return (await response.json()) as Envelope
+  }
+  const approvalEnvelope = await readEnvelope('approval')
+  const approvalPanel = page.getByTestId('forge-approval')
+  if (approvalEnvelope.available === false) {
+    await expect(approvalPanel, 'approval unavailable reason is prominent').toContainText(
+      approvalEnvelope.reason ?? 'approval_service_absent',
+    )
+  }
+  const approvalRecord = approvalEnvelope.record
+  if (approvalRecord && (approvalRecord.result || approvalRecord.actor)) {
+    if (approvalRecord.result) {
+      await expect(approvalPanel, 'approval result from unwrapped record').toContainText(
+        approvalRecord.result,
+      )
+    }
+    const scopeJobId =
+      typeof approvalRecord.scope === 'object' ? approvalRecord.scope?.job_id : undefined
+    if (scopeJobId) {
+      await expect(approvalPanel, 'approval scope object fields render').toContainText(scopeJobId)
+    }
+    const bindingSha =
+      typeof approvalRecord.binding === 'object' ? approvalRecord.binding?.candidate_sha : undefined
+    if (bindingSha) {
+      await expect(approvalPanel, 'approval binding object fields render').toContainText(bindingSha)
+    }
+  }
+  const deliveryEnvelope = await readEnvelope('delivery')
+  const deliveryPanel = page.getByTestId('forge-delivery')
+  if (deliveryEnvelope.available === false) {
+    await expect(deliveryPanel, 'delivery unavailable reason is prominent').toContainText(
+      deliveryEnvelope.reason ?? 'delivery_service_absent',
+    )
+  } else if (!deliveryEnvelope.receipt) {
+    await expect(deliveryPanel, 'available delivery without a receipt is not dash rows').toContainText(
+      'No delivery receipt reported',
+    )
+  } else {
+    const receipt = deliveryEnvelope.receipt
+    if (receipt.destination) {
+      await expect(deliveryPanel, 'delivery destination from unwrapped receipt').toContainText(
+        receipt.destination,
+      )
+    }
+    const receiptScopeJobId = typeof receipt.scope === 'object' ? receipt.scope?.job_id : undefined
+    if (receiptScopeJobId) {
+      await expect(deliveryPanel, 'delivery scope object fields render').toContainText(
+        receiptScopeJobId,
+      )
+    }
+  }
+
   // MC-5: the Attempts tab renders the exact-attempt bundle row (not a
   // silent fallback to embedded job.trace), and Gates renders every
   // candidate-bound check row from that bundle.
