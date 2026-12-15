@@ -570,7 +570,7 @@ def validate(
             reasoning_effort=config.reasoning_effort,
         )
         provider = LLMConfig(
-            provider=ProviderKind.OPENAI,
+            provider=ProviderKind(config.provider),
             model=config.model,
             base_url=config.base_url,
             api_key=config.api_key,
