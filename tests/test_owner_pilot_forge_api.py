@@ -220,10 +220,12 @@ async def test_capabilities_channel_subsystem_follows_verified_bindings(forge_ap
     client, _c, app, _tmp_path = forge_api
     before = await client.get("/api/pilot/capabilities")
     assert before.status_code == 200, before.text
-    assert before.json()["subsystems"]["channels"] == {
-        "available": False,
-        "reason": "no_verified_channel_owner_mapping",
-    }
+    before_channels = before.json()["subsystems"]["channels"]
+    assert before_channels["available"] is False
+    assert before_channels["reason"] == "no_verified_channel_owner_mapping"
+    assert "channel" in before_channels["message"].lower()
+    assert "_" not in before_channels["message"]
+    assert before_channels["fix"]
     store = getattr(app.state, "channel_bindings_store", None)
     assert store is not None
     identity = store.register_channel(
@@ -238,10 +240,11 @@ async def test_capabilities_channel_subsystem_follows_verified_bindings(forge_ap
     response = await client.get("/api/pilot/capabilities")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["subsystems"]["channels"] == {
-        "available": True,
-        "reason": "verified_channel_owner_mapping",
-    }
+    after_channels = body["subsystems"]["channels"]
+    assert after_channels["available"] is True
+    assert after_channels["reason"] == "verified_channel_owner_mapping"
+    assert after_channels["message"] and "_" not in after_channels["message"]
+    assert after_channels["fix"] is None
     assert body["channels"]["browser"]["available"] is True
     assert body["channels"]["telegram"]["available"] is False
 

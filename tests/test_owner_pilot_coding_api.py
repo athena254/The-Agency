@@ -334,9 +334,28 @@ async def test_serve_wires_native_coding_executor(private_dir: Path, monkeypatch
     assert seen["workspace"]
 
 
-async def test_serve_without_coding_config_passes_no_executor(
-    private_dir: Path, monkeypatch
-) -> None:
+def test_validate_synthesizes_default_coding_config_when_absent(private_dir: Path) -> None:
+    from agency.prototype import pilot_launcher as launcher
+
+    config = config_file(private_dir)
+    token_file(private_dir)
+    settings = launcher.validate(config, private_dir, check=True)
+    assert settings.config.coding is not None
+    assert settings.config.coding.repo == str(private_dir / "coding-fixture")
+    assert settings.config.coding.job_timeout_s == 60.0
+    # The read-only check path must not provision the fixture repo.
+    assert not (private_dir / "coding-fixture").exists()
+
+
+def test_default_coding_config_helper_uses_model_timeout(private_dir: Path) -> None:
+    from agency.prototype import pilot_launcher as launcher
+
+    default = launcher._default_coding_config(private_dir)
+    assert default.repo == str(private_dir / "coding-fixture")
+    assert default.job_timeout_s == launcher._CodingConfig.model_fields["job_timeout_s"].default
+
+
+async def test_serve_defaults_coding_executor_when_absent(private_dir: Path, monkeypatch) -> None:
     import uvicorn
 
     from agency.prototype import pilot_launcher as launcher
@@ -354,7 +373,48 @@ async def test_serve_without_coding_config_passes_no_executor(
 
     monkeypatch.setattr(uvicorn, "Server", Server)
     await launcher.serve(settings)
-    assert seen["coding"] is None
+    assert seen["coding"] is not None
+    repo = private_dir / "coding-fixture"
+    assert (repo / "m.py").read_bytes() == b"x = 1\n"
+    assert (repo / ".git").is_dir()
+
+
+async def test_serve_wires_inventory_registries(private_dir: Path, monkeypatch) -> None:
+    """LT-39: the pilot build wires prompt/workflow registries and the factory."""
+    import uvicorn
+
+    from agency.prototype import pilot_launcher as launcher
+    from agency.prototype.inventories_api import inventory_state
+
+    config = config_file(private_dir)
+    settings = launcher.validate(config, private_dir)
+    seen: dict[str, object] = {}
+
+    class Server:
+        def __init__(self, config: uvicorn.Config) -> None:
+            self.app = config.app
+
+        async def serve(self) -> None:
+            app = self.app
+            seen["factory"] = getattr(app.state, "factory", None)
+            seen["prompt_registry"] = getattr(app.state, "prompt_registry", None)
+            seen["workflow_registry"] = getattr(app.state, "workflow_registry", None)
+            for kind in ("blueprints", "prompts", "workflows"):
+                seen[kind] = inventory_state(app, kind)
+
+    monkeypatch.setattr(uvicorn, "Server", Server)
+    await launcher.serve(settings)
+    assert seen["factory"] is not None
+    assert seen["prompt_registry"] is not None
+    assert seen["workflow_registry"] is not None
+    for kind in ("blueprints", "prompts", "workflows"):
+        entry = seen[kind]
+        assert entry["available"] is True, entry
+        assert entry["fix"] is None
+        assert "_" not in entry["message"]
+    # Launcher-owned registries are closed on shutdown.
+    assert seen["factory"]._conn is None  # type: ignore[attr-defined]
+    assert seen["prompt_registry"]._conn is None  # type: ignore[attr-defined]
 
 
 async def test_serve_provisions_missing_coding_repo(private_dir: Path, monkeypatch) -> None:

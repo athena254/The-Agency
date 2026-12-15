@@ -467,6 +467,8 @@ class ChannelBindingStore:
         return [channel for channel in CHANNEL_ORDER if channel in channels]
 
     def state(self) -> dict[str, Any]:
+        from agency.prototype.capability_copy import copy_for
+
         with self.lock:
             identities = [identity for identity in self.identities.values() if identity.active]
             bindings = [binding for binding in self.bindings.values() if self._live(binding)]
@@ -495,22 +497,27 @@ class ChannelBindingStore:
                     if not mapped
                     else "no_verified_channel_thread_binding"
                 )
+                copy_message, copy_fix = copy_for(reason, available=available)
                 channels[channel] = {
                     "channel": channel,
                     "available": available,
                     "verified": available,
                     "reason": reason,
+                    "message": copy_message,
+                    "fix": copy_fix,
                 }
         available = any(row["available"] for row in channels.values())
+        top_reason = (
+            "verified_channel_owner_mapping" if available else "no_verified_channel_owner_mapping"
+        )
+        copy_message, copy_fix = copy_for(top_reason, available=available)
         return {
             "available": available,
             "channels": channels,
             "verified_bindings": verified,
-            "reason": (
-                "verified_channel_owner_mapping"
-                if available
-                else "no_verified_channel_owner_mapping"
-            ),
+            "reason": top_reason,
+            "message": copy_message,
+            "fix": copy_fix,
         }
 
 
