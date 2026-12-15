@@ -532,6 +532,8 @@ def create_app(
                     and not path.startswith("/api/pilot/")
                     and path != "/api/workspaces"
                     and not path.startswith("/api/workspaces/")
+                    and path != "/api/agent-intake/v1"
+                    and not path.startswith("/api/agent-intake/v1/")
                     and path != "/api/session"
                 ):
                     await guard_owner_request(
