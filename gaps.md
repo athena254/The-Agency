@@ -890,4 +890,243 @@ From the Empero/otter-alpha live qualification (LE-1..LE-5):
 - **LE-2:** The identical follow-up prompt completed via fast-path in run 1 but took the LLM route and failed in run 2 (thread/context state changed eligibility). Same input, sender, and server config; different execution path across restarts.
 - **LE-3:** "Explain in two sentences why the sky appears blue" routed to `coding-agent` (domain `coding`), not research/general.
 - **LE-4:** LLM-dependent turns that failed on the 503 returned HTTP 200 with `state: failed`, `task_id: null`, and the generic "Sorry, I could not process that request." The provider cause appears only in server logs/audit, not in the turn response or a pollable receipt. Execution was honest (tasks FAILED with audit entries, no fabricated output).
-- **LE-5:** Setting `AGENCY_API_TOKENS` to an inline token crashes Butler startup with a raw `FileNotFoundError` traceback from `TokenRegistry.from_env`; the variable is a token-file path by design, but the failure should be a clear configuration error naming the expected format. (This item is also recorded in the live qualification above.)
+- **LE-5:** Setting `AGENCY_API_TOKENS` to an inline token crashes Butler startup with a raw `FileNotFoundError` traceback from `TokenRegistry.from_env`; the variable is a token-file path by design, but the failure should be a clear   configuration error naming the expected format. (This item is also recorded in the live qualification above.)
+
+## Master remediation plan — 2026-12-15 (solve-all, ECC-verified)
+
+Synthesized from seven parallel specialist research passes verified against
+code at `6980468` (post-0.3.6 merges), not against the older claims above.
+Standing rules for every wave: one ECC agent per isolated worktree/branch,
+TDD red→green, focused pytest + `ruff check/format` + strict `mypy` gates,
+human merge gate, closed only when green on merged `main` with the SHA
+recorded. Effort: S ≤1d, M 2–5d, L >1wk.
+
+### Wave 0 — Quick wins (parallel, independent, S)
+
+1. **Test-infra fixes first:** patch `run_external_agent` at its lookup site
+   (`external_agent` module) unblocking 33 tests (pilot-forge 32 + atomicity
+   1); `ForgeJob` validator normalizes blank apprentice `job_class`→`standard`
+   (legacy DB jobs dispatch again, fencing migration test).
+2. **`lease_owner`/`lease_gen` response projection** (`TaskResponse` minus
+   lease fields on all task routes; scrub stale-write error text). S/low.
+3. **API-server TLS flags** mirroring `butler/cli tls_kwargs` (shared helper,
+   fail-fast pair + existence check; loopback bind unconditional). S/low.
+4. **H-3 worker preflight:** default availability = `which(command)` when no
+   probe/runner injected (missing CLI → BLOCKED pre-launch, not FAILED). S.
+5. **FGA-3 residuals:** `submit/submit_once` raise on contract-critical
+   truncation (no silent slicing); paraphrase corpus test pinning known
+   derivation misses as documented xfails. §22.1 route-model claim corrected
+   in docs (apprentice-preferred, model from `AGENCY_FORGE_LLM_*`). S.
+6. **Docs corrections** flagged by research: §22 resolution (22.1/22.6 claims
+   contradicted by code), §10 soak scripts are in-tree (only evidence external).
+
+### Wave 1 — Butler core (LE-9+LE-7 → LE-11+LE-8 together, then LE-10/LE-2/LE-12)
+
+Owner: `tdd-guide` lanes, `python-reviewer` review. Must-land-together pairs:
+LE-8+LE-11a (same function), LE-9+LE-7 (one flag flip).
+
+1. **LE-9+LE-7 (S–M):** enable deterministic commands on authenticated HTTP
+   (`commands_enabled=True` in `butler/server.py`, 200 for `status=="command"`
+   turns, widen agent fields to nullable), thread `CommandResult.thread_id`
+   through, populate `thread_id`/`request_id` on responses, map foreign-thread
+   `KeyError`→404. Proof: `/new` rotates + follow-up lands in it, 0 LLM calls
+   for commands, bob isolation.
+2. **LE-8+LE-11a (M):** single turn deadline (`BUTLER_TIMEOUT` becomes whole-turn
+   budget; context ≤20%, routing ≤25% cumulative, execution remainder, persona
+   remainder; slice expiry degrades context→routing-fallback→running-receipt→
+   verbatim). Failure path preserves `task_id` + sanitized `error_class/status`
+   (never provider body). Disconnect survival via pollable receipt
+   (`GET /v1/tasks/{id}`, owner-checked). Proof: slow-stub deadline tests.
+3. **LE-11b (M, follows):** structured provider status executor→orchestrator→
+   Butler (`error_status` on `ExecutionResult`, no string parsing).
+4. **LE-10 steps 1–3 (S):** exact/word-boundary LLM-route match + `general`
+   answer mapped to research; prefer canonical `{domain}-agent`; name-score
+   margin ≥2 or keyword corroboration else research fallback.
+5. **LE-2 (S):** `fast_reason` audit metadata + restart-invariance tests
+   (eligibility is text+roster+decision-enabled only; history cannot flip it —
+   the live variance was roster/decision-provider state).
+6. **LE-12 (S, after owner/security decision below):** bearer-scoped redacted
+   roster on `GET /v1/agents` (grant header still peer path), or docs-only close.
+7. **Frontend quick lane (parallel):** MC-5 attempts-path fix
+   (`attempts/{selected}` + evidence param consumption), MC-P1a drawer focus
+   management (pattern exists in `ConfirmDialog`) + unified verified-state,
+   dashboard pending-state fixes. S–M.
+
+### Wave 2 — Forge production wiring (unblocks honest gating)
+
+Owner: `tdd-guide` lanes, `architect` review for FGA-4. Order matters:
+FA-5 wiring **before** any gate flip.
+
+1. **FA-5 wiring (S–M):** `make_blacksmith_ops` factory (env ledger/identity)
+   used by CLI/MCP/forge_api/local_runner; per-job `apprentice_identity`;
+   then flip `promotion_required` unconditional for apprentice+standard+code.
+2. **FGA-5A env scrubbing (S):** child-only env copy (parent `os.environ`
+   untouched), denylist release creds, per-runner provider allowlist.
+3. **FM-1 settling (S–M):** join/kill all parallel gates before verdict
+   (timeout ⇒ UNCERTAIN gate), derived settling display state in live view.
+4. **SG-2 (S–M):** `raw_decode` brace scanner for scaffold files; fixed-contract
+   test files into `STATIC_FILES`.
+5. **SG-3/SG-5 (S–M):** bounded empty-strike retry — one extra striker call with
+   sticky edit-now prompt on 0-edit FAIL, structured strike marker (replace
+   failure_detail substring).
+6. **FGA-4 (M):** `GateReceipt` (verifier id, candidate sha, criteria, artifact
+   sha) required at ship/remote/release execute paths; bare `"PASS"` strings
+   dry-run only; sha rechecked at execute.
+7. **§22.6 + R-4 step 1–2 (S–M):** time `_run_agent` → real `agent_duration_s`;
+   tri-state cost (`metered|unmetered|unknown`, never fake `$0`); cost-per-
+   accepted-outcome report joining verdicts.
+
+### Wave 3 — Durable subsystems
+
+Owner: `tdd-guide` + `database-reviewer` schema gates. All behind defaults
+preserving current behavior.
+
+1. **R-2/QoL-2 durable scheduler (M):** occurrence table with
+   `UNIQUE(schedule_id, planned_at)`, CAS claim, jobs created only via
+   `submit_once(request_key=occurrence_id)`; typed targets only (forge template/
+   briefing/ci_ingest — never shell strings); pause/cancel/run-now, missed-run
+   rule (owner picks default), restart-surviving. Then QoL-6 CI-ingest cadence.
+2. **FA-6 linear splitter (M, after Wave-2 FA-5 wiring):** parent spawns ≤4
+   single-role children via `submit_once(parent:step:role)`, dependency-gated
+   dispatch, aggregated verdict, per-step worker attribution.
+3. **C-2 workflow wiring (M):** `WorkflowRegistry` in API lifespan +
+   `is_workflow_published` callback, pin-guard at dispatch (closes H-4 workflow
+   hole), `run_recoverable` + startup reconcile/resume. `agent_team`: keep
+   explicit rejection (recommendation; owner confirms).
+4. **C-3 TTL index (S):** lazy TTL rebuild in `CapabilityIndex` (no hooks);
+   add workflow adapter only when C-2 lands.
+5. **H-2a/H-2b (S):** governor authorizer grants approve+recover+classify
+   (same callable to factory + seed; pre-gate all three); wire governed
+   seeding into `butler/server.py` lifespan (or retire it explicitly — owner
+   call); `_expected_metadata` dedupe so same-process classify keeps composed
+   prompt fields.
+6. **Gap-19 fence completion (M):** store-level: claimed RUNNING rows refuse
+   lease-less writes (STALE); manager requires snapshot for RUNNING-origin;
+   PATCH accepts optional lease snapshot. Legacy unleased rows unaffected.
+7. **§20 parallel dispatch (M–L, behind `autonomy_max_parallel` default 1):**
+   claim-all-ready phase preserving journal ASSIGNED⇒never-started invariant,
+   topo-level `gather` with semaphore, dependents of failed deps recorded
+   `skipped`; umbrella parent becomes container (not executed alongside).
+
+### Wave 4 — Security & identity foundation
+
+Owner: `security-reviewer` gates each step. Do FM-2 guard **before** any
+baseline population (Wave 5/6).
+
+1. **FM-2 custody guard (M):** schema v3 (approver/expiry≤90d/reason), reject
+   baseline under scan root or in changed_paths, criticals (eval/exec/os.system/
+   os.popen/secrets) never baselinable. Then owner adjudicates the 64-findings
+   list into the first real baseline (outside repo, env-pinned path).
+2. **§18b fencing intent log (M):** durable INTENT before effect (FULL sync),
+   idempotency key propagated to actuators, startup reconcile → UNCERTAIN
+   (never auto-replay); owner picks terminal semantics (FAILED/`fencing_uncertain`
+   recommended vs new UNCERTAIN status).
+3. **Butler resolver unification + startup self-check (M):** one resolver for
+   both Butler LLM paths (precedence documented, source-var logged, never
+   values); boot probe per provider — warn by default, fail-boot on 401/403
+   once unified (owner picks default). No silent key fallback (LE-6).
+4. **MC-2 hardening (M):** connection expiry, windowed quota (+read quota),
+   revoke semantics (queued cancelled, running completes — documented),
+   decouple cursor secret from CSRF state. Do not bridge into TokenRegistry.
+5. **MC-3/B-6 durable identity (L):** SQLite `ChannelBindingStore` (replaces
+   in-memory channels/workspaces stores), unified `Principal` resolution in
+   both compositions, thread active-pointer migration
+   `(owner)`→`(principal, workspace)`, binding link/revoke lifecycle,
+   first slice browser+private-Telegram cross-channel resume proof.
+   `butler.server` gains gateway wiring (forge_db-gated, like prototype) +
+   `admit_turn` HTTP admission (platform `local`, bearer-verified self-binding)
+   and persistent drafts (`gateway_drafts` table) — closes LE-1 transport.
+
+### Wave 5 — Frontend completion (after Wave 4 identity where noted)
+
+Owner: Frontend Developer + `e2e-runner`. MC-5/MC-P1a already in Wave 1.
+
+1. **MC-1:** populate-or-accept plugin/hook/MCP inventories (owner call);
+   e2e for locked sections + distinct grants.
+2. **MC-2 UI:** fail-closed `canDecideIncoming` fix, normalizer tightened to
+   backend view, triage journey e2e (provision→submit→accept→replay→revoke→quota).
+3. **MC-3 UI (after Wave 4):** human sign-in surface, decouple workspace
+   queries from owner token, member admin UI, two-human Playwright proof.
+4. **MC-P1b:** related-record picker (reuse fetched lists, no backend change)
+   + expose `durable` flag in planning/calendar responses (owner call).
+5. **MC-6:** read-only inventories panel (backend done, UI browsing missing).
+6. **MC-7 UI (after Wave 4):** durable bindings display, browser→Telegram
+   resume + revoked-binding proof.
+7. **MC-4 proof (S):** token-switch mid-flight e2e (code verified closed).
+8. **QoL-1 (partial):** install/recovery rehearsal — backup/restore +
+   upgrade/rollback drill against the 0.3.6 artifacts (SRE-owned exercise).
+
+### Wave 6 — Owner-gated exercises & designs (no silent building)
+
+1. **§10 live re-qualification run (S, operator):** `second_provider_comparison`
+   (both providers) + Google-leg `quality_soak` on current HEAD; evidence
+   recorded here. **§17 PAK re-probe (S, network):** clone catalog, adapter
+   counts vs 268 baseline, dry-run plan.
+2. **21e staged enablement:** Stage 0 shadow verify-only (incl. middleware
+   verifier carve-out — never `AGENCY_V1_OPEN_WRITES`) → Stage 1 read-only
+   with real BFT time → Stage 2 create with fresh-proof verifier, fencing/
+   idempotency stamp, epoch-1 affected-set recorded. Blocked on owner
+   decisions D1–D3 below + PKI option.
+3. **PKI (Gap 18c):** recommended D (pinned self-signed certs bound to existing
+   Ed25519 fingerprints, epoch revocation) when a real peer socket lands;
+   A (local manual CA) if a CA is stood up anyway. Never public ACME for
+   known-peer loopback. X.509 ≠ quorum/finality.
+4. **FGA-6/R-5 rollout exercise (L):** single-host staging target, real probe
+   runner, canary fault → hold → rollback proof bound to FGA-4 receipts.
+   Needs staging target + named prod approver (owner).
+5. **R-6 approval ladder (design→shadow):** scoped expiring grants
+   (repo/action/env/expiry/max-uses, revocation consulting FGA-2 intents);
+   shadow-log first. Owner sets classes/lifetimes/shadow duration.
+6. **R-1 discovery (M):** draft amend lifecycle + optional journeys field on
+   the persisted draft (Wave 4.5) — owner sets product defaults.
+7. **R-3 fairness (M–L):** wave executor + per-repo concurrency/budget caps —
+   owner sets numbers. **R-4 router shadow (M):** route_version + shadow
+   divergence logging, promotion by owner config after accepted-outcome data.
+8. **A2/A3 (L each):** freeze rung contracts first (per OWNER_DECISIONS),
+   then factory helpers; ledger per-rung migration (deploy readers before
+   writers; old rows parse as A1) + gate flip **after** Wave-2 wiring.
+9. **QoL-1 completion:** readiness probe separating process-up from
+   usable, rehearsed restore/rollback (with Wave 6.4 target).
+
+### Dependency chains (respect order)
+
+- Wave 0.1 test fixes → green baseline for everything.
+- LE-9 → LE-7 → B-6 slice; LE-11a ↔ LE-8 together; LE-11b after.
+- FA-5 wiring (W2) → gate flip → FA-6 splitter → A2/A3.
+- FGA-4 receipts → FGA-6 rollout proof; FGA-1 manifest revision → FGA-4 sha.
+- FGA-2 intents → R-6 revocation effectiveness; §18b intent log → 21e Stage 2.
+- R-2 scheduler → QoL-6 CI-ingest cadence; C-2 → C-1 bundle pinning (v2).
+
+### Owner decisions needed (exact questions)
+
+- **D1 (21e/PKI):** Ratify 4 validators / 3-of-4 quorum for agent creation?
+  Epoch-1 affected consumers = owner peer only? Approve middleware
+  verifier-carve-out (keeping `AGENCY_V1_OPEN_WRITES` forbidden)? PKI option
+  D (pinned self-signed) vs A (local CA) vs B (CA service)?
+- **D2 (fencing):** Crash-window orphan semantics: FAILED/`fencing_uncertain`
+  (recommended) vs BLOCKED-pending-reconcile vs new UNCERTAIN task status?
+- **D3 (FM-2):** Baseline must live outside the scanned repo (recommended)?
+  Confirm criticals are never baselinable, even by owner adjudication?
+- **D4 (Butler config):** No silent fallback from explicit Butler key to
+  `AGENCY_LLM_*` on 401 (recommended)? Startup-check default warn-only, or
+  fail-boot on 401/403 after unification?
+- **D5 (identity):** Stable human identity = workspace `human_id`, owner as
+  special human (recommended)? Approve thread active-pointer migration to
+  `(principal, workspace)`? Who provisions humans/credentials?
+- **D6 (MC-2):** Quotas windowed (resetting) vs lifetime? On revoke: cancel
+  queued-not-started, let running complete (recommended)?
+- **D7 (frontend):** Populate plugin/hook/MCP inventories or accept truthful
+  "Unavailable"? Enable a named intake connector? Ship workspace selector
+  only after durable store (recommended)? Expose planning `durable` flag?
+- **D8 (Forge ops):** Scheduler missed-run default + allowed target kinds?
+  R-3 fairness/budget numbers? R-4 promotion thresholds? R-6 grant classes/
+  lifetimes/shadow duration? A2/A3 tool allowlists per rung (freeze contracts
+  before code)? FGA-6 staging target + prod approver?
+- **D9 (small closures):** §14 embedded wiring: wontfix-with-rationale
+  (recommended) vs env opt-in? §22.1: confirm wontfix (empty route models)?
+  LE-12: redacted bearer roster (recommended) vs docs-only? C-2 `agent_team`:
+  keep explicit rejection (recommended)? Gap-19 PATCH: fix (snapshot required
+  for RUNNING) vs accept documented residual? H-2a: wire governed seeding
+  (recommended) vs retire it? H-2b classify: mirror-activate fail-closed vs
+  preserve live composed keys? H-3: availability preflight honesty (which()).
+  QoL-1/rollout: staging target selection?
