@@ -518,7 +518,12 @@ async def test_lowered_model_cap_finishes_known_failure_without_second_dispatch(
         result = await terminal(service, c["owner"], task.task_id)
         assert result.state == "FAILED" and result.error_code == "quota"
         assert result.usage.model_attempts == 1 and len(c["requests"]) == 1
-        assert result.response is None and await service.list_messages(c["owner"], thread.id) == []
+        assert result.response == (
+            "The model provider's quota is exhausted. Wait for it to reset, or switch "
+            "the pilot provider in its config, then send your message again."
+        )
+        assert "_" not in result.response
+        assert await service.list_messages(c["owner"], thread.id) == []
         row = await c["store"].get(c["owner"], task.task_id)
         assert await c["backend"].inspect_reservation("owner-pilot:v1", row.sequence) == "FAILED"
     finally:
@@ -835,7 +840,7 @@ async def test_provider_failure_is_uncertain_private_and_never_retried(concrete,
         await service.stop()
 
 
-async def test_one_execution_replays_duplicates_but_refuses_a_second_turn(concrete, monkeypatch):
+async def test_one_execution_replays_duplicates_and_queues_a_second_turn(concrete, monkeypatch):
     from agency.admission.models import PilotError
 
     c = concrete
@@ -861,19 +866,294 @@ async def test_one_execution_replays_duplicates_but_refuses_a_second_turn(concre
         )
         assert first.task_id == duplicate.task_id and first.replayed != duplicate.replayed
         await entered.wait()
-        with pytest.raises(PilotError) as busy:
-            await service.submit(c["owner"], payload.model_copy(update={"request_id": "second"}))
-        assert busy.value.code == "conflict"
-        assert len(await c["store"].list_tasks(c["owner"])) == 1
+        # Same-thread concurrent second submit queues behind the first (LE-15a):
+        # admitted immediately with its own task, executed after the first.
+        c["replies"].append('{"final":"second-answer"}')
+        second = await service.submit(
+            c["owner"], payload.model_copy(update={"request_id": "second"})
+        )
+        assert second.task_id != first.task_id and not second.replayed
+        assert (await service.get_task(c["owner"], second.task_id)).state == "ADMITTED"
+        assert len(await c["store"].list_tasks(c["owner"])) == 2
         with pytest.raises(PilotError) as changed:
             await service.submit(c["owner"], payload.model_copy(update={"message": "changed"}))
         assert changed.value.code == "conflict"
         release.set()
         result = await terminal(service, c["owner"], first.task_id)
         assert result.state == "COMPLETED"
+        queued = await terminal(service, c["owner"], second.task_id)
+        assert queued.state == "COMPLETED" and queued.response == "second-answer"
+        messages = await service.list_messages(c["owner"], thread.id)
+        assert [(m.role, m.content) for m in messages] == [
+            ("user", "calculate"),
+            ("assistant", "five"),
+            ("user", "calculate"),
+            ("assistant", "second-answer"),
+        ]
         replay = await service.submit(c["owner"], payload)
         assert replay.replayed and replay.task_id == first.task_id and replay.response == "five"
+        assert len(c["requests"]) == 3
+    finally:
+        release.set()
+        await service.stop()
+
+
+async def test_two_threads_admitted_concurrently_both_complete(concrete, monkeypatch):
+    """LE-15a: different threads must not 409 while another turn executes."""
+    c = concrete
+    service = make_service(c)
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = c["handle"]
+    c["replies"][:] = ['{"final":"answer-one"}', '{"final":"answer-two"}']
+
+    async def held(request):
+        entered.set()
+        await release.wait()
+        return await original(request)
+
+    client = c["client"]
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(held), **kw)
+    )
+    try:
+        await service.start()
+        _, first_thread = await service.create_thread(c["owner"], "thread-a", "A")
+        _, second_thread = await service.create_thread(c["owner"], "thread-b", "B")
+        first = await service.submit(
+            c["owner"],
+            OwnerTaskRequest(request_id="turn-a", thread_id=first_thread.id, message="prompt-a"),
+        )
+        await entered.wait()
+        # First turn is in flight at the provider; a different thread admits now.
+        second = await service.submit(
+            c["owner"],
+            OwnerTaskRequest(request_id="turn-b", thread_id=second_thread.id, message="prompt-b"),
+        )
+        assert second.task_id != first.task_id and not second.replayed
+        assert (await service.get_task(c["owner"], second.task_id)).state == "ADMITTED"
+        # Replay of the in-flight request still resolves to the same task.
+        replay = await service.submit(
+            c["owner"],
+            OwnerTaskRequest(request_id="turn-a", thread_id=first_thread.id, message="prompt-a"),
+        )
+        assert replay.replayed and replay.task_id == first.task_id
+        release.set()
+        first_done = await terminal(service, c["owner"], first.task_id)
+        second_done = await terminal(service, c["owner"], second.task_id)
+        assert first_done.state == "COMPLETED" and first_done.response == "answer-one"
+        assert second_done.state == "COMPLETED" and second_done.response == "answer-two"
+        assert [
+            (m.role, m.content) for m in await service.list_messages(c["owner"], first_thread.id)
+        ] == [("user", "prompt-a"), ("assistant", "answer-one")]
+        assert [
+            (m.role, m.content) for m in await service.list_messages(c["owner"], second_thread.id)
+        ] == [("user", "prompt-b"), ("assistant", "answer-two")]
         assert len(c["requests"]) == 2
     finally:
         release.set()
         await service.stop()
+
+
+async def test_same_thread_second_turn_sees_first_committed_context(concrete, monkeypatch):
+    """Queued same-thread turn executes after the first commits (per-thread order)."""
+    c = concrete
+    service = make_service(c)
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = c["handle"]
+    c["replies"][:] = ['{"final":"first-answer"}', '{"final":"second-answer"}']
+
+    async def held(request):
+        entered.set()
+        await release.wait()
+        return await original(request)
+
+    client = c["client"]
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(held), **kw)
+    )
+    try:
+        await service.start()
+        _, thread = await service.create_thread(c["owner"], "thread", "Synthetic")
+        first = await service.submit(
+            c["owner"],
+            OwnerTaskRequest(request_id="one", thread_id=thread.id, message="FIRST_MARKER"),
+        )
+        await entered.wait()
+        second = await service.submit(
+            c["owner"],
+            OwnerTaskRequest(request_id="two", thread_id=thread.id, message="followup"),
+        )
+        release.set()
+        assert (await terminal(service, c["owner"], first.task_id)).state == "COMPLETED"
+        assert (await terminal(service, c["owner"], second.task_id)).state == "COMPLETED"
+        assert len(c["requests"]) == 2
+        second_prompt = json.loads(c["requests"][1].content)["messages"][0]["content"]
+        assert "FIRST_MARKER" in second_prompt and "first-answer" in second_prompt
+    finally:
+        release.set()
+        await service.stop()
+
+
+async def test_cancel_queued_turn_does_not_wedge_execution_locks(concrete, monkeypatch):
+    c = concrete
+    service = make_service(c)
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = c["handle"]
+    c["replies"][:] = ['{"final":"first-answer"}', '{"final":"third-answer"}']
+
+    async def held(request):
+        entered.set()
+        await release.wait()
+        return await original(request)
+
+    client = c["client"]
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(held), **kw)
+    )
+    try:
+        await service.start()
+        _, thread = await service.create_thread(c["owner"], "thread", "Synthetic")
+        _, other = await service.create_thread(c["owner"], "other", "Other")
+        first = await service.submit(
+            c["owner"], OwnerTaskRequest(request_id="one", thread_id=thread.id, message="first")
+        )
+        await entered.wait()
+        queued = await service.submit(
+            c["owner"], OwnerTaskRequest(request_id="two", thread_id=other.id, message="second")
+        )
+        cancelled = await service.cancel(c["owner"], queued.task_id, "cancel-two")
+        assert cancelled.state == "CANCELLED" and cancelled.response is None
+        release.set()
+        assert (await terminal(service, c["owner"], first.task_id)).state == "COMPLETED"
+        assert (await service.get_task(c["owner"], queued.task_id)).state == "CANCELLED"
+        # Locks were not wedged by the cancelled waiter: a later turn still runs.
+        third = await service.submit(
+            c["owner"], OwnerTaskRequest(request_id="three", thread_id=other.id, message="third")
+        )
+        third_done = await terminal(service, c["owner"], third.task_id)
+        assert third_done.state == "COMPLETED" and third_done.response == "third-answer"
+    finally:
+        release.set()
+        await service.stop()
+
+
+async def test_inflight_bound_rejects_new_turn_but_not_replay(concrete, monkeypatch):
+    import agency.admission.service as service_module
+    from agency.admission.models import PilotError
+
+    c = concrete
+    service = make_service(c)
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = c["handle"]
+    c["replies"][:] = ['{"final":"done"}'] * 2
+    # Shrink the production bound (8) so the test does not need eight
+    # hourly-quota reservations to reach it.
+    monkeypatch.setattr(service_module, "_MAX_INFLIGHT_TURNS", 2)
+
+    async def held(request):
+        entered.set()
+        await release.wait()
+        return await original(request)
+
+    client = c["client"]
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(held), **kw)
+    )
+    try:
+        await service.start()
+        _, thread = await service.create_thread(c["owner"], "thread", "Synthetic")
+        payloads = [
+            OwnerTaskRequest(request_id=f"turn-{index}", thread_id=thread.id, message="prompt")
+            for index in range(2)
+        ]
+        admitted = [await service.submit(c["owner"], payload) for payload in payloads]
+        await entered.wait()
+        with pytest.raises(PilotError) as full:
+            await service.submit(
+                c["owner"],
+                OwnerTaskRequest(request_id="overflow", thread_id=thread.id, message="prompt"),
+            )
+        assert full.value.code == "conflict"
+        replay = await service.submit(c["owner"], payloads[0])
+        assert replay.replayed and replay.task_id == admitted[0].task_id
+        release.set()
+        for view in admitted:
+            assert (await terminal(service, c["owner"], view.task_id)).state == "COMPLETED"
+    finally:
+        release.set()
+        await service.stop()
+
+
+def test_terminal_denied_and_failed_views_carry_plain_english_response():
+    """LE-15c: DENIED/FAILED views carry a plain-English reason, no snake_case."""
+    from agency.admission.models import AdmissionRecord
+    from agency.admission.service import OwnerPilotService
+
+    def row(state, error_code):
+        return AdmissionRecord(
+            sequence=1,
+            owner_id="owner",
+            request_id="req",
+            operation="turn",
+            input_digest="digest",
+            input_json="{}",
+            task_id="task",
+            thread_id="thread",
+            resource_id="task",
+            state=state,
+            phase="failed",
+            cancel_requested=False,
+            model_attempts=0,
+            tool_attempts=0,
+            result_json=None,
+            result_digest=None,
+            error_code=error_code,
+            provider_config_id=None,
+            user_message_id=None,
+            assistant_message_id=None,
+            created_at=1700000000.0,
+            updated_at=1700000000.0,
+        )
+
+    quota_text = (
+        "The model provider's quota is exhausted. Wait for it to reset, or switch "
+        "the pilot provider in its config, then send your message again."
+    )
+    codes = [
+        "quota",
+        "disabled",
+        "forbidden",
+        "unauthorized",
+        "conflict",
+        "invalid_request",
+        "not_found",
+        "too_large",
+        "media",
+        "audit",
+        "store",
+        "uncertainty",
+        "timeout",
+        "deadline",
+        "something_new",
+        None,
+    ]
+    for state in ("DENIED", "FAILED"):
+        for code in codes:
+            view = OwnerPilotService._view(row(state, code))
+            assert view.state == state and view.error_code == code
+            assert view.response
+            assert "_" not in view.response, (state, code, view.response)
+            if code == "quota":
+                assert view.response == quota_text
+    # Non-terminal and uncertain views keep their existing empty response.
+    for state in ("ADMITTED", "RUNNING", "UNCERTAIN", "CANCELLED"):
+        view = OwnerPilotService._view(row(state, "uncertainty"))
+        assert view.response is None, state
+    completed = row("COMPLETED", None)
+    completed = AdmissionRecord(
+        **{
+            **completed.__dict__,
+            "result_json": '{"task_id":"task","response":"done","assessment":null}',
+        }
+    )
+    assert OwnerPilotService._view(completed).response == "done"
