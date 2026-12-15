@@ -210,6 +210,8 @@ def _subsystem_map(request: Request, pilot: OwnerPilotService) -> dict[str, dict
     paths = registered_paths(request.app.routes)
     planning = any(path.startswith("/api/pilot/planning-items") for path in paths)
     calendar = any(path.startswith("/api/pilot/calendar") for path in paths)
+    skills = any(path.startswith("/api/pilot/observe/skills") for path in paths)
+    evidence = any(path.startswith("/api/pilot/observe/evidence") for path in paths)
     return {
         "butler": entry(True, "owner_pilot"),
         "channels": entry(False, "no_verified_channel_owner_mapping"),
@@ -219,7 +221,9 @@ def _subsystem_map(request: Request, pilot: OwnerPilotService) -> dict[str, dict
         "blueprints": inventory_state(request.app, "blueprints"),
         "prompts": inventory_state(request.app, "prompts"),
         "tools": entry(True, "owner_tool_policy"),
-        "skills": entry(False, "owner_skill_read_unavailable"),
+        "skills": entry(
+            skills, "owner_skill_read" if skills else "owner_skill_read_unavailable"
+        ),
         "workflows": inventory_state(request.app, "workflows"),
         "tasks": entry(True, "owner_admission"),
         "autonomy_loop": entry(False, "owner_loop_read_unavailable"),
@@ -227,7 +231,9 @@ def _subsystem_map(request: Request, pilot: OwnerPilotService) -> dict[str, dict
             any(path.startswith("/api/pilot/memory") for path in paths),
             "agency_memory_service",
         ),
-        "evidence": entry(False, "owner_evidence_read_unavailable"),
+        "evidence": entry(
+            evidence, "owner_evidence_read" if evidence else "owner_evidence_read_unavailable"
+        ),
         "audit": entry(True, "owner_audit_log"),
         "forge": entry(forge, "forge_database" if forge else "forge_not_configured"),
         "approvals": entry(False, "approval_service_absent"),
