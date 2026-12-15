@@ -221,9 +221,7 @@ def _subsystem_map(request: Request, pilot: OwnerPilotService) -> dict[str, dict
         "blueprints": inventory_state(request.app, "blueprints"),
         "prompts": inventory_state(request.app, "prompts"),
         "tools": entry(True, "owner_tool_policy"),
-        "skills": entry(
-            skills, "owner_skill_read" if skills else "owner_skill_read_unavailable"
-        ),
+        "skills": entry(skills, "owner_skill_read" if skills else "owner_skill_read_unavailable"),
         "workflows": inventory_state(request.app, "workflows"),
         "tasks": entry(True, "owner_admission"),
         "autonomy_loop": entry(False, "owner_loop_read_unavailable"),
