@@ -162,7 +162,9 @@ class ThreadCommands:
             text = "You have no threads yet. Create one with /new <title>."
         else:
             text = "Your threads:\n" + "\n".join(lines)
-        return CommandResult(handled=True, text=text)
+        return CommandResult(
+            handled=True, text=text, thread_id=active.id if active is not None else None
+        )
 
     # ------------------------------------------------------------------ #
     # /switch
