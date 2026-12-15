@@ -56,7 +56,7 @@ from agency.kernel.policies import ActionClass
 from agency.llm.adapter import LLMAdapter
 from agency.llm.config import LLMConfig, ProviderKind
 from agency.orchestrator import AgencyOrchestrator
-from agency.prototype import workspaces_api
+from agency.prototype import channels_api, workspaces_api
 from agency.prototype.app import create_app
 from agency.prototype.forge_api import ForgeGateway
 from agency.prototype.owner_guard import guard_owner_request
@@ -499,6 +499,53 @@ def create_e2e_app() -> FastAPI:
             created_at=workspaces_api.now_iso(),
         )
     app.state.e2e_workspace_store = ws_store
+
+    @app.post("/api/e2e/seed-workspace-channel")
+    async def seed_workspace_channel(request: Request) -> JSONResponse:
+        # Test-only: create a real pilot thread, register a verified browser
+        # channel for the owner in workspace A, bind the thread to it, and
+        # add the workspace thread resource the human-authorize path needs.
+        _, principal, _ = await _boundary(request, write=True)
+        _receipt, thread = await pilot.create_thread(
+            principal, "e2e-channel-thread-seed", "E2E channel thread"
+        )
+        ch_store = channels_api.store_for(app)
+        identity = ch_store.register_channel(
+            "browser",
+            "e2e-browser-account",
+            owner_id=OWNER_ID,
+            workspace_id="e2e-workspace-a",
+        )
+        binding = ch_store.bind_thread(
+            identity.channel_id,
+            shared_thread_id="e2e-shared-thread",
+            thread_id=thread.id,
+            visibility="workspace",
+            participant_names=("E2E Admin",),
+        )
+        with ws_store.lock:
+            known = any(
+                resource.workspace_id == "e2e-workspace-a"
+                and resource.kind == "thread"
+                and resource.payload.get("pilot_id") == thread.id
+                for resource in ws_store.resources.values()
+            )
+        if not known:
+            ws_store.add_resource(
+                "e2e-workspace-a",
+                "thread",
+                "E2E channel thread",
+                owner_human_id="e2e-admin",
+                visibility="workspace",
+                payload={"pilot_id": thread.id},
+            )
+        return JSONResponse(
+            content={
+                "thread_id": thread.id,
+                "shared_thread_id": binding.shared_thread_id,
+                "channel_id": identity.channel_id,
+            }
+        )
 
     @app.post("/api/e2e/admit-owner-task", status_code=201)
     async def admit_owner_task(

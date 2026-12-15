@@ -6,6 +6,7 @@ import { AlertTriangle, CornerUpLeft, Send } from 'lucide-react'
 import {
   availabilityReason,
   newRequestId,
+  relayChannelMessage,
   submitTurn,
   type ConversationThread,
 } from '../../api/conversation'
@@ -54,6 +55,11 @@ export function Composer({
   const setAnnouncement = useButler((s) => s.setAnnouncement)
 
   const kind = visibleKind(thread)
+  // Verified channel-bound threads relay through the channel binding, which
+  // accepts exactly {request_id, message}; recipient/reply stay pilot-only.
+  const channelBound = Boolean(
+    thread.shared_thread_id && thread.verified_binding === 'verified',
+  )
   const options: Recipient[] =
     kind === 'Direct'
       ? participants.length
@@ -103,9 +109,12 @@ export function Composer({
       removeSubmission(task.request_id)
       setAnnouncement(`Task ${task.state.toLowerCase()}.`)
       void queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'messages', thread.id) })
+      void queryClient.invalidateQueries({
+        queryKey: scopeKey(scope, 'channel-messages', thread.shared_thread_id ?? null),
+      })
       void queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-tasks') })
     }
-  }, [queryClient, removeSubmission, scope, setAnnouncement, settledTasks, thread.id])
+  }, [queryClient, removeSubmission, scope, setAnnouncement, settledTasks, thread.id, thread.shared_thread_id])
 
   const nameOf = (id: string | undefined) =>
     options.find((option) => option.id === id)?.name ?? 'recipient'
@@ -128,17 +137,31 @@ export function Composer({
     })
     setBusy(true)
     try {
-      const result = await submitTurn(csrf, {
-        request_id: requestId,
-        thread_id: thread.id,
-        message: body,
-        target_agent_id: target === 'butler' ? undefined : target,
-        reply_to_message_id: replyTo,
-      })
+      const result = channelBound
+        ? (
+            await relayChannelMessage(csrf, thread.shared_thread_id as string, {
+              request_id: requestId,
+              message: body,
+            })
+          ).request
+        : await submitTurn(csrf, {
+            request_id: requestId,
+            thread_id: thread.id,
+            message: body,
+            target_agent_id: target === 'butler' ? undefined : target,
+            reply_to_message_id: replyTo,
+          })
       patchSubmission(requestId, { state: 'queued', taskId: result.task_id, serverState: result.state })
       clearDraft(draftId)
-      setAnnouncement(`Message sent to ${nameOf(target)}.`)
+      setAnnouncement(
+        channelBound
+          ? 'Message relayed through the verified channel binding.'
+          : `Message sent to ${nameOf(target)}.`,
+      )
       await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'messages', thread.id) })
+      await queryClient.invalidateQueries({
+        queryKey: scopeKey(scope, 'channel-messages', thread.shared_thread_id ?? null),
+      })
       await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-tasks') })
       onSent()
     } catch (err) {
@@ -192,9 +215,11 @@ export function Composer({
   const replyTarget = draft?.replyTo
     ? agents.find((agent) => agent.id === draft.replyTo)?.name ?? nameOf(draft.replyTo)
     : null
-  const actionLabel = replyTarget
-    ? `Reply to ${replyTarget}`
-    : `Send to ${recipient?.name ?? 'recipient'}`
+  const actionLabel = channelBound
+    ? 'Relay message'
+    : replyTarget
+      ? `Reply to ${replyTarget}`
+      : `Send to ${recipient?.name ?? 'recipient'}`
 
   return (
     <div className="border-t border-line bg-ink-2 px-3 py-2" data-testid={`${testId}-panel`}>
@@ -247,6 +272,11 @@ export function Composer({
         </div>
       ) : null}
 
+      {channelBound ? (
+        <p className="mc-caption mb-2" role="status">
+          Verified channel thread — sending relays this message to the bound channel thread.
+        </p>
+      ) : null}
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <label className="mc-label" htmlFor={`to-${testId}`}>
           To
@@ -280,7 +310,13 @@ export function Composer({
           className="mc-textarea min-h-16 w-full pr-2"
           rows={2}
           value={text}
-          placeholder={recipient ? `Message ${recipient.name}…` : 'Set a recipient first'}
+          placeholder={
+            channelBound
+              ? 'Message via verified channel…'
+              : recipient
+                ? `Message ${recipient.name}…`
+                : 'Set a recipient first'
+          }
           aria-autocomplete="list"
           aria-controls={mentionOpen ? `mentions-${testId}` : undefined}
           aria-activedescendant={

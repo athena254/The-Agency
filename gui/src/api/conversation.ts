@@ -309,6 +309,59 @@ export function channelStates(directory: ChannelDirectory | null | undefined): C
   )
 }
 
+export interface ChannelMessagePage {
+  thread_id: string
+  shared_thread_id: string
+  source_channel: string
+  verified_binding: string
+  visibility?: string | null
+  workspace_id?: string | null
+  participant_names?: string[]
+  messages: ConversationMessage[]
+  next_cursor?: string | null
+}
+
+export interface ChannelRelayResult {
+  request: OwnerTaskView
+  thread_id: string
+  shared_thread_id: string
+  source_channel: string
+  verified_binding: string
+  visibility?: string | null
+}
+
+/** Verified channel threads only; a revoked binding 404s by design. */
+export function fetchChannelMessages(
+  csrf: string | null,
+  sharedThreadId: string,
+  signal?: AbortSignal,
+): Promise<ChannelMessagePage> {
+  return pilotRequest<ChannelMessagePage>(
+    `/api/pilot/channels/threads/${encodeURIComponent(sharedThreadId)}/messages`,
+    { csrf, signal },
+  )
+}
+
+/** Relay payload is exactly {request_id, message} — the binding picks the thread. */
+export function relayChannelMessage(
+  csrf: string | null,
+  sharedThreadId: string,
+  input: { request_id: string; message: string },
+): Promise<ChannelRelayResult> {
+  return pilotRequest<ChannelRelayResult>(
+    `/api/pilot/channels/threads/${encodeURIComponent(sharedThreadId)}/relay`,
+    { method: 'POST', body: { request_id: input.request_id, message: input.message }, csrf },
+  )
+}
+
+export function isChannelBound(thread: ConversationThread | null | undefined): boolean {
+  return Boolean(thread?.shared_thread_id)
+}
+
+export function isVerifiedChannelThread(thread: ConversationThread | null | undefined): boolean {
+  return Boolean(thread?.shared_thread_id && thread.verified_binding === 'verified')
+}
+
 export function fetchMessagePage(
   csrf: string | null,
   threadId: string,
