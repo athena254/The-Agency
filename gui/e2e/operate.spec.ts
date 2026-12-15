@@ -807,7 +807,7 @@ test('Lattice keeps governance authority distinct from the owner bearer', async 
 
 test('Inventories page renders each registry kind honestly from the API', async ({ page }) => {
   await signIn(page, 'Inventories', /\/inventories/)
-  await expect(page.getByRole('heading', { name: 'Inventories' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Inventories', level: 2 })).toBeVisible()
   for (const [tab, kind] of [
     ['Blueprints', 'blueprints'],
     ['Prompts', 'prompts'],
