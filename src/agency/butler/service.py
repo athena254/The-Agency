@@ -721,6 +721,13 @@ class ButlerService:
         # outputs only — timeout/failure replies are already the Butler's own
         # voice. The framed response is what gets audited, persisted, returned.
         framing = "disabled"
+        # Keep the runtime-assessment disclosure attached to the reply even if
+        # persona framing rewrites the wording around it.
+        notice = ""
+        marker = "\n\nRuntime assessment:"
+        if marker in response:
+            response, _, tail = response.partition(marker)
+            notice = marker + tail
         # Fast-path turns are never re-voiced: persona framing is another
         # model call and could break an exact-reply contract.
         if result == "completed" and self._config.persona_enabled and not fast_direct:
@@ -735,6 +742,8 @@ class ButlerService:
                     evidence=framing_meta,
                 )
                 framing = str(framing_meta.get("framing", "verbatim"))
+        if notice and "Runtime assessment:" not in response:
+            response = response + notice
 
         await self._audit_append(
             agent=agent.id,
@@ -1446,9 +1455,16 @@ class ButlerService:
                 raise ButlerExecutionError(
                     f"Task execution failed with status: {final.status.value}"
                 )
+            raw_assessment = final.output.get("assessment")
+            assessment = None
+            if isinstance(raw_assessment, dict):
+                try:
+                    assessment = ExecutionAssessment.model_validate(raw_assessment)
+                except (ValueError, TypeError):
+                    assessment = None
             output = assessed_output(
                 str(final.output.get("summary", "")),
-                assessment=None,
+                assessment=assessment,
                 task_id=task.task_id,
                 execution_status=final.status.value,
             )

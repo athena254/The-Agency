@@ -2641,6 +2641,7 @@ class AgencyOrchestrator:
                 "subtasks": len(assessments),
                 "verification": str(report.verification.value),
                 "risk": str(report.risk_status),
+                "assessment": report.model_dump(mode="json"),
             },
             expected_lease_owner=expected_lease_owner,
             expected_lease_gen=expected_lease_gen,
