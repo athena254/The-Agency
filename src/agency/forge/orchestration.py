@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -428,7 +429,25 @@ class BlacksmithOps:
         from agency.forge.external_agent import run_external_agent
 
         self._runner = runner if runner is not None else run_external_agent
-        self._worker_available = worker_available or (lambda _job: (True, ""))
+        # Striker fallback command. Default model is opencode's own free
+        # model; an explicit --command/-m pin always wins over this default.
+        self._command = (
+            tuple(command)
+            if command is not None
+            else (*DEFAULT_COMMAND, "--model", model or "opencode/muse-ember-1.1-free")
+        )
+        if worker_available is not None:
+            self._worker_available = worker_available
+        elif runner is not None:
+            self._worker_available = lambda _job: (True, "")
+        else:
+            # Worker preflight: with nothing injected, a missing worker
+            # command blocks the job before launch instead of failing
+            # inside the runner.
+            token = self._command[0] if self._command else ""
+            found = bool(token) and shutil.which(token) is not None
+            reason = "" if found else f"worker command not found: {token}"
+            self._worker_available = lambda _job, _found=found, _reason=reason: (_found, _reason)
         self._promotion_ledger = promotion_ledger
         self._apprentice_identity = apprentice_identity
         self._db_path = Path(db_path)
@@ -441,13 +460,6 @@ class BlacksmithOps:
         self._tx_lock = threading.RLock()
         self._migrate_lease_gen()
         self._model = model
-        # Striker fallback command. Default model is opencode's own free
-        # model; an explicit --command/-m pin always wins over this default.
-        self._command = (
-            tuple(command)
-            if command is not None
-            else (*DEFAULT_COMMAND, "--model", model or "opencode/muse-ember-1.1-free")
-        )
         self._max_attempts = max_retries + 1
         self._worktree_root = worktree_root
         self._shadow_llm = shadow_llm
