@@ -11,11 +11,14 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
+import sqlite3
 import threading
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, FastAPI, Request
@@ -28,6 +31,39 @@ from agency.prototype.owner_guard import guard_owner_request
 
 router = APIRouter(prefix="/api/pilot/channels", tags=["pilot-channels"])
 STORE_ATTR = "channel_bindings_store"
+DB_ATTR = "channel_bindings_db"
+DB_ENV = "AGENCY_CHANNEL_BINDINGS_DB"
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS channel_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS channel_identities (
+    channel_id          TEXT PRIMARY KEY,
+    channel             TEXT NOT NULL,
+    owner_id            TEXT NOT NULL,
+    workspace_id        TEXT NOT NULL,
+    account_fingerprint TEXT NOT NULL,
+    active              INTEGER NOT NULL,
+    created_at          TEXT NOT NULL,
+    revoked_at          TEXT
+);
+CREATE TABLE IF NOT EXISTS channel_thread_bindings (
+    shared_thread_id   TEXT NOT NULL,
+    channel_id         TEXT NOT NULL,
+    thread_id          TEXT NOT NULL,
+    owner_id           TEXT NOT NULL,
+    workspace_id       TEXT NOT NULL,
+    visibility         TEXT NOT NULL,
+    participant_names_json TEXT NOT NULL,
+    origin             INTEGER NOT NULL,
+    active             INTEGER NOT NULL,
+    created_at         TEXT NOT NULL,
+    revoked_at         TEXT,
+    PRIMARY KEY (shared_thread_id, channel_id)
+);
+"""
 CHANNEL_ORDER = ("browser", "telegram")
 CHANNELS = frozenset(CHANNEL_ORDER)
 VISIBILITIES = frozenset({"private", "workspace", "members"})
@@ -108,14 +144,144 @@ def _fingerprint(channel: str, account_ref: str) -> str:
 
 
 class ChannelBindingStore:
-    """In-memory, revocable bindings; every read observes the current state."""
+    """Revocable bindings; every read observes the current state.
 
-    def __init__(self) -> None:
+    ``ChannelBindingStore()`` (no path) keeps the historical in-memory
+    behavior. Passing a path mirrors identities, thread bindings, the
+    revoke cascade and the cursor secret into SQLite (GatewayStore-style
+    single connection) so bindings survive a restart. In-memory dicts
+    remain the read cache loaded at open; multi-process writers over one
+    file are not supported (single-writer pilot posture).
+    """
+
+    def __init__(self, db_path: str | Path | None = None) -> None:
         self.lock = threading.RLock()
         self.secret = secrets.token_urlsafe(32)
         self.identities: dict[str, ChannelIdentity] = {}
         self.bindings: dict[tuple[str, str], ThreadBinding] = {}
         self._fingerprints: dict[str, str] = {}
+        self._db_path: str | None = None
+        self._conn: sqlite3.Connection | None = None
+        if db_path is not None:
+            path = Path(db_path)
+            if str(path) != ":memory:":
+                if not path.is_absolute():
+                    path = (Path.cwd() / path).resolve()
+                path.parent.mkdir(parents=True, exist_ok=True)
+            self._db_path = str(path)
+            self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
+            self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA busy_timeout = 5000")
+            self._conn.executescript(_SCHEMA)
+            self._conn.commit()
+            self._load()
+            self._persist_meta()
+
+    @property
+    def db_path(self) -> str | None:
+        return self._db_path
+
+    def close(self) -> None:
+        """Close the SQLite connection. Safe to call more than once."""
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
+    def _load(self) -> None:
+        assert self._conn is not None
+        conn = self._conn
+        row = conn.execute("SELECT value FROM channel_meta WHERE key = 'secret'").fetchone()
+        if row is not None:
+            self.secret = str(row["value"])
+        for r in conn.execute(
+            "SELECT channel_id, channel, owner_id, workspace_id, account_fingerprint,"
+            " active, created_at, revoked_at FROM channel_identities"
+        ):
+            identity = ChannelIdentity(
+                channel_id=r["channel_id"],
+                channel=r["channel"],
+                owner_id=r["owner_id"],
+                workspace_id=r["workspace_id"],
+                account_fingerprint=r["account_fingerprint"],
+                active=bool(r["active"]),
+                created_at=r["created_at"],
+                revoked_at=r["revoked_at"],
+            )
+            self.identities[identity.channel_id] = identity
+            self._fingerprints[identity.account_fingerprint] = identity.channel_id
+        for r in conn.execute(
+            "SELECT shared_thread_id, channel_id, thread_id, owner_id, workspace_id,"
+            " visibility, participant_names_json, origin, active, created_at, revoked_at"
+            " FROM channel_thread_bindings"
+        ):
+            binding = ThreadBinding(
+                shared_thread_id=r["shared_thread_id"],
+                thread_id=r["thread_id"],
+                channel_id=r["channel_id"],
+                owner_id=r["owner_id"],
+                workspace_id=r["workspace_id"],
+                visibility=r["visibility"],
+                participant_names=tuple(json.loads(r["participant_names_json"])),
+                origin=bool(r["origin"]),
+                active=bool(r["active"]),
+                created_at=r["created_at"],
+                revoked_at=r["revoked_at"],
+            )
+            self.bindings[(binding.shared_thread_id, binding.channel_id)] = binding
+
+    def _persist_meta(self) -> None:
+        if self._conn is None:
+            return
+        with self.lock, self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO channel_meta (key, value) VALUES ('secret', ?)",
+                (self.secret,),
+            )
+
+    def _persist_identity(self, identity: ChannelIdentity) -> None:
+        if self._conn is None:
+            return
+        with self.lock, self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO channel_identities"
+                " (channel_id, channel, owner_id, workspace_id, account_fingerprint,"
+                "  active, created_at, revoked_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    identity.channel_id,
+                    identity.channel,
+                    identity.owner_id,
+                    identity.workspace_id,
+                    identity.account_fingerprint,
+                    int(identity.active),
+                    identity.created_at,
+                    identity.revoked_at,
+                ),
+            )
+
+    def _persist_binding(self, binding: ThreadBinding) -> None:
+        if self._conn is None:
+            return
+        with self.lock, self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO channel_thread_bindings"
+                " (shared_thread_id, channel_id, thread_id, owner_id, workspace_id,"
+                "  visibility, participant_names_json, origin, active, created_at, revoked_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    binding.shared_thread_id,
+                    binding.channel_id,
+                    binding.thread_id,
+                    binding.owner_id,
+                    binding.workspace_id,
+                    binding.visibility,
+                    json.dumps(list(binding.participant_names)),
+                    int(binding.origin),
+                    int(binding.active),
+                    binding.created_at,
+                    binding.revoked_at,
+                ),
+            )
 
     def register_channel(
         self, channel: str, account_ref: str, *, owner_id: str, workspace_id: str
@@ -146,6 +312,7 @@ class ChannelBindingStore:
             )
             self.identities[identity.channel_id] = identity
             self._fingerprints[digest] = identity.channel_id
+            self._persist_identity(identity)
             return identity
 
     def resolve_channel(self, channel: str, account_ref: str) -> ChannelIdentity | None:
@@ -166,10 +333,14 @@ class ChannelBindingStore:
             if identity is None or not identity.active:
                 return False
             now = _now()
-            self.identities[channel_id] = replace(identity, active=False, revoked_at=now)
+            revoked_identity = replace(identity, active=False, revoked_at=now)
+            self.identities[channel_id] = revoked_identity
+            self._persist_identity(revoked_identity)
             for key, binding in self.bindings.items():
                 if binding.channel_id == channel_id and binding.active:
-                    self.bindings[key] = replace(binding, active=False, revoked_at=now)
+                    revoked_binding = replace(binding, active=False, revoked_at=now)
+                    self.bindings[key] = revoked_binding
+                    self._persist_binding(revoked_binding)
             return True
 
     def bind_thread(
@@ -224,6 +395,7 @@ class ChannelBindingStore:
                 created_at=_now(),
             )
             self.bindings[key] = binding
+            self._persist_binding(binding)
             return binding
 
     def revoke_thread(self, shared_thread_id: str, *, channel_id: str | None = None) -> bool:
@@ -238,7 +410,9 @@ class ChannelBindingStore:
                     or (channel_id is not None and binding.channel_id != channel_id)
                 ):
                     continue
-                self.bindings[key] = replace(binding, active=False, revoked_at=now)
+                revoked_binding = replace(binding, active=False, revoked_at=now)
+                self.bindings[key] = revoked_binding
+                self._persist_binding(revoked_binding)
                 changed = True
             return changed
 
@@ -340,6 +514,26 @@ class ChannelBindingStore:
         }
 
 
+def _configured_db_path(state: Any) -> Path | None:
+    """Durable path: app-state attr, then env, then beside the prototype
+    app's Forge DB (the pilot data dir), else in-memory."""
+    configured = getattr(state, DB_ATTR, None)
+    if isinstance(configured, (str, Path)) and str(configured):
+        path = Path(configured).expanduser()
+    else:
+        env_path = os.getenv(DB_ENV, "").strip()
+        forge_db = getattr(state, "forge_db", None)
+        if env_path:
+            path = Path(env_path).expanduser()
+        elif isinstance(forge_db, Path) and forge_db.is_absolute():
+            path = forge_db.with_name("channel_bindings.db")
+        else:
+            return None
+    if not path.is_absolute():
+        path = (Path.cwd() / path).resolve()
+    return path
+
+
 def store_for(application: FastAPI | Request) -> ChannelBindingStore:
     state = application.state if isinstance(application, FastAPI) else application.app.state
     store = getattr(state, STORE_ATTR, None)
@@ -347,7 +541,7 @@ def store_for(application: FastAPI | Request) -> ChannelBindingStore:
         with _STORE_LOCK:
             store = getattr(state, STORE_ATTR, None)
             if not isinstance(store, ChannelBindingStore):
-                store = ChannelBindingStore()
+                store = ChannelBindingStore(_configured_db_path(state))
                 setattr(state, STORE_ATTR, store)
     return store
 
