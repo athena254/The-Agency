@@ -146,6 +146,7 @@ def require_peer_authority(request: Request) -> None:
 # --------------------------------------------------------------------------- #
 
 AGENT_INTAKE_ENABLE_ENV: Final = "AGENCY_AGENT_INTAKE_ENABLED"
+AGENT_INTAKE_SHADOW_ENV: Final = "AGENCY_AGENT_INTAKE_SHADOW"
 AGENT_INTAKE_SCOPE: Final = "POST /v1/agents"
 AGENT_INTAKE_FINALITY_STATE: Final = "agent_intake_finality_verifier"
 
@@ -153,6 +154,11 @@ AGENT_INTAKE_FINALITY_STATE: Final = "agent_intake_finality_verifier"
 # verifying the proof against committed chain state (signature, height, app
 # hash). No implicit verifier is bundled, so an unset verifier stays 503.
 AgentFinalityVerifier = Callable[[str], bool]
+
+
+def _agent_intake_shadow_enabled() -> bool:
+    """21e Stage-0 shadow: full verification, always deny (never register)."""
+    return os.environ.get(AGENT_INTAKE_SHADOW_ENV, "").strip() == "1"
 
 
 def require_agent_intake_authority(request: Request) -> None:
@@ -163,8 +169,14 @@ def require_agent_intake_authority(request: Request) -> None:
     and a grant scoped to this exact route. ``Authorization`` is never read and
     no principal is fabricated; the grant is enforced at the point of use so
     its nonce is consumed and a replay is refused.
+
+    Stage-0 shadow (``AGENCY_AGENT_INTAKE_SHADOW=1``, gaps.md #21e): the full
+    verification above runs unchanged — shadow stands in for the enable flag
+    as the gate — but the dependency ALWAYS denies with 503 after logging the
+    verified decision + grant digest. Nothing is ever registered in shadow.
     """
-    if os.environ.get(AGENT_INTAKE_ENABLE_ENV, "").strip() != "1":
+    shadow = _agent_intake_shadow_enabled()
+    if not shadow and os.environ.get(AGENT_INTAKE_ENABLE_ENV, "").strip() != "1":
         _deny()
 
     ledger = getattr(request.app.state, "grant_ledger", None)
@@ -194,6 +206,18 @@ def require_agent_intake_authority(request: Request) -> None:
     proof = request.headers.get("X-Agency-Finality", "")
     if not proof or not verifier(proof):
         _deny("Finality verification failed; agent intake remains closed.")
+
+    if shadow:
+        # Stage-0: verification passed, registration is still refused. The
+        # grant nonce was consumed above; a replay of this grant is refused
+        # on the next presentation exactly as on the live path.
+        log.info(
+            "api.agent_intake_shadow",
+            decision="verified",
+            grant_digest=verification.grant_digest,
+            scope=AGENT_INTAKE_SCOPE,
+        )
+        _deny("Agent intake shadow mode: grant verified but registration is disabled.")
 
     request.state.auth_kind = "grant"
     request.state.grant_id = verification.grant_digest

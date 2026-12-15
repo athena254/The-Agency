@@ -452,7 +452,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         # Installed only when the owner explicitly enabled intake and supplied a
         # valid attestation; a bad proof stays uninstalled (503), never a bypass.
         proof_path = os.environ.get("AGENCY_FINALITY_PROOF_PATH", "").strip()
-        if proof_path and os.environ.get("AGENCY_AGENT_INTAKE_ENABLED", "").strip() == "1":
+        if proof_path and (
+            os.environ.get("AGENCY_AGENT_INTAKE_ENABLED", "").strip() == "1"
+            or os.environ.get("AGENCY_AGENT_INTAKE_SHADOW", "").strip() == "1"
+        ):
             try:
                 genesis_path = os.environ.get("AGENCY_GENESIS_PATH", "").strip()
                 application.state.agent_intake_finality_verifier = load_attestation_verifier(
@@ -579,7 +582,13 @@ def create_app(*, bind_host: str = "127.0.0.1") -> FastAPI:
             path = path[len(root) :]
         # Signed ballots carry their own authority (Ed25519 envelope verified
         # by PeerAuthority); they must reach the router to be verified.
-        from agency.api.authority import GRANT_HEADER, _is_read_scope, _writes_open
+        from agency.api.authority import (
+            AGENT_INTAKE_FINALITY_STATE,
+            GRANT_HEADER,
+            _agent_intake_shadow_enabled,
+            _is_read_scope,
+            _writes_open,
+        )
 
         is_ballot = path == "/v1/governance/ballot"
         is_health = request.method == "GET" and path == "/v1/health"
@@ -592,6 +601,20 @@ def create_app(*, bind_host: str = "127.0.0.1") -> FastAPI:
             getattr(application.state, "grant_ledger", None) is not None
             and request.headers.get(GRANT_HEADER) is not None
         )
+        # 21e Stage-0 shadow carve-out (mirrors the ballot exception): only
+        # when a ledger AND an installed finality verifier exist, a grant
+        # header is presented, and shadow is on. The dependency still ALWAYS
+        # denies in shadow — this only lets the request reach verification.
+        is_shadow_intake = (
+            path == "/v1/agents"
+            and request.method == "POST"
+            and _agent_intake_shadow_enabled()
+            and getattr(application.state, "grant_ledger", None) is not None
+            and getattr(application.state, AGENT_INTAKE_FINALITY_STATE, None) is not None
+            and request.headers.get(GRANT_HEADER) is not None
+        )
+        if is_shadow_intake:
+            return await call_next(request)
         if any(
             path == prefix or path.startswith(prefix + "/") for prefix in ENABLED_AUTHED_PREFIXES
         ) and (getattr(application.state, "token_registry", None) is not None or has_grant_intake):
