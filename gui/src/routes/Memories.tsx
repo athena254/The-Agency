@@ -384,7 +384,7 @@ export function MemoriesPage() {
 
       <PilotGate>
         {health.data ? (
-          <div className="mc-caption flex flex-wrap gap-x-5 gap-y-1" aria-live="polite">
+          <div className="mc-caption flex flex-wrap gap-x-5 gap-y-1">
             <span>
               Store: <span className="mc-value">{health.data.db ? 'ready' : 'unavailable'}</span>
             </span>
@@ -455,7 +455,7 @@ export function MemoriesPage() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
               <div className="flex items-center gap-3">
                 <span className="mc-meta">Records</span>
-                <span className="mc-value text-xs text-text-3" aria-live="polite" data-testid="memory-count">
+                <span className="mc-value text-xs text-text-3" data-testid="memory-count">
                   {countLabel}
                 </span>
               </div>

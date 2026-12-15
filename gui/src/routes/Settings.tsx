@@ -586,7 +586,7 @@ export function SettingsPage() {
             {context.data?.member_summary ? (
               <p className="mc-caption">Membership: {context.data.member_summary}</p>
             ) : null}
-            <div className="mc-table-wrap">
+            <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Workspace members table">
               <table className="w-full text-left">
                 <caption className="sr-only">Workspace members</caption>
                 <thead>
@@ -609,7 +609,7 @@ export function SettingsPage() {
                 </tbody>
               </table>
             </div>
-            <div className="mc-table-wrap">
+            <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Workspace connectors table">
               <table className="w-full text-left">
                 <caption className="sr-only">Workspace connector summary</caption>
                 <thead>
@@ -704,12 +704,12 @@ export function SettingsPage() {
             detail="An authorized administrator can provision a connection. No sample credentials are shown."
           />
         ) : (
-          <div className="mc-table-wrap">
+          <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Agent connections table">
             <table data-testid="agent-connections-table" className="w-full text-left">
               <caption className="sr-only">Provisioned external agent connections</caption>
               <thead>
                 <tr className="border-b border-line">
-                  <th scope="col" className="mc-meta px-2 py-2 font-normal">Instance name</th>
+                  <th scope="col" className="mc-meta mc-sticky-col px-2 py-2 font-normal">Instance name</th>
                   <th scope="col" className="mc-meta px-2 py-2 font-normal">Connector type</th>
                   <th scope="col" className="mc-meta px-2 py-2 font-normal">Allowed workspace</th>
                   <th scope="col" className="mc-meta px-2 py-2 font-normal">Allowed task classes</th>
@@ -722,7 +722,7 @@ export function SettingsPage() {
               <tbody className="divide-y divide-line">
                 {connections.data.map((row) => (
                   <tr key={row.id}>
-                    <td className="px-2 py-2 text-xs text-text-1">{row.instance_name}</td>
+                    <td className="mc-sticky-col px-2 py-2 text-xs text-text-1">{row.instance_name}</td>
                     <td className="px-2 py-2 text-xs text-text-2">{row.connector_type}</td>
                     <td className="px-2 py-2 text-xs text-text-2">{row.allowed_workspace}</td>
                     <td className="px-2 py-2 text-xs text-text-2">
@@ -796,7 +796,7 @@ export function SettingsPage() {
         ) : Object.keys(toolStatus.data ?? {}).length === 0 ? (
           <p className="mc-caption">No tool guards are reported by the server.</p>
         ) : (
-          <div className="mc-table-wrap">
+          <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Integration guards table">
             <table className="w-full text-left">
               <caption className="sr-only">Integration guard health</caption>
               <thead>
@@ -832,7 +832,7 @@ export function SettingsPage() {
           <h3 className="mc-section-title">Capabilities</h3>
           <p className="mc-caption">Browser visibility never implies browser write permission.</p>
         </div>
-        <div className="mc-table-wrap">
+        <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Capability availability table">
           <table className="w-full text-left">
             <caption className="sr-only">Subsystem capability availability with reasons</caption>
             <thead>

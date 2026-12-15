@@ -606,42 +606,49 @@ const TOAST_ICON = {
   info: Info,
 } as const
 
-/** Mount once in the app shell; renders the live toast queue. */
+/**
+ * Mount once in the app shell; renders the live toast queue. Both live
+ * regions are ALWAYS mounted (polite for success/info, assertive for
+ * danger) so assistive tech registers them before the first toast —
+ * a region created together with its first message is often silent.
+ */
 export function ToastRegion() {
   const toasts = useToastStore((state) => state.toasts)
   const dismiss = useToastStore((state) => state.dismiss)
-  if (toasts.length === 0) return null
+  const renderToast = (toast: (typeof toasts)[number]) => {
+    const Icon = TOAST_ICON[toast.tone]
+    return (
+      <div
+        key={toast.id}
+        className={`mc-notice pointer-events-auto ${
+          toast.tone === 'success'
+            ? 'mc-notice-success'
+            : toast.tone === 'danger'
+              ? 'mc-notice-danger'
+              : 'mc-notice-info'
+        } shadow-[var(--mc-shadow-overlay)]`}
+      >
+        <Icon size={14} className="mt-0.5 flex-none" aria-hidden="true" />
+        <span className="min-w-0 flex-1 text-xs">{toast.text}</span>
+        <button
+          type="button"
+          className="mc-icon-btn mc-toast-dismiss flex-none"
+          onClick={() => dismiss(toast.id)}
+          aria-label="Dismiss notification"
+        >
+          <X size={12} aria-hidden="true" />
+        </button>
+      </div>
+    )
+  }
   return (
-    <div
-      aria-live="polite"
-      className="fixed bottom-4 right-4 z-[var(--mc-z-toast)] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2"
-    >
-      {toasts.map((toast) => {
-        const Icon = TOAST_ICON[toast.tone]
-        return (
-          <div
-            key={toast.id}
-            className={`mc-notice ${
-              toast.tone === 'success'
-                ? 'mc-notice-success'
-                : toast.tone === 'danger'
-                  ? 'mc-notice-danger'
-                  : 'mc-notice-info'
-            } shadow-[var(--mc-shadow-overlay)]`}
-          >
-            <Icon size={14} className="mt-0.5 flex-none" aria-hidden="true" />
-            <span className="min-w-0 flex-1 text-xs">{toast.text}</span>
-            <button
-              type="button"
-              className="mc-icon-btn mc-toast-dismiss flex-none"
-              onClick={() => dismiss(toast.id)}
-              aria-label="Dismiss notification"
-            >
-              <X size={12} aria-hidden="true" />
-            </button>
-          </div>
-        )
-      })}
+    <div className="pointer-events-none fixed bottom-4 right-4 z-[var(--mc-z-toast)] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2">
+      <div aria-live="polite" className="flex flex-col gap-2">
+        {toasts.filter((toast) => toast.tone !== 'danger').map(renderToast)}
+      </div>
+      <div aria-live="assertive" className="flex flex-col gap-2">
+        {toasts.filter((toast) => toast.tone === 'danger').map(renderToast)}
+      </div>
     </div>
   )
 }

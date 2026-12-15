@@ -180,7 +180,7 @@ function JobRow({
 }) {
   return (
     <tr className="hover:bg-ink-1">
-      <td className="px-4 py-2.5">
+      <td className="mc-sticky-col px-4 py-2.5">
         <button type="button" className="mc-btn text-left" onClick={() => onSelect(job.job_id)}>
           {job.title || job.job_id.slice(0, 8)}
         </button>
@@ -624,12 +624,12 @@ export function ForgePage() {
                 {showRecent ? 'Recent jobs' : history.isPending ? 'Loading paginated history…' : 'History'}
               </p>
             ) : null}
-            <div className="mc-table-wrap">
+            <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Forge jobs table">
               <table className="w-full text-left">
                 <caption className="sr-only">Forge jobs in {TABS.find((t) => t.key === tab)?.label}</caption>
                 <thead>
                   <tr className="border-b border-line">
-                    <th scope="col" className="mc-meta px-4 py-2 font-normal">Job</th>
+                    <th scope="col" className="mc-meta mc-sticky-col px-4 py-2 font-normal">Job</th>
                     <th scope="col" className="mc-meta px-3 py-2 font-normal">Current stage</th>
                     <th scope="col" className="mc-meta px-3 py-2 font-normal">Worker</th>
                     <th scope="col" className="mc-meta px-3 py-2 font-normal">Updated</th>
@@ -640,7 +640,7 @@ export function ForgePage() {
                   {groups.length ? groups.map((group) => (
                     <Fragment key={group.label}>
                       <tr className="border-b border-line bg-ink-1">
-                        <th scope="colgroup" colSpan={5} className="mc-meta px-4 py-1.5 font-normal text-text-2">
+                        <th scope="row" colSpan={5} className="mc-meta px-4 py-1.5 font-normal text-text-2">
                           {group.label} · {group.jobs.length}
                         </th>
                       </tr>
@@ -761,12 +761,12 @@ export function ForgePage() {
                 {jobTab === 'gates' ? (
                   <>
                     {checkRows.length ? (
-                      <div className="mc-table-wrap">
+                      <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Forge verification checks table">
                         <table className="w-full text-left">
                           <caption className="sr-only">Verification check rows for this job</caption>
                           <thead>
                             <tr className="border-b border-line">
-                              <th scope="col" className="mc-meta px-2 py-2 font-normal">Check</th>
+                              <th scope="col" className="mc-meta mc-sticky-col px-2 py-2 font-normal">Check</th>
                               <th scope="col" className="mc-meta px-2 py-2 font-normal">Result</th>
                               <th scope="col" className="mc-meta px-2 py-2 font-normal">Candidate SHA</th>
                               <th scope="col" className="mc-meta px-2 py-2 font-normal">Time</th>
@@ -776,7 +776,7 @@ export function ForgePage() {
                           <tbody className="divide-y divide-line">
                             {checkRows.map((check, index) => (
                               <tr key={`${check.name}-${index}`}>
-                                <td className="px-2 py-2 text-xs text-text-1">{check.name}</td>
+                                <td className="mc-sticky-col px-2 py-2 text-xs text-text-1">{check.name}</td>
                                 <td className="px-2 py-2 text-xs">
                                   {check.explicitly_not_run ? (
                                     <Badge tone="muted">Not run</Badge>

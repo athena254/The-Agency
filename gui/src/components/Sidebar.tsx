@@ -171,7 +171,7 @@ function SidebarContent({
         <NavGroups onNavigate={onNavigate} />
       </nav>
 
-      <div className="border-t border-line px-4 py-3" aria-live="polite">
+      <div className="border-t border-line px-4 py-3">
         <div className="mc-meta">Runtime</div>
         <div className="mt-1 flex items-center gap-2 text-xs text-text-2">
           <span className={`mc-status-dot flex-none ${runtime.tone}`} aria-hidden="true" />

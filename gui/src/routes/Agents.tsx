@@ -413,7 +413,7 @@ export function AgentsPage() {
             value={filter}
             onChange={setFilter}
           />
-          <span className="mc-value ml-auto text-xs text-text-3" aria-live="polite">
+          <span className="mc-value ml-auto text-xs text-text-3">
             {visible.length} of {rows.length}
           </span>
           <button

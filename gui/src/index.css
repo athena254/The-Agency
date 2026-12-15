@@ -494,6 +494,18 @@
     overflow-x: auto;
   }
 
+  /* Sticky first column for wide tables inside a labelled scroll region. */
+  .mc-sticky-col {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--color-ink-2);
+  }
+
+  thead .mc-sticky-col {
+    z-index: 2;
+  }
+
   .mc-link {
     color: var(--color-signal-strong);
     text-decoration: underline;
@@ -683,5 +695,11 @@
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+
+  /* Ambient spin/pulse stop entirely rather than flashing at 0.01ms. */
+  .animate-spin,
+  .animate-pulse {
+    animation: none !important;
   }
 }

@@ -810,7 +810,7 @@ export function TasksPage() {
               }
             />
           ) : (
-            <div className="mc-panel mc-table-wrap">
+            <div className="mc-panel mc-table-wrap" tabIndex={0} role="region" aria-label="Incoming requests table">
               <table data-testid="incoming-table" className="w-full text-left">
                 <caption className="sr-only">Incoming work requests awaiting review</caption>
                 <thead>
