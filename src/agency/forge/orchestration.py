@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self
 from uuid import uuid4
 
 import structlog
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agency.core.sqlite_store import open_store
 from agency.forge.apprentice_policy import PromotionEvidence
@@ -216,6 +216,19 @@ class ForgeJob(BaseModel):
     trace: JobTrace | None = None
     created_at: str = ""
     updated_at: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_apprentice_job_class(cls, data: Any) -> Any:
+        # Legacy documents predate job_class. A blank class on an apprentice
+        # job (role defaults to "apprentice") resolves to "standard",
+        # mirroring submit(); an explicit class is never rewritten, so a
+        # risky apprentice job still reaches policy refusal at dispatch.
+        if isinstance(data, dict):
+            role = str(data.get("role") or "apprentice").strip().lower()
+            if role == "apprentice" and not str(data.get("job_class") or "").strip():
+                data = {**data, "job_class": "standard"}
+        return data
 
 
 class BlacksmithStatus(BaseModel):

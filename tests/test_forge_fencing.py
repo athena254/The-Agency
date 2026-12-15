@@ -262,6 +262,23 @@ def test_legacy_db_lease_gen_migrates(tmp_path: Path) -> None:
         ops.close()
 
 
+def test_legacy_apprentice_job_without_job_class_gets_standard() -> None:
+    # Legacy documents predate job_class; blank + apprentice mirrors the
+    # submit() resolution ("standard") instead of apprentice_unknown_job_class.
+    job = ForgeJob(job_id="legacy-apprentice", title="legacy", role="apprentice")
+    assert job.job_class == "standard"
+    striker = ForgeJob(job_id="legacy-striker", title="legacy", role="striker")
+    assert striker.job_class == ""
+
+
+def test_explicit_risky_apprentice_job_class_is_preserved_for_refusal() -> None:
+    # The validator only fills a BLANK class; an explicit risky apprentice
+    # job keeps "risky" so apprentice policy still refuses it at dispatch
+    # (see test_forge_apprentice_policy.test_apprentice_refuses_risky_and_unknown_classes).
+    job = ForgeJob(job_id="risky-apprentice", title="risky", role="apprentice", job_class="risky")
+    assert job.job_class == "risky"
+
+
 # --------------------------------------------------------------------------- #
 # gap 397: authorized acceptance + executed spec holdout
 # --------------------------------------------------------------------------- #
