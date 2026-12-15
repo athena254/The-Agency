@@ -103,7 +103,7 @@ _REQUIRED_STORE_FILES = ("pilot.db", "quota.db", "audit.db", "planning-calendar.
 
 _RUNTIME_NAMES = frozenset({"owner.token", "pilot.db.recover.lock", "memory"}) | frozenset(
     name + suffix
-    for name in (*_REQUIRED_STORE_FILES, "spend.db", "memory.db", "forge_jobs.db")
+    for name in (*_REQUIRED_STORE_FILES, "spend.db", "memory.db", "forge_jobs.db", "butler_gateway.db")
     for suffix in ("", "-wal", "-shm", "-journal")
 )
 _ACL_READ = r"""
