@@ -357,12 +357,12 @@ async def test_fingerprinted_mission_control_asset_is_immutable_cached(pilot_api
 
 
 # --------------------------------------------------------------------------- #
-# BUG-3 (LT-13): Butler GET /v1/agents stays peer-gated (owner bearer != peer)
+# BUG-3 (LT-13) / LE-12: owner bearer != peer — redacted roster only, no 503
 # --------------------------------------------------------------------------- #
 
 
 @pytest.mark.asyncio
-async def test_butler_agents_route_rejects_owner_bearer(
+async def test_butler_agents_route_bearer_gets_redacted_roster(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from agency.butler.config import ButlerConfig
@@ -386,8 +386,11 @@ async def test_butler_agents_route_rejects_owner_bearer(
         health = await client.get("/v1/health")
         assert health.status_code == 200
         bearer = await client.get("/v1/agents", headers={"Authorization": f"Bearer {_OWNER_TOKEN}"})
-        assert bearer.status_code == 503, bearer.text
-        assert bearer.json() == {"detail": "Peer authorization is unavailable."}
+        assert bearer.status_code == 200, bearer.text
+        roster = bearer.json()
+        assert len(roster) == health.json()["agents"]
+        for row in roster:
+            assert set(row) == {"id", "name", "domain"}
         unauth = await client.get("/v1/agents")
         assert unauth.status_code == 503
     await app.state.butler.stop()
