@@ -333,3 +333,35 @@ test('opening a thread full page never creates a second composer', async ({ page
   await expect(page.locator(T.threadComposer)).toBeFocused()
   await expect(page.locator(`${T.composer}:visible, ${T.threadComposer}:visible`)).toHaveCount(1)
 })
+
+test('new conversation opens as one modal dialog, focuses its heading, and Escape returns focus', async ({
+  page,
+}) => {
+  await signIn(page)
+  await navigateViaSidebar(page, 'Threads', /\/threads/)
+
+  // Exactly one directory instance owns the trigger on the Threads page.
+  const newButton = page.getByTestId('thread-new')
+  await expect(newButton).toBeVisible()
+  await expect(page.getByTestId('thread-directory')).toHaveCount(1)
+
+  // Visibility is a labelled native select inside the directory.
+  const visibility = page
+    .getByTestId('thread-directory')
+    .getByTestId('thread-visibility')
+    .getByLabel('Visibility')
+  await expect(visibility).toBeVisible()
+  await visibility.selectOption('Mine')
+  await expect(visibility).toHaveValue('Mine')
+  await visibility.selectOption('All accessible')
+
+  await newButton.click()
+  const dialog = page.getByRole('dialog', { name: 'New conversation' })
+  await expect(dialog).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect(dialog.getByRole('heading', { name: 'New conversation' })).toBeFocused()
+
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(newButton).toBeFocused()
+})

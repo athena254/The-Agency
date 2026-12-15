@@ -136,6 +136,9 @@ export function ButlerHost() {
     if (!open || sheet) return
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target as HTMLElement
+      // A modal dialog (e.g. the new-conversation portal) owns focus while it
+      // is open; minimizing here would unmount the directory hosting it.
+      if (target.closest?.('[aria-modal="true"]')) return
       if (panel.current?.contains(target) || launcher.current?.contains(target)) return
       const focused = target.getBoundingClientRect?.()
       const windowRect = panel.current?.getBoundingClientRect()

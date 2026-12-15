@@ -22,10 +22,12 @@ export function NewConversation({
   compact,
   onCreated,
   onCancel,
+  onBusyChange,
 }: {
   compact: boolean
   onCreated: (threadId: string) => void
   onCancel: () => void
+  onBusyChange?: (busy: boolean) => void
 }) {
   const token = useAuth((s) => s.ownerToken)
   const csrf = useCsrf()
@@ -67,6 +69,7 @@ export function NewConversation({
   const create = async () => {
     if (!ready) return
     setBusy(true)
+    onBusyChange?.(true)
     setError(null)
     setReplayed(false)
     const name =
@@ -93,6 +96,7 @@ export function NewConversation({
       )
     } finally {
       setBusy(false)
+      onBusyChange?.(false)
     }
   }
 
@@ -107,10 +111,17 @@ export function NewConversation({
   }
 
   return (
-    <div className={`border-b border-line ${compact ? 'p-3' : 'p-4'} space-y-3`}>
+    <div className="space-y-3 p-4">
       <div className="flex items-center gap-2">
-        <h3 className="mc-card-title flex-1">New conversation</h3>
-        <button type="button" className="mc-btn" onClick={onCancel}>
+        <h3
+          id={compact ? 'butler-new-conversation-title' : 'page-new-conversation-title'}
+          className="mc-card-title flex-1"
+          tabIndex={-1}
+          data-autofocus
+        >
+          New conversation
+        </h3>
+        <button type="button" className="mc-btn" onClick={onCancel} disabled={busy}>
           Cancel
         </button>
       </div>
@@ -252,7 +263,7 @@ export function NewConversation({
         </div>
       ) : null}
 
-      <div className="mc-panel px-3 py-2 text-xs text-text-2">
+      <div className="border border-line px-3 py-2 text-xs text-text-2">
         <div className="mc-label mb-1">Before creating</div>
         <div>Participants: {chosen.length ? chosen.map((a) => a.name).join(', ') : 'Butler'}</div>
         <div>
