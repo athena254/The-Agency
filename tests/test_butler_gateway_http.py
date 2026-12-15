@@ -1,0 +1,333 @@
+"""Butler HTTP gateway admission (Wave 4.5): wired forge drafts, unwired parity.
+
+When ``ButlerConfig`` names a Forge DB, the server lifespan composes the
+gateway exactly like the prototype and ``POST /v1/message`` admits turns
+through it (bearer-verified self-binding on platform ``local``). Without
+that configuration the historical unwired behavior is unchanged.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
+
+from agency.butler.config import ButlerConfig
+from agency.butler.server import create_app
+from agency.butler.service import ButlerService
+from agency.butler.threads import ThreadStore
+from agency.gateway.bridge import ButlerGateway
+from agency.gateway.contract import EventKind, GatewayStore
+from agency.orchestrator import AgencyOrchestrator
+from agency.prototype.forge_api import ForgeGateway
+
+OWNER_TOKEN = "sk-owner-token-with-at-least-24-chars"
+
+
+def _tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tokens_file = tmp_path / "tokens.json"
+    tokens_file.write_text(
+        json.dumps([{"token": OWNER_TOKEN, "caller_id": "danny", "role": "owner"}]),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENCY_API_TOKENS", str(tokens_file))
+
+
+def _service(tmp_path: Path) -> tuple[ButlerService, AgencyOrchestrator, ThreadStore]:
+    orchestrator = AgencyOrchestrator(memory_db_path=":memory:", skill_db_path=":memory:")
+    threads = ThreadStore(str(tmp_path / "threads.db"))
+    service = ButlerService(
+        config=ButlerConfig(), orchestrator=orchestrator, thread_store=threads, llm=None
+    )
+    return service, orchestrator, threads
+
+
+@pytest.fixture
+def wired_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple]:
+    _tokens(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    service, orchestrator, threads = _service(tmp_path)
+    config = ButlerConfig(
+        forge_db=str(tmp_path / "forge.db"),
+        forge_repo=str(repo),
+        gateway_db=str(tmp_path / "gateway.db"),
+    )
+    app = create_app(config)
+    app.state.butler = service
+    app.state.orchestrator = orchestrator
+    try:
+        with TestClient(app) as client:
+            yield client, app, service, threads
+    finally:
+        threads.close()
+
+
+def _post(client: TestClient, message: str, request_id: str) -> object:
+    return client.post(
+        "/v1/message",
+        json={"message": message, "context": {"request_id": request_id}},
+        headers={"Authorization": f"Bearer {OWNER_TOKEN}"},
+    )
+
+
+def test_butler_config_forge_settings_default_unset_and_env_driven(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert ButlerConfig().forge_db is None
+    assert ButlerConfig().forge_repo is None
+    assert ButlerConfig().gateway_db is None
+    monkeypatch.setenv("BUTLER_FORGE_DB", str(tmp_path / "forge.db"))
+    monkeypatch.setenv("BUTLER_FORGE_REPO", str(tmp_path))
+    monkeypatch.setenv("BUTLER_GATEWAY_DB", str(tmp_path / "gateway.db"))
+    config = ButlerConfig()
+    assert str(config.forge_db) == str(tmp_path / "forge.db")
+    assert str(config.forge_repo) == str(tmp_path)
+    assert str(config.gateway_db) == str(tmp_path / "gateway.db")
+
+
+def test_build_request_creates_draft_not_400(wired_env: tuple) -> None:
+    client, app, _service_obj, threads = wired_env
+    response = _post(client, "build me a weather tool", "req-http-1")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert "Forge draft created (not submitted)" in body["response"]
+    assert body["agent_id"] is None
+    assert body["request_id"] == "req-http-1"
+    assert body["status_link"] == "gateway://request/req-http-1"
+    assert body["thread_id"]
+    assert body["project_id"]
+
+    store: GatewayStore = app.state.butler_gateway_store
+    record = store.get_request("req-http-1")
+    assert record is not None and record.owner_id == "danny"
+    decisions = [e for e in store.events_since("req-http-1") if e.kind is EventKind.DECISION_NEEDED]
+    assert len(decisions) == 1
+
+    forge: ForgeGateway = app.state.forge_gateway
+    jobs, _ = forge.list_jobs(None, 10)
+    assert jobs == []
+
+    # Bearer-verified self-binding: platform local, installation/account = caller.
+    binding = store.resolve_principal("local", "danny", "danny")
+    assert binding is not None and binding.owner_id == "danny"
+
+    # Auto-provisioned active thread for the principal.
+    active = threads.get_active_thread("danny")
+    assert active is not None and active.id == body["thread_id"]
+
+
+def test_first_turn_autoprovisions_binding_and_thread(wired_env: tuple) -> None:
+    client, app, _service_obj, threads = wired_env
+    response = _post(client, "hello there, status please", "req-first-1")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["thread_id"]
+    store: GatewayStore = app.state.butler_gateway_store
+    assert store.resolve_principal("local", "danny", "danny") is not None
+    active = threads.get_active_thread("danny")
+    assert active is not None and active.id == body["thread_id"]
+    contents = [m.content for m in threads.list_messages("danny", body["thread_id"])]
+    assert "hello there, status please" in contents
+
+
+def test_replay_same_request_id_creates_one_draft(wired_env: tuple) -> None:
+    client, app, _service_obj, _threads = wired_env
+    first = _post(client, "build me a weather tool", "req-replay-1")
+    second = _post(client, "build me a weather tool", "req-replay-1")
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert "Forge draft created (not submitted)" in second.json()["response"]
+
+    store: GatewayStore = app.state.butler_gateway_store
+    assert len(store.list_owner_requests("danny")) == 1
+    decisions = [
+        e for e in store.events_since("req-replay-1") if e.kind is EventKind.DECISION_NEEDED
+    ]
+    assert len(decisions) == 1
+    loaded = store.load_forge_draft("req-replay-1", "danny")
+    assert loaded is not None
+    assert loaded[1] == decisions[0].sequence
+
+
+def test_gateway_store_closes_on_shutdown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _tokens(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    service, _orchestrator, threads = _service(tmp_path)
+    config = ButlerConfig(
+        forge_db=str(tmp_path / "forge.db"),
+        forge_repo=str(repo),
+        gateway_db=str(tmp_path / "gateway.db"),
+    )
+    app = create_app(config)
+    app.state.butler = service
+    try:
+        with TestClient(app):
+            store = app.state.butler_gateway_store
+            assert store is not None
+            assert app.state.forge_gateway is not None
+        assert app.state.butler_gateway_store is None
+        assert app.state.butler_gateway is None
+        assert app.state.forge_gateway is None
+        assert store._conn is None
+    finally:
+        threads.close()
+
+
+def test_unconfigured_build_request_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tokens(tmp_path, monkeypatch)
+    service, _orchestrator, threads = _service(tmp_path)
+
+    async def run() -> object:
+        app = create_app()
+        app.state.butler = service
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                "/v1/message",
+                json={
+                    "message": "build me a weather tool",
+                    "context": {"request_id": "req-unwired-1"},
+                },
+                headers={"Authorization": f"Bearer {OWNER_TOKEN}"},
+            )
+        await service.stop()
+        return response
+
+    import asyncio
+
+    try:
+        response = asyncio.run(run())
+        assert response.status_code == 400, response.text  # type: ignore[attr-defined]
+    finally:
+        threads.close()
+
+
+def test_configured_but_missing_repo_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tokens(tmp_path, monkeypatch)
+    service, _orchestrator, threads = _service(tmp_path)
+    config = ButlerConfig(
+        forge_db=str(tmp_path / "forge.db"),
+        forge_repo=str(tmp_path / "no-such-repo"),
+        gateway_db=str(tmp_path / "gateway.db"),
+    )
+    app = create_app(config)
+    app.state.butler = service
+    try:
+        with pytest.raises(RuntimeError, match="forge_repo"), TestClient(app):
+            pass
+    finally:
+        threads.close()
+
+
+def test_configured_but_missing_forge_parent_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tokens(tmp_path, monkeypatch)
+    service, _orchestrator, threads = _service(tmp_path)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    config = ButlerConfig(
+        forge_db=str(tmp_path / "missing-dir" / "forge.db"),
+        forge_repo=str(repo),
+        gateway_db=str(tmp_path / "gateway.db"),
+    )
+    app = create_app(config)
+    app.state.butler = service
+    try:
+        with pytest.raises(RuntimeError, match="forge_db"), TestClient(app):
+            pass
+    finally:
+        threads.close()
+
+
+@pytest.mark.asyncio
+async def test_draft_persistence_restart_confirm(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    forge = ForgeGateway(tmp_path / "forge.db", repo)
+    threads_db = str(tmp_path / "threads.db")
+    gateway_db = str(tmp_path / "gateway.db")
+
+    threads = ThreadStore(threads_db)
+    store = GatewayStore(gateway_db)
+    svc = ButlerService(
+        config=ButlerConfig(),
+        orchestrator=AgencyOrchestrator(memory_db_path=":memory:"),
+        thread_store=threads,
+    )
+    gateway = ButlerGateway(store, svc, threads)
+    svc.attach_forge_gateway(gateway, forge)
+    workspace = threads.create_workspace("owner-1", "Personal")
+    thread = threads.create_thread("owner-1", workspace.id, "Weather")
+    gateway.configure_local_owner("owner-1", thread.id, "local-owner")
+    binding = gateway.resolve("local", "owner-1", "local")
+    try:
+        receipt = await gateway.admit_turn(
+            binding=binding,
+            message="build me a weather tool",
+            request_id="req-restart",
+            fingerprint="fp-restart",
+            thread_id=thread.id,
+            destination_id="local-owner",
+            conversation_id="local-owner",
+        )
+        assert "Forge draft created (not submitted)" in receipt.reply_text
+    finally:
+        await svc.stop()
+        store.close()
+        threads.close()
+
+    # Fresh service + fresh store instances over the same files: the
+    # in-memory draft dict is empty, the durable draft row must carry it.
+    threads2 = ThreadStore(threads_db)
+    store2 = GatewayStore(gateway_db)
+    svc2 = ButlerService(
+        config=ButlerConfig(),
+        orchestrator=AgencyOrchestrator(memory_db_path=":memory:"),
+        thread_store=threads2,
+    )
+    gateway2 = ButlerGateway(store2, svc2, threads2)
+    svc2.attach_forge_gateway(gateway2, forge)
+    binding2 = gateway2.resolve("local", "owner-1", "local")
+    try:
+        assert svc2._forge_drafts == {}
+        result = svc2.confirm_forge_draft(binding2, "req-restart")
+        assert result["replayed"] is False
+        jobs, _ = forge.list_jobs(None, 10)
+        assert len(jobs) == 1
+        replay = svc2.confirm_forge_draft(binding2, "req-restart")
+        assert replay["replayed"] is True
+        jobs, _ = forge.list_jobs(None, 10)
+        assert len(jobs) == 1
+    finally:
+        await svc2.stop()
+        forge.close()
+        store2.close()
+        threads2.close()
+
+
+def test_gateway_store_draft_roundtrip_owner_scoped(tmp_path: Path) -> None:
+    store = GatewayStore(str(tmp_path / "gateway.db"))
+    try:
+        store.save_forge_draft(
+            "req-1",
+            "owner-1",
+            '{"request_id":"req-1","product":"weather tool"}',
+            3,
+        )
+        loaded = store.load_forge_draft("req-1", "owner-1")
+        assert loaded is not None
+        assert loaded[0].startswith('{"request_id"')
+        assert loaded[1] == 3
+        assert store.load_forge_draft("req-1", "owner-2") is None
+    finally:
+        store.close()

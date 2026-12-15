@@ -208,7 +208,9 @@ class ThreadStore:
 
     def __init__(self, db_path: str) -> None:
         self._db_path = db_path
-        self._conn: sqlite3.Connection | None = sqlite3.connect(db_path)
+        # check_same_thread=False: server compositions legitimately touch
+        # the store from the lifespan/request threads (e.g. TestClient).
+        self._conn: sqlite3.Connection | None = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA journal_mode = WAL")
