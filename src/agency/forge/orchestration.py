@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -24,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self
 from uuid import uuid4
 
 import structlog
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agency.core.sqlite_store import open_store
 from agency.forge.apprentice_policy import PromotionEvidence
@@ -109,6 +110,34 @@ _CODE_FILE_RE = re.compile(
     re.IGNORECASE,
 )
 _DOC_TEXT_RE = re.compile(r"\b(?:docs?|documentation|readme|typo|changelog)\b", re.IGNORECASE)
+
+
+def _strict_contract_sha256(contract_sha256: str) -> str:
+    """Normalize a contract digest, refusing malformed/oversize values.
+
+    Contract-critical: a wrong digest must fail loudly at submit, never be
+    silently truncated into a different (still wrong) digest.
+    """
+    normalized = str(contract_sha256 or "").strip()
+    if normalized and re.fullmatch(r"[0-9a-f]{64}", normalized) is None:
+        raise ValueError("contract_sha256 must be a 64-character lowercase hex digest.")
+    return normalized
+
+
+def _strict_contract_fields(
+    test_paths: tuple[str, ...] | list[str],
+    acceptance_ids: tuple[str, ...] | list[str],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Validate contract-critical collections; overflow raises, never truncates."""
+    tests = tuple(str(t) for t in test_paths)
+    if len(tests) > MAX_TEST_PATHS:
+        raise ValueError(f"test_paths exceeds the limit of {MAX_TEST_PATHS}.")
+    ids = tuple(str(x).strip() for x in acceptance_ids if str(x).strip())
+    if len(ids) > MAX_ACCEPTANCE_IDS:
+        raise ValueError(f"acceptance_ids exceeds the limit of {MAX_ACCEPTANCE_IDS}.")
+    if any(len(item) > MAX_ACCEPTANCE_ID_CHARS for item in ids):
+        raise ValueError(f"acceptance_id exceeds {MAX_ACCEPTANCE_ID_CHARS} characters.")
+    return tests, ids
 
 
 def derive_intake_scope(
@@ -216,6 +245,19 @@ class ForgeJob(BaseModel):
     trace: JobTrace | None = None
     created_at: str = ""
     updated_at: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_apprentice_job_class(cls, data: Any) -> Any:
+        # Legacy documents predate job_class. A blank class on an apprentice
+        # job (role defaults to "apprentice") resolves to "standard",
+        # mirroring submit(); an explicit class is never rewritten, so a
+        # risky apprentice job still reaches policy refusal at dispatch.
+        if isinstance(data, dict):
+            role = str(data.get("role") or "apprentice").strip().lower()
+            if role == "apprentice" and not str(data.get("job_class") or "").strip():
+                data = {**data, "job_class": "standard"}
+        return data
 
 
 class BlacksmithStatus(BaseModel):
@@ -415,7 +457,29 @@ class BlacksmithOps:
         from agency.forge.external_agent import run_external_agent
 
         self._runner = runner if runner is not None else run_external_agent
-        self._worker_available = worker_available or (lambda _job: (True, ""))
+        # Striker fallback command. Default model is opencode's own free
+        # model; an explicit --command/-m pin always wins over this default.
+        self._command = (
+            tuple(command)
+            if command is not None
+            else (*DEFAULT_COMMAND, "--model", model or "opencode/muse-ember-1.1-free")
+        )
+        if worker_available is not None:
+            self._worker_available = worker_available
+        elif runner is not None:
+            self._worker_available = lambda _job: (True, "")
+        else:
+            # Worker preflight: with nothing injected, a missing worker
+            # command blocks the job before launch instead of failing
+            # inside the runner.
+            token = self._command[0] if self._command else ""
+            found = bool(token) and shutil.which(token) is not None
+            reason = "" if found else f"worker command not found: {token}"
+
+            def _preflight(_job: ForgeJob) -> tuple[bool, str]:
+                return (found, reason)
+
+            self._worker_available = _preflight
         self._promotion_ledger = promotion_ledger
         self._apprentice_identity = apprentice_identity
         self._db_path = Path(db_path)
@@ -428,13 +492,6 @@ class BlacksmithOps:
         self._tx_lock = threading.RLock()
         self._migrate_lease_gen()
         self._model = model
-        # Striker fallback command. Default model is opencode's own free
-        # model; an explicit --command/-m pin always wins over this default.
-        self._command = (
-            tuple(command)
-            if command is not None
-            else (*DEFAULT_COMMAND, "--model", model or "opencode/muse-ember-1.1-free")
-        )
         self._max_attempts = max_retries + 1
         self._worktree_root = worktree_root
         self._shadow_llm = shadow_llm
@@ -620,11 +677,8 @@ class BlacksmithOps:
             else "standard"
         )
         acc = tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE]
-        tests = tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS]
-        ids = tuple(
-            str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS] for x in acceptance_ids if str(x).strip()
-        )[:MAX_ACCEPTANCE_IDS]
-        contract = str(contract_sha256 or "").strip()[:MAX_CONTRACT_CHARS]
+        tests, ids = _strict_contract_fields(test_paths, acceptance_ids)
+        contract = _strict_contract_sha256(contract_sha256)
         scope_text = explicit_scope or derive_intake_scope(
             title,
             task,
@@ -716,11 +770,10 @@ class BlacksmithOps:
             or not set(fingerprint) <= allowed
         ):
             raise ValueError("invalid request key or fingerprint")
-        # Choke-point digest validation: a non-empty contract must be exactly
-        # a lowercase 64-hex SHA-256 digest (no silent truncation).
-        normalized_contract = str(contract_sha256 or "").strip()
-        if normalized_contract and re.fullmatch(r"[0-9a-f]{64}", normalized_contract) is None:
-            raise ValueError("contract_sha256 must be a 64-character lowercase hex digest.")
+        # Choke-point validation: contract-critical fields overflow-raise
+        # (no silent truncation), aligned with submit().
+        normalized_contract = _strict_contract_sha256(contract_sha256)
+        normalized_test_paths, normalized_ids = _strict_contract_fields(test_paths, acceptance_ids)
         with self._conn:
             row = self._conn.execute(
                 "SELECT job_id, fingerprint FROM forge_request_keys WHERE request_key = ?",
@@ -736,10 +789,6 @@ class BlacksmithOps:
                 raise ValueError("title must be a nonblank string.")
             if not isinstance(task, str) or not task.strip():
                 raise ValueError("task must be a nonblank string.")
-            normalized_test_paths = tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS]
-            normalized_ids = tuple(
-                str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS] for x in acceptance_ids if str(x).strip()
-            )[:MAX_ACCEPTANCE_IDS]
             if scope is not None and scope not in ("docs", "code"):
                 raise ValueError("scope must be 'docs' or 'code'.")
             effective_scope = scope or derive_intake_scope(

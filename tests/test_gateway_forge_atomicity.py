@@ -409,8 +409,6 @@ def test_dispatch_timeout_keeps_running_flag_until_inner_worker_stops(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A reply/submit timeout must not clear the active-attempt flag early."""
-    from agency.forge import orchestration
-
     entered = threading.Event()
     release = threading.Event()
 
@@ -419,7 +417,9 @@ def test_dispatch_timeout_keeps_running_flag_until_inner_worker_stops(
         assert release.wait(timeout=10), "inner worker was never released"
         raise RuntimeError("released after the timeout window")
 
-    monkeypatch.setattr(orchestration, "run_external_agent", blocking_runner)
+    # Patch the home module before ForgeGateway constructs BlacksmithOps,
+    # which local-imports run_external_agent from there.
+    monkeypatch.setattr("agency.forge.external_agent.run_external_agent", blocking_runner)
     monkeypatch.setattr(forge_api_module, "_DISPATCH_TIMEOUT_S", 0.05)
     gateway = ForgeGateway(tmp_path / "reaper.db", tmp_path)
     try:

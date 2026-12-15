@@ -262,6 +262,23 @@ def test_legacy_db_lease_gen_migrates(tmp_path: Path) -> None:
         ops.close()
 
 
+def test_legacy_apprentice_job_without_job_class_gets_standard() -> None:
+    # Legacy documents predate job_class; blank + apprentice mirrors the
+    # submit() resolution ("standard") instead of apprentice_unknown_job_class.
+    job = ForgeJob(job_id="legacy-apprentice", title="legacy", role="apprentice")
+    assert job.job_class == "standard"
+    striker = ForgeJob(job_id="legacy-striker", title="legacy", role="striker")
+    assert striker.job_class == ""
+
+
+def test_explicit_risky_apprentice_job_class_is_preserved_for_refusal() -> None:
+    # The validator only fills a BLANK class; an explicit risky apprentice
+    # job keeps "risky" so apprentice policy still refuses it at dispatch
+    # (see test_forge_apprentice_policy.test_apprentice_refuses_risky_and_unknown_classes).
+    job = ForgeJob(job_id="risky-apprentice", title="risky", role="apprentice", job_class="risky")
+    assert job.job_class == "risky"
+
+
 # --------------------------------------------------------------------------- #
 # gap 397: authorized acceptance + executed spec holdout
 # --------------------------------------------------------------------------- #
@@ -443,6 +460,65 @@ def test_submit_once_rejects_malformed_contract_digest(tmp_path: Path) -> None:
         ops.close()
 
 
+def test_submit_rejects_malformed_and_oversize_contract(tmp_path: Path) -> None:
+    # submit() must align with submit_once: no silent contract truncation.
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        for malformed in ("not-a-digest", "a" * 65, "a" * 129, "A" * 64, "g" * 64):
+            try:
+                ops.submit(
+                    "t",
+                    "task",
+                    FAKE_REPO,
+                    scope="code",
+                    contract_sha256=malformed,
+                )
+            except ValueError:
+                pass
+            else:  # pragma: no cover
+                raise AssertionError(f"submit() accepted contract: {malformed!r}")
+        assert ops.status().total == 0
+    finally:
+        ops.close()
+
+
+def test_submit_choke_points_reject_overlong_contract_fields(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    overlong_ids = tuple(f"ACC-{index}" for index in range(17))
+    long_id = ("x" * 65,)
+    many_paths = tuple(f"tests/test_{index}.py" for index in range(17))
+    cases = (
+        {"acceptance_ids": overlong_ids},
+        {"acceptance_ids": long_id},
+        {"test_paths": many_paths},
+    )
+    try:
+        for index, fields in enumerate(cases):
+            try:
+                ops.submit("t", "task", FAKE_REPO, scope="docs", **fields)  # type: ignore[arg-type]
+            except ValueError:
+                pass
+            else:  # pragma: no cover
+                raise AssertionError(f"submit() accepted overflow: {sorted(fields)}")
+            try:
+                ops.submit_once(
+                    request_key=f"overflow-{index}",
+                    fingerprint=f"fp-overflow-{index}",
+                    title="t",
+                    task="task",
+                    repo=FAKE_REPO,
+                    scope="docs",
+                    **fields,  # type: ignore[arg-type]
+                )
+            except ValueError:
+                pass
+            else:  # pragma: no cover
+                raise AssertionError(f"submit_once() accepted overflow: {sorted(fields)}")
+        assert ops.status().total == 0
+    finally:
+        ops.close()
+
+
 def test_derive_intake_scope_code_signals_beat_doc_signals() -> None:
     # Paraphrased code intent (verb + code noun, no article-noun template).
     assert derive_intake_scope("Auth flow", "Write the authentication flow") == "code"
@@ -472,6 +548,29 @@ def test_derive_intake_scope_genuine_docs_stays_docs() -> None:
         == "docs"
     )
     assert derive_intake_scope("Changelog", "update the changelog") == "docs"
+
+
+def test_derive_intake_scope_paraphrase_corpus() -> None:
+    # Corpus pinned to ACTUAL derive outcomes (verified against
+    # derive_intake_scope). The given paraphrases classify "code" via the
+    # risky-route / auth-keyword signals. The "docs" pins below are known
+    # misses — FGA-3 residual (LOW): sign-in/session/password paraphrases
+    # without an auth*/login/endpoint keyword still derive "docs". This
+    # test pins current behavior only; derivation logic is not changed in
+    # this lane. When a miss is fixed, flip its pin to "code".
+    assert derive_intake_scope("OAuth sign-in", "author an OAuth sign-in sequence") == "code"
+    assert derive_intake_scope("", "create the OAuth sign-in sequence") == "code"
+    assert derive_intake_scope("", "write the OAuth sign-in sequence") == "code"
+    assert derive_intake_scope("", "implement OAuth authentication") == "code"
+    assert derive_intake_scope("", "develop a token endpoint") == "code"
+    assert derive_intake_scope("", "login flow") == "code"
+    # Known-miss paraphrases (FGA-3 residual, LOW) — current outcome: docs.
+    assert derive_intake_scope("", "build a sign-in form") == "docs"
+    assert derive_intake_scope("", "add sign-in sequence") == "docs"
+    assert derive_intake_scope("", "implement session handling") == "docs"
+    assert derive_intake_scope("", "add password reset") == "docs"
+    assert derive_intake_scope("", "develop user sign-in") == "docs"
+    assert derive_intake_scope("", "sign-in flow for users") == "docs"
 
 
 def test_contract_digest_is_bound_to_work_order_and_evidence(tmp_path: Path) -> None:

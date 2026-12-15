@@ -502,3 +502,47 @@ def test_pass_gate_detail_unchanged(tmp_path) -> None:
         assert done.failure_detail == ""
     finally:
         ops.close()
+
+
+def test_missing_worker_command_blocks_striker_before_launch(tmp_path) -> None:
+    # No runner and no worker_available injected: preflight resolves the
+    # worker command on PATH and blocks before any launch.
+    ops = BlacksmithOps(str(tmp_path / "jobs.db"), command=("/nonexistent/bin-xyz",))
+    try:
+        job = ops.submit("t", "task", FAKE_REPO, role="striker", scope="docs")
+        assert ops._worker_available(job) == (
+            False,
+            "worker command not found: /nonexistent/bin-xyz",
+        )
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.BLOCKED
+        assert "worker command not found: /nonexistent/bin-xyz" in done.failure_detail
+        assert done.attempts == 0
+    finally:
+        ops.close()
+
+
+def test_present_worker_command_is_admitted(tmp_path) -> None:
+    ops = BlacksmithOps(str(tmp_path / "jobs.db"), command=("python",))
+    try:
+        job = ops.submit("t", "task", FAKE_REPO, role="striker", scope="docs")
+        assert ops._worker_available(job) == (True, "")
+    finally:
+        ops.close()
+
+
+def test_injected_runner_keeps_worker_available_with_missing_command(tmp_path) -> None:
+    calls: list[int] = []
+    ops = BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=lambda *_a, **_k: calls.append(1) or _report(),
+        command=("/nonexistent/bin-xyz",),
+    )
+    try:
+        job = ops.submit("t", "task", FAKE_REPO, role="striker", scope="docs")
+        assert ops._worker_available(job) == (True, "")
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.AWAITING_HUMAN
+        assert calls == [1]
+    finally:
+        ops.close()
