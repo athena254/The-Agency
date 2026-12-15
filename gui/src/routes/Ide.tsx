@@ -6,7 +6,7 @@ import { currentCacheScope, type ChatResponse } from '../api/client'
 import { fetchCapabilities, useCsrf } from '../api/pilot'
 import { scopeKey, useScope } from '../components/Butler/queries'
 import { useAuth } from '../stores/auth'
-import { Notice, Row } from '../components/ui'
+import { LoadingBlock, Notice, Panel, Row } from '../components/ui'
 
 interface Message {
   id: string
@@ -56,10 +56,8 @@ export function IdePage() {
   // rather than briefly looking sendable on a pilot-configured server.
   const locked = !token
   const pilotMode = capabilities.data?.mode === 'single_owner_pilot'
-  const chatUnavailable =
-    locked ||
-    pilotMode ||
-    Boolean(token && csrf && capabilities.isPending)
+  const capabilitiesPending = Boolean(token && csrf && capabilities.isPending)
+  const chatUnavailable = locked || pilotMode || capabilitiesPending
   const queryClient = useQueryClient()
   const endRef = useRef<HTMLDivElement | null>(null)
 
@@ -121,6 +119,26 @@ export function IdePage() {
     }
   }, [busy, input, csrf, queryClient, scopeId, chatUnavailable])
 
+  // Owner pilot: the legacy isolated-chat endpoint is hard-disabled by
+  // design. Show an honest explainer with a real next action instead of a
+  // dead composer and an all-dashes assessment panel.
+  if (pilotMode) {
+    return (
+      <Panel variant="padded" className="flex flex-col items-start gap-3">
+        <h2 className="text-sm font-semibold text-text-1">Isolated chat is off in the owner pilot</h2>
+        <p className="max-w-xl text-sm leading-relaxed text-text-2">
+          Pilot conversations run through governed Threads — durable conversations with Butler
+          and agents, with receipts you can check. This page talks to a prototype-only chat
+          endpoint, and that endpoint is disabled here by design, so there is nothing to send
+          on this page.
+        </p>
+        <Link className="mc-btn mc-btn-primary" to="/threads">
+          Open Threads
+        </Link>
+      </Panel>
+    )
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 lg:flex-row">
       {/* Chat column */}
@@ -136,32 +154,18 @@ export function IdePage() {
         {locked ? (
           <div className="border-b border-line px-5 py-3">
             <Notice tone="warning">
-              Chat is locked: add the owner token in{' '}
+              Chat is locked.{' '}
               <Link className="mc-link" to="/settings">
-                Settings
+                Add your owner token in Settings
               </Link>{' '}
               to unlock this composer. The token stays in memory for this session only.
             </Notice>
           </div>
-        ) : chatUnavailable && !pilotMode ? (
-          <div className="border-b border-line px-5 py-3">
-            <Notice tone="warning">
-              Chat is unavailable in this configuration: the owner-pilot runtime disables the
-              isolated chat endpoint. Use <strong>Threads</strong> to talk to the Butler.
-            </Notice>
-          </div>
         ) : null}
 
-        {pilotMode ? (
-          <div className="flex flex-1 flex-col items-start justify-center gap-3 px-5 py-6">
-            <Notice tone="warning">
-              This is the legacy isolated chat page. Pilot mode turns it off, so there is
-              nothing to send here. Threads is the chat surface in pilot mode — that is where
-              you talk to the Butler.
-            </Notice>
-            <Link className="mc-btn mc-btn-primary" to="/threads">
-              Go to Threads
-            </Link>
+        {capabilitiesPending && !locked ? (
+          <div className="flex flex-1 items-center justify-center">
+            <LoadingBlock label="Checking chat availability…" />
           </div>
         ) : (
           <>
@@ -253,7 +257,10 @@ export function IdePage() {
         )}
       </section>
 
-      {/* Context column */}
+      {/* Context column — available state only: hidden while locked (single
+          explainer panel, no all-dashes assessment), while capabilities are
+          pending, and in pilot mode (that branch returns without it). */}
+      {locked || capabilitiesPending ? null : (
       <aside className="mc-panel w-full flex-none overflow-y-auto p-5 lg:w-80">
         <h2 className="text-sm font-semibold text-text-1">Last assessment</h2>
         <div className="mc-meta mt-0.5">honest status, not verification</div>
@@ -288,6 +295,7 @@ export function IdePage() {
           are separate gates.
         </div>
       </aside>
+      )}
     </div>
   )
 }
