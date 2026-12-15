@@ -22,6 +22,15 @@ def make_registry(tmp_path) -> WorkflowRegistry:
     return WorkflowRegistry(str(tmp_path / "workflows.db"))
 
 
+def test_close_is_idempotent_and_nulls_connection(tmp_path) -> None:
+    registry = make_registry(tmp_path)
+    assert registry._conn is not None
+    registry.close()
+    assert registry._conn is None
+    registry.close()
+    assert registry._conn is None
+
+
 def make_step(
     step_id: str,
     operation: str = "op",

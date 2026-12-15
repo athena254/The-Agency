@@ -32,7 +32,17 @@ BOB_SECRET = "synthetic-bob-secret"
 CAROL_SECRET = "synthetic-carol-secret"
 PROMPT_SECRET = "SYNTHETIC_PROMPT_BODY_SECRET_4f2a"
 KINDS = ("blueprints", "prompts", "workflows")
-INVENTORY_KEYS = {"available", "reason", "version", "state", "provenance", "rows"}
+# Additive plain-English copy (message/fix) documented alongside the original keys.
+INVENTORY_KEYS = {
+    "available",
+    "reason",
+    "version",
+    "state",
+    "provenance",
+    "rows",
+    "message",
+    "fix",
+}
 ROW_KEYS = {"id", "version", "state", "provenance"}
 
 
@@ -224,6 +234,8 @@ async def test_inventories_are_read_only_secret_free_and_versioned(api: Harness)
         body = response.json()
         assert set(body) == INVENTORY_KEYS
         assert body["available"] is True
+        assert body["message"] and "_" not in body["message"]
+        assert body["fix"] is None
         assert body["reason"] == f"owner_{kind}_read_only"
         assert body["version"] == "1"
         assert body["state"] == "read_only"
@@ -274,6 +286,8 @@ async def test_inventories_honestly_unavailable_without_registries(concrete: Any
             assert body["available"] is False
             assert body["reason"] == f"{kind}_registry_unavailable"
             assert body["state"] == "unavailable" and body["provenance"] == "none"
+            assert body["message"] and "_" not in body["message"]
+            assert body["fix"] and "_" not in body["fix"]
             assert body["rows"] == []
             entry = caps["subsystems"][kind]
             assert entry["available"] is False

@@ -193,11 +193,16 @@ def schedule_feed_state(app: Any) -> dict[str, Any]:
 
 
 def _project(app: Any, kind: Kind) -> dict[str, Any]:
+    from agency.prototype.capability_copy import copy_for
+
     rows, reason = _read(app, kind)
     available = rows is not None
+    message, fix = copy_for(reason, available=available)
     return {
         "available": available,
         "reason": reason,
+        "message": message,
+        "fix": fix,
         "version": SCHEMA_VERSION,
         "state": "read_only" if available else "unavailable",
         "provenance": _SOURCES[kind] if available else "none",

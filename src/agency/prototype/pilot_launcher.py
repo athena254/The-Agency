@@ -97,16 +97,21 @@ class Settings:
     host: str = "127.0.0.1"
     tls_certfile: Path | None = None
     tls_keyfile: Path | None = None
+    # True when validate() synthesized the default coding section because the
+    # pilot config omitted it. Only synthesized configs may degrade at
+    # startup (H1); explicit sections stay fail-closed.
+    coding_synthesized: bool = False
 
 
 _REQUIRED_STORE_FILES = ("pilot.db", "quota.db", "audit.db", "planning-calendar.db")
 
-# Default coding fixture repo and its executor-owned siblings (non-secret
-# baseline content; they inherit the data dir ACLs but are not themselves
-# ACL-protected, so _paths skips them in the protected-flag check).
-_CODING_FIXTURE_NAMES = frozenset(
-    {"coding-fixture", "coding-fixture-worktrees", "coding-fixture-evidence"}
-)
+# Default coding fixture repo and its worktree churn dir (non-secret baseline
+# content; they inherit the data dir ACLs but are not themselves
+# ACL-protected, so _paths skips only these in the protected-flag check).
+_CODING_FIXTURE_NAMES = frozenset({"coding-fixture", "coding-fixture-worktrees"})
+# Job evidence may hold run artifacts: whitelisted as a runtime dir like the
+# inventory DBs, but NOT ACL-skipped — when present it must pass the same
+# _private verification as every other runtime entry (H2).
 
 _RUNTIME_NAMES = frozenset(
     {
@@ -114,6 +119,7 @@ _RUNTIME_NAMES = frozenset(
         "pilot.db.recover.lock",
         "memory",
         *_CODING_FIXTURE_NAMES,
+        "coding-fixture-evidence",
     }
 ) | frozenset(
     name + suffix
@@ -535,14 +541,21 @@ def validate(
         config = _Config.model_validate_json(raw)
         if config.spending is None and any(data_dir.glob("spend.db*")):
             raise LauncherError("spending_history_requires_configuration")
-        if config.coding is None:
+        coding_synthesized = config.coding is None
+        if coding_synthesized:
             # Local owner pilot only: default-enable the coding fixture inside
             # the private data dir instead of shipping a dead Coding page.
             # Explicit coding sections keep the strict _coding_path rules.
             config = config.model_copy(update={"coding": _default_coding_config(data_dir)})
         repo = _resolve_coding_repo(config.coding.repo, data_dir)
         if repo.exists():
-            _coding_repo_facts(repo)
+            try:
+                _coding_repo_facts(repo)
+            except LauncherError:
+                if not coding_synthesized:
+                    raise
+                # H1: a broken launcher-owned fixture is degraded at serve
+                # time, never a startup blocker. Explicit repos stay strict.
         else:
             _plain(repo.parent, directory=True)
         OwnerPrincipal(config.owner_id, "local", config.subject_id)
@@ -578,6 +591,7 @@ def validate(
         host=bind_host,
         tls_certfile=tls_certfile,
         tls_keyfile=tls_keyfile,
+        coding_synthesized=coding_synthesized,
     )
 
 
@@ -741,23 +755,28 @@ def _wire_inventory_registries(
     """Wire read registries onto app.state so pilot inventories are readable (LT-39).
 
     Reuses objects already reachable from the butler/orchestrator; only
-    constructs new stores (under the data dir) when none exists. Construction
-    failures are swallowed per-object: the corresponding inventory simply
-    reports unavailable instead of crashing pilot startup. Newly constructed
-    stores are closed via the stack; reused ones stay caller-owned.
+    constructs new stores (under the data dir) when none exists. Imports and
+    construction failures are swallowed per-object: the corresponding
+    inventory simply reports unavailable instead of crashing pilot startup.
+    Every wired store (reused or newly constructed) is closed via the stack
+    at shutdown — in the pilot build the whole object graph is serve-owned,
+    so reused stores must not leak their connections either (M1).
     """
-    from agency.factory.prompts import PromptRegistry
-    from agency.factory.service import AgentFactory
-    from agency.workflows.registry import WorkflowRegistry
+    closed_ids: set[int] = set()
 
-    def _close_once(obj: Any) -> None:
+    def _register_close(obj: Any) -> None:
+        if id(obj) in closed_ids:
+            return
         closer = getattr(obj, "close", None)
         if callable(closer):
+            closed_ids.add(id(obj))
             stack.callback(closer)
 
     factory = getattr(butler, "_factory", None) or getattr(orchestrator, "_factory", None)
     if factory is None and getattr(app.state, "factory", None) is None:
         try:
+            from agency.factory.service import AgentFactory
+
             factory = AgentFactory(
                 str(data_dir / "factory.db"),
                 kernel_registry=getattr(orchestrator, "_identity_registry", None),
@@ -765,10 +784,9 @@ def _wire_inventory_registries(
             )
         except Exception:  # noqa: BLE001 — degraded inventory, never fatal startup.
             factory = None
-        else:
-            _close_once(factory)
     if factory is not None:
         app.state.factory = factory
+        _register_close(factory)
 
     prompts = getattr(butler, "_prompt_registry", None)
     if prompts is None and orchestrator is not None:
@@ -777,24 +795,26 @@ def _wire_inventory_registries(
             prompts = orch_config.get("prompt_registry")
     if prompts is None and getattr(app.state, "prompt_registry", None) is None:
         try:
+            from agency.factory.prompts import PromptRegistry
+
             prompts = PromptRegistry(str(data_dir / "prompts.db"))
         except Exception:  # noqa: BLE001 — degraded inventory, never fatal startup.
             prompts = None
-        else:
-            _close_once(prompts)
     if prompts is not None:
         app.state.prompt_registry = prompts
+        _register_close(prompts)
 
     workflows = getattr(orchestrator, "_workflow_registry", None)
     if workflows is None and getattr(app.state, "workflow_registry", None) is None:
         try:
+            from agency.workflows.registry import WorkflowRegistry
+
             workflows = WorkflowRegistry(str(data_dir / "workflows.db"))
         except Exception:  # noqa: BLE001 — degraded inventory, never fatal startup.
             workflows = None
-        else:
-            _close_once(workflows)
     if workflows is not None:
         app.state.workflow_registry = workflows
+        _register_close(workflows)
 
 
 async def serve(settings: Settings) -> None:
@@ -888,15 +908,28 @@ async def serve(settings: Settings) -> None:
         workspace_id = ""
         if settings.config.coding is not None:
             repo = _resolve_coding_repo(settings.config.coding.repo, settings.data_dir)
-            _ensure_coding_repo(repo)
-            workspace_id = await store.ensure_workspace(
-                OwnerPrincipal(settings.config.owner_id, "local", settings.config.subject_id)
-            )
-            coding, coding_factory = _coding_executor(
-                settings, workspace_id, repo, settings.config.coding.job_timeout_s
-            )
-            stack.callback(coding_factory.close)
-            stack.push_async_callback(_stop_coding, coding)
+            try:
+                _ensure_coding_repo(repo)
+                workspace_id = await store.ensure_workspace(
+                    OwnerPrincipal(settings.config.owner_id, "local", settings.config.subject_id)
+                )
+                coding, coding_factory = _coding_executor(
+                    settings, workspace_id, repo, settings.config.coding.job_timeout_s
+                )
+            except Exception:  # see synthesized degradation below.
+                if not settings.coding_synthesized:
+                    raise
+                # H1: the synthesized default fixture must never block pilot
+                # startup (e.g. git-less hosts); Coding honestly reports
+                # unavailable instead. Explicit sections stay fail-closed.
+                print(
+                    "owner_pilot: default coding fixture unavailable; coding disabled",
+                    file=sys.stderr,
+                )
+                coding, coding_factory, workspace_id = None, None, ""
+            else:
+                stack.callback(coding_factory.close)
+                stack.push_async_callback(_stop_coding, coding)
         pilot = OwnerPilotService(
             butler=butler,
             store=store,
@@ -947,7 +980,10 @@ async def serve(settings: Settings) -> None:
         app.state.planning_calendar_store = await asyncio.to_thread(
             OwnerDataStore, settings.data_dir / "planning-calendar.db"
         )
-        _wire_inventory_registries(app, butler, orchestrator, settings.data_dir, stack)
+        try:
+            _wire_inventory_registries(app, butler, orchestrator, settings.data_dir, stack)
+        except Exception:  # noqa: BLE001 — inventories degrade, startup never does (H4).
+            print("owner_pilot: inventory registries unavailable", file=sys.stderr)
         app.state.memory_db_path = str(settings.data_dir / "memory.db")
         app.state.memory_markdown_root = str(settings.data_dir.parent / "memory" / "markdown")
 

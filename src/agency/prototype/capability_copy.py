@@ -32,6 +32,8 @@ _AVAILABLE: dict[str, str] = {
     "bounded_run_engine": "Collaborative runs are available.",
     "verified_channel_owner_mapping": "A messaging channel is verified and linked to you.",
     "verified_owner_workspace_binding": "A messaging channel is verified and linked to you.",
+    "owner_scoped_read_only_projection": "Agent capability details are available read-only.",
+    "configured": "Coding is configured and ready.",
 }
 
 _UNAVAILABLE: dict[str, tuple[str, str]] = {
@@ -95,6 +97,37 @@ _UNAVAILABLE: dict[str, tuple[str, str]] = {
         "There is no confirmed schedule source in this pilot, so the schedule feed is empty.",
         "Connect a schedule source in the pilot setup if you rely on scheduled entries.",
     ),
+    "not_configured": (
+        "Coding is not set up in this pilot.",
+        (
+            "Restart the pilot with the coding fixture enabled, or add a coding "
+            "section to the pilot config."
+        ),
+    ),
+    "unavailable": (
+        "This section is not available right now.",
+        "Check the pilot setup, then refresh this page.",
+    ),
+    "memory_service_disabled": (
+        "Memory is turned off in this pilot.",
+        "Enable memory in the pilot setup if you need it, then refresh this page.",
+    ),
+    "no_personalization_inventory": (
+        "No personalization inventory is available in this pilot.",
+        "No action is needed: personalization has not been set up in this pilot.",
+    ),
+    "no_plugin_inventory": (
+        "No plugins are installed in this pilot.",
+        "No action is needed unless you expect plugins: install one in the pilot setup.",
+    ),
+    "no_mcp_configuration": (
+        "No external tool servers are configured in this pilot.",
+        "No action is needed unless you expect tool servers: configure one in the pilot setup.",
+    ),
+    "no_hook_inventory": (
+        "No hooks are installed in this pilot.",
+        "No action is needed unless you expect hooks: install one in the pilot setup.",
+    ),
 }
 
 _REFRESH_FIX = "Check the pilot setup, then refresh this page."
@@ -125,9 +158,11 @@ def copy_for(reason: str, *, available: bool) -> tuple[str, str | None]:
     if entry is not None:
         return entry
     if reason.endswith("_registry_unavailable"):
-        label = _kind_label(reason[: -len("_registry_unavailable")])
+        prefix = reason[: -len("_registry_unavailable")]
+        label = _kind_label(prefix)
+        verb = "are" if prefix in _KIND_LABELS else "is"
         return (
-            f"{label} are not available to read right now.",
+            f"{label} {verb} not available to read right now.",
             "Start the pilot with its registries wired in, then refresh this page.",
         )
     if reason.endswith("_read_failed"):
@@ -140,9 +175,11 @@ def copy_for(reason: str, *, available: bool) -> tuple[str, str | None]:
             ),
         )
     if reason.endswith("_route_unmounted"):
-        label = _kind_label(reason[: -len("_route_unmounted")])
+        prefix = reason[: -len("_route_unmounted")]
+        label = _kind_label(prefix)
+        verb = "are" if prefix in _KIND_LABELS else "is"
         return (
-            f"{label} are not part of this pilot build.",
+            f"{label} {verb} not part of this pilot build.",
             "Update or rebuild the pilot build, then refresh this page.",
         )
     if reason.endswith("_unavailable"):
