@@ -475,7 +475,11 @@ class BlacksmithOps:
             token = self._command[0] if self._command else ""
             found = bool(token) and shutil.which(token) is not None
             reason = "" if found else f"worker command not found: {token}"
-            self._worker_available = lambda _job, _found=found, _reason=reason: (_found, _reason)
+
+            def _preflight(_job: ForgeJob) -> tuple[bool, str]:
+                return (found, reason)
+
+            self._worker_available = _preflight
         self._promotion_ledger = promotion_ledger
         self._apprentice_identity = apprentice_identity
         self._db_path = Path(db_path)
