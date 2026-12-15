@@ -1590,14 +1590,35 @@ class AgencyOrchestrator:
             description=task,
             agent_id=agent_id if isinstance(agent_id, str) else None,
         )
+        # §20 umbrella parent is a container, not executable work: the
+        # dispatcher claims PENDING tasks only (TaskStore.claim_next_pending),
+        # so hold the parent BLOCKED while its children run, then terminalize
+        # it from the dispatch outcomes below. (BLOCKED -> COMPLETED/FAILED
+        # is a legal transition; delegate_task does not gate on parent status.)
+        await self._task_manager.update_status(parent.task_id, TaskStatus.BLOCKED)
         # Materialise the engine's assignments as delegated child tasks under
         # the parent (gaps.md #20): depth-bounded, deadline-bounded, honest
         # statuses, optional durable journal record.
+        parallel_raw = self._config.get("autonomy_max_parallel", 1)
+        max_parallel = (
+            int(parallel_raw)
+            if isinstance(parallel_raw, (int, float)) and not isinstance(parallel_raw, bool)
+            else 1
+        )
         result = await dispatch_assignments(
             result,
             self._planner,
             delegate=self._autonomy_delegate(parent.task_id),
             journal=self._assignment_journal,
+            max_parallel=max_parallel,
+        )
+        statuses = [str(d.get("status")) for d in result.dispatches]
+        all_completed = bool(statuses) and all(s == "completed" for s in statuses)
+        await self._task_manager.update_status(
+            parent.task_id,
+            TaskStatus.COMPLETED if all_completed else TaskStatus.FAILED,
+            output={"dispatch_statuses": statuses, "all_completed": all_completed},
+            error=None if all_completed else "autonomous dispatch did not complete every subtask",
         )
         return result
 

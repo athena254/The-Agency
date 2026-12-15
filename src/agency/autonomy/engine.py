@@ -16,6 +16,7 @@ delegation outcomes are never faked.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -25,7 +26,7 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agency.agents.planner import AgentPlanner, Subtask
+from agency.agents.planner import AgentPlanner, Subtask, SubtaskStatus
 from agency.agents.registry import AgentRegistry
 from agency.autonomy.assignment_journal import (
     AssignmentJournal,
@@ -68,6 +69,9 @@ class DispatchOutcome:
     child_task_id: str | None = None
     detail: str = ""
 
+
+DEFAULT_MAX_PARALLEL = 1
+"""§20 bounded parallel dispatch default: strictly sequential (pre-§20 behaviour)."""
 
 AssignmentDelegate = Callable[[Subtask, str], Awaitable[DispatchOutcome]]
 """Materialises one engine assignment: called with ``(subtask, agent_id)``.
@@ -345,67 +349,50 @@ async def dispatch_assignments(
     *,
     delegate: AssignmentDelegate,
     journal: AssignmentJournal | None = None,
+    max_parallel: int = DEFAULT_MAX_PARALLEL,
 ) -> RunResult:
-    """Materialise every planner-assigned subtask as a delegated child task.
+    """Materialise planner-assigned subtasks as delegated children (gap #20, §20).
 
-    For each subtask the engine assigned (``subtask.assigned_agent_id``), the
-    ``delegate`` (the orchestrator's ``delegate_task`` binding) creates and
-    awaits one depth-bounded child task. With a ``journal``, the assignment
-    lifecycle is durably recorded first (ASSIGNED -> RUNNING -> terminal) in
-    the journal's own id scheme; a record that already progressed past
-    ASSIGNED is never re-dispatched, so UNCERTAIN/RUNNING work is never
-    auto-resumed. Outcomes and skips are honest: nothing is invented, journal
-    errors fail closed by propagating.
+    Execution proceeds in topo levels via ``graph.ready_subtasks()``: for
+    each level the claim phase (journal ASSIGNED -> RUNNING) completes for
+    *all* ready subtasks before any delegate is awaited, preserving the
+    journal invariant that a durable ASSIGNED row provably never started.
+    Within a level, execution is bounded by ``max_parallel`` (default 1 =
+    the pre-§20 sequential behaviour); a subtask whose dependency ended
+    failed/uncertain/expired/skipped is recorded ``skipped`` and never
+    dispatched. With a ``journal``, progressed records are never
+    re-dispatched. Journal errors fail closed by propagating. The returned
+    ``dispatches`` are ordered by subtask index regardless of completion
+    order.
     """
+    if max_parallel < 1:
+        raise ValueError("max_parallel must be >= 1")
     graph = planner.get_plan(result.plan_id)
     if graph is None:
         raise ValueError(f"unknown plan {result.plan_id!r}")
-    dispatches: list[dict[str, object]] = []
-    for sub in graph.subtasks:
-        agent_id = sub.assigned_agent_id
-        if agent_id is None:
-            detail = "no assigned agent; nothing to dispatch"
-            result.proof.append("dispatch", "dispatch_skipped", {"subtask": sub.subtask_id})
-            dispatches.append(
-                {
-                    "subtask_id": sub.subtask_id,
-                    "agent_id": None,
-                    "status": "skipped",
-                    "child_task_id": None,
-                    "detail": detail,
-                    "assignment_id": None,
-                }
-            )
-            continue
-        assignment_id = _journal_id("assign", result.plan_id, sub.subtask_id)
-        generation = 0
-        if journal is not None:
-            record = _journal_assign(journal, result.plan_id, sub.subtask_id, agent_id)
-            generation = record.generation
-            if record.state != "ASSIGNED":
-                # Already dispatched (or terminal) under this assignment id:
-                # never duplicate the work, never resume uncertain work.
-                detail = f"assignment already {record.state}; not re-dispatched"
-                result.proof.append("dispatch", "dispatch_skipped", {"subtask": sub.subtask_id})
-                dispatches.append(
-                    {
-                        "subtask_id": sub.subtask_id,
-                        "agent_id": agent_id,
-                        "status": "skipped",
-                        "child_task_id": None,
-                        "detail": detail,
-                        "assignment_id": assignment_id,
-                    }
-                )
-                continue
-            journal.transition(
-                assignment_id=assignment_id,
-                generation=generation,
-                state="RUNNING",
-                at=_epoch_now(),
-            )
-        outcome = await _delegate_one(delegate, sub, agent_id)
-        journal_assignment_id = assignment_id if journal is not None else None
+    results: dict[str, dict[str, object]] = {}
+
+    def _record_skipped(
+        sub: Subtask, agent_id: str | None, detail: str, assignment_id: str | None = None
+    ) -> None:
+        result.proof.append("dispatch", "dispatch_skipped", {"subtask": sub.subtask_id})
+        sub.status = SubtaskStatus.FAILED
+        results[sub.subtask_id] = {
+            "subtask_id": sub.subtask_id,
+            "agent_id": agent_id,
+            "status": "skipped",
+            "child_task_id": None,
+            "detail": _bounded(detail),
+            "assignment_id": assignment_id,
+        }
+
+    def _finish(
+        sub: Subtask,
+        agent_id: str,
+        assignment_id: str,
+        generation: int,
+        outcome: DispatchOutcome,
+    ) -> dict[str, object]:
         if journal is not None:
             _journal_terminal(journal, assignment_id, generation, outcome)
         action = {
@@ -424,16 +411,82 @@ async def dispatch_assignments(
                 "detail": _bounded(outcome.detail),
             },
         )
-        dispatches.append(
-            {
-                "subtask_id": sub.subtask_id,
-                "agent_id": agent_id,
-                "status": outcome.status,
-                "child_task_id": outcome.child_task_id,
-                "detail": _bounded(outcome.detail),
-                "assignment_id": journal_assignment_id,
-            }
+        sub.status = (
+            SubtaskStatus.COMPLETED if outcome.status == "completed" else SubtaskStatus.FAILED
         )
+        return {
+            "subtask_id": sub.subtask_id,
+            "agent_id": agent_id,
+            "status": outcome.status,
+            "child_task_id": outcome.child_task_id,
+            "detail": _bounded(outcome.detail),
+            "assignment_id": assignment_id if journal is not None else None,
+        }
+
+    while len(results) < len(graph.subtasks):
+        ready = [s for s in graph.ready_subtasks() if s.subtask_id not in results]
+        if not ready:
+            break
+        claimed: list[tuple[Subtask, str, str, int]] = []
+        # Claim phase: all journal writes for this level, synchronously,
+        # before the first delegate await below.
+        for sub in ready:
+            agent_id = sub.assigned_agent_id
+            if agent_id is None:
+                _record_skipped(sub, None, "no assigned agent; nothing to dispatch")
+                continue
+            assignment_id = _journal_id("assign", result.plan_id, sub.subtask_id)
+            generation = 0
+            if journal is not None:
+                record = _journal_assign(journal, result.plan_id, sub.subtask_id, agent_id)
+                generation = record.generation
+                if record.state != "ASSIGNED":
+                    # Already dispatched (or terminal): never duplicate the
+                    # work, never resume uncertain work.
+                    _record_skipped(
+                        sub,
+                        agent_id,
+                        f"assignment already {record.state}; not re-dispatched",
+                        assignment_id,
+                    )
+                    continue
+                journal.transition(
+                    assignment_id=assignment_id,
+                    generation=generation,
+                    state="RUNNING",
+                    at=_epoch_now(),
+                )
+            claimed.append((sub, agent_id, assignment_id, generation))
+        if not claimed:
+            continue
+        if max_parallel == 1:
+            for sub, agent_id, assignment_id, generation in claimed:
+                outcome = await _delegate_one(delegate, sub, agent_id)
+                results[sub.subtask_id] = _finish(sub, agent_id, assignment_id, generation, outcome)
+        else:
+            semaphore = asyncio.Semaphore(max_parallel)
+
+            async def _run(
+                item: tuple[Subtask, str, str, int],
+                _semaphore: asyncio.Semaphore = semaphore,
+            ) -> tuple[str, dict[str, object]]:
+                sub, agent_id, assignment_id, generation = item
+                async with _semaphore:
+                    outcome = await _delegate_one(delegate, sub, agent_id)
+                return sub.subtask_id, _finish(sub, agent_id, assignment_id, generation, outcome)
+
+            for subtask_id, entry in await asyncio.gather(*(_run(item) for item in claimed)):
+                results[subtask_id] = entry
+    # Anything left has an unmet dependency (failed/uncertain/skipped dep,
+    # unknown dep id, or a cycle): record it skipped, never dispatch it.
+    completed_ids = {s.subtask_id for s in graph.subtasks if s.status is SubtaskStatus.COMPLETED}
+    for sub in graph.subtasks:
+        if sub.subtask_id in results:
+            continue
+        unmet = [dep for dep in sub.depends_on if dep not in completed_ids]
+        detail = f"dependency unmet ({', '.join(unmet or sub.depends_on)}); skipped"
+        _record_skipped(sub, sub.assigned_agent_id, detail)
+    dispatches = [results[s.subtask_id] for s in graph.subtasks]
     return result.model_copy(update={"dispatches": dispatches})
 
 
