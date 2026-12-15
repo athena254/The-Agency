@@ -1623,3 +1623,72 @@ the founder recall turn. Rerun pattern (ready to reuse): create one
 thread per persona via `POST /api/pilot/threads`, submit via
 `POST /api/pilot/tasks`, poll `GET /api/pilot/tasks/{id}`, one turn in
 flight at a time per LE-15a, after provider quota resets.
+
+## LE-15/LE-13 fixes + Google provider — 2026-12-16 (LE-16)
+
+Specialist lanes run for the LE-15 findings; research lane root-caused
+LE-13a/b in committed code before any fix.
+
+**Merged to `main`:** `ecc/le15-admission` (`0f3e34b`) — pilot admission
+now queues (per-thread lock → global FIFO execution lock, bound 8,
+structured 409 beyond bound, idempotent replay preserved; execution
+stays serialized because `BetaAuditLog.claim_intent`/`OwnerRecovery`
+admit only one pending provider intent globally); every terminal
+DENIED/FAILED task view now carries plain-English `response` mapped from
+`error_code` (quota/deadline/conflict/invalid_request/etc.).
+`ecc/le15-ui` (`434e4b7`) — Threads renders denial notices (backend text
+wins, humanized fallback, raw code only in title), composer preserves
+draft on 409 with Retry. Bundle rebuilt `e22f7e2`. Launcher Google
+provider support `35e7942`+`e3586da` (honor `config.provider`, widened
+`_Config` literal, optional `base_url`, snapshot probe openai/echo-only).
+
+**Done on branches, NOT yet merged (blocked by concurrent-session WIP in
+the main checkout — `src/agency/butler/service.py` and
+`src/agency/llm/adapter.py` are dirty there; merging would overwrite
+that uncommitted work):**
+
+- `ecc/le13-fixes` (`6ea9347`): LE-13a — orchestrator re-renders recalled
+  context after the stored-context fallback (`orchestrator.py` ~1706/
+  1719-1725) + fast-direct history inclusion; LE-13b fix-2 — Butler
+  propagates execution status (`failed`) while preserving partial body
+  (both `_execute_result` branches; `test_beta_failure_integrity` was
+  2-red/9-green on base, now green with one deliberate expectation
+  update). Note: 3 pre-existing `test_butler_persona` failures verified
+  on unmodified base, unrelated.
+- `ecc/google-dispatch` (`86e3705`+`3932411`): `LLMDispatchSnapshot`
+  admits `google` (endpoint defaulting in `freeze_dispatch` only),
+  `OwnerMeteredBinding` admits `google` (the live `invalid_request`
+  blocker), launcher probe covers google. The running pilot currently
+  executes THIS worktree's code (`run_pilot_google.py` runner in the
+  session temp dir) with config provider=google,
+  model=gemini-3.5-flash-lite,
+  base_url=`https://generativelanguage.googleapis.com/v1beta/openai`
+  (Google OpenAI-compatible endpoint, probe-verified 200; the native
+  `:generateContent` path in `generate_bound` is deliberately untouched).
+
+**Live-verified this round:** denial text verbatim on quota denials;
+concurrent submits now both admitted (202, queued — no 409; LE-15a fixed
+at admission); denial/409 e2e specs pass desktop+mobile (4/4); google
+`invalid_request` gate gone (same turns transitioned invalid_request →
+quota after the binding fix).
+
+**Remaining gaps:**
+
+- **LE-16a (merges pending WIP clearance):** land `ecc/le13-fixes` +
+  `ecc/google-dispatch` once the other session commits/stashes its
+  `butler/service.py` + `llm/*` WIP, then restart Butler :8001 (still
+  pre-fix code) and pilot from merged main (currently worktree code).
+- **LE-16b (local pilot budget is the real quota wall):** persona reruns
+  are blocked by the pilot's LOCAL budget (`requests_per_hour=5`,
+  `requests_per_day=20`, live from capabilities) exhausted by cumulative
+  test turns — provider-independent (Google switch did not reset it;
+  local spending ledger `enabled=false` is a separate system). Limits are
+  returned by capabilities but not surfaced in Settings/Threads, so the
+  wall is invisible until denial. Suggest surfacing remaining budget in
+  the Settings provider row and/or a composer hint.
+- **LE-16c (persona matrix still unmeasured live):** student recall,
+  developer follow-up, first-timer, researcher, bakery turns remain
+  budget-blocked (all DENIED quota); rerun pattern in LE-15 after the
+  hourly window resets. Unit/integration coverage for the underlying
+  fixes is green (dispatcher recall marker test, google full-turn test
+  with stubbed HTTP, 282 owner suites).
