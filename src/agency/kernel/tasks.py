@@ -298,12 +298,14 @@ class TaskManager:
         notification.
 
         ``expected_lease_owner`` / ``expected_lease_gen`` fence the write on
-        the *caller's* claim snapshot: when supplied (either one), those
-        values — never a fresh re-read — guard the CAS, so a zombie claimer
-        whose lease expired and was reclaimed cannot terminalize the live
-        attempt. When not supplied, the values read here guard the write
-        (compat for API PATCH and other by-id writers; that path still
-        re-reads at write time and is a known residual).
+        the *caller's* claim snapshot: when supplied, those values — never a
+        fresh re-read — guard the CAS, so a zombie claimer whose lease
+        expired and was reclaimed cannot terminalize the live attempt.
+        RUNNING-origin writes on a claimed row (``lease_owner`` stamped)
+        REQUIRE the full snapshot (both halves); a bare or partial call is
+        refused fail-closed as a stale write before any store access. The
+        re-read fallback survives only for non-RUNNING origins and legacy
+        unleased RUNNING rows, which carry no claim to fence on.
 
         When the task is a child (``parent_id`` set) and the target state is
         terminal, the result is also recorded on the parent's task record as
@@ -323,6 +325,26 @@ class TaskManager:
         if current is None:
             raise KeyError(f"unknown task {task_id!r}")
         self._assert_transition(current.status, status)
+        # Claimed-RUNNING fence (gap-19 completion; store + in-memory
+        # parity): a RUNNING row carrying a lease owner may only be written
+        # by a caller presenting BOTH halves of its lease snapshot. Bare or
+        # partial calls are stale — lease owner/gen values stay out of the
+        # message (it can reach API callers as a 409 detail).
+        if (
+            current.status is TaskStatus.RUNNING
+            and current.lease_owner is not None
+            and (expected_lease_owner is None or expected_lease_gen is None)
+        ):
+            self._log.warning(
+                "task.status_write_stale",
+                task_id=task_id,
+                reason="lease_snapshot_missing",
+                attempted=status.value,
+            )
+            raise ValueError(
+                f"stale task write: {task_id!r} is claimed running; "
+                "a lease snapshot is required for this transition"
+            )
         # Caller-supplied claim snapshot wins over the fresh re-read: the
         # re-read alone always compares the current generation against
         # itself, so a reclaimed zombie would fence with the live gen.
@@ -330,20 +352,23 @@ class TaskManager:
         applied = False
         async with self._lock:
             if self._store is not None:
-                # Fence lease-carrying / RUNNING-origin writes on the claim
-                # generation: the caller's snapshot when supplied, else the
-                # generation read here. A snapshot taken under an older
-                # generation (zombie claimer) is refused STALE at the store
-                # even though the status has returned to RUNNING under a
-                # newer claim. Records with no lease pass no lease guard.
+                # Fence lease-carrying writes on the claim generation: the
+                # caller's snapshot when supplied. Claimed RUNNING rows
+                # without a full snapshot were refused above, so the
+                # re-read fallback below only survives for non-RUNNING
+                # origins (records with no lease pass no lease guard) and
+                # legacy unleased RUNNING rows (fenced on their read
+                # owner/gen, both absent/zero). A snapshot taken under an
+                # older generation (zombie claimer) is refused STALE at
+                # the store even though the status has returned to RUNNING
+                # under a newer claim.
                 if supplied:
                     fence_owner, fence_gen = expected_lease_owner, expected_lease_gen
+                elif current.status is TaskStatus.RUNNING:
+                    fence_owner, fence_gen = current.lease_owner, current.lease_gen
                 else:
-                    has_lease = (
-                        current.lease_owner is not None or current.status is TaskStatus.RUNNING
-                    )
-                    fence_owner = current.lease_owner if has_lease else None
-                    fence_gen = current.lease_gen if has_lease else None
+                    fence_owner = current.lease_owner
+                    fence_gen = current.lease_gen if current.lease_owner is not None else None
                 outcome = await self._store.update_task(
                     task_id,
                     status=status,

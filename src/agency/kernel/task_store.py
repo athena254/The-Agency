@@ -353,15 +353,49 @@ class TaskStore:
         lease expired and was reclaimed holds an older generation, so its
         terminal write is refused ``STALE`` even though the status returned
         to RUNNING under the live claim. ``None`` (the default) leaves that
-        dimension unguarded, preserving the previous behaviour.
+        dimension unguarded — with one fence (gap-19 completion): a claimed
+        RUNNING row (``lease_owner`` stamped) refuses any write that does
+        not supply BOTH halves of the lease snapshot, bare or partial,
+        returning ``STALE`` without touching the row. Legacy unleased rows
+        are unaffected.
 
         Returns the typed outcome: ``APPLIED``, ``YIELDED_TERMINAL``,
-        ``STALE`` (row exists at a different non-terminal status, or the
-        lease guard no longer matches), or ``MISSING``.
+        ``STALE`` (row exists at a different non-terminal status, a claimed
+        RUNNING row written without a full lease snapshot, or the lease
+        guard no longer matches), or ``MISSING``.
         """
 
         await self.initialize()
         async with self._transaction() as conn:
+            # Store fence (gap-19 completion): read the row under the write
+            # lock first. A claimed RUNNING row must never be terminalized
+            # (or otherwise written) by a lease-less or partially-fenced
+            # writer — that is exactly how a zombie or an unrelated by-id
+            # writer used to overwrite the live claim's outcome.
+            fence_cursor = await conn.execute(
+                "SELECT status, lease_owner, lease_gen FROM tasks WHERE task_id = ?",
+                (task_id,),
+            )
+            fence_row = await fence_cursor.fetchone()
+            if (
+                fence_row is not None
+                and fence_row["status"] == TaskStatus.RUNNING.value
+                and fence_row["lease_owner"] is not None
+                and (expected_lease_owner is None or expected_lease_gen is None)
+            ):
+                log.warning(
+                    "task_store.stale_write_refused",
+                    task_id=task_id,
+                    current=TaskStatus.RUNNING.value,
+                    expected=expected_status.value if expected_status else None,
+                    attempted=status.value if status else None,
+                    current_lease_owner=fence_row["lease_owner"],
+                    current_lease_gen=int(fence_row["lease_gen"] or 0),
+                    expected_lease_owner=expected_lease_owner,
+                    expected_lease_gen=expected_lease_gen,
+                    reason="lease_snapshot_missing",
+                )
+                return TaskWriteResult.STALE
             assignments: list[str] = ["updated_at = ?"]
             params: list[Any] = [_iso(utcnow())]
             if status is not None:

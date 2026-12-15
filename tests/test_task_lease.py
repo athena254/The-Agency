@@ -53,14 +53,21 @@ async def test_heartbeat_renews_own_running_claim(tmp_path) -> None:
     async with TaskStore(db, owner_id="proc-a", lease_seconds=30) as store:
         manager = TaskManager(store)
         task = await manager.create_task(title="t", created_by="u")
-        await manager.take_next_pending()
+        claimed = await manager.take_next_pending()
+        assert claimed is not None
         before = datetime.fromisoformat(_lease_row(db, task.task_id)[1])
         await asyncio.sleep(0.01)
         assert await manager.heartbeat_many([task.task_id]) == 1
         after = datetime.fromisoformat(_lease_row(db, task.task_id)[1])
         assert after > before
         # Terminal transition clears the lease and refuses further renewal.
-        await manager.update_status(task.task_id, TaskStatus.COMPLETED, output={"summary": "x"})
+        await manager.update_status(
+            task.task_id,
+            TaskStatus.COMPLETED,
+            output={"summary": "x"},
+            expected_lease_owner=claimed.lease_owner,
+            expected_lease_gen=claimed.lease_gen,
+        )
         assert await manager.heartbeat_many([task.task_id]) == 0
         assert _lease_row(db, task.task_id) == (None, None)
 

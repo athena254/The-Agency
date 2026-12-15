@@ -196,7 +196,11 @@ async def test_wait_resolves_work_done_by_another_dispatcher(tmp_path) -> None:
 
     async def complete(task: Task) -> None:
         await manager_a.update_status(
-            task.task_id, TaskStatus.COMPLETED, output={"summary": "done elsewhere"}
+            task.task_id,
+            TaskStatus.COMPLETED,
+            output={"summary": "done elsewhere"},
+            expected_lease_owner=task.lease_owner,
+            expected_lease_gen=task.lease_gen,
         )
 
     async def noop(task: Task) -> None:
@@ -239,7 +243,13 @@ async def test_cross_process_child_result_lands_on_parent(tmp_path) -> None:
     )
 
     async def complete(task: Task) -> None:
-        await manager_b.update_status(task.task_id, TaskStatus.COMPLETED, output={"summary": "ok"})
+        await manager_b.update_status(
+            task.task_id,
+            TaskStatus.COMPLETED,
+            output={"summary": "ok"},
+            expected_lease_owner=task.lease_owner,
+            expected_lease_gen=task.lease_gen,
+        )
 
     async def noop(task: Task) -> None:
         return None
