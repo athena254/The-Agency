@@ -578,6 +578,34 @@ class AgentFactory:
             }
         return metadata
 
+    def _expected_metadata(self, bp: Blueprint) -> dict[str, Any]:
+        """Metadata an issued identity for ``bp`` must carry (H-2b).
+
+        One composition path shared by activate/recover/reversion/classify:
+        typed metadata, plus — when prompt refs are pinned — the composed
+        system prompt, its refs/sha and params. Prompt-pinned blueprints
+        without a resolver fail closed, mirroring activation.
+        """
+        metadata: dict[str, Any] = self._typed_metadata(bp)
+        if bp.prompt_refs:
+            if self._prompt_resolver is None:
+                raise ValueError(
+                    "prompt refs pinned but no prompt resolver configured (fail closed)."
+                )
+            params = self._resolve_prompt_params(bp)
+            composed = compose_system_prompt(
+                bp.prompt_refs,
+                resolver=self._prompt_resolver,
+                params=params,
+                override=bp.prompt_override,
+            )
+            metadata["system_prompt"] = composed.text
+            metadata["prompt_refs"] = [list(ref) for ref in composed.prompt_refs]
+            metadata["prompt_composed_sha256"] = composed.sha256
+            if params:
+                metadata["prompt_params"] = params
+        return metadata
+
     def _agent_from_blueprint(
         self, bp: Blueprint, *, metadata: dict[str, Any] | None = None, agent_id: str | None = None
     ) -> Agent:
@@ -1055,24 +1083,7 @@ class AgentFactory:
                 self.validate(bp.blueprint_id, bp.version)
                 self._require_single_active_revision(bp)
                 self._revalidate_manifest(bp)
-                metadata: dict[str, Any] = self._typed_metadata(bp)
-                if bp.prompt_refs:
-                    if self._prompt_resolver is None:
-                        raise ValueError(
-                            "prompt refs pinned but no prompt resolver configured (fail closed)."
-                        )
-                    params = self._resolve_prompt_params(bp)
-                    composed = compose_system_prompt(
-                        bp.prompt_refs,
-                        resolver=self._prompt_resolver,
-                        params=params,
-                        override=bp.prompt_override,
-                    )
-                    metadata["system_prompt"] = composed.text
-                    metadata["prompt_refs"] = [list(r) for r in composed.prompt_refs]
-                    metadata["prompt_composed_sha256"] = composed.sha256
-                    if params:
-                        metadata["prompt_params"] = params
+                metadata = self._expected_metadata(bp)
                 agent = self._agent_from_blueprint(bp, metadata=metadata)
                 registration_attempted = True
                 try:
@@ -1168,22 +1179,7 @@ class AgentFactory:
                         "legacy ACTIVE blueprint requires approved classification before recovery."
                     )
 
-                expected_metadata: dict[str, Any] = self._typed_metadata(bp)
-                if bp.prompt_refs:
-                    if self._prompt_resolver is None:
-                        raise ValueError("prompt refs pinned but no prompt resolver configured.")
-                    params = self._resolve_prompt_params(bp)
-                    composed = compose_system_prompt(
-                        bp.prompt_refs,
-                        resolver=self._prompt_resolver,
-                        params=params,
-                        override=bp.prompt_override,
-                    )
-                    expected_metadata["system_prompt"] = composed.text
-                    expected_metadata["prompt_refs"] = [list(ref) for ref in composed.prompt_refs]
-                    expected_metadata["prompt_composed_sha256"] = composed.sha256
-                    if params:
-                        expected_metadata["prompt_params"] = params
+                expected_metadata = self._expected_metadata(bp)
 
                 existing = self._kernels.get(bp.runtime_agent_id)
                 runtime_record = self._runtimes.get_agent(bp.runtime_agent_id)
@@ -1350,24 +1346,7 @@ class AgentFactory:
                 self.validate(bp.blueprint_id, bp.version)
                 self._revalidate_manifest(old)
                 self._revalidate_manifest(bp)
-                metadata: dict[str, Any] = self._typed_metadata(bp)
-                if bp.prompt_refs:
-                    if self._prompt_resolver is None:
-                        raise ValueError(
-                            "prompt refs pinned but no prompt resolver configured (fail closed)."
-                        )
-                    params = self._resolve_prompt_params(bp)
-                    composed = compose_system_prompt(
-                        bp.prompt_refs,
-                        resolver=self._prompt_resolver,
-                        params=params,
-                        override=bp.prompt_override,
-                    )
-                    metadata["system_prompt"] = composed.text
-                    metadata["prompt_refs"] = [list(r) for r in composed.prompt_refs]
-                    metadata["prompt_composed_sha256"] = composed.sha256
-                    if params:
-                        metadata["prompt_params"] = params
+                metadata = self._expected_metadata(bp)
                 agent = self._agent_from_blueprint(bp, metadata=metadata)
                 registration_attempted = True
                 try:
@@ -1460,6 +1439,38 @@ class AgentFactory:
         assert agent is not None
         return agent
 
+    #: Composed-prompt metadata keys a live identity may carry that typed
+    #: metadata alone cannot reconstruct without a prompt resolver.
+    _COMPOSED_PROMPT_KEYS = (
+        "system_prompt",
+        "prompt_refs",
+        "prompt_composed_sha256",
+        "prompt_params",
+    )
+
+    def _classify_metadata(self, classified: Blueprint, bp: Blueprint) -> dict[str, Any]:
+        """Expected metadata for a classification candidate (H-2b).
+
+        With a resolver, classification recomposes exactly like activation.
+        Without one, a prompt-pinned row can only be classified when a live
+        (non-revoked) kernel identity exists in this process to preserve its
+        already-composed prompt keys from; with no live identity there is
+        nothing provably composed to carry over, so it fails closed —
+        mirroring activation — instead of silently stripping the prompt.
+        """
+        if classified.prompt_refs and self._prompt_resolver is None:
+            live = self._kernels.get(bp.runtime_agent_id) if bp.runtime_agent_id else None
+            if live is None or live.revoked:
+                raise ValueError(
+                    "prompt refs pinned but no prompt resolver configured (fail closed)."
+                )
+            metadata = self._typed_metadata(classified)
+            for key in self._COMPOSED_PROMPT_KEYS:
+                if key in live.metadata:
+                    metadata[key] = copy.deepcopy(live.metadata[key])
+            return metadata
+        return self._expected_metadata(classified)
+
     def classify(
         self,
         blueprint_id: str,
@@ -1479,7 +1490,10 @@ class AgentFactory:
         rewritten beneath a running identity, and the typed result must pass
         the same admission gate as any other live identity. A stale live
         registration for an ACTIVE legacy row is reconciled after the audit
-        commits.
+        commits. The candidate carries the same expected metadata as
+        activation (see :meth:`_classify_metadata`): composed prompt fields
+        are recomposed, or preserved from the live identity when this
+        process has no prompt resolver — never silently stripped.
         """
         if not _is_nonblank(actor):
             raise ValueError("classification actor must be nonblank.")
@@ -1521,7 +1535,11 @@ class AgentFactory:
         self._validate_typed_blueprint(classified)
         self._check_singleton_role(classified)
         existing = self._kernels.list_agents(include_revoked=True)
-        candidate = self._agent_from_blueprint(classified, agent_id=bp.runtime_agent_id)
+        candidate = self._agent_from_blueprint(
+            classified,
+            metadata=self._classify_metadata(classified, bp),
+            agent_id=bp.runtime_agent_id,
+        )
         require_admissible(candidate, existing=existing)
         if parent_id:
             parent_identity = next(
