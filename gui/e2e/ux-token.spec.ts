@@ -47,7 +47,8 @@ test('a bad token is rejected and never shows the connected badge', async ({ pag
   await openSettings(page)
   await page.getByLabel('Owner pilot bearer token').fill(BAD_TOKEN)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByText('Token rejected')).toBeVisible()
+  await expect(page.getByText('Token rejected', { exact: true })).toBeVisible()
+  await expect(page.locator('#mc-owner-token')).toHaveAttribute('aria-invalid', 'true')
   await expect(page.getByText('Token set for this session')).toHaveCount(0)
 })
 
