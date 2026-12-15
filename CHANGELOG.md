@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.3.7 — 2026-12-15
+
+Release cut from `main` after the finishing lanes for every remaining
+`gaps.md` cluster (master plan Waves 0–6 implemented to the extent not
+owner-gated; see "Known remaining" in 0.3.6 plus below).
+
+- Forge/Autonomy: FA-5 production wiring (`make_blacksmith_ops`, per-job
+  identity, per-rung promotion ledger with A2 helpers; gate unconditional for
+  apprentice standard/code after wiring); FGA-5A child-env scrubbing (repo
+  `.env` never mutates the parent process, release credentials denylisted);
+  SG-2 raw-decode scaffold extractor, SG-3/SG-5 bounded empty-strike retry
+  with structured `strike_count`, FM-1 gate-join settling visibility;
+  durable scheduler (unique occurrences, CAS claims, typed targets only);
+  FA-6 linear splitter with dependency-gated dispatch; §20 bounded parallel
+  dispatch behind `autonomy_max_parallel` (default 1) with umbrella parent
+  as container. FGA-4 GateReceipts, FGA-2 effect intents, FGA-6 rollout and
+  R-6 approval grants remain design/shadow-stage (below).
+- Kernel/factory: claimed-RUNNING lease fence at store, manager and PATCH;
+  H-2 governor wiring (approve+recover+classify, governed Butler seeding)
+  and classify metadata preservation; C-3 capability-index TTL rebuild.
+- Capability: C-1 governed bundles (lifecycle, rollback revalidation);
+  C-2 workflow registry wiring with pinned dispatch + startup reconcile;
+  `agent_team` remains explicitly reserved-unimplemented.
+- Security: FM-2 baseline custody guard schema v3 (outside-root only,
+  criticals never baselinable) — populating the baseline remains an owner
+  adjudication step; §18b fencing intent log with startup reconciliation
+  (orphans UNCERTAIN, never auto-replayed); Butler single LLM resolver +
+  startup self-check (`BUTLER_LLM_STARTUP_CHECK=fail|warn|off`, default
+  warn); 21e Stage-0 shadow verification (still 503, never bearer-opened);
+  R-6 approval-grant store in shadow-logging mode (default off).
+- Butler/HTTP: single turn deadline budget with failure receipts carrying
+  task id + sanitized provider class/status (LE-8/LE-11); structured
+  provider status threaded executor→orchestrator→Butler (LE-11b); deterministic
+  thread commands + thread/request receipts on HTTP (LE-9/LE-7); canonical
+  domain routing with name-score margin and fast-path audit reasons
+  (LE-10/LE-2); bearer-scoped redacted `GET /v1/agents` roster (LE-12);
+  machine-intake pilot-middleware exemption; narrow `/v1/governance` proxy.
+- Identity: durable SQLite workspace/channel stores, principal-scoped thread
+  active pointer with legacy compat, Butler gateway wiring + HTTP
+  `admit_turn` admission + persistent forge drafts (bearer-verified
+  self-binding; gateway activates only when forge_db is configured).
+- Frontend revamp: Mission Control matched to backend — approval/delivery
+  envelopes, inventories page, forge submit authorization fields, run-detail
+  panel, shared modal/tabs/field primitives, route focus + titles, token
+  discipline (40px controls, type tokens), human sign-in + members/resources,
+  channel threads + relay composer, AA contrast tokens, zero arbitrary text
+  sizes; static bundle rebuilt from merged sources.
+- Known remaining (owner-gated, unchanged by this release): peer PKI and
+  21e Stage 1/2 enablement (quorum ratification D1), FM-2 baseline population
+  (D3), FGA-6 live rollout exercise + staging target (D8), R-6 enforcement
+  flip (D8), A3 rung (D8), B-6 multi-channel adapters beyond Telegram (D5).
+
 ## 0.3.6 — 2026-12-15
 
 Release cut from `main` after the Wave 1 + Wave 2 and remaining-work lane merges (`gaps.md` reconciled 2026-12-14).

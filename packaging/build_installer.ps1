@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
   Build the frozen The Agency app (PyInstaller onedir) and, when Inno Setup
-  is available, compile dist-installer\Setup_TheAgency_v0.3.6.exe.
+  is available, compile dist-installer\Setup_TheAgency_v0.3.7.exe.
 
 .DESCRIPTION
   Outputs (under <repo>\dist-installer\):
     Agency\Agency.exe (+ _internal\)   frozen onedir app (64-bit)
-    Setup_TheAgency_v0.3.6.exe          Inno Setup installer (if ISCC found)
+    Setup_TheAgency_v0.3.7.exe          Inno Setup installer (if ISCC found)
 
   No secret is ever packaged: the frozen app ships a .env *template* with an
   empty API key; first run prompts/writes the key under
@@ -120,7 +120,7 @@ Write-Host "Compiling installer with $iscc ..."
 & $iscc (Join-Path $PSScriptRoot 'AgencySetup.iss')
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed with exit code $LASTEXITCODE" }
 
-$setupExe = Join-Path $DistInstaller 'Setup_TheAgency_v0.3.6.exe'
+$setupExe = Join-Path $DistInstaller 'Setup_TheAgency_v0.3.7.exe'
 if (Test-Path -LiteralPath $setupExe) {
     $setupBytes = (Get-Item -LiteralPath $setupExe).Length
     Write-Host ("Installer: {0} ({1:N1} MB)" -f $setupExe, ($setupBytes / 1MB))

@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec: The Agency 0.3.6 -> dist-installer/Agency/Agency.exe (onedir).
+"""PyInstaller spec: The Agency 0.3.7 -> dist-installer/Agency/Agency.exe (onedir).
 
 Onedir (not onefile) is deliberate: the supervisor re-execs itself per
 service (``Agency.exe --serve api|butler|pilot``), which is slow and fragile
