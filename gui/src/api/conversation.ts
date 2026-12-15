@@ -40,7 +40,40 @@ export interface WorkspaceContext {
   role: string | null
   available_actions: string[]
   members: WorkspaceMember[]
-  connectors: unknown[]
+  memberSummary: string | null
+  connectors: { id: string | null; name: string; status: string }[]
+}
+
+export interface HumanSession {
+  id: string
+  human_id: string
+  created_at?: string
+  expires_at?: string
+}
+
+export interface WorkspaceShare {
+  id: string
+  resource: { kind: string; id: string }
+  visibility: string
+  shared_with: string[]
+  reason: string
+  shared_by: string
+  created_at?: string
+}
+
+export interface WorkspaceResource {
+  id: string
+  workspace_id: string
+  kind: string
+  title: string
+  visibility: string
+  owner_human_id: string
+  shared_with: string[]
+  links?: { kind: string; id: string }[]
+  available_actions?: string[]
+  payload?: Record<string, unknown>
+  created_at?: string
+  updated_at?: string
 }
 
 export interface ConversationThread {
@@ -476,7 +509,7 @@ function stringList(value: unknown): string[] {
  * deliberately not sent here, and malformed or absent rows never become
  * fabricated workspaces.
  */
-async function workspaceRequest<T>(
+export async function workspaceRequest<T>(
   path: string,
   options: { method?: string; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
@@ -494,9 +527,14 @@ async function workspaceRequest<T>(
   return (text ? JSON.parse(text) : undefined) as T
 }
 
+/** True when the human workspace cookie session is missing or expired. */
+export function isWorkspaceAuthFailure(err: unknown): boolean {
+  return err instanceof PilotError && err.status === 401
+}
+
 export function workspaceErrorReason(err: unknown): string {
   if (err instanceof PilotError) {
-    if (err.status === 401) return 'No human workspace session is active.'
+    if (err.status === 401) return 'No human workspace session is active. Sign in to workspaces in Settings.'
     if (err.status === 403) return 'This session cannot access workspaces.'
     if (err.status === 404) return 'This workspace is not exposed to the current session.'
     if (err.status === 422) return 'The server rejected this workspace request.'
@@ -572,6 +610,24 @@ export async function fetchWorkspaceContext(
       members = []
     }
   }
+  const summary = asRecord(record.member_summary)
+  const byRole = asRecord(summary?.by_role)
+  const memberSummary = summary
+    ? [
+        `Total: ${pickString(summary, ['total']) ?? 'not reported'}`,
+        ...Object.entries(byRole ?? {}).map(([role, count]) => `${role}: ${String(count)}`),
+      ].join(' · ')
+    : null
+  const connectors = (Array.isArray(record.connectors) ? record.connectors : [])
+    .map((entry) => {
+      const connector = asRecord(entry)
+      return {
+        id: pickString(connector, ['id', 'connector_id']),
+        name: pickString(connector, ['name', 'instance_name']) ?? pickString(connector, ['id']) ?? 'Unknown connector',
+        status: pickString(connector, ['status', 'state']) ?? 'Not reported',
+      }
+    })
+    .filter((connector) => connector.id || connector.name !== 'Unknown connector')
   return {
     id: pickString(workspace, ['id', 'workspace_id']) ?? workspaceId,
     name: pickString(workspace, ['name', 'display_name', 'title']),
@@ -579,8 +635,103 @@ export async function fetchWorkspaceContext(
     role: pickString(record, ['role', 'role_name']) ?? pickString(workspace, ['role']),
     available_actions: stringList(record.available_actions ?? workspace.available_actions),
     members,
-    connectors: Array.isArray(record.connectors) ? record.connectors : [],
+    memberSummary,
+    connectors,
   }
+}
+
+/**
+ * Human workspace session lifecycle (workspaces_api SignIn handler).
+ * The secret is sent once to POST /session and never stored on the client;
+ * the server session rides in an HttpOnly cookie.
+ */
+export async function signInHuman(humanId: string, secret: string): Promise<HumanSession> {
+  const raw = await workspaceRequest<{ session?: HumanSession }>('/api/workspaces/session', {
+    method: 'POST',
+    body: { human_id: humanId, secret },
+  })
+  if (!raw?.session?.human_id) throw new PilotError(502, 'Sign-in response did not report a session.')
+  return raw.session
+}
+
+export async function signOutHuman(): Promise<void> {
+  await workspaceRequest<unknown>('/api/workspaces/session', { method: 'DELETE' })
+}
+
+export async function fetchWorkspaceMembers(
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<WorkspaceMember[]> {
+  const raw = await workspaceRequest<{ members?: unknown[] }>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/members`,
+    { signal },
+  )
+  return parseMembers(raw.members)
+}
+
+export function addWorkspaceMember(
+  workspaceId: string,
+  humanId: string,
+  role: string,
+): Promise<unknown> {
+  return workspaceRequest<unknown>(`/api/workspaces/${encodeURIComponent(workspaceId)}/members`, {
+    method: 'POST',
+    body: { human_id: humanId, role },
+  })
+}
+
+export function removeWorkspaceMember(workspaceId: string, humanId: string): Promise<unknown> {
+  return workspaceRequest<unknown>(`/api/workspaces/${encodeURIComponent(workspaceId)}/members`, {
+    method: 'DELETE',
+    body: { human_id: humanId },
+  })
+}
+
+export async function fetchWorkspaceShares(
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<WorkspaceShare[]> {
+  const raw = await workspaceRequest<{ shares?: WorkspaceShare[] }>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/shares`,
+    { signal },
+  )
+  return Array.isArray(raw.shares) ? raw.shares : []
+}
+
+export async function fetchWorkspaceResources(
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<WorkspaceResource[]> {
+  const raw = await workspaceRequest<{ resources?: WorkspaceResource[] }>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/resources`,
+    { signal },
+  )
+  return Array.isArray(raw.resources) ? raw.resources : []
+}
+
+export function fetchWorkspaceResource(
+  workspaceId: string,
+  kind: string,
+  resourceId: string,
+  signal?: AbortSignal,
+): Promise<WorkspaceResource> {
+  return workspaceRequest<WorkspaceResource>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/resources/${encodeURIComponent(kind)}/${encodeURIComponent(resourceId)}`,
+    { signal },
+  )
+}
+
+/** Honest open affordance: only kinds with a real page + param are linked. */
+export function workspaceResourceHref(resource: WorkspaceResource): string | null {
+  const pilotId =
+    typeof resource.payload?.pilot_id === 'string' && resource.payload.pilot_id
+      ? resource.payload.pilot_id
+      : null
+  if (resource.kind === 'thread' && pilotId) return `/threads?thread=${encodeURIComponent(pilotId)}`
+  if (resource.kind === 'task' && pilotId) return `/tasks?task=${encodeURIComponent(pilotId)}`
+  if (resource.kind === 'forge_job' && pilotId) return `/forge?job=${encodeURIComponent(pilotId)}`
+  if (resource.kind === 'forge_receipt' && pilotId) return `/forge?job=${encodeURIComponent(pilotId)}`
+  return null
 }
 
 /** Fail closed: a viewer, or a session with no share grant, cannot share. */

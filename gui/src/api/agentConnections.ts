@@ -20,15 +20,6 @@ export interface ConnectionCreate {
   allowed_work_types: string[]
 }
 
-export interface WorkspaceContext {
-  workspace_id: string
-  role: string | null
-  available_actions: string[]
-  members: { name: string; role: string }[]
-  member_summary: string | null
-  connectors: { name: string; status: string }[]
-}
-
 export interface MintedCredential {
   connection: AgentConnection | null
   secret: string | null
@@ -178,53 +169,7 @@ export function revokeAgentConnection(csrf: string | null, id: string): Promise<
   })
 }
 
-export function fetchWorkspaceContext(csrf: string | null, workspaceId: string): Promise<WorkspaceContext> {
-  return pilotRequest<unknown>(`/api/workspaces/${encodeURIComponent(workspaceId)}/context`, { csrf }).then(
-    (payload) => {
-      const record = asRecord(payload) ?? {}
-      const source = asRecord(record.context) ?? record
-      const rawMembers = source.members ?? source.member_summary
-      const rawConnectors = source.connectors ?? source.connector_summary
-      const members = (Array.isArray(rawMembers) ? rawMembers : [])
-        .map((entry) => {
-          const member = asRecord(entry) ?? {}
-          return {
-            name: pickText(member, ['name', 'display_name', 'email', 'principal', 'id']) ?? 'Unknown member',
-            role: pickText(member, ['role', 'membership_role']) ?? 'Role not reported',
-          }
-        })
-      const connectors = (Array.isArray(rawConnectors) ? rawConnectors : [])
-        .map((entry) => {
-          const connector = asRecord(entry) ?? {}
-          return {
-            name: pickText(connector, ['name', 'instance_name', 'id']) ?? 'Unknown connection',
-            status: pickText(connector, ['status', 'credential_status', 'state']) ?? 'Not reported',
-          }
-        })
-      const summary = asRecord(source.member_summary)
-      const byRole = asRecord(summary?.by_role)
-      const memberSummary = summary
-        ? [
-            `Total: ${pickText(summary, ['total']) ?? 'not reported'}`,
-            ...Object.entries(byRole ?? {}).map(([role, count]) => `${role}: ${String(count)}`),
-          ].join(' · ')
-        : null
-      return {
-        workspace_id:
-          pickText(source, ['selected_workspace_id', 'workspace_id']) ??
-          pickText(asRecord(source.workspace) ?? {}, ['id']) ??
-          workspaceId,
-        role: pickText(source, ['role', 'membership_role']),
-        available_actions: stringList(source.available_actions),
-        members,
-        member_summary: memberSummary,
-        connectors,
-      }
-    },
-  )
-}
-
-export function hasConnectionAction(context: WorkspaceContext | null | undefined, action: string): boolean {
+export function hasConnectionAction(context: { available_actions: string[] } | null | undefined, action: string): boolean {
   const actions = context?.available_actions ?? []
   const matching = [
     '*',

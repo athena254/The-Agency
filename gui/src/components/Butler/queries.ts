@@ -58,13 +58,13 @@ export function useScopeGuard() {
 
 export function useWorkspaces() {
   const scope = useScope()
-  const token = useAuth((s) => s.ownerToken)
+  // Human workspaces ride their own HttpOnly-cookie session, never the owner
+  // bearer: the directory loads only while a human sign-in is present.
+  const humanId = useAuth((s) => s.humanId)
   return useQuery({
-    queryKey: ['mc', scope.session, 'all', 'workspaces'],
+    queryKey: ['mc', scope.session, 'all', 'workspaces', humanId],
     queryFn: ({ signal }) => fetchWorkspaceDirectory(signal),
-    // Locked: the directory is owner-scoped, so polling/focus refetch would
-    // only spam 401s (audit P2-1). Unlocked behaviour is unchanged.
-    enabled: Boolean(token),
+    enabled: Boolean(humanId),
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   })
@@ -72,11 +72,12 @@ export function useWorkspaces() {
 
 export function useWorkspaceContext() {
   const scope = useScope()
+  const humanId = useAuth((s) => s.humanId)
   const setHumanId = useAuth((s) => s.setHumanId)
   const query = useQuery({
-    queryKey: scopeKey(scope, 'workspace-context'),
+    queryKey: [...scopeKey(scope, 'workspace-context'), humanId],
     queryFn: ({ signal }) => fetchWorkspaceContext(scope.workspaceId as string, signal),
-    enabled: Boolean(scope.workspaceId),
+    enabled: Boolean(scope.workspaceId && humanId),
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   })
