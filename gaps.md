@@ -1130,3 +1130,117 @@ Owner: Frontend Developer + `e2e-runner`. MC-5/MC-P1a already in Wave 1.
   (recommended) vs retire it? H-2b classify: mirror-activate fail-closed vs
   preserve live composed keys? H-3: availability preflight honesty (which()).
   QoL-1/rollout: staging target selection?
+
+## Live multi-step evaluation — 2026-12-15
+
+Seven live task runs through the main API/Butler (API :8000, Butler :8001) with the
+current free CrowLLM model `nemotron-3.5-super-vl:free`. Six distinct prompts, one
+retry on memory. Task records in `data/tasks.db` are the evidence; this section
+supplements, and does not replace, the master remediation plan above.
+
+### Results
+
+- **Coding/sandbox** — `fib sandbox test` (`a8d070d2`, `coding-agent`): status
+  **completed**, verification `not_performed`, risk `not_assessed`. Summary:
+  `BLOCKED: sandbox execution is unavailable because the sandbox backend 'process'
+  is not implemented; only SandboxBackend.DOCKER is supported.` A BLOCKED answer was
+  treated as a completion.
+- **Research + calculation** — `research_kenya_density` (`89e71d04`,
+  `research-department`): **failed**, empty summary, LLM read timeout after ~61s,
+  zero tool calls. The Kenya density question was not answered.
+- **Memory write** — `memory_codename_store` (`cb788de3`,
+  `personal-growth-mentor`): **failed**, empty summary, LLM read timeout. Retry
+  `31c6ee70` produced the same failure. Memory was neither written nor read.
+- **Finance** — `invoice_calc` (`48522f1d`, `finance-bookkeeper-controller`):
+  **failed**, verification `needs_review`, risk `partially_assessed`. The summary
+  is correct: 2×$120=$240, 3×$80=$240, 1×$250=$250; subtotal $730; 5% discount
+  $36.50; discounted subtotal $693.50; 16% VAT $110.96; total $804.46; no line
+  discrepancies. The assessment shows one subtask timed out (empty) and one
+  completed with `needs_review`/negligible risk. A correct answer was produced,
+  but the sibling timeout poisoned the task status.
+- **Web** — `web_capital` (`03445d27`, `research-department`): **failed**,
+  `needs_review`/`partially_assessed`. The answer is correct (Canberra), but it says
+  it is answering from training data without live web access and cites a generic
+  “Australian Government’s official website”. Four completed subtasks repeated the
+  answer with `Remex:` prefixes; one subtask timed out. `web_search` was not used;
+  `web_fetch` is disabled by policy until B-05 closes.
+- **Explicit web search** — `web_search_explicit` (`97c22958`,
+  `research-department`): **failed**, empty summary, LLM read timeout. No
+  `web_search` result was returned.
+- **Retry model-latency probe** — the same tiny “Reply OK” prompt to CrowLLM took
+  26.6s on one attempt and 106.2s on another. The task window is about 60s. The
+  model is variable, not merely slow.
+
+### Root causes
+
+1. **Model latency against a ~60s task budget.** The configured free model takes
+   26–106s for a tiny reply. Tasks needing one or more LLM calls hit the limit
+   before a final answer. This is the dominant failure mode; the model is not
+   necessarily wrong, it is too slow/unstable for this budget.
+2. **Task aggregation is wrong.** A timed-out side subtask marks the whole task
+   failed even when another subtask produced a correct answer (invoice/web). A
+   BLOCKED sandbox answer is marked completed (coding). There is no honest
+   partial/uncertain/blocked status and no requirement that every required
+   subtask completes.
+3. **Tool execution is unverified or missing.** The sandbox exists but the process
+   backend is not implemented; `web_fetch` is policy-disabled; `web_search` and
+   memory are allowed, but the runs either timed out or did not call them. Tool
+   registration/policy is not the same as the agent using the tool end to end.
+4. **Response quality.** Duplicate subtasks and duplicated `Remex:` prefixes;
+   generic source claims without citations; the assessment says accuracy is
+   “not performed” (no trusted oracle), so it is honest but not a correctness gate.
+5. **The evaluation is confounded.** The main LLM is the bottleneck, so tool-
+   required tasks did not reach the tools. The sandbox/web/memory gaps are real,
+   but the evidence for their end-to-end use is incomplete.
+
+### What this means
+
+Basic answer quality is acceptable when the model responds; reliability and tool
+integration are not. The system is not good enough for daily work yet. The Google
+models staged in `.env` are not active; the main path is CrowLLM/nemotron. The
+sandbox Docker backend may be the fix if Docker is available; otherwise a process
+backend is needed. `web_fetch` remains policy-disabled unless B-05 closes.
+
+### ECC fix slices
+
+- **A08 Eval + D01 Critic:** add a repeatable eval harness that records status,
+  verification, subtasks, summary, error and latency; run the seven tasks and
+  assert honest statuses (BLOCKED/UNCERTAIN not completed; a correct answer with
+  a timed-out sibling is PARTIAL/failed with the answer preserved). Add a
+  model-latency probe and a p50/p95 report. New test: `tests/test_live_eval_matrix.py`
+  (or a script that writes the same evidence); do not weaken existing gates.
+- **A01/A10 Orchestrator + Reliability:** fix task aggregation and subtask
+  statuses; add PARTIAL/UNCERTAIN/BLOCKED semantics; preserve the final answer
+  when a sibling times out; dedupe subtasks and persona prefixes; include
+  sanitized provider/error details and a pollable receipt; ensure BLOCKED is not
+  completed. Tests: task aggregation, partial success, duplicate suppression,
+  BLOCKED status.
+- **A07/B02 Provenance + Spec Compiler:** record failing evidence before a fix is
+  trusted; add regression tests for the timeout/status bugs; spec the tool-use
+  contract (`web_search` must be called for source-backed requests, `web_fetch`
+  stays disabled unless B-05, memory write/read must persist). Tests: tool-use/
+  tool-policy, memory persistence.
+- **A03/A05 Gates + Router + Budget:** add a whole-turn/LLM timeout budget,
+  retry/circuit breaker for slow providers, and a model-latency preflight; fail
+  fast with a receipt rather than a long hang. Tests: timeout budget, slow-stub,
+  retry/circuit breaker.
+- **A06/A04 Adapters + Guardrails:** implement or clearly gate the sandbox process
+  backend; add a capability check so coding tasks fail BLOCKED before running;
+  decide `web_fetch` (keep disabled until B-05 or add a safe fetch policy); ensure
+  `web_search`/memory are registered/visible to agents and exercised. Tests:
+  sandbox capability, web_search call, memory write/read.
+
+### Acceptance
+
+Rerun the seven tasks. Coding must be BLOCKED/UNCERTAIN with the reason, not
+completed. Invoice/web must preserve the correct answer and report the partial/
+timeout honestly. Memory must persist across two separate tasks. `web_search` must
+return a real URL or a clear no-tool/failure. No duplicate persona blocks. Focused
+tests, Ruff and mypy green; human merge gate.
+
+### Owner decisions
+
+Whether to switch the main LLM to a faster model or raise the task budget; whether
+to implement a process sandbox or require Docker; whether to enable `web_fetch`
+(policy B-05) or keep it disabled; whether Google models should replace CrowLLM.
+Do not enable beta ingress or bypass audit/policy/sandbox.
