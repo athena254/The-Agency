@@ -29,6 +29,7 @@ import {
   Notice,
   PageHeader as Header,
   Row,
+  ToggleGroup,
   type Tone,
 } from '../components/ui'
 import { formatAge, formatDateTime } from '../lib/format'
@@ -358,24 +359,17 @@ export function MemoriesPage() {
         ) : null}
 
         <section className="mc-panel px-5 py-4" aria-label="Memory filters">
-          <div role="tablist" aria-label="Memory filters" className="flex flex-wrap gap-1.5">
-            {TABS.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === entry.id}
-                aria-controls="memory-results"
-                className={`mc-btn min-h-11 ${tab === entry.id ? 'mc-btn-primary' : ''}`}
-                onClick={() => {
-                  setTab(entry.id)
-                  setNotice(null)
-                }}
-              >
-                {entry.label}
-              </button>
-            ))}
-          </div>
+          {/* Categories only switch the record dataset (the results region
+              is not a tabpanel), so this is a pressed toggle group. */}
+          <ToggleGroup
+            ariaLabel="Memory filters"
+            items={TABS.map((entry) => ({ key: entry.id, label: entry.label }))}
+            value={tab}
+            onChange={(id) => {
+              setTab(id)
+              setNotice(null)
+            }}
+          />
           <form onSubmit={submitSearch} className="mt-4 flex flex-wrap items-center gap-2">
             <label htmlFor="memory-query" className="sr-only">
               Search memory

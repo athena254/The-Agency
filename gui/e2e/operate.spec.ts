@@ -641,7 +641,7 @@ test('Forge fixture submits and dispatches a named job without conflating verify
     }, { timeout: 60_000 })
     .toMatch(/^(DISPATCHED|PASSED)$/)
 
-  await page.locator(T.forgeQueue).getByRole('tab', { name: 'History' }).click()
+  await page.locator(T.forgeQueue).getByRole('button', { name: 'History' }).click()
   await page.locator(T.forgeQueue).getByRole('button', { name: title, exact: true }).click()
   const detail = page.getByRole('region', { name: 'Selected Forge job' })
   await expect(detail).toContainText(/DISPATCHED|PASSED/)

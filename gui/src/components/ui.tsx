@@ -8,7 +8,7 @@
   maps live in components/tones.ts; the toast store in components/toast.ts.
 */
 
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react'
 import { BADGE_TONES, DOT_TONES, stateTone, type Tone } from './tones'
 import { useToastStore } from './toast'
@@ -158,6 +158,141 @@ export function PageHeader({ title, detail }: { title: string; detail: string })
     <div className="mb-5">
       <h2 className="mc-section-title">{title}</h2>
       <p className="mc-caption mt-1">{detail}</p>
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* Tabs and toggle groups                                              */
+/* ------------------------------------------------------------------ */
+
+export interface TabItem<K extends string> {
+  key: K
+  label: string
+  testId?: string
+}
+
+/**
+ * Roving-tabindex tablist generalised from Agents detail tabs: ArrowLeft /
+ * ArrowRight wrap, Home/End jump, activation is automatic, and each tab is
+ * wired to its panel by id / aria-controls. Use ONLY where the tabs switch
+ * real labelled panels; dataset/filter switches belong in ToggleGroup.
+ * The selected tab wears `.mc-tab[aria-selected]` — never mc-btn-primary.
+ */
+export function Tabs<K extends string>({
+  items,
+  value,
+  onChange,
+  idPrefix,
+  ariaLabel,
+  controlsId,
+  className,
+}: {
+  items: TabItem<K>[]
+  value: K
+  onChange: (key: K) => void
+  idPrefix: string
+  ariaLabel: string
+  controlsId?: string
+  className?: string
+}) {
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const current = items.findIndex((item) => item.key === value)
+    let next = current
+    if (event.key === 'ArrowRight') next = (current + 1) % items.length
+    else if (event.key === 'ArrowLeft') next = (current - 1 + items.length) % items.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = items.length - 1
+    else return
+    event.preventDefault()
+    const target = items[next]
+    onChange(target.key)
+    window.requestAnimationFrame(() =>
+      document.getElementById(`${idPrefix}-tab-${target.key}`)?.focus(),
+    )
+  }
+  return (
+    <div
+      className={`flex flex-wrap gap-1${className ? ` ${className}` : ''}`}
+      role="tablist"
+      aria-label={ariaLabel}
+      onKeyDown={onKeyDown}
+    >
+      {items.map((item) => (
+        <button
+          key={item.key}
+          id={`${idPrefix}-tab-${item.key}`}
+          type="button"
+          role="tab"
+          aria-selected={value === item.key}
+          aria-controls={controlsId}
+          tabIndex={value === item.key ? 0 : -1}
+          className="mc-tab"
+          onClick={() => onChange(item.key)}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** The labelled panel a Tabs strip controls. */
+export function TabPanel({
+  id,
+  labelledBy,
+  children,
+  className,
+}: {
+  id: string
+  labelledBy: string
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <div
+      id={id}
+      role="tabpanel"
+      aria-labelledby={labelledBy}
+      tabIndex={0}
+      className={className}
+    >
+      {children}
+    </div>
+  )
+}
+
+/**
+ * Single-select pressed-button group for widgets that only switch the
+ * dataset or filter (Forge job groups, Memories categories, scope/layout
+ * switches) rather than labelled panels. Selected wears the distinct
+ * `.mc-toggle-selected` token style — never mc-btn-primary.
+ */
+export function ToggleGroup<K extends string>({
+  items,
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  items: TabItem<K>[]
+  value: K
+  onChange: (key: K) => void
+  ariaLabel: string
+}) {
+  return (
+    <div className="flex flex-wrap gap-1" role="group" aria-label={ariaLabel}>
+      {items.map((item) => (
+        <button
+          key={item.key}
+          type="button"
+          data-testid={item.testId}
+          className={`mc-btn${value === item.key ? ' mc-toggle-selected' : ''}`}
+          aria-pressed={value === item.key}
+          onClick={() => onChange(item.key)}
+        >
+          {item.label}
+        </button>
+      ))}
     </div>
   )
 }

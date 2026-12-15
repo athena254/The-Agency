@@ -41,6 +41,9 @@ import {
   Notice,
   PageHeader,
   Row,
+  TabPanel,
+  Tabs,
+  ToggleGroup,
 } from '../components/ui'
 import { formatDateTime } from '../lib/format'
 
@@ -552,20 +555,9 @@ export function ForgePage() {
 
       <section className="mc-panel overflow-hidden" data-testid="forge-queue" aria-label="Forge jobs">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
-          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Forge job groups">
-            {TABS.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.key}
-                className={`mc-btn${tab === item.key ? ' mc-btn-primary' : ''}`}
-                onClick={() => setTab(item.key)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+          {/* Job groups only switch which dataset the table shows — no
+              labelled panels — so this is a pressed toggle group, not tabs. */}
+          <ToggleGroup ariaLabel="Forge job groups" items={TABS} value={tab} onChange={setTab} />
           <form
             className="ml-auto flex items-center gap-2"
             onSubmit={(event) => {
@@ -682,21 +674,16 @@ export function ForgePage() {
                 State: {stateLabel(job.state)} · stage:{' '}
                 {stageEvents.length ? stageEvents[stageEvents.length - 1].name : `Stage unavailable (known state ${job.state})`}
               </p>
-              <div className="mt-3 flex flex-wrap gap-1" role="tablist" aria-label="Job detail sections">
-                {JOB_TABS.map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={jobTab === item.key}
-                    className={`mc-btn${jobTab === item.key ? ' mc-btn-primary' : ''}`}
-                    onClick={() => selectJobTab(item.key)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <div className="mt-4" role="tabpanel">
+              <Tabs
+                items={JOB_TABS}
+                value={jobTab}
+                onChange={selectJobTab}
+                idPrefix="forge-job"
+                ariaLabel="Job detail sections"
+                controlsId="forge-job-panel"
+                className="mt-3"
+              />
+              <TabPanel id="forge-job-panel" labelledBy={`forge-job-tab-${jobTab}`} className="mt-4">
                 {jobTab === 'work_order' ? (
                   <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
                     <Row label="Goal" value={job.task || '—'} stacked />
@@ -852,7 +839,7 @@ export function ForgePage() {
                     </div>
                   </div>
                 ) : null}
-              </div>
+              </TabPanel>
             </>
           )}
         </section>

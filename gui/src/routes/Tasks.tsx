@@ -38,7 +38,7 @@ import {
 import { useAuth, pilotRequest } from '../stores/auth'
 import { scopeKey, useRuns, useScope } from '../components/Butler/queries'
 import { useToast } from '../components/toast'
-import { Badge, ConfirmDialog, EmptyState, ErrorBlock, LoadingBlock, Notice, useModalDialog } from '../components/ui'
+import { Badge, ConfirmDialog, EmptyState, ErrorBlock, LoadingBlock, Notice, ToggleGroup, useModalDialog } from '../components/ui'
 import { formatDateTime } from '../lib/format'
 import { PilotGate } from './PilotShared'
 
@@ -564,43 +564,34 @@ export function TasksPage() {
        </div>
 
        <div className="flex flex-wrap items-center gap-2">
-         <div className="flex gap-1" role="group" aria-label="Task scope">
-          {(['execution', 'planning', 'incoming'] as Scope[]).map((item) => (
-            <button
-              key={item}
-              type="button"
-              data-testid={item === 'incoming' ? 'incoming-tab' : undefined}
-              className={`mc-btn${scope === item ? ' mc-btn-primary' : ''}`}
-              aria-pressed={scope === item}
-              onClick={() => {
-                const next = new URLSearchParams(params)
-                if (item === 'execution') next.delete('scope')
-                else next.set('scope', item)
-                if (item === 'incoming') {
-                  next.delete('task')
-                  setNewMode(null)
-                  setMoveError(null)
-                } else next.delete('request')
-                setParams(next)
-              }}
-            >
-              {item === 'execution' ? 'Execution' : item === 'planning' ? 'Planning' : 'Incoming'}
-            </button>
-          ))}
-        </div>
-        {scope === 'incoming' ? null : <div className="flex gap-1" role="group" aria-label="Task layout">
-          {(['board', 'list'] as Layout[]).map((item) => (
-            <button
-              key={item}
-              type="button"
-              className={`mc-btn${layout === item ? ' mc-btn-primary' : ''}`}
-              aria-pressed={layout === item}
-              onClick={() => setParam('view', item === (mobileDefault ? 'list' : 'board') ? null : item)}
-            >
-              {item === 'board' ? 'Board' : 'List'}
-            </button>
-          ))}
-        </div>}
+         <ToggleGroup
+          ariaLabel="Task scope"
+          items={[
+            { key: 'execution', label: 'Execution' },
+            { key: 'planning', label: 'Planning' },
+            { key: 'incoming', label: 'Incoming', testId: 'incoming-tab' },
+          ]}
+          value={scope}
+          onChange={(item) => {
+            const next = new URLSearchParams(params)
+            if (item === 'execution') next.delete('scope')
+            else next.set('scope', item)
+            if (item === 'incoming') {
+              next.delete('task')
+              setNewMode(null)
+              setMoveError(null)
+            } else next.delete('request')
+            setParams(next)
+          }}
+        />
+        {scope === 'incoming' ? null : (
+          <ToggleGroup
+            ariaLabel="Task layout"
+            items={[{ key: 'board', label: 'Board' }, { key: 'list', label: 'List' }]}
+            value={layout}
+            onChange={(item) => setParam('view', item === (mobileDefault ? 'list' : 'board') ? null : item)}
+          />
+        )}
         <button
           type="button"
           className="mc-icon-btn"

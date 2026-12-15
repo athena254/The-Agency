@@ -54,7 +54,7 @@ test('Lattice shows real ballot governance; Forge is an owner workspace', async 
 
   const jobs = page.getByRole('region', { name: 'Forge jobs' })
   await expect(jobs).toBeVisible()
-  await expect(jobs.getByRole('tablist', { name: 'Forge job groups' })).toContainText(/Queue/)
+  await expect(jobs.getByRole('group', { name: 'Forge job groups' })).toContainText(/Queue/)
 
   const dispatchButton = page.getByRole('button', { name: 'Dispatch next' })
   await expect(dispatchButton).toBeVisible()

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Bot, RefreshCw } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -28,6 +28,9 @@ import {
   LoadingBlock,
   Notice,
   PageHeader,
+  TabPanel,
+  Tabs,
+  ToggleGroup,
   type Tone,
 } from '../components/ui'
 import { formatAge, formatDateTime } from '../lib/format'
@@ -351,19 +354,7 @@ export function AgentsPage() {
     next.set('section', key)
     setParams(next)
   }
-  const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const current = DETAIL_TABS.findIndex((item) => item.key === tab)
-    let next = current
-    if (event.key === 'ArrowRight') next = (current + 1) % DETAIL_TABS.length
-    else if (event.key === 'ArrowLeft') next = (current - 1 + DETAIL_TABS.length) % DETAIL_TABS.length
-    else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = DETAIL_TABS.length - 1
-    else return
-    event.preventDefault()
-    const target = DETAIL_TABS[next]
-    setTab(target.key)
-    window.requestAnimationFrame(() => document.getElementById(`agent-tab-${target.key}`)?.focus())
-  }
+  // Roving-tabindex keyboard handling now lives in the shared Tabs primitive.
   const refresh = () => {
     void roster.refetch()
     if (token) void observe.refetch()
@@ -416,19 +407,12 @@ export function AgentsPage() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-          <div className="flex flex-wrap gap-1" role="group" aria-label="Agent filters">
-            {FILTERS.map((item) => (
-              <button
-                key={item}
-                type="button"
-                className={`mc-btn${filter === item ? ' mc-btn-primary' : ''}`}
-                aria-pressed={filter === item}
-                onClick={() => setFilter(item)}
-              >
-                {item}
-              </button>
-            ))}
-          </div>
+          <ToggleGroup
+            ariaLabel="Agent filters"
+            items={FILTERS.map((item) => ({ key: item, label: item }))}
+            value={filter}
+            onChange={setFilter}
+          />
           <span className="mc-value ml-auto text-xs text-text-3" aria-live="polite">
             {visible.length} of {rows.length}
           </span>
@@ -547,16 +531,17 @@ export function AgentsPage() {
           </dl>
 
           <div className="mt-4 border-t border-line pt-3">
-            <div className="flex flex-wrap gap-1" role="tablist" aria-label="Agent detail tabs" onKeyDown={onTabKeyDown}>
-              {DETAIL_TABS.map((item) => (
-                <button key={item.key} id={`agent-tab-${item.key}`} type="button" role="tab" aria-selected={tab === item.key} aria-controls="agent-detail-panel" tabIndex={tab === item.key ? 0 : -1} className={`mc-btn min-h-11${tab === item.key ? ' mc-btn-primary' : ''}`} onClick={() => setTab(item.key)}>
-                  {item.label}
-                </button>
-              ))}
-            </div>
+            <Tabs
+              items={DETAIL_TABS}
+              value={tab}
+              onChange={setTab}
+              idPrefix="agent"
+              ariaLabel="Agent detail tabs"
+              controlsId="agent-detail-panel"
+            />
           </div>
 
-          <div id="agent-detail-panel" role="tabpanel" aria-labelledby={`agent-tab-${tab}`} tabIndex={0} className="mt-4">
+          <TabPanel id="agent-detail-panel" labelledBy={`agent-tab-${tab}`} className="mt-4">
             {tab === 'overview' ? (
               <OverviewTab row={selected} workspaceLabel={workspaceLabel} versionLabel={versionLabel} />
             ) : tab === 'activity' ? (
@@ -564,7 +549,7 @@ export function AgentsPage() {
             ) : (
               <AgentCapabilitiesPanel agentId={selected.id} agentName={selected.name} token={token} sectionKey={sectionKey} payload={agentCaps.data} pending={agentCaps.isPending} error={agentCaps.error} onRetry={() => void agentCaps.refetch()} onSection={setSection} onDraft={() => startDirectMessage(selected.id, selected.name)} />
             )}
-          </div>
+          </TabPanel>
 
           <div className="mt-4 border-t border-line pt-4">
             {directChatEnabled && selected.canMessage === true ? (

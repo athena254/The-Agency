@@ -25,7 +25,7 @@ import {
 import { useCsrf } from '../api/pilot'
 import { useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
-import { Badge, ConfirmDialog, EmptyState, ErrorBlock, Notice, PageHeader, Row } from '../components/ui'
+import { Badge, ConfirmDialog, EmptyState, ErrorBlock, Notice, PageHeader, Row, ToggleGroup } from '../components/ui'
 import { formatDateTime } from '../lib/format'
 
 /*
@@ -453,10 +453,12 @@ export function CalendarPage() {
             <ChevronRight size={14} />
           </button>
           <h3 className="mc-section-title mx-2">{monthLabel}</h3>
-          <div className="flex gap-1" role="group" aria-label="Calendar layout">
-            <button type="button" className={`mc-btn${view === 'month' ? ' mc-btn-primary' : ''}`} aria-pressed={view === 'month'} onClick={() => setParam('view', 'month')}>Month</button>
-            <button type="button" className={`mc-btn${view === 'agenda' ? ' mc-btn-primary' : ''}`} aria-pressed={view === 'agenda'} onClick={() => setParam('view', 'agenda')}>Agenda</button>
-          </div>
+          <ToggleGroup
+            ariaLabel="Calendar layout"
+            items={[{ key: 'month', label: 'Month' }, { key: 'agenda', label: 'Agenda' }]}
+            value={view}
+            onChange={(next) => setParam('view', next)}
+          />
           <button type="button" className="mc-icon-btn" aria-label="Refresh calendar" onClick={() => void calendar.refetch()} disabled={calendar.isFetching}>
             <RefreshCw size={13} className={calendar.isFetching ? 'animate-spin' : ''} />
           </button>
