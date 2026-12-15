@@ -1691,12 +1691,22 @@ class ButlerService:
                     status=final.status.value,
                 )
                 if not output_text.strip():
+                    # LE-11b: structured facts from the terminal output dict
+                    # (never parsed out of the string ``error`` field).
+                    raw_error_class = (
+                        final.output.get("error_class") if isinstance(final.output, dict) else None
+                    )
+                    raw_error_status = (
+                        final.output.get("error_status") if isinstance(final.output, dict) else None
+                    )
                     raise ButlerExecutionError(
                         f"Task execution failed with status: {final.status.value}",
                         task_id=task.task_id,
                         status=final.status.value,
-                        error_class="ButlerExecutionError",
-                        error_status=None,
+                        error_class=raw_error_class
+                        if isinstance(raw_error_class, str) and raw_error_class
+                        else "ButlerExecutionError",
+                        error_status=raw_error_status if type(raw_error_status) is int else None,
                     )
         else:
             result = await self._orchestrator.execute_task(task.task_id, context=context)
@@ -1724,12 +1734,16 @@ class ButlerService:
                     status=result.status.value,
                 )
                 if not str(result.output or "").strip():
+                    raw_error_class = getattr(result, "error_class", None)
+                    raw_error_status = getattr(result, "error_status", None)
                     raise ButlerExecutionError(
                         f"Task execution failed with status: {result.status.value}",
                         task_id=task.task_id,
                         status=result.status.value,
-                        error_class="ButlerExecutionError",
-                        error_status=None,
+                        error_class=raw_error_class
+                        if isinstance(raw_error_class, str) and raw_error_class
+                        else "ButlerExecutionError",
+                        error_status=raw_error_status if type(raw_error_status) is int else None,
                     )
         await self._audit_append(
             agent=agent.id,
