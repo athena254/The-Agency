@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -479,8 +480,21 @@ def _generate(llm: Any, prompt: str) -> str:
     return reply
 
 
-def _parse_files(response: str) -> list[tuple[str, str]] | None:
-    """Extract the bounded file list from the apprentice's JSON answer."""
+# SG-2: reasoning prose around the JSON answer (live test_app.py shape) used
+# to sink the whole parse — the old first-"{" to last-"}" slice only parses
+# when the answer is exactly one JSON object. The scan below tries each "{"
+# candidate with raw_decode (bounded) and callers keep the expected shape.
+_MAX_JSON_CANDIDATES = 64
+
+
+def _scan_json_objects(response: str) -> Iterator[dict[str, Any]]:
+    """Yield each JSON object parseable at a "{" candidate, prose aside.
+
+    Every "{" position is tried (bounded by ``_MAX_JSON_CANDIDATES``) until
+    the text runs out; callers validate the expected shape per candidate and
+    stop at the first fit, so brace-laden prose or a wrong-shape object
+    before the real payload no longer fails the answer closed.
+    """
     text = (response or "").strip()
     if text.startswith("```"):
         first_newline = text.find("\n")
@@ -488,100 +502,98 @@ def _parse_files(response: str) -> list[tuple[str, str]] | None:
             text = text[first_newline + 1 :]
         if text.rstrip().endswith("```"):
             text = text.rstrip()[:-3]
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end <= start:
-        return None
-    try:
-        data = json.loads(text[start : end + 1])
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    raw_files = data.get("files")
-    if not isinstance(raw_files, list) or not raw_files:
-        return None
-    files: list[tuple[str, str]] = []
-    for item in raw_files[:MAX_FILES]:
-        if not isinstance(item, dict):
-            return None
-        path = str(item.get("path", "")).strip().replace("\\", "/")
-        content = item.get("content")
-        if not path or not isinstance(content, str) or not content.strip():
-            return None
-        files.append((path, content))
-    return files
+    decoder = json.JSONDecoder()
+    attempts = 0
+    index = 0
+    while attempts < _MAX_JSON_CANDIDATES:
+        start = text.find("{", index)
+        if start == -1:
+            return
+        attempts += 1
+        try:
+            value, _end = decoder.raw_decode(text[start:])
+        except ValueError:
+            index = start + 1
+            continue
+        if isinstance(value, dict):
+            yield value
+        index = start + 1
+
+
+def _parse_files(response: str) -> list[tuple[str, str]] | None:
+    """Extract the bounded file list from the apprentice's JSON answer.
+
+    Per-item shape validation stays fail-closed, but one malformed item no
+    longer sinks the valid ones (SG-2 salvage); None only when no candidate
+    yields at least one valid file.
+    """
+    for data in _scan_json_objects(response):
+        raw_files = data.get("files")
+        if not isinstance(raw_files, list) or not raw_files:
+            continue
+        files: list[tuple[str, str]] = []
+        for item in raw_files[:MAX_FILES]:
+            if not isinstance(item, dict):
+                continue
+            path = str(item.get("path", "")).strip().replace("\\", "/")
+            content = item.get("content")
+            if not path or not isinstance(content, str) or not content.strip():
+                continue
+            files.append((path, content))
+        if files:
+            return files
+    return None
 
 
 def _parse_content(response: str) -> str | None:
     """Extract one file's content from the per-file JSON contract."""
-    text = (response or "").strip()
-    if text.startswith("```"):
-        first_newline = text.find("\n")
-        if first_newline != -1:
-            text = text[first_newline + 1 :]
-        if text.rstrip().endswith("```"):
-            text = text.rstrip()[:-3]
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end <= start:
-        return None
-    try:
-        data = json.loads(text[start : end + 1])
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    content = data.get("content")
-    if not isinstance(content, str) or not content.strip():
-        return None
-    return content
+    for data in _scan_json_objects(response):
+        content = data.get("content")
+        if isinstance(content, str) and content.strip():
+            return content
+    return None
 
 
 def _parse_edits(response: str) -> list[dict[str, str]] | None:
-    """Extract bounded edits from the apprentice's JSON answer (edit lane)."""
-    text = (response or "").strip()
-    if text.startswith("```"):
-        first_newline = text.find("\n")
-        if first_newline != -1:
-            text = text[first_newline + 1 :]
-        if text.rstrip().endswith("```"):
-            text = text.rstrip()[:-3]
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end <= start:
-        return None
-    try:
-        data = json.loads(text[start : end + 1])
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    raw = data.get("edits")
-    if not isinstance(raw, list) or not raw:
-        return None
-    edits: list[dict[str, str]] = []
-    for item in raw[:MAX_EDITS]:
-        if not isinstance(item, dict):
-            return None
-        op = str(item.get("op") or "").strip()
-        path = str(item.get("path") or "").strip().replace("\\", "/")
-        if not path:
-            return None
-        if op == "write_file":
-            content = item.get("content")
-            if not isinstance(content, str):
-                return None
-            edits.append({"op": "write_file", "path": path, "content": content})
-        elif op == "patch":
-            old = item.get("old_string")
-            new = item.get("new_string")
-            if not isinstance(old, str) or not isinstance(new, str) or not old:
-                return None
-            edits.append({"op": "patch", "path": path, "old_string": old, "new_string": new})
-        else:
-            return None
-    return edits or None
+    """Extract bounded edits from the apprentice's JSON answer (edit lane).
+
+    Unlike the files list, an edit candidate stays all-or-nothing: any
+    malformed item rejects that candidate (the scan then tries the next).
+    """
+    for data in _scan_json_objects(response):
+        raw = data.get("edits")
+        if not isinstance(raw, list) or not raw:
+            continue
+        edits: list[dict[str, str]] = []
+        valid = True
+        for item in raw[:MAX_EDITS]:
+            if not isinstance(item, dict):
+                valid = False
+                break
+            op = str(item.get("op") or "").strip()
+            path = str(item.get("path") or "").strip().replace("\\", "/")
+            if not path:
+                valid = False
+                break
+            if op == "write_file":
+                content = item.get("content")
+                if not isinstance(content, str):
+                    valid = False
+                    break
+                edits.append({"op": "write_file", "path": path, "content": content})
+            elif op == "patch":
+                old = item.get("old_string")
+                new = item.get("new_string")
+                if not isinstance(old, str) or not isinstance(new, str) or not old:
+                    valid = False
+                    break
+                edits.append({"op": "patch", "path": path, "old_string": old, "new_string": new})
+            else:
+                valid = False
+                break
+        if valid and edits:
+            return edits
+    return None
 
 
 def _empty_reports(root: Path) -> tuple[Any, Any]:
