@@ -295,7 +295,7 @@ def test_unpromoted_gated_apprentice_blocked_before_runner_promoted_runs(
             role="apprentice",
             job_class="standard",
             scope="code",
-            contract_sha256="abc123",
+            contract_sha256="a" * 64,
             promotion_evidence=_PROMOTED,
         )
         blocked = ops.dispatch_next()
@@ -311,7 +311,7 @@ def test_unpromoted_gated_apprentice_blocked_before_runner_promoted_runs(
             role="apprentice",
             job_class="standard",
             scope="code",
-            contract_sha256="abc123",
+            contract_sha256="a" * 64,
             promotion_evidence=_PROMOTED,
         )
         done = ops.dispatch_next()

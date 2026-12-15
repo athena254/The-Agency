@@ -460,6 +460,65 @@ def test_submit_once_rejects_malformed_contract_digest(tmp_path: Path) -> None:
         ops.close()
 
 
+def test_submit_rejects_malformed_and_oversize_contract(tmp_path: Path) -> None:
+    # submit() must align with submit_once: no silent contract truncation.
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        for malformed in ("not-a-digest", "a" * 65, "a" * 129, "A" * 64, "g" * 64):
+            try:
+                ops.submit(
+                    "t",
+                    "task",
+                    FAKE_REPO,
+                    scope="code",
+                    contract_sha256=malformed,
+                )
+            except ValueError:
+                pass
+            else:  # pragma: no cover
+                raise AssertionError(f"submit() accepted contract: {malformed!r}")
+        assert ops.status().total == 0
+    finally:
+        ops.close()
+
+
+def test_submit_choke_points_reject_overlong_contract_fields(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    overlong_ids = tuple(f"ACC-{index}" for index in range(17))
+    long_id = ("x" * 65,)
+    many_paths = tuple(f"tests/test_{index}.py" for index in range(17))
+    cases = (
+        {"acceptance_ids": overlong_ids},
+        {"acceptance_ids": long_id},
+        {"test_paths": many_paths},
+    )
+    try:
+        for index, fields in enumerate(cases):
+            try:
+                ops.submit("t", "task", FAKE_REPO, scope="docs", **fields)  # type: ignore[arg-type]
+            except ValueError:
+                pass
+            else:  # pragma: no cover
+                raise AssertionError(f"submit() accepted overflow: {sorted(fields)}")
+            try:
+                ops.submit_once(
+                    request_key=f"overflow-{index}",
+                    fingerprint=f"fp-overflow-{index}",
+                    title="t",
+                    task="task",
+                    repo=FAKE_REPO,
+                    scope="docs",
+                    **fields,  # type: ignore[arg-type]
+                )
+            except ValueError:
+                pass
+            else:  # pragma: no cover
+                raise AssertionError(f"submit_once() accepted overflow: {sorted(fields)}")
+        assert ops.status().total == 0
+    finally:
+        ops.close()
+
+
 def test_derive_intake_scope_code_signals_beat_doc_signals() -> None:
     # Paraphrased code intent (verb + code noun, no article-noun template).
     assert derive_intake_scope("Auth flow", "Write the authentication flow") == "code"

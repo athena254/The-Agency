@@ -112,6 +112,34 @@ _CODE_FILE_RE = re.compile(
 _DOC_TEXT_RE = re.compile(r"\b(?:docs?|documentation|readme|typo|changelog)\b", re.IGNORECASE)
 
 
+def _strict_contract_sha256(contract_sha256: str) -> str:
+    """Normalize a contract digest, refusing malformed/oversize values.
+
+    Contract-critical: a wrong digest must fail loudly at submit, never be
+    silently truncated into a different (still wrong) digest.
+    """
+    normalized = str(contract_sha256 or "").strip()
+    if normalized and re.fullmatch(r"[0-9a-f]{64}", normalized) is None:
+        raise ValueError("contract_sha256 must be a 64-character lowercase hex digest.")
+    return normalized
+
+
+def _strict_contract_fields(
+    test_paths: tuple[str, ...] | list[str],
+    acceptance_ids: tuple[str, ...] | list[str],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Validate contract-critical collections; overflow raises, never truncates."""
+    tests = tuple(str(t) for t in test_paths)
+    if len(tests) > MAX_TEST_PATHS:
+        raise ValueError(f"test_paths exceeds the limit of {MAX_TEST_PATHS}.")
+    ids = tuple(str(x).strip() for x in acceptance_ids if str(x).strip())
+    if len(ids) > MAX_ACCEPTANCE_IDS:
+        raise ValueError(f"acceptance_ids exceeds the limit of {MAX_ACCEPTANCE_IDS}.")
+    if any(len(item) > MAX_ACCEPTANCE_ID_CHARS for item in ids):
+        raise ValueError(f"acceptance_id exceeds {MAX_ACCEPTANCE_ID_CHARS} characters.")
+    return tests, ids
+
+
 def derive_intake_scope(
     title: str,
     task: str,
@@ -645,11 +673,8 @@ class BlacksmithOps:
             else "standard"
         )
         acc = tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE]
-        tests = tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS]
-        ids = tuple(
-            str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS] for x in acceptance_ids if str(x).strip()
-        )[:MAX_ACCEPTANCE_IDS]
-        contract = str(contract_sha256 or "").strip()[:MAX_CONTRACT_CHARS]
+        tests, ids = _strict_contract_fields(test_paths, acceptance_ids)
+        contract = _strict_contract_sha256(contract_sha256)
         scope_text = explicit_scope or derive_intake_scope(
             title,
             task,
@@ -741,11 +766,10 @@ class BlacksmithOps:
             or not set(fingerprint) <= allowed
         ):
             raise ValueError("invalid request key or fingerprint")
-        # Choke-point digest validation: a non-empty contract must be exactly
-        # a lowercase 64-hex SHA-256 digest (no silent truncation).
-        normalized_contract = str(contract_sha256 or "").strip()
-        if normalized_contract and re.fullmatch(r"[0-9a-f]{64}", normalized_contract) is None:
-            raise ValueError("contract_sha256 must be a 64-character lowercase hex digest.")
+        # Choke-point validation: contract-critical fields overflow-raise
+        # (no silent truncation), aligned with submit().
+        normalized_contract = _strict_contract_sha256(contract_sha256)
+        normalized_test_paths, normalized_ids = _strict_contract_fields(test_paths, acceptance_ids)
         with self._conn:
             row = self._conn.execute(
                 "SELECT job_id, fingerprint FROM forge_request_keys WHERE request_key = ?",
@@ -761,10 +785,6 @@ class BlacksmithOps:
                 raise ValueError("title must be a nonblank string.")
             if not isinstance(task, str) or not task.strip():
                 raise ValueError("task must be a nonblank string.")
-            normalized_test_paths = tuple(str(t) for t in test_paths)[:MAX_TEST_PATHS]
-            normalized_ids = tuple(
-                str(x).strip()[:MAX_ACCEPTANCE_ID_CHARS] for x in acceptance_ids if str(x).strip()
-            )[:MAX_ACCEPTANCE_IDS]
             if scope is not None and scope not in ("docs", "code"):
                 raise ValueError("scope must be 'docs' or 'code'.")
             effective_scope = scope or derive_intake_scope(
