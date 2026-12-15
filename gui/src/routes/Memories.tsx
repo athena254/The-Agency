@@ -193,7 +193,7 @@ export function MemoriesPage() {
   const detail = useQuery<MemoryRecord>({
     queryKey: scopeKey(scope, 'memory-record', selectedId),
     queryFn: ({ signal }) => getMemoryRecord(signedInCsrf, selectedId as string, signal),
-    enabled: Boolean(csrf && selectedId),
+    enabled: Boolean(token && csrf && selectedId),
   })
 
   const items = useMemo(() => {

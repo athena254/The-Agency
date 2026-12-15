@@ -224,6 +224,7 @@ export function AgentsPage() {
   const roster = useQuery({
     queryKey: scopeKey(scope, 'agent-roster'),
     queryFn: () => api.get<{ agents: RosterEntry[] }>('/api/agents'),
+    enabled: Boolean(token),
     refetchInterval: 15_000,
   })
   // The durable installed-agent manifest: re-read server-side on every poll,
@@ -378,8 +379,8 @@ export function AgentsPage() {
 
       {!token ? (
         <Notice tone="info">
-          Trust, runtime activity and message eligibility are owner-scoped — add a token in Settings
-          to see them. The public roster remains visible.
+          The roster, trust, runtime activity and message eligibility are owner-scoped — add a token
+          in Settings to see them.
         </Notice>
       ) : null}
       {selectedId && !selected ? (
@@ -443,7 +444,12 @@ export function AgentsPage() {
           </button>
         </div>
 
-        {roster.isPending && !observe.data ? (
+        {!token ? (
+          <EmptyState
+            title="Owner token required"
+            detail="Add an owner token in Settings to load the agent roster."
+          />
+        ) : roster.isPending && !observe.data ? (
           <LoadingBlock label="Loading agents…" />
         ) : roster.isError && !observe.data ? (
           <div className="p-4">
