@@ -777,6 +777,46 @@ into the Butler env for the test process only (the working Agency key
 substituted for the invalid Butler key, LE-6; `.env` untouched). Clean tree
 at `ef0f0f6` (the concurrent edits above had landed as `e205c62`).
 
+### In simple words
+
+We talked to the Butler like a real user, in one long conversation. We asked
+different kinds of questions. We also tested whether it remembers earlier
+questions, whether commands like `/new` work, and whether one second user's
+conversation stays private from the first user.
+
+What worked:
+
+- It answered the France question correctly: Paris, and the Louvre museum.
+- Later it wrote a good unit test, even though the first coding answer
+  never arrived.
+- Login protection works. A request with no login, or a badly formed
+  request, is refused.
+- When a task failed, the Butler did not invent a fake answer. It recorded
+  the failure honestly.
+
+What did not work:
+
+- Most answers took one to two minutes. Two answers never came back at all.
+  We stopped waiting after 150 seconds.
+- When we asked "what did I ask you first?", the answer failed. So we still
+  have no proof that the Butler can rejoin an old conversation and remember
+  it over this connection.
+- The commands `/current`, `/new` and `/threads` did not work like commands.
+  They were treated as normal text and sent to the AI. The AI then made up
+  wrong status information. For example, it said no agents are registered,
+  while the server health check said 307 agents exist.
+- The question "verify the evidence" went to a healthcare agent. That is
+  the wrong specialist for a general question.
+- "Ship my app" was refused with a confusing error message.
+- When an answer failed, the reply only said "Sorry, I could not process
+  that request." It did not say why it failed, and it gave no number the
+  user could use to check the task later.
+- The health check says 307 agents exist, but asking for the agent list
+  gives an error. These two answers do not match each other.
+
+In short: simple questions can work. But remembering conversations,
+handling commands, speed, and explaining failures are not reliable yet.
+
 | Turn | Route | Result | Latency |
 |---|---|---|---|
 | T1 research ("capital of France…") | `research-agent` | ✅ completed, correct (Paris, Louvre) + assessment suffix | 134.5s |
