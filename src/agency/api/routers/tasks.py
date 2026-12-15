@@ -20,6 +20,7 @@ principal is the owner.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any, cast
 
 import structlog
@@ -67,6 +68,30 @@ class TaskCreateRequest(BaseModel):
     agent_id: str | None = Field(
         default=None, description="Registered agent that should execute this task."
     )
+
+
+class TaskResponse(BaseModel):
+    """Wire projection of :class:`Task` without internal lease fencing state.
+
+    ``lease_owner`` (claiming host:pid:instance) and ``lease_gen`` are
+    store-internal compare-and-set fencing values; exposing them would leak
+    the claiming process's hostname/PID to any ``tasks:read`` caller.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    task_id: str
+    title: str = ""
+    status: TaskStatus = TaskStatus.PENDING
+    created_by: str = ""
+    input: dict[str, Any] = Field(default_factory=dict)
+    output: dict[str, Any] = Field(default_factory=dict)
+    error: str | None = None
+    messages: list[TaskMessage] = Field(default_factory=list)
+    parent_id: str | None = None
+    priority: int = 0
+    created_at: datetime
+    updated_at: datetime
 
 
 class TaskStatusUpdateRequest(BaseModel):
@@ -125,7 +150,9 @@ def _scoped_created_by(principal: Principal, requested: str) -> str:
 # --------------------------------------------------------------------------- #
 
 
-@router.post("", response_model=Task, status_code=status.HTTP_201_CREATED, summary="Submit a task")
+@router.post(
+    "", response_model=TaskResponse, status_code=status.HTTP_201_CREATED, summary="Submit a task"
+)
 async def create_task(
     payload: TaskCreateRequest,
     request: Request,
@@ -201,7 +228,7 @@ async def create_task(
     return task
 
 
-@router.get("", response_model=list[Task], summary="List own tasks")
+@router.get("", response_model=list[TaskResponse], summary="List own tasks")
 async def list_tasks(
     request: Request,
     principal: Annotated[Principal, Depends(principal_dependency("tasks:read"))],
@@ -217,7 +244,7 @@ async def list_tasks(
     return tasks[:limit]
 
 
-@router.get("/{task_id}", response_model=Task, summary="Get a task and its result")
+@router.get("/{task_id}", response_model=TaskResponse, summary="Get a task and its result")
 async def get_task(
     task_id: str,
     request: Request,
@@ -234,7 +261,7 @@ async def get_task(
     return task
 
 
-@router.patch("/{task_id}/status", response_model=Task, summary="Transition task status")
+@router.patch("/{task_id}/status", response_model=TaskResponse, summary="Transition task status")
 async def update_task_status(
     task_id: str,
     payload: TaskStatusUpdateRequest,
@@ -302,4 +329,10 @@ async def add_task_message(
         ) from exc
 
 
-__all__ = ["TaskCreateRequest", "TaskMessageCreateRequest", "TaskStatusUpdateRequest", "router"]
+__all__ = [
+    "TaskCreateRequest",
+    "TaskMessageCreateRequest",
+    "TaskResponse",
+    "TaskStatusUpdateRequest",
+    "router",
+]
