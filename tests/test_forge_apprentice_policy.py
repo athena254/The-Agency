@@ -303,7 +303,8 @@ def test_unpromoted_gated_apprentice_blocked_before_runner_promoted_runs(
         assert "promotion_ledger_refused" in (blocked.failure_detail or "")
         assert calls == []
 
-        ledger.record_promotion("apprentice-1", approver="human-lead")
+        # Standard/code is the A2 edit lane; A1/evidence alone never admits it.
+        ledger.record_promotion("apprentice-1", approver="human-lead", rung="A2")
         ops.submit(
             "Build again",
             "do work",

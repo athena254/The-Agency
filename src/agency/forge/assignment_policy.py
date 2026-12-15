@@ -17,7 +17,7 @@ from agency.forge.apprentice_policy import (
     PromotionEvidence,
     enforce_apprentice_policy,
 )
-from agency.forge.promotion_ledger import PromotionLedger
+from agency.forge.promotion_ledger import PromotionLedger, normalize_rung
 from agency.kernel.identity import Role
 
 APPROVED_FORGE_ROLES: frozenset[str] = frozenset({"blacksmith", "striker", "apprentice"})
@@ -92,6 +92,7 @@ def validate_forge_assignment(
     promotion_required: bool = False,
     promotion_ledger: PromotionLedger | None = None,
     apprentice_identity: str = "",
+    promotion_rung: str = "A1",
 ) -> AssignmentDecision:
     """Validate the role, its runner binding, worker and capability policy.
 
@@ -100,9 +101,10 @@ def validate_forge_assignment(
 
     Promotion-gated work (``promotion_required``) is an internal Apprentice
     assignment on a rung that requires a recorded human promotion: it is
-    refused fail-closed unless the ledger records that identity as
-    promoted. Non-promotion work (striker/external, trivial/docs) is never
-    gated on the ledger.
+    refused fail-closed unless the ledger records that identity at
+    ``promotion_rung`` or higher. Sufficient ``PromotionEvidence`` counts as
+    A1-equivalent only — it never satisfies an A2/A3 gate. Non-promotion work
+    (striker/external, trivial/docs) is never gated on the ledger.
     """
     normalized = _norm(role)
     role_check = validate_forge_role(normalized)
@@ -124,7 +126,23 @@ def validate_forge_assignment(
         )
     if promotion_required and normalized == "apprentice":
         identity = (apprentice_identity or "").strip()
-        if promotion_ledger is None or not identity or not promotion_ledger.is_promoted(identity):
+        required_rung = normalize_rung(promotion_rung)
+        if required_rung is None:
+            return AssignmentDecision.deny(
+                "promotion_ledger_refused",
+                f"invalid promotion rung {promotion_rung!r}",
+            )
+        ledger_ok = bool(
+            promotion_ledger is not None
+            and identity
+            and promotion_ledger.is_promoted(identity, required_rung)
+        )
+        evidence_ok = bool(
+            required_rung == "A1"
+            and promotion_evidence is not None
+            and promotion_evidence.is_sufficient()
+        )
+        if not (ledger_ok or evidence_ok):
             return AssignmentDecision.deny(
                 "promotion_ledger_refused",
                 f"apprentice identity {identity!r} is not promoted in the promotion ledger",
@@ -152,6 +170,7 @@ def require_forge_assignment(
     promotion_required: bool = False,
     promotion_ledger: PromotionLedger | None = None,
     apprentice_identity: str = "",
+    promotion_rung: str = "A1",
 ) -> AssignmentDecision:
     """Raise :class:`AssignmentRefused` unless the assignment is admitted."""
     decision = validate_forge_assignment(
@@ -165,6 +184,7 @@ def require_forge_assignment(
         promotion_required=promotion_required,
         promotion_ledger=promotion_ledger,
         apprentice_identity=apprentice_identity,
+        promotion_rung=promotion_rung,
     )
     if not decision.admitted:
         raise AssignmentRefused(decision)

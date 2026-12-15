@@ -185,6 +185,21 @@ def derive_intake_scope(
     return "docs"
 
 
+def required_promotion_rung(*, job_class: str, scope: str) -> str:
+    """Rung an apprentice assignment needs (PLAN_APPRENTICE_CAPABILITY §2).
+
+    A1 is bounded read/analysis; A2 adds worktree edits + isolated tests.
+    Mapping (kept deliberately simple): docs/trivial work is A1 read work,
+    standard code-scope work is the A2 edit lane, everything else is A1.
+    """
+    if (
+        str(job_class or "").strip().lower() == "standard"
+        and str(scope or "").strip().lower() == "code"
+    ):
+        return "A2"
+    return "A1"
+
+
 class JobState(str, Enum):
     QUEUED = "QUEUED"
     DISPATCHED = "DISPATCHED"
@@ -1109,6 +1124,7 @@ class BlacksmithOps:
             promotion_required=promotion_required,
             promotion_ledger=self._promotion_ledger,
             apprentice_identity=self._apprentice_identity,
+            promotion_rung=required_promotion_rung(job_class=job.job_class, scope=job.scope),
         )
 
     def dispatch_next(self) -> ForgeJob | None:

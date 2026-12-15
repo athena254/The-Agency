@@ -30,10 +30,11 @@ from agency.forge.apprentice_policy import tool_budget as _policy_tool_budget
 from agency.forge.checkpoints import CheckpointStore, digest_matches
 from agency.forge.coding_agent import MAX_EDITS, run_coding_agent
 from agency.forge.external_agent import ExternalAgentReport, _failure_detail
-from agency.forge.inspection import MAX_FILE_BYTES, MAX_FILES, inspect_changes
+from agency.forge.inspection import MAX_FILE_BYTES, MAX_FILES, InspectionReport, inspect_changes
 from agency.forge.pipeline import CAVEATS as _PIPELINE_CAVEATS
+from agency.forge.promotion_ledger import PromotionLedger
 from agency.forge.reviewer import ReviewReport, build_hermes_judge, run_review
-from agency.forge.security_scan import scan_changes
+from agency.forge.security_scan import SecurityReport, scan_changes
 
 logger = structlog.get_logger(__name__)
 
@@ -1259,6 +1260,64 @@ def run_apprentice_edit(
     return report
 
 
+def run_apprentice_edit_a2(
+    repo_root: str | Path,
+    command: str | list[str],
+    task: str,
+    *,
+    promotion_ledger: PromotionLedger | None = None,
+    apprentice_identity: str = "",
+    **kwargs: Any,
+) -> ExternalAgentReport:
+    """A2 rung gate around :func:`run_apprentice_edit`.
+
+    A2 = edit inside the assigned worktree via the gated coding-agent path
+    (``forge.edit``, protected paths enforced there) plus the isolated test
+    run (``forge.test``). Refused fail-closed — before any LLM call — unless
+    the named apprentice identity is ledger-promoted at A2 or higher. A1
+    (read/analysis) never satisfies this edit lane; no sandbox_exec, web or
+    memory tools are granted (A3 is design-only).
+    """
+    identity = str(apprentice_identity or "").strip()
+    if promotion_ledger is None or not identity or not promotion_ledger.is_promoted(identity, "A2"):
+        real_repo = Path(repo_root)
+        try:
+            inspection, security = _empty_reports(real_repo)
+        except Exception:  # noqa: BLE001 - refusal must fail closed, never crash
+            now = datetime.now(UTC)
+            inspection = InspectionReport(
+                report_id=str(uuid4()), created_at=now, root=str(real_repo), gate="FAIL"
+            )
+            security = SecurityReport(
+                report_id=str(uuid4()),
+                created_at=now,
+                root=str(real_repo),
+                gate="FAIL",
+                scanned_files=0,
+                skipped_files=0,
+            )
+        return ExternalAgentReport(
+            report_id=str(uuid4()),
+            created_at=datetime.now(UTC),
+            worktree_path=str(real_repo),
+            branch=str(kwargs.get("branch") or "forge-apprentice"),
+            command=("apprentice",),
+            role="apprentice",
+            task=task,
+            exit_code=1,
+            changed_paths=(),
+            failure_detail=(
+                "apprentice A2 rung required for edit lane "
+                f"(identity {identity!r} is not promoted at A2)"
+            )[:500],
+            inspection=inspection,
+            security=security,
+            gate="FAIL",
+            caveats=(*_BASE_CAVEATS, "apprentice_a2_rung_refused"),
+        )
+    return run_apprentice_edit(repo_root, command, task, **kwargs)
+
+
 apprentice = run_apprentice
 
 __all__ = [
@@ -1269,4 +1328,5 @@ __all__ = [
     "detect_apprentice_language",
     "run_apprentice",
     "run_apprentice_edit",
+    "run_apprentice_edit_a2",
 ]
