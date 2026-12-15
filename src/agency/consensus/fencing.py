@@ -36,6 +36,8 @@ from agency.peers.canonical import (
 )
 
 __all__ = [
+    "EXECUTION_INTENT_STATES",
+    "ExecutionIntent",
     "FencedActuator",
     "FencingAttempt",
     "FencingInput",
@@ -50,7 +52,10 @@ __all__ = [
 _FINALITY_DOMAIN: Final = "actuator-finality-v1"
 _TOKEN_DOMAIN: Final = "fencing-store-token-v1"
 _LOG_DOMAIN: Final = "fencing-store-log-v1"
+_INTENT_DOMAIN: Final = "fencing-intent-v1"
+_INTENT_LOG_DOMAIN: Final = "fencing-intent-log-v1"
 _GENESIS_CHAIN: Final = "0" * 64
+EXECUTION_INTENT_STATES: Final = frozenset({"INTENT", "RECEIPTED", "UNCERTAIN"})
 _SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS resource_tokens (
     resource_id TEXT PRIMARY KEY,
@@ -65,6 +70,20 @@ CREATE TABLE IF NOT EXISTS executed_grants (
     integrity_digest TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS receipt_log (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    grant_digest TEXT NOT NULL,
+    integrity_digest TEXT NOT NULL,
+    chain_digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS execution_intents (
+    grant_digest TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    resource_id TEXT NOT NULL,
+    token INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    integrity_digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS intent_log (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     grant_digest TEXT NOT NULL,
     integrity_digest TEXT NOT NULL,
@@ -148,6 +167,53 @@ class FencingStoreError(ValueError):
     """A persisted fencing record failed closed validation, or the store is closed."""
 
 
+@dataclass(frozen=True, slots=True)
+class ExecutionIntent:
+    """Durable pre-effect intent for one fenced execution (§18b).
+
+    Written in the same transaction that reserves the fencing token, before
+    the consequential effect runs. ``finalize`` transitions it to
+    ``RECEIPTED`` atomically with the finality receipt; startup reconcile
+    transitions a receipt-less ``INTENT`` to ``UNCERTAIN`` (never replayed).
+    """
+
+    grant_digest: str
+    task_id: str
+    resource_id: str
+    token: int
+    state: str
+
+    def __post_init__(self) -> None:
+        validate_digest(self.grant_digest, "grant_digest")
+        validate_string(self.task_id, "task_id", maximum=128)
+        validate_string(self.resource_id, "resource_id", maximum=128)
+        validate_u64(self.token, "token")
+        if self.state not in EXECUTION_INTENT_STATES:
+            raise SchemaError("execution intent state is not INTENT, RECEIPTED or UNCERTAIN")
+
+    def body(self) -> dict[str, Any]:
+        return {
+            "domain": _INTENT_DOMAIN,
+            "grant_digest": self.grant_digest,
+            "task_id": self.task_id,
+            "resource_id": self.resource_id,
+            "token": self.token,
+            "state": self.state,
+        }
+
+    def integrity(self) -> str:
+        return digest_hex(canonical_json(self.body()))
+
+    def transitioned(self, state: str) -> ExecutionIntent:
+        return ExecutionIntent(
+            grant_digest=self.grant_digest,
+            task_id=self.task_id,
+            resource_id=self.resource_id,
+            token=self.token,
+            state=state,
+        )
+
+
 def _token_integrity(resource_id: str, token: int) -> str:
     return digest_hex(
         canonical_json(
@@ -167,6 +233,18 @@ def _chain_digest(previous: str, receipt_digest: str) -> str:
                 "domain": _LOG_DOMAIN,
                 "previous": previous,
                 "receipt_digest": receipt_digest,
+            }
+        )
+    )
+
+
+def _intent_chain_digest(previous: str, integrity: str) -> str:
+    return digest_hex(
+        canonical_json(
+            {
+                "domain": _INTENT_LOG_DOMAIN,
+                "previous": previous,
+                "integrity_digest": integrity,
             }
         )
     )
@@ -218,26 +296,41 @@ class FencingStateStore:
     log are loaded on open and written through on each commit. Every persisted
     record carries a canonical integrity digest and the log is hash-chained, so
     a modified, missing or reordered record makes opening the store fail closed.
+
+    §18b: execution intents (durable INTENT before the effect) live here too,
+    each transition appended to a hash-chained ``intent_log``. The connection
+    is verified ``synchronous=FULL`` at open (AssignmentJournal discipline) so
+    a committed INTENT survives a crash.
     """
 
     def __init__(self, *, db_path: str | Path = ":memory:") -> None:
         self._tokens: dict[str, int] = {}
         self._outcomes: dict[str, FinalityReceipt] = {}
         self._receipts: list[FinalityReceipt] = []
+        self._intents: dict[str, ExecutionIntent] = {}
         self._last_chain: str = _GENESIS_CHAIN
+        self._last_intent_chain: str = _GENESIS_CHAIN
         self._conn: sqlite3.Connection | None = sqlite3.connect(str(db_path))
-        # Shared-backend discipline (gaps.md #9/#19): WAL keeps readers
-        # unblocked while the single writer connection commits; a no-op for
-        # ``:memory:`` stores.
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA synchronous=NORMAL")
-        self._conn.executescript(_SCHEMA)
-        self._conn.commit()
         try:
+            # Shared-backend discipline (gaps.md #9/#19): WAL keeps readers
+            # unblocked while the single writer connection commits; a no-op for
+            # ``:memory:`` stores. synchronous=FULL is verified, never assumed.
+            mode = self._conn.execute("PRAGMA journal_mode=WAL").fetchone()
+            self._conn.execute("PRAGMA synchronous=FULL")
+            synchronous = self._conn.execute("PRAGMA synchronous").fetchone()
+            if synchronous is None or synchronous[0] != 2:
+                raise FencingStoreError("SQLite did not enable synchronous=FULL")
+            if str(db_path) != ":memory:" and (mode is None or mode[0] != "wal"):
+                raise FencingStoreError("SQLite did not enable WAL")
+            self._conn.executescript(_SCHEMA)
+            self._conn.commit()
             self._load()
         except (SchemaError, FencingStoreError) as exc:
             self.close()
             raise FencingStoreError(f"corrupt durable fencing store: {exc}") from exc
+        except BaseException:
+            self.close()
+            raise
 
     def _db(self) -> sqlite3.Connection:
         if self._conn is None:
@@ -291,6 +384,47 @@ class FencingStateStore:
         if len(logged) != len(self._outcomes) or set(logged) != set(self._outcomes):
             raise FencingStoreError("receipt log is incomplete")
         self._last_chain = previous
+        intents_query = (
+            "SELECT grant_digest, task_id, resource_id, token, state, integrity_digest "
+            "FROM execution_intents ORDER BY rowid"
+        )
+        for digest, task_id, resource_id, token, state, integrity in conn.execute(intents_query):
+            intent = ExecutionIntent(
+                grant_digest=validate_digest(digest, "intent grant_digest"),
+                task_id=task_id,
+                resource_id=resource_id,
+                token=token,
+                state=state,
+            )
+            validate_digest(integrity, "intent integrity_digest")
+            if intent.integrity() != integrity:
+                raise FencingStoreError("tampered execution intent")
+            self._intents[intent.grant_digest] = intent
+        intent_previous = _GENESIS_CHAIN
+        last_event: dict[str, str] = {}
+        intent_log_query = (
+            "SELECT seq, grant_digest, integrity_digest, chain_digest FROM intent_log ORDER BY seq"
+        )
+        for seq, digest, integrity, chain in conn.execute(intent_log_query):
+            validate_u64(seq, "intent_log seq")
+            intent_digest = validate_digest(digest, "logged intent grant_digest")
+            validate_digest(integrity, "logged intent integrity_digest")
+            validate_digest(chain, "intent chain_digest")
+            if intent_digest not in self._intents:
+                raise FencingStoreError("intent log entry references an unknown intent")
+            if _intent_chain_digest(intent_previous, integrity) != chain:
+                raise FencingStoreError("tampered intent log chain")
+            last_event[intent_digest] = integrity
+            intent_previous = chain
+        for intent_digest, intent in self._intents.items():
+            if last_event.get(intent_digest) != intent.integrity():
+                raise FencingStoreError("intent log does not end at the stored intent state")
+            has_receipt = intent_digest in self._outcomes
+            if intent.state == "RECEIPTED" and not has_receipt:
+                raise FencingStoreError("receipted intent without a stored receipt")
+            if intent.state != "RECEIPTED" and has_receipt:
+                raise FencingStoreError("stored receipt without a receipted intent")
+        self._last_intent_chain = intent_previous
 
     def close(self) -> None:
         if self._conn is not None:
@@ -332,12 +466,128 @@ class FencingStateStore:
         conn.commit()
         self._tokens[name] = token
 
+    # ------------------------------------------------------------------ #
+    # §18b execution intents
+    # ------------------------------------------------------------------ #
+
+    @property
+    def intents(self) -> tuple[ExecutionIntent, ...]:
+        return tuple(self._intents.values())
+
+    def intent(self, grant_digest: str) -> ExecutionIntent | None:
+        return self._intents.get(grant_digest)
+
+    def uncertain_intents(self) -> tuple[ExecutionIntent, ...]:
+        return tuple(i for i in self._intents.values() if i.state == "UNCERTAIN")
+
+    def begin_intent(
+        self,
+        *,
+        grant_digest: str,
+        task_id: str,
+        resource_id: str,
+        token: int,
+        expected_current: int,
+    ) -> ExecutionIntent:
+        """Reserve the token and durably record the INTENT in one transaction."""
+        current = validate_u64(expected_current, "expected_current")
+        reserved = validate_u64(token, "token")
+        if reserved != current + 1:
+            raise FencingStoreError("intent token must be expected_current + 1")
+        intent = ExecutionIntent(
+            grant_digest=validate_digest(grant_digest, "grant_digest"),
+            task_id=validate_string(task_id, "task_id", maximum=128),
+            resource_id=validate_string(resource_id, "resource_id", maximum=128),
+            token=reserved,
+            state="INTENT",
+        )
+        chain = _intent_chain_digest(self._last_intent_chain, intent.integrity())
+        conn = self._db()
+        try:
+            with conn:
+                conn.execute(
+                    "INSERT INTO resource_tokens (resource_id, token, integrity_digest) "
+                    "VALUES (?, ?, ?) ON CONFLICT(resource_id) DO NOTHING",
+                    (intent.resource_id, current, _token_integrity(intent.resource_id, current)),
+                )
+                conn.execute(
+                    "INSERT INTO execution_intents "
+                    "(grant_digest, task_id, resource_id, token, state, integrity_digest) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        intent.grant_digest,
+                        intent.task_id,
+                        intent.resource_id,
+                        intent.token,
+                        intent.state,
+                        intent.integrity(),
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO intent_log (grant_digest, integrity_digest, chain_digest) "
+                    "VALUES (?, ?, ?)",
+                    (intent.grant_digest, intent.integrity(), chain),
+                )
+        except sqlite3.IntegrityError as exc:
+            raise FencingStoreError("execution intent already exists for grant digest") from exc
+        self._tokens.setdefault(intent.resource_id, current)
+        self._intents[intent.grant_digest] = intent
+        self._last_intent_chain = chain
+        return intent
+
+    def reconcile_uncertain(self) -> tuple[ExecutionIntent, ...]:
+        """Mark every receipt-less INTENT as UNCERTAIN (hash-chained).
+
+        Idempotent: RECEIPTED and already-UNCERTAIN intents are untouched, so
+        startup can call this freely. Never replays an effect.
+        """
+        marked: list[ExecutionIntent] = []
+        conn = self._db()
+        for intent in list(self._intents.values()):
+            if intent.state != "INTENT" or intent.grant_digest in self._outcomes:
+                continue
+            uncertain = intent.transitioned("UNCERTAIN")
+            chain = _intent_chain_digest(self._last_intent_chain, uncertain.integrity())
+            with conn:
+                cursor = conn.execute(
+                    "UPDATE execution_intents SET state = ?, integrity_digest = ? "
+                    "WHERE grant_digest = ? AND state = 'INTENT'",
+                    (uncertain.state, uncertain.integrity(), uncertain.grant_digest),
+                )
+                if cursor.rowcount != 1:
+                    raise FencingStoreError("execution intent changed during reconcile")
+                conn.execute(
+                    "INSERT INTO intent_log (grant_digest, integrity_digest, chain_digest) "
+                    "VALUES (?, ?, ?)",
+                    (uncertain.grant_digest, uncertain.integrity(), chain),
+                )
+            self._intents[uncertain.grant_digest] = uncertain
+            self._last_intent_chain = chain
+            marked.append(uncertain)
+        return tuple(marked)
+
     def commit(self, *, resource_id: str, next_token: int, receipt: FinalityReceipt) -> None:
         if receipt.resource_id != resource_id:
             raise FencingStoreError("receipt resource does not match the fenced resource")
         token = validate_u64(next_token, "next_token")
         receipt_digest = receipt.digest()
         chain = _chain_digest(self._last_chain, receipt_digest)
+        # §18b: when an INTENT was recorded at begin, RECEIPTED transitions in
+        # the same transaction as the receipt (atomically — both or neither).
+        intent = self._intents.get(receipt.grant_digest)
+        receipted: ExecutionIntent | None = None
+        intent_chain = self._last_intent_chain
+        if intent is not None:
+            if intent.resource_id != resource_id or intent.token != receipt.fencing_token:
+                raise FencingStoreError("receipt does not match the recorded execution intent")
+            if intent.state == "UNCERTAIN":
+                raise FencingStoreError(
+                    "fencing_uncertain: execution intent has no receipt and is never replayed"
+                )
+            if intent.state == "RECEIPTED":
+                raise FencingStoreError("grant digest was already executed")
+            receipted = intent.transitioned("RECEIPTED")
+            intent_chain = _intent_chain_digest(self._last_intent_chain, receipted.integrity())
         conn = self._db()
         try:
             with conn:
@@ -364,12 +614,28 @@ class FencingStateStore:
                     "VALUES (?, ?, ?)",
                     (receipt.grant_digest, receipt_digest, chain),
                 )
+                if receipted is not None:
+                    cursor = conn.execute(
+                        "UPDATE execution_intents SET state = ?, integrity_digest = ? "
+                        "WHERE grant_digest = ? AND state = 'INTENT'",
+                        (receipted.state, receipted.integrity(), receipted.grant_digest),
+                    )
+                    if cursor.rowcount != 1:
+                        raise FencingStoreError("execution intent changed during commit")
+                    conn.execute(
+                        "INSERT INTO intent_log (grant_digest, integrity_digest, chain_digest) "
+                        "VALUES (?, ?, ?)",
+                        (receipted.grant_digest, receipted.integrity(), intent_chain),
+                    )
         except sqlite3.IntegrityError as exc:
             raise FencingStoreError("grant digest was already executed") from exc
         self._tokens[resource_id] = token
         self._outcomes[receipt.grant_digest] = receipt
         self._receipts.append(receipt)
         self._last_chain = chain
+        if receipted is not None:
+            self._intents[receipted.grant_digest] = receipted
+            self._last_intent_chain = intent_chain
 
 
 @dataclass(frozen=True, slots=True)

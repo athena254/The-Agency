@@ -62,6 +62,7 @@ from agency.api.authority import (
     attach_fencing_commit,
     attach_grant_authority,
     detach_grant_authority,
+    reconcile_fencing_intents,
     require_peer_authority,
 )
 from agency.api.routers import agents as agents_router
@@ -352,7 +353,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
         application.state.orchestrator = orchestrator
         await orchestrator.start()
-        await orchestrator.start_dispatcher()
+        # Dispatcher starts below, after fencing attach + §18b reconcile.
 
         kernel_registry = getattr(application.state, "agent_registry", None)
         if kernel_registry is None:
@@ -465,6 +466,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         # digest, task id). Without a ledger the grant intake path stays 503,
         # so no grant-admitted task can exist and nothing is fenced.
         fencing_commit = attach_fencing_commit(application, orchestrator)
+        # §18b: reconcile crash-window intents to UNCERTAIN task outcomes
+        # BEFORE the dispatcher can claim any queued task.
+        await reconcile_fencing_intents(application, orchestrator)
+        await orchestrator.start_dispatcher()
 
         log.info("api.startup", version=__version__)
         yield

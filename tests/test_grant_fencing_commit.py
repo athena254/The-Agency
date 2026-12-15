@@ -138,20 +138,22 @@ def test_malformed_digest_refused_fail_closed() -> None:
 
 
 def test_duplicate_commit_refused_stale_epoch(tmp_path: Path) -> None:
+    # §18b: a second begin for a digest with a pending INTENT is refused at
+    # begin time (one committed, one refused) instead of racing to finalize.
     store = FencingStateStore(db_path=tmp_path / "fencing.db")
     fencer_a = GrantFencingCommit(store=store)
     fencer_b = GrantFencingCommit(store=store)
     first = fencer_a.begin(grant_digest=DIGEST_A, resource_id=TASK)
     racing = fencer_b.begin(grant_digest=DIGEST_A, resource_id=TASK)
     assert first.outcome is FencingCommitOutcome.COMMITTED
-    assert racing.outcome is FencingCommitOutcome.COMMITTED
+    assert racing.outcome is FencingCommitOutcome.STORE_ERROR
 
     fencer_a.finalize(
         grant_digest=DIGEST_A, resource_id=TASK, token=first.token, outcome="completed"
     )
     with pytest.raises(FencingStoreError, match="already executed"):
         fencer_b.finalize(
-            grant_digest=DIGEST_A, resource_id=TASK, token=racing.token, outcome="completed"
+            grant_digest=DIGEST_A, resource_id=TASK, token=first.token, outcome="completed"
         )
 
 

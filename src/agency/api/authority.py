@@ -28,7 +28,7 @@ import structlog
 from fastapi import FastAPI, HTTPException, Request, status
 
 from agency.api.auth import Principal, require_principal
-from agency.consensus.fencing import FencingStateStore
+from agency.consensus.fencing import ExecutionIntent, FencingStateStore
 from agency.consensus.fencing_commit import GrantFencingCommit
 from agency.consensus.grant_guard import enforce_grant
 from agency.consensus.grants import (
@@ -418,6 +418,16 @@ def attach_fencing_commit(application: FastAPI, orchestrator: Any) -> GrantFenci
     db_path = os.environ.get(FENCING_DB_ENV, "").strip() or ":memory:"
     try:
         fencer = GrantFencingCommit(store=FencingStateStore(db_path=db_path), ledger=ledger)
+        # §18b startup reconcile (store marking): receipt-less INTENTs from a
+        # crashed predecessor become UNCERTAIN here, BEFORE any dispatcher
+        # start; the async pass below surfaces the task outcomes.
+        marked = fencer.reconcile_uncertain()
+        if marked:
+            log.warning(
+                "api.fencing_uncertain_reconciled",
+                count=len(marked),
+                grant_digests=[intent.grant_digest for intent in marked],
+            )
     except Exception as exc:  # noqa: BLE001 - startup must not crash
         log.warning("api.fencing_commit_failed", error_type=type(exc).__name__)
         return None
@@ -426,3 +436,60 @@ def attach_fencing_commit(application: FastAPI, orchestrator: Any) -> GrantFenci
     if callable(attach):
         attach(fencer)
     return fencer
+
+
+async def reconcile_fencing_intents(
+    application: FastAPI, orchestrator: Any
+) -> tuple[ExecutionIntent, ...]:
+    """Surface §18b UNCERTAIN intents as honest task FAILED outcomes.
+
+    Runs at startup after :func:`attach_fencing_commit` marked receipt-less
+    INTENTs UNCERTAIN and BEFORE the dispatcher starts, so no worker can pick
+    a crash-window task up first. The task outcome is FAILED with a
+    ``fencing_uncertain`` detail (no new TaskStatus); the effect is never
+    auto-replayed. Idempotent: terminal tasks are left untouched.
+    """
+
+    fencer = getattr(application.state, "fencing_commit", None)
+    if fencer is None:
+        return ()
+    fencer.reconcile_uncertain()
+    uncertain: tuple[ExecutionIntent, ...] = fencer.uncertain_intents()
+    if not uncertain:
+        return uncertain
+    from agency.kernel.tasks import TaskStatus
+
+    manager = getattr(orchestrator, "_task_manager", None)
+    for intent in uncertain:
+        log.warning(
+            "api.fencing_uncertain",
+            grant_digest=intent.grant_digest,
+            task_id=intent.task_id,
+            resource_id=intent.resource_id,
+        )
+        if manager is None:
+            continue
+        try:
+            task = await manager.get_task(intent.task_id)
+            if task is None or task.status in (
+                TaskStatus.COMPLETED,
+                TaskStatus.FAILED,
+                TaskStatus.BLOCKED,
+            ):
+                continue
+            await manager.update_status(
+                intent.task_id,
+                TaskStatus.FAILED,
+                error=(
+                    "fencing_uncertain: execution intent "
+                    f"{intent.grant_digest} has no finality receipt; the effect "
+                    "may have run and was not replayed"
+                ),
+            )
+        except (KeyError, ValueError) as exc:
+            log.warning(
+                "api.fencing_uncertain_task_update_failed",
+                task_id=intent.task_id,
+                error_type=type(exc).__name__,
+            )
+    return uncertain

@@ -35,6 +35,7 @@ from agency.api.authority import (
     attach_grant_authority,
     detach_grant_authority,
     intake_dependency,
+    reconcile_fencing_intents,
     require_peer_authority,
 )
 from agency.butler.config import ButlerConfig
@@ -208,10 +209,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         application.state.butler = service
     try:
         await service.start()
-        if orchestrator is not None:
-            # Server-owned queue consumer: chat turns flow through the shared
-            # dispatcher (library ButlerService callers stay inline).
-            await orchestrator.start_dispatcher()
     except Exception:
         log.exception("butler.startup_failed")
         raise
@@ -223,6 +220,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     # this process shares the task queue with the api server, so its
     # dispatcher must fence grant-admitted claims exactly like the api one.
     fencing_commit = attach_fencing_commit(application, orchestrator)
+    if orchestrator is not None:
+        # §18b: reconcile crash-window intents BEFORE the dispatcher starts.
+        await reconcile_fencing_intents(application, orchestrator)
+        # Server-owned queue consumer: chat turns flow through the shared
+        # dispatcher (library ButlerService callers stay inline).
+        await orchestrator.start_dispatcher()
     try:
         yield
     finally:

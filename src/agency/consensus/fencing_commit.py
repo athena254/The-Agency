@@ -20,9 +20,12 @@ stale-epoch refusal). Store errors refuse the execution too.
 
 Fail closed: every non-committed outcome must not execute; the caller surfaces
 an honest FAILED outcome. Deterministic and local: no wall clock, no
-randomness, no network. A crash between the execution and :meth:`finalize`
-leaves the effect without a receipt — external-resource reconciliation remains
-a follow-up, exactly as in :mod:`agency.consensus.fencing`.
+randomness, no network. §18b intent log: :meth:`begin` durably records an
+INTENT (same transaction as the token reservation) BEFORE the effect runs;
+:meth:`finalize` transitions it to RECEIPTED atomically with the receipt. A
+crash between the effect and :meth:`finalize` leaves a receipt-less INTENT
+that startup reconcile marks UNCERTAIN — the task fails with a
+``fencing_uncertain`` detail and the effect is never auto-replayed.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from enum import Enum
 from typing import Final
 
 from agency.consensus.fencing import (
+    ExecutionIntent,
     FencingStateStore,
     FencingStoreError,
     FinalityReceipt,
@@ -42,6 +46,7 @@ from agency.peers.canonical import SchemaError, validate_digest, validate_string
 
 __all__ = [
     "EXECUTED_OUTCOME_COMPLETED",
+    "ExecutionIntent",
     "FencingCommit",
     "FencingCommitOutcome",
     "GrantFencingCommit",
@@ -104,30 +109,91 @@ class GrantFencingCommit:
 
         return self._store.receipt(grant_digest)
 
+    def intent(self, grant_digest: str) -> ExecutionIntent | None:
+        """The recorded execution intent for ``grant_digest``, if begun (§18b)."""
+
+        return self._store.intent(validate_digest(grant_digest, "grant_digest"))
+
+    @property
+    def intents(self) -> tuple[ExecutionIntent, ...]:
+        """All recorded execution intents in begin order."""
+
+        return self._store.intents
+
+    def uncertain_intents(self) -> tuple[ExecutionIntent, ...]:
+        """Intents reconciled to UNCERTAIN (effect may have run, no receipt)."""
+
+        return self._store.uncertain_intents()
+
+    def reconcile_uncertain(self) -> tuple[ExecutionIntent, ...]:
+        """Startup reconcile: mark receipt-less INTENTs UNCERTAIN (§18b).
+
+        Store-level marking only (hash-chained); callers surface the task
+        outcome. Idempotent and never replays an effect.
+        """
+
+        return self._store.reconcile_uncertain()
+
     async def close(self) -> None:
         """Release the underlying fencing store."""
 
         self._store.close()
 
-    def begin(self, *, grant_digest: str, resource_id: str) -> FencingCommit:
+    def begin(
+        self, *, grant_digest: str, resource_id: str, task_id: str | None = None
+    ) -> FencingCommit:
         """Decide whether this attempt may execute, and reserve its token.
 
         Order of refusal: an already-executed digest replays its receipt
-        (``REPLAYED``); a revoked digest refuses (``REVOKED``); a closed,
-        corrupt or mismatched fencing store refuses (``STORE_ERROR``). Only a
-        fresh digest against a consistent store commits the next token.
+        (``REPLAYED``); a digest with a pending or UNCERTAIN intent refuses
+        (``STORE_ERROR`` — §18b: never replayed, one committed begin wins); a
+        revoked digest refuses (``REVOKED``); a closed, corrupt or mismatched
+        fencing store refuses (``STORE_ERROR``). Only a fresh digest against a
+        consistent store commits the next token, recording the INTENT in the
+        same transaction before any effect runs.
         """
 
         try:
             digest = validate_digest(grant_digest, "grant_digest")
             validate_string(resource_id, "resource_id", maximum=128)
+            resolved_task_id = validate_string(task_id or resource_id, "task_id", maximum=128)
             existing = self._store.receipt(digest)
             if existing is not None:
                 return FencingCommit(FencingCommitOutcome.REPLAYED, receipt=existing)
+            pending = self._store.intent(digest)
+            if pending is not None:
+                if pending.resource_id != resource_id:
+                    return FencingCommit(
+                        FencingCommitOutcome.STORE_ERROR,
+                        detail="execution intent resource mismatch",
+                    )
+                if pending.state == "UNCERTAIN":
+                    return FencingCommit(
+                        FencingCommitOutcome.STORE_ERROR,
+                        detail=(
+                            "fencing_uncertain: prior execution intent has no receipt; "
+                            "refusing replay"
+                        ),
+                    )
+                if pending.state == "INTENT":
+                    return FencingCommit(
+                        FencingCommitOutcome.STORE_ERROR,
+                        detail="duplicate fencing begin: execution intent already pending",
+                    )
+                return FencingCommit(
+                    FencingCommitOutcome.STORE_ERROR,
+                    detail="execution intent receipt mismatch",
+                )
             if self._ledger is not None and digest in self._ledger.revoked_digests:
                 return FencingCommit(FencingCommitOutcome.REVOKED, detail="grant digest is revoked")
             fencing = fencing_from_state_token(self._store.token(resource_id))
-            self._store.ensure_token(resource_id, fencing.expected_current)
+            self._store.begin_intent(
+                grant_digest=digest,
+                task_id=resolved_task_id,
+                resource_id=resource_id,
+                token=fencing.next_token,
+                expected_current=fencing.expected_current,
+            )
         except (SchemaError, FencingStoreError) as exc:
             return FencingCommit(FencingCommitOutcome.STORE_ERROR, detail=str(exc))
         return FencingCommit(FencingCommitOutcome.COMMITTED, token=fencing.next_token)
@@ -139,14 +205,22 @@ class GrantFencingCommit:
         resource_id: str,
         token: int,
         outcome: str,
+        task_id: str | None = None,
     ) -> FinalityReceipt:
         """Record the idempotent finality receipt for the committed execution.
 
         Raises :class:`FencingStoreError` (fail closed for the caller) when the
         store is closed or another attempt already committed this grant digest
-        or advanced the resource past ``token`` — the stale-epoch refusal.
+        or advanced the resource past ``token`` — the stale-epoch refusal. The
+        INTENT→RECEIPTED transition commits atomically with the receipt.
         """
 
         receipt = FinalityReceipt(grant_digest, resource_id, token, outcome)
+        if task_id is not None:
+            intent = self._store.intent(receipt.grant_digest)
+            if intent is not None and intent.task_id != validate_string(
+                task_id, "task_id", maximum=128
+            ):
+                raise FencingStoreError("receipt task does not match the recorded execution intent")
         self._store.commit(resource_id=resource_id, next_token=token, receipt=receipt)
         return receipt
