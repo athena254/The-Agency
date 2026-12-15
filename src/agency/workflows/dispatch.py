@@ -111,13 +111,14 @@ class WorkflowDispatcher:
     def registry(self) -> WorkflowRegistry:
         return self._registry
 
-    def _executor(self) -> WorkflowExecutor:
+    def _executor(self, required_workflow_ref: tuple[str, str] | None = None) -> WorkflowExecutor:
         return WorkflowExecutor(
             self._registry,
             self._operations,
             authorizer=self._authorizer,
             replay_safe=self._replay_safe,
             operation_versions=self._operation_versions,
+            required_workflow_ref=required_workflow_ref,
         )
 
     def dispatch(
@@ -131,7 +132,10 @@ class WorkflowDispatcher:
     ) -> RecoverableRun:
         """Run a pinned workflow recoverably; wrong pin refuses with zero ops."""
         _require_pin(workflow_id, version, blueprint)
-        return self._executor().run_recoverable(workflow_id, version, inputs, actor_id)
+        # Defence in depth (H-4): the executor itself is pinned to this ref.
+        return self._executor(required_workflow_ref=(workflow_id, version)).run_recoverable(
+            workflow_id, version, inputs, actor_id
+        )
 
     def resume(
         self,
@@ -142,10 +146,12 @@ class WorkflowDispatcher:
         blueprint: Any = None,
     ) -> RecoverableRun:
         """Resume an INDETERMINATE run; replays only not-ok replay-safe steps."""
+        stored = self._registry.get_recoverable_run(run_id)
         if blueprint is not None:
-            stored = self._registry.get_recoverable_run(run_id)
             _require_pin(stored.workflow_id, stored.version, blueprint)
-        return self._executor().resume(run_id, inputs, actor_id)
+        return self._executor(required_workflow_ref=(stored.workflow_id, stored.version)).resume(
+            run_id, inputs, actor_id
+        )
 
     def reconcile(self) -> list[RecoverableRun]:
         """Mark crashed RUNNING recoverable runs INDETERMINATE (executor semantics)."""

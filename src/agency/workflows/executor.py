@@ -25,6 +25,8 @@ from agency.workflows.registry import (
     WorkflowRegistry,
     WorkflowRun,
     WorkflowStep,
+    _check_id,
+    _check_version,
 )
 
 Authorizer = Callable[[str, str], bool]
@@ -105,7 +107,14 @@ class WorkflowExecutor:
         authorizer: Authorizer | None = None,
         replay_safe: frozenset[str] | set[str] = frozenset(),
         operation_versions: dict[str, str] | None = None,
+        required_workflow_ref: tuple[str, str] | None = None,
     ) -> None:
+        # Defence in depth (H-4): when set, only this exact pinned
+        # (workflow_id, version) may run/resume through this executor. The
+        # default None preserves legacy behaviour for script/test callers.
+        self._required_workflow_ref: tuple[str, str] | None = self._normalize_required_ref(
+            required_workflow_ref
+        )
         if not isinstance(registry, WorkflowRegistry):
             raise TypeError("registry must be a WorkflowRegistry.")
         self._registry = registry
@@ -124,6 +133,34 @@ class WorkflowExecutor:
             if not isinstance(key, str) or not isinstance(value, str):
                 raise TypeError("operation_versions must map strings to strings.")
         self._operation_versions: dict[str, str] = versions
+
+    @staticmethod
+    def _normalize_required_ref(
+        value: tuple[str, str] | None,
+    ) -> tuple[str, str] | None:
+        if value is None:
+            return None
+        if (
+            isinstance(value, (str, bytes))
+            or not isinstance(value, (list, tuple))
+            or len(value) != 2
+        ):
+            raise TypeError("required_workflow_ref must be a (workflow_id, version) pair.")
+        workflow_id, version = value
+        return (_check_id(workflow_id, "workflow_id"), _check_version(version))
+
+    @property
+    def required_workflow_ref(self) -> tuple[str, str] | None:
+        """The exact pin this executor is restricted to, if any."""
+        return self._required_workflow_ref
+
+    def _check_required_pin(self, workflow_id: str, version: str) -> None:
+        required = self._required_workflow_ref
+        if required is not None and required != (workflow_id, version):
+            raise ValueError(
+                f"workflow pin mismatch: executor requires pin {required!r}, "
+                f"refusing {(workflow_id, version)!r} (zero ops)."
+            )
 
     def _is_allowed(self, actor_id: str, permission: str) -> bool:
         if self._authorizer is None:
@@ -281,6 +318,7 @@ class WorkflowExecutor:
         actor_id: str,
     ) -> WorkflowRun:
         """Execute a pinned workflow version; persists FAILED or COMPLETED."""
+        self._check_required_pin(workflow_id, version)
         actor = _check_actor(actor_id)
         safe_inputs = _check_inputs(inputs)
         definition = self._registry.get(workflow_id, version)
@@ -402,6 +440,7 @@ class WorkflowExecutor:
         actor_id: str,
     ) -> RecoverableRun:
         """Execute a pinned workflow durably; crash-recoverable via resume."""
+        self._check_required_pin(workflow_id, version)
         db_path = self._require_file_db()
         actor = _check_actor(actor_id)
         safe_inputs = _check_inputs(inputs)
@@ -449,6 +488,7 @@ class WorkflowExecutor:
             raise RuntimeError("resume denied: lock held by a live worker.")
         try:
             stored = self._registry.get_recoverable_run(run_id)
+            self._check_required_pin(stored.workflow_id, stored.version)
             if stored.input_digest != digest:
                 raise ValueError("resume inputs do not match recorded digest.")
             if stored.actor_id != actor:
