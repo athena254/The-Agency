@@ -17,6 +17,7 @@ Branch-ownership rules (never desync a checkout):
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,7 @@ from uuid import uuid4
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
+from agency.forge.approval_grants import log_would_grant_shadow
 from agency.forge.gate_attestation import GateAttestation, attest_human_gates
 
 logger = structlog.get_logger(__name__)
@@ -193,6 +195,14 @@ def ship_branch(
     source_branch = _current_branch(wt) if wt.is_dir() else ""
     if source_branch and source_branch == target_branch:
         blocked.append("source_branch_equals_target_branch")
+
+    # R-6 shadow (default off): log the would-grant decision only. The
+    # named-human ship approval above stays required either way.
+    log_would_grant_shadow(
+        repo=str(main_repo),
+        action_class="ship",
+        env=os.environ.get("AGENCY_ENV", "").strip() or "local",
+    )
 
     merged = False
     proof_path = Path(proof_log) if proof_log else (main_repo / ".forge-proof.jsonl")

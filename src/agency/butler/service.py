@@ -1285,6 +1285,15 @@ class ButlerService:
         self, sender: str, user_text: str, thread_id: str | None
     ) -> ButlerTurn:
         """Ship/deploy/release intent: decision-required framing, no execution."""
+        # R-6 shadow (default off): would-grant logging only; the explicit
+        # owner release decision below stays required either way.
+        from agency.forge.approval_grants import log_would_grant_shadow
+
+        log_would_grant_shadow(
+            repo=thread_id or "",
+            action_class="release",
+            env=os.environ.get("AGENCY_ENV", "").strip() or "local",
+        )
         response = (
             "Release requested — decision required, nothing was shipped, deployed, "
             "or submitted. Check the current status for this work and make an "
