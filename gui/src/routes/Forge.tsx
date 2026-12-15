@@ -150,9 +150,11 @@ function historyGroups(jobs: JobExtras[]): { label: string; jobs: JobExtras[] }[
   return groups
 }
 
-function EvidenceLink({ id }: { id: string }) {
+function EvidenceLink({ id, jobId }: { id: string; jobId: string | null }) {
+  const params = new URLSearchParams({ evidence: id })
+  if (jobId) params.set('job', jobId)
   return (
-    <Link to={`/evidence?evidence=${encodeURIComponent(id)}`} className="mc-link text-xs" title={id}>
+    <Link to={`/evidence?${params.toString()}`} className="mc-link text-xs" title={id}>
       Evidence {id.slice(0, 12)}
     </Link>
   )
@@ -251,9 +253,21 @@ export function ForgePage() {
     queryFn: () => fetchForgeJob(csrf, selectedId as string),
     enabled: Boolean(token && csrf && selectedId),
   })
+  // Exact-attempt selection: URL `?attempt=` wins; otherwise the job's
+  // recorded attempt count (latest attempt), defaulting to 1 before the
+  // detail record lands. The bundle endpoint is per-attempt, so this must
+  // be resolved before the attempt-record query below.
+  const attemptParamValue = Number(params.get('attempt'))
+  const urlAttempt =
+    Number.isInteger(attemptParamValue) && attemptParamValue >= 1 && attemptParamValue <= 99
+      ? attemptParamValue
+      : null
+  const detailAttemptCount = detail.data?.job.attempts ?? null
+  const selectedAttempt =
+    urlAttempt ?? (detailAttemptCount !== null && detailAttemptCount >= 1 ? detailAttemptCount : 1)
   const attemptRecord = useQuery({
-    queryKey: [...scopeKey(scope, 'pilot-forge-record'), 'attempts', selectedId],
-    queryFn: () => fetchForgeAttemptRecord(csrf, selectedId as string),
+    queryKey: [...scopeKey(scope, 'pilot-forge-record'), 'attempts', selectedId, selectedAttempt],
+    queryFn: () => fetchForgeAttemptRecord(csrf, selectedId as string, selectedAttempt),
     enabled: Boolean(token && csrf && selectedId),
     retry: false,
   })
@@ -372,11 +386,8 @@ export function ForgePage() {
   // Repository Map deep-link state lives in the URL with the selected job, so
   // refresh/back restore the same attempt, view and opaque node. Invalid or
   // stale values degrade to a safe default instead of selecting other data.
-  const attemptParam = Number(params.get('attempt'))
-  const selectedAttempt =
-    Number.isInteger(attemptParam) && attemptParam >= 1 && attemptParam <= 99
-      ? attemptParam
-      : Math.max(1, attemptRows.length)
+  // `selectedAttempt` is resolved above (URL → job attempt count → 1) because
+  // the exact-attempt query depends on it.
   const mapView: ForgeRepositoryMapView = params.get('view') === 'candidate' ? 'candidate' : 'base'
   const rawNode = params.get('node')
   const mapNode = rawNode && FORGE_MAP_NODE_PATTERN.test(rawNode) ? rawNode : null
@@ -705,7 +716,7 @@ export function ForgePage() {
                       {attemptRows.map((attempt, index) => (
                         <li key={`${attempt.at ?? 'attempt'}-${index}`} className="grid grid-cols-1 gap-1 py-2.5 text-xs sm:grid-cols-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="mc-value text-text-3">Attempt #{index + 1}</span>
+                            <span className="mc-value text-text-3">Attempt #{attempt.attempt ?? index + 1}</span>
                             <span className="text-text-1">{attempt.actor || 'Worker not reported'}</span>
                             {attempt.outcome ? (
                               <Badge tone={resultTone(attempt.outcome)}>{attempt.outcome}</Badge>
@@ -717,7 +728,7 @@ export function ForgePage() {
                             <span>Candidate SHA: {dash(attempt.candidate_sha)}</span>
                             {attempt.worktree_ref ? <span>Worktree ref: {attempt.worktree_ref}</span> : null}
                             <span>{dash(attempt.at)}</span>
-                            {attempt.evidence_id ? <EvidenceLink id={attempt.evidence_id} /> : null}
+                            {attempt.evidence_id ? <EvidenceLink id={attempt.evidence_id} jobId={selectedId} /> : null}
                           </div>
                         </li>
                       ))}
@@ -763,7 +774,7 @@ export function ForgePage() {
                                 <td className="px-2 py-2 mc-value text-[11px] text-text-3">{dash(check.at)}</td>
                                 <td className="px-2 py-2">
                                   {check.evidence_id ? (
-                                    <EvidenceLink id={check.evidence_id} />
+                                    <EvidenceLink id={check.evidence_id} jobId={selectedId} />
                                   ) : (
                                     <span className="mc-caption">No evidence available</span>
                                   )}
@@ -813,7 +824,7 @@ export function ForgePage() {
                             <Row label="Binding" value={dash(approval.binding)} />
                             <Row label="Time" value={dash(approval.at)} />
                           </dl>
-                          {approval.evidence_id ? <div className="mt-2"><EvidenceLink id={approval.evidence_id} /></div> : null}
+                          {approval.evidence_id ? <div className="mt-2"><EvidenceLink id={approval.evidence_id} jobId={selectedId} /></div> : null}
                         </>
                       ) : (
                         <p className="mc-caption">Approval unavailable — {approvalReason}</p>
@@ -832,7 +843,7 @@ export function ForgePage() {
                             <Row label="Binding" value={dash(delivery.binding)} />
                             <Row label="Time" value={dash(delivery.at)} />
                           </dl>
-                          {delivery.evidence_id ? <div className="mt-2"><EvidenceLink id={delivery.evidence_id} /></div> : null}
+                          {delivery.evidence_id ? <div className="mt-2"><EvidenceLink id={delivery.evidence_id} jobId={selectedId} /></div> : null}
                         </>
                       ) : (
                         <p className="mc-caption">Delivery unavailable — {deliveryReason}</p>

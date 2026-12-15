@@ -1,13 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw, ScrollText } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { pilotErrorMessage, useCsrf } from '../api/pilot'
+import { fetchForgeEvidence, type ForgeEvidenceRecord } from '../api/forgeRecords'
 import { fetchObserveEvidence, type FindingView, type RiskView } from '../api/observe'
 import { scopeKey, useScope } from '../components/Butler/queries'
 import {
   Badge,
   EmptyState,
+  LoadingBlock,
   Notice,
   PageHeader as Header,
+  Row,
   StateBadge,
 } from '../components/ui'
 import { formatAge, formatDateTime } from '../lib/format'
@@ -29,6 +33,17 @@ export function EvidencePage() {
     queryFn: () => fetchObserveEvidence(csrf),
     enabled: Boolean(token && csrf),
     refetchInterval: 30_000,
+  })
+  // Forge deep links land here as ?evidence=&job=; the by-ID endpoint needs
+  // both, so an evidence-only link renders an explicit incomplete state.
+  const [params] = useSearchParams()
+  const linkedEvidenceId = params.get('evidence')?.trim() ?? ''
+  const linkedJobId = params.get('job')?.trim() ?? ''
+  const forgeEvidence = useQuery({
+    queryKey: [...scopeKey(scope, 'forge-evidence'), linkedEvidenceId, linkedJobId],
+    queryFn: () => fetchForgeEvidence(csrf, linkedEvidenceId, linkedJobId),
+    enabled: Boolean(token && csrf && linkedEvidenceId && linkedJobId),
+    retry: false,
   })
 
   const view = evidence.data
@@ -67,6 +82,17 @@ export function EvidencePage() {
         </button>
       </div>
 
+      {linkedEvidenceId ? (
+        <ForgeEvidencePanel
+          evidenceId={linkedEvidenceId}
+          jobId={linkedJobId}
+          record={forgeEvidence.data ?? null}
+          pending={Boolean(token && forgeEvidence.isPending && linkedJobId)}
+          error={forgeEvidence.error}
+          retry={() => void forgeEvidence.refetch()}
+        />
+      ) : null}
+
       {view?.available ? <EvidenceSummary view={view} /> : null}
 
       <PilotGate>
@@ -78,6 +104,64 @@ export function EvidencePage() {
         />
       </PilotGate>
     </div>
+  )
+}
+
+function ForgeEvidencePanel({
+  evidenceId,
+  jobId,
+  record,
+  pending,
+  error,
+  retry,
+}: {
+  evidenceId: string
+  jobId: string
+  record: ForgeEvidenceRecord | null
+  pending: boolean
+  error: unknown
+  retry: () => void
+}) {
+  return (
+    <section className="mc-panel px-5 py-4" data-testid="forge-evidence" aria-label="Linked Forge evidence">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h2 className="mc-card-title">Linked Forge evidence</h2>
+        <Badge tone="muted">{evidenceId.slice(0, 12)}</Badge>
+        {record?.kind ? <Badge tone="signal">{record.kind}</Badge> : null}
+      </div>
+      {!jobId ? (
+        <Notice tone="warning">
+          This evidence link is incomplete — the owning Forge job ID is missing, so the record cannot be
+          read. Open the job from Forge and follow its evidence link.
+        </Notice>
+      ) : pending ? (
+        <LoadingBlock label="Loading Forge evidence…" />
+      ) : error ? (
+        <div className="mc-notice mc-notice-warning" role="alert">
+          <span>Forge evidence unavailable: {pilotErrorMessage(error)}</span>
+          <button type="button" className="mc-btn mc-btn-primary flex-none" onClick={retry}>
+            Retry
+          </button>
+        </div>
+      ) : !record ? (
+        <EmptyState
+          title="Forge evidence not found"
+          detail={`No evidence record ${evidenceId} is bound to job ${jobId}. It may belong to a different job or have been retired.`}
+        />
+      ) : (
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+          <Row label="Evidence ID" value={record.evidence_id ?? evidenceId} />
+          <Row label="Forge job" value={record.job_id ?? jobId} />
+          <Row label="Kind" value={record.kind ?? 'not reported'} />
+          <Row label="Gate" value={record.gate ?? 'not reported'} />
+          <Row label="Created" value={record.created_at ? formatDateTime(record.created_at, true) : 'not reported'} />
+          <Row label="Candidate SHA" value={record.candidate_sha ?? 'not reported'} />
+          {Object.entries(record.fields).map(([key, value]) => (
+            <Row key={key} label={key.replace(/_/g, ' ')} value={value} />
+          ))}
+        </dl>
+      )}
+    </section>
   )
 }
 

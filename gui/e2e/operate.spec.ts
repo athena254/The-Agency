@@ -519,6 +519,7 @@ test('agents table reports lifecycle and activity states and only offers Message
 })
 
 test('Forge fixture submits and dispatches a named job without conflating verify, approval and ship', async ({ page }) => {
+  test.setTimeout(120_000)
   await skipIfServerUnavailable(page, 'forge_dispatch', 'Forge dispatch')
   await signIn(page, 'Forge', /\/forge/)
   const title = `E2E forge ${uniqueId()}`
@@ -577,6 +578,41 @@ test('Forge fixture submits and dispatches a named job without conflating verify
     }, { timeout: 60_000 })
     .toBe(submitted!.job_id)
   const claimed = submitted!.job_id
+  // MC-5: the exact-attempt bundle lives at /jobs/{id}/attempts/{attempt}.
+  // Poll it until the claim has recorded attempt 1 so the fresh UI load
+  // below fetches a real bundle instead of a stale 404.
+  interface AttemptBundle {
+    job_id: string
+    attempt: number
+    candidate_sha: string | null
+    checks: { kind: string; result: string; sha256: string | null; evidence_id: string | null }[]
+    timeline: unknown[]
+  }
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(
+          `/api/pilot/forge/jobs/${encodeURIComponent(claimed)}/attempts/1`,
+          { headers: authHeaders() },
+        )
+        return response.status()
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(200)
+  const bundleResponse = await page.request.get(
+    `/api/pilot/forge/jobs/${encodeURIComponent(claimed)}/attempts/1`,
+    { headers: authHeaders() },
+  )
+  const bundle = (await bundleResponse.json()) as AttemptBundle
+  expect(bundle.job_id, 'attempt bundle must name the claimed job').toBe(claimed)
+  expect(bundle.attempt, 'attempt bundle must be exact attempt 1').toBe(1)
+  expect(bundle.checks.map((check) => check.kind), 'bundle carries candidate-bound checks').toEqual([
+    'inspection',
+    'tests',
+    'review',
+    'holdout',
+  ])
   // The UI shows its dispatch receipt from the query snapshot. Recover the
   // settled server state by reload before checking that the receipt names the
   // claimed job (spec §9), rather than relying on a stale in-memory query.
@@ -584,7 +620,14 @@ test('Forge fixture submits and dispatches a named job without conflating verify
   await gotoMC(page, '/settings')
   await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByText('Token set for this session')).toBeVisible()
+  // A fresh unlock may navigate straight back to the remembered Forge route
+  // before the Settings confirmation paints; accept either settled state.
+  await expect
+    .poll(async () => {
+      if (page.url().includes('/forge')) return true
+      return (await page.getByText('Token set for this session').count()) > 0
+    })
+    .toBe(true)
   await navigateViaSidebar(page, 'Forge', /\/forge$/)
   await expect(page.getByRole('status').filter({ hasText: /Dispatch receipt/ })).toContainText(claimed)
 
@@ -610,6 +653,61 @@ test('Forge fixture submits and dispatches a named job without conflating verify
   await expect(detail).toContainText(/A Forge gate pass is not approval|Approval unavailable/)
   await expect(detail).toContainText(/Nothing is shipped by this UI|Delivery unavailable/)
   await expect(page.getByRole('button', { name: /ship|merge|release/i })).toHaveCount(0)
+
+  // MC-5: the Attempts tab renders the exact-attempt bundle row (not a
+  // silent fallback to embedded job.trace), and Gates renders every
+  // candidate-bound check row from that bundle.
+  await detail.getByRole('tab', { name: 'Attempts' }).click()
+  await expect(detail, 'exact attempt 1 row').toContainText('Attempt #1')
+  await detail.getByRole('tab', { name: 'Gates & evidence' }).click()
+  for (const check of bundle.checks) {
+    await expect(
+      detail.getByRole('cell', { name: check.kind, exact: true }),
+      `check row ${check.kind}`,
+    ).toBeVisible()
+  }
+  const boundSha = bundle.checks.find((check) => check.sha256)?.sha256
+  if (boundSha) {
+    await expect(detail, 'checks are bound to the candidate SHA').toContainText(boundSha)
+  }
+
+  // MC-5: evidence deep link carries both evidence and job, and the
+  // Evidence page renders that record (or an honest missing state).
+  const linkedCheck = bundle.checks.find((check) => check.evidence_id)
+  if (linkedCheck?.evidence_id) {
+    await detail
+      .getByRole('link', { name: new RegExp(`^Evidence ${linkedCheck.evidence_id.slice(0, 12)}`) })
+      .click()
+    await expect(page).toHaveURL(
+      new RegExp(`/evidence\\?evidence=${linkedCheck.evidence_id}&job=${claimed}`),
+    )
+    const panel = page.getByTestId('forge-evidence')
+    await expect(panel, 'linked evidence panel').toBeVisible()
+    await expect(panel).toContainText('Linked Forge evidence')
+    await expect(panel).toContainText(linkedCheck.evidence_id.slice(0, 12))
+  } else {
+    await expect(detail).toContainText(/No evidence available/)
+    await gotoMC(page, `/evidence?evidence=missing-evidence-1&job=${claimed}`)
+    // Re-unlock via Settings; a fresh unlock navigates back to the
+    // remembered evidence deep link, so accept either settled state.
+    await gotoMC(page, '/settings')
+    await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect
+      .poll(async () => {
+        if (page.url().includes('missing-evidence-1')) return true
+        return (await page.getByText('Token set for this session').count()) > 0
+      })
+      .toBe(true)
+    if (!page.url().includes('missing-evidence-1')) {
+      await page.goBack()
+      await expect(page).toHaveURL(/missing-evidence-1/)
+    }
+    const panel = page.getByTestId('forge-evidence')
+    await expect(panel, 'missing evidence renders a graceful state').toContainText(
+      'Forge evidence not found',
+    )
+  }
 })
 
 test('Lattice keeps governance authority distinct from the owner bearer', async ({ page }) => {
