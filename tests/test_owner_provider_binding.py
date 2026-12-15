@@ -310,6 +310,89 @@ def test_direct_explicit_openai_and_echo_can_freeze() -> None:
     assert LLMAdapter(provider="echo", model="echo", timeout=12.0).freeze_dispatch() == snapshot
 
 
+def test_google_snapshot_constructs_with_default_endpoint() -> None:
+    snapshot = adapter_module.LLMDispatchSnapshot(
+        provider="google",
+        model="gemini-3.5-flash-lite",
+        base_url="https://generativelanguage.googleapis.com/v1beta",
+        api_key="x",
+        max_tokens=123,
+        temperature=0.25,
+        timeout=12.0,
+    )
+    assert snapshot.provider == "google"
+    assert snapshot.model == "gemini-3.5-flash-lite"
+    assert snapshot.base_url == "https://generativelanguage.googleapis.com/v1beta"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("api_key", ""),
+        ("api_key", " "),
+        ("api_key", " key"),
+        ("model", ""),
+        ("model", "   "),
+        ("model", "gemini flash"),
+        ("base_url", ""),
+        ("base_url", "http://generativelanguage.googleapis.com/v1beta"),
+        ("base_url", "ftp://generativelanguage.googleapis.com/v1beta"),
+        ("base_url", "https://user:password@generativelanguage.googleapis.com/v1beta"),
+        ("base_url", "https://generativelanguage.googleapis.com/v1beta?secret=x"),
+    ],
+)
+def test_google_snapshot_rejects_invalid_values(name: str, value: object) -> None:
+    values: dict[str, Any] = {
+        "provider": "google",
+        "model": "gemini-3.5-flash-lite",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "api_key": "SYNTHETIC_GOOGLE_KEY",
+        "max_tokens": 123,
+        "temperature": 0.25,
+        "timeout": 12.0,
+    }
+    values[name] = value
+    with pytest.raises((TypeError, ValueError)):
+        adapter_module.LLMDispatchSnapshot(**values)
+
+
+def test_google_freeze_defaults_endpoint_and_preserves_explicit() -> None:
+    config = LLMConfig(
+        provider=ProviderKind.GOOGLE,
+        model="gemini-3.5-flash-lite",
+        api_key=SecretStr("SYNTHETIC_GOOGLE_KEY"),
+        base_url=None,
+        timeout=12.0,
+    )
+    snapshot = LLMAdapter(config=config).freeze_dispatch()
+    assert snapshot.provider == "google"
+    assert snapshot.model == "gemini-3.5-flash-lite"
+    assert snapshot.base_url == "https://generativelanguage.googleapis.com/v1beta"
+    assert snapshot.api_key == "SYNTHETIC_GOOGLE_KEY"
+
+    explicit = LLMConfig(
+        provider=ProviderKind.GOOGLE,
+        model="gemini-3.5-flash-lite",
+        api_key=SecretStr("SYNTHETIC_GOOGLE_KEY"),
+        base_url="https://provider.invalid/v1beta",
+        timeout=12.0,
+    )
+    assert (
+        LLMAdapter(config=explicit).freeze_dispatch().base_url == "https://provider.invalid/v1beta"
+    )
+
+    # Defaulting is google-only: openai without an endpoint must still fail.
+    openai = LLMConfig(
+        provider=ProviderKind.OPENAI,
+        model="synthetic",
+        api_key=SecretStr("SYNTHETIC_OWNER_KEY"),
+        base_url=None,
+        timeout=12.0,
+    )
+    with pytest.raises((TypeError, ValueError)):
+        LLMAdapter(config=openai).freeze_dispatch()
+
+
 @dataclass
 class ProviderLeaf:
     response: httpx.Response = field(

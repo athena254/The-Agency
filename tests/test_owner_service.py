@@ -126,6 +126,21 @@ async def test_real_calculator_turn_is_bound_and_atomically_published(concrete):
         await service.stop()
 
 
+async def test_google_provider_config_constructs_owner_service(concrete):
+    c = concrete
+    c["config"] = LLMConfig(
+        provider=ProviderKind.GOOGLE,
+        model="gemini-3.5-flash-lite",
+        api_key=SecretStr("SYNTHETIC_GOOGLE_KEY"),
+        base_url=None,
+        timeout=10.0,
+    )
+    service = make_service(c)
+    assert service._dispatch.provider == "google"
+    assert service._dispatch.model == "gemini-3.5-flash-lite"
+    assert service._dispatch.base_url == "https://generativelanguage.googleapis.com/v1beta"
+
+
 async def test_stop_revokes_dispatch_before_waiting_for_the_admission_lock(concrete, monkeypatch):
     c = concrete
     service = make_service(c)

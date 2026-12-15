@@ -29,6 +29,8 @@ _PROVIDER_MAX_ATTEMPTS = 3
 _PROVIDER_BACKOFF_BASE_S = 1.0
 _PROVIDER_BACKOFF_CAP_S = 15.0
 
+_GOOGLE_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
 # Optional multi-key ring (comma-separated). Free tiers meter per key, so a
 # adapter holding several keys rotates one key per call and the group behaves
 # as a single larger budget. Unset means the configured key is used alone.
@@ -146,7 +148,7 @@ class LLMDispatchSnapshot:
         for name in ("provider", "model", "base_url", "api_key", "proxy"):
             if type(getattr(self, name)) is not str:
                 raise TypeError("Owner dispatch requires exact text fields")
-        if self.provider not in ("openai", "echo"):
+        if self.provider not in ("openai", "google", "echo"):
             raise ValueError("Unsupported owner dispatch provider")
         if not self.model or any(char.isspace() or ord(char) < 32 for char in self.model):
             raise ValueError("Invalid owner dispatch model")
@@ -337,10 +339,16 @@ class LLMAdapter:
         """Freeze effective configuration for a separate owner-only dispatch."""
         if not self._dispatch_explicit:
             raise ValueError("Owner dispatch requires explicit configuration")
+        base_url = self._base_url
+        if self._provider == "google" and not base_url:
+            # A google LLMConfig may omit base_url (None -> "" here); the
+            # snapshot requires an explicit endpoint, so substitute the same
+            # default _google_generate uses. Other providers are unchanged.
+            base_url = _GOOGLE_DEFAULT_BASE_URL
         return LLMDispatchSnapshot(
             provider=self._provider,
             model=self._model,
-            base_url=self._base_url,
+            base_url=base_url,
             api_key=self._api_key,
             max_tokens=self._max_tokens,
             temperature=self._temperature,
@@ -667,7 +675,7 @@ class LLMAdapter:
         """Generate via Google Gemini (REST generateContent)."""
         import httpx
 
-        base_url = self._base_url or "https://generativelanguage.googleapis.com/v1beta"
+        base_url = self._base_url or _GOOGLE_DEFAULT_BASE_URL
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             resp = await client.post(
                 f"{base_url.rstrip('/')}/models/{model}:generateContent",
