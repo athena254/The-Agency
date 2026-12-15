@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from agency.security.sandbox.config import SandboxConfig
-from agency.security.sandbox.manager import SandboxError
+from agency.security.sandbox.config import SandboxBackend, SandboxConfig
+from agency.security.sandbox.manager import SandboxError, SandboxManager
 from agency.security.sandbox.process import ProcessSandboxBackend
 
 
@@ -118,6 +118,25 @@ def test_exec_runs_in_workspace_cwd(tmp_path: Path) -> None:
             timeout=30,
         )
         assert result.exit_code == 0
-        assert (workspace / "marker.txt").exists()
+        assert (workspace / "marker.txt").read_text() == "x"
     finally:
         backend.remove_container(container_id)
+
+
+def test_manager_process_backend_create_execute_destroy(tmp_path: Path) -> None:
+    manager = SandboxManager(
+        base_workspace_dir=tmp_path / "sbx",
+        default_config=SandboxConfig(backend=SandboxBackend.PROCESS),
+    )
+    sandbox = manager.create_sandbox("agent-1")
+    try:
+        result = manager.execute(sandbox.id, [sys.executable, "-c", "print('hello')"])
+        assert result.exit_code == 0
+        assert "hello" in result.stdout
+        assert result.sandbox_id == sandbox.id
+    finally:
+        manager.destroy_sandbox(sandbox.id)
+
+    destroyed = manager.get_sandbox(sandbox.id)
+    assert destroyed is not None
+    assert destroyed.status.value == "destroyed"

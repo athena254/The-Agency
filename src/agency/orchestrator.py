@@ -2172,6 +2172,7 @@ class AgencyOrchestrator:
         outputs: list[str] = []
         assessments: list[SubtaskAssessment] = []
         skill_tool_steps: list[dict[str, Any]] = []
+        subtask_timings_ms: list[int] = []
         # R-02 dependency threading: completed subtask outputs keyed by id.
         # The positional ``outputs`` list stays in lockstep with assessments
         # for the improvement hook; only completed entries feed dependents.
@@ -2295,12 +2296,14 @@ class AgencyOrchestrator:
                 task_id,
                 assignment=assignment if isinstance(assignment, Mapping) else None,
             )
+            _tool_started = datetime.now(UTC)
             loop_result = await tool_driver.run(
                 task=description,
                 system_prompt=system_prompt,
                 ctx=tool_ctx,
                 max_tool_iterations=_TOOL_ITERATIONS.get(agent_domain or "", 4),
             )
+            _tool_latency_ms = int((datetime.now(UTC) - _tool_started).total_seconds() * 1000)
             skill_tool_steps = [
                 {
                     "tool": step.tool,
@@ -2329,6 +2332,7 @@ class AgencyOrchestrator:
                 )
             )
             outputs.append(output)
+            subtask_timings_ms.append(_tool_latency_ms)
             self._log.info(
                 "tool_loop_completed",
                 task_id=task_id,
@@ -2402,6 +2406,7 @@ class AgencyOrchestrator:
                 if fast_direct and expected is None
                 else None
             )
+            _sub_started = datetime.now(UTC)
             if fast_direct and expected is not None:
                 output = expected
                 exec_status = "completed"
@@ -2433,6 +2438,9 @@ class AgencyOrchestrator:
                 )
                 output = render_output(exec_result.output)
                 exec_status = exec_result.status.value
+            subtask_timings_ms.append(
+                int((datetime.now(UTC) - _sub_started).total_seconds() * 1000)
+            )
             outputs.append(output)
             status = exec_status
             if status != "completed" or not output.strip():
@@ -2513,18 +2521,65 @@ class AgencyOrchestrator:
             ):
                 audit_ok = False
 
-        all_completed = bool(assessments) and all(
-            s.execution_status == "completed" for s in assessments
+        subtask_results: list[dict[str, Any]] = []
+        seen_output_keys: set[str] = set()
+        deduped_outputs: list[str] = []
+        for idx, (assessment, out) in enumerate(zip(assessments, outputs)):
+            normalized = " ".join((out or "").split()).strip().lower()
+            if normalized and normalized not in seen_output_keys:
+                seen_output_keys.add(normalized)
+                deduped_outputs.append(out)
+            subtask_results.append(
+                {
+                    "id": assessment.subtask_id,
+                    "status": assessment.execution_status,
+                    "error": None
+                    if assessment.execution_status == "completed"
+                    else assessment.execution_status,
+                    "latency_ms": subtask_timings_ms[idx] if idx < len(subtask_timings_ms) else 0,
+                    "output_excerpt": (out or "")[:200],
+                }
+            )
+        completed_count = sum(1 for s in assessments if s.execution_status == "completed")
+        blocked_count = sum(
+            1 for s in assessments if s.execution_status in ("blocked", "cancelled")
         )
+        timed_out_count = sum(1 for s in assessments if s.execution_status == "timeout")
+        deduped_outputs = [o for o in dict.fromkeys(output for output in outputs if output)]
+        partial_output = "\n\n".join(deduped_outputs)
+        final_output = partial_output
+        has_useful_output = bool(partial_output.strip())
+        has_tool_errors = any(s.execution_status != "completed" for s in assessments)
+        all_completed = bool(assessments) and completed_count == len(assessments)
         if not audit_ok:
             all_completed = False
-        final_status = TaskStatus.COMPLETED if all_completed else TaskStatus.FAILED
-        final_output = "\n\n".join(dict.fromkeys(output for output in outputs if output))
-        if not audit_ok:
-            final_output = "Beta audit persistence failed; no success claim."
+            has_tool_errors = True
+            final_output = (
+                "Beta audit persistence failed; no success claim."
+                if not has_useful_output
+                else partial_output
+            )
+            final_status = TaskStatus.FAILED
+            sanitized_error = "beta_audit_unavailable"
+        elif all_completed and has_useful_output and not has_tool_errors:
+            final_status = TaskStatus.COMPLETED
+            sanitized_error = None
+        elif (not assessments) or (
+            not has_useful_output
+            and (blocked_count or timed_out_count or len(assessments) > completed_count)
+        ):
+            final_status = (
+                TaskStatus.BLOCKED
+                if blocked_count and not has_useful_output and not timed_out_count
+                else TaskStatus.FAILED
+            )
+            sanitized_error = "no_useful_output"
+        else:
+            final_status = TaskStatus.FAILED
+            sanitized_error = "partial_failure" if has_useful_output else "execution_failed"
         report = build_assessment(
             task_id,
-            execution_status="completed" if all_completed else "failed",
+            execution_status="completed" if final_status is TaskStatus.COMPLETED else "failed",
             output=final_output,
             subtasks=tuple(assessments),
         )
@@ -2603,14 +2658,12 @@ class AgencyOrchestrator:
 
         result = ExecutionResult(
             task_id=task_id,
-            status=ExecutionStatus.COMPLETED if all_completed else ExecutionStatus.FAILED,
+            status=ExecutionStatus.COMPLETED
+            if final_status is TaskStatus.COMPLETED
+            else ExecutionStatus.FAILED,
             output=final_output,
             assessment=report,
-            error=(
-                "beta_audit_unavailable"
-                if not audit_ok
-                else ("empty_plan" if not assessments else None)
-            ),
+            error=sanitized_error,
             attempts=len(assessments),
             duration_s=0.0,
         )
@@ -2637,12 +2690,23 @@ class AgencyOrchestrator:
             final_status,
             output={
                 "summary": final_output,
-                "execution_status": "completed" if all_completed else "failed",
+                "partial_answer": partial_output,
+                "execution_status": final_status.value,
                 "subtasks": len(assessments),
+                "subtask_results": subtask_results,
+                "subtask_breakdown": {
+                    "completed": completed_count,
+                    "failed": sum(1 for s in assessments if s.execution_status == "failed"),
+                    "blocked": blocked_count,
+                    "timed_out": timed_out_count,
+                    "duplicates_deduped": max(0, len(outputs) - len(deduped_outputs)),
+                },
                 "verification": str(report.verification.value),
                 "risk": str(report.risk_status),
+                "error": sanitized_error,
                 "assessment": report.model_dump(mode="json"),
             },
+            error=sanitized_error,
             expected_lease_owner=expected_lease_owner,
             expected_lease_gen=expected_lease_gen,
         )

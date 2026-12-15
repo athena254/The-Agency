@@ -1438,6 +1438,23 @@ class ButlerService:
             # (bounded by the caller's turn timeout); this coroutine just
             # awaits the terminal state and reads the stored result payload.
             final = await self._orchestrator.wait_task_result(task.task_id)
+            raw_assessment = final.output.get("assessment")
+            assessment = None
+            if isinstance(raw_assessment, dict):
+                try:
+                    assessment = ExecutionAssessment.model_validate(raw_assessment)
+                except (ValueError, TypeError):
+                    assessment = None
+            output_text = str(
+                final.output.get("summary", "") or final.output.get("partial_answer", "") or ""
+            )
+            output = assessed_output(
+                output_text,
+                assessment=assessment,
+                task_id=task.task_id,
+                execution_status=final.status.value,
+            )
+            status_value = final.status.value
             if final.status is not TaskStatus.COMPLETED:
                 await self._audit_append(
                     agent=agent.id,
@@ -1452,25 +1469,21 @@ class ButlerService:
                     task_id=task.task_id,
                     status=final.status.value,
                 )
-                raise ButlerExecutionError(
-                    f"Task execution failed with status: {final.status.value}"
-                )
-            raw_assessment = final.output.get("assessment")
-            assessment = None
-            if isinstance(raw_assessment, dict):
-                try:
-                    assessment = ExecutionAssessment.model_validate(raw_assessment)
-                except (ValueError, TypeError):
-                    assessment = None
-            output = assessed_output(
-                str(final.output.get("summary", "")),
-                assessment=assessment,
-                task_id=task.task_id,
-                execution_status=final.status.value,
-            )
-            status_value = final.status.value
+                if not output_text.strip():
+                    raise ButlerExecutionError(
+                        f"Task execution failed with status: {final.status.value}"
+                    )
         else:
             result = await self._orchestrator.execute_task(task.task_id, context=context)
+            output = assessed_output(
+                result.output,
+                assessment=getattr(result, "assessment", None)
+                if getattr(result, "task_id", None) == task.task_id
+                else None,
+                task_id=task.task_id,
+                execution_status=result.status.value,
+            )
+            status_value = result.status.value
             if result.status is not ExecutionStatus.COMPLETED:
                 await self._audit_append(
                     agent=agent.id,
@@ -1485,18 +1498,10 @@ class ButlerService:
                     task_id=task.task_id,
                     status=result.status.value,
                 )
-                raise ButlerExecutionError(
-                    f"Task execution failed with status: {result.status.value}"
-                )
-            output = assessed_output(
-                result.output,
-                assessment=getattr(result, "assessment", None)
-                if getattr(result, "task_id", None) == task.task_id
-                else None,
-                task_id=task.task_id,
-                execution_status=result.status.value,
-            )
-            status_value = result.status.value
+                if not str(result.output or "").strip():
+                    raise ButlerExecutionError(
+                        f"Task execution failed with status: {result.status.value}"
+                    )
         await self._audit_append(
             agent=agent.id,
             action="butler.execute",

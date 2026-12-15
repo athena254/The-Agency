@@ -182,19 +182,29 @@ class SandboxManager:
     def _new_id() -> str:
         return f"sbx-{uuid.uuid4().hex[:12]}"
 
-    def _get_backend(self) -> DockerSandboxBackend | ProcessSandboxBackend:
-        if self._backend is None:
-            with self._lock:
-                if self._backend is None:
-                    # Lazy import: process.py imports manager's types,
-                    # so importing it at module level would be circular.
-                    from agency.security.sandbox.process import ProcessSandboxBackend
+    def _get_backend(
+        self, config: SandboxConfig | None = None
+    ) -> DockerSandboxBackend | ProcessSandboxBackend:
+        cfg = config or self._default_config
+        if cfg.backend is SandboxBackend.PROCESS:
+            from agency.security.sandbox.process import ProcessSandboxBackend
 
-                    if self._default_config.backend is SandboxBackend.PROCESS:
-                        self._backend = ProcessSandboxBackend()
-                    else:
+            if self._backend is None or not isinstance(self._backend, ProcessSandboxBackend):
+                with self._lock:
+                    if self._backend is None or not isinstance(
+                        self._backend, ProcessSandboxBackend
+                    ):
+                        self._backend = ProcessSandboxBackend(command_timeout=cfg.timeout)
+            return self._backend
+        if cfg.backend is SandboxBackend.DOCKER:
+            if self._backend is None or not isinstance(self._backend, DockerSandboxBackend):
+                with self._lock:
+                    if self._backend is None or not isinstance(self._backend, DockerSandboxBackend):
                         self._backend = DockerSandboxBackend()
-        return self._backend
+            return self._backend
+        raise SandboxError(
+            f"backend {cfg.backend.value!r} is not implemented; supported backends: docker, process"
+        )
 
     def create_sandbox(self, agent_id: str, config: SandboxConfig | None = None) -> Sandbox:
         sandbox_id = self._new_id()
@@ -221,33 +231,21 @@ class SandboxManager:
         status = SandboxStatus.CREATING
         error: str | None = None
 
-        if cfg.backend is not SandboxBackend.DOCKER:
-            error = (
-                f"backend {cfg.backend.value!r} is not implemented; "
-                "only SandboxBackend.DOCKER is supported"
-            )
+        try:
+            backend = self._get_backend(cfg)
+            container_id = backend.create_container(sandbox_id, cfg, workspace)
+            state = backend.inspect_status(container_id)
+            status = SandboxStatus.RUNNING if state == "running" else SandboxStatus.STOPPED
+        except SandboxError as exc:
+            error = str(exc)
             status = SandboxStatus.ERROR
             logger.warning(
-                "sandbox_backend_unsupported",
+                "sandbox_create_failed",
                 sandbox_id=sandbox_id,
                 agent_id=agent_id,
                 backend=cfg.backend.value,
+                error=error,
             )
-        else:
-            try:
-                backend = self._get_backend()
-                container_id = backend.create_container(sandbox_id, cfg, workspace)
-                state = backend.inspect_status(container_id)
-                status = SandboxStatus.RUNNING if state == "running" else SandboxStatus.STOPPED
-            except SandboxError as exc:
-                error = str(exc)
-                status = SandboxStatus.ERROR
-                logger.warning(
-                    "sandbox_create_failed",
-                    sandbox_id=sandbox_id,
-                    agent_id=agent_id,
-                    error=error,
-                )
 
         finalized = sandbox.model_copy(update={"status": status, "container_id": container_id})
         with self._lock:
@@ -276,7 +274,7 @@ class SandboxManager:
         if sandbox.container_id is None:
             raise SandboxError(f"sandbox {sandbox_id} has no container")
         cmd = shlex.split(command) if isinstance(command, str) else list(command)
-        backend = self._get_backend()
+        backend = self._get_backend(sandbox.config)
         result = backend.exec_command(sandbox.container_id, cmd, sandbox.config.timeout)
         completed = result.model_copy(update={"sandbox_id": sandbox_id, "command": cmd})
         logger.info(
@@ -297,7 +295,7 @@ class SandboxManager:
         if sandbox.status is SandboxStatus.DESTROYED:
             return
         if sandbox.container_id is not None:
-            backend = self._get_backend()
+            backend = self._get_backend(sandbox.config)
             backend.remove_container(sandbox.container_id)
         destroyed = sandbox.model_copy(update={"status": SandboxStatus.DESTROYED})
         with self._lock:
