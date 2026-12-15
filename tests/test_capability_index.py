@@ -69,6 +69,10 @@ class FakeAdapter:
         self._contracts = {(c.ref.capability_id, c.ref.version): c for c in contracts}
         self._corrupt = corrupt
 
+    def add(self, contract: CapabilityContract) -> None:
+        """Publish a contract into the fake native registry after build."""
+        self._contracts[(contract.ref.capability_id, contract.ref.version)] = contract
+
     def list_refs(self) -> list[CapabilityRef]:
         return [c.ref for c in self._contracts.values()]
 
@@ -319,3 +323,92 @@ def test_result_to_dict_and_result_wrapper() -> None:
     assert d["tags"] == list(result.contract.tags)
     assert d["ref"] == result.contract.ref.to_dict()
     assert cs["summarize"].ref.to_dict()["capability_id"] == "summarize-docs"
+
+
+# --------------------------------------------------------------------------- #
+# C-3: lazy TTL rebuild (no registry hooks, no restart)
+# --------------------------------------------------------------------------- #
+
+
+def _ttl_index(now: list[float], ttl_s: float = 30) -> tuple[CapabilityIndex, FakeAdapter]:
+    adapter = FakeAdapter(
+        CapabilityType.SKILL,
+        [
+            _mk(
+                CapabilityType.SKILL,
+                "alpha",
+                "1.0.0",
+                name="Alpha",
+                description="alpha tool",
+                lifecycle="PUBLISHED",
+            )
+        ],
+    )
+    return CapabilityIndex([adapter], ttl_s=ttl_s, clock=lambda: now[0]), adapter
+
+
+def _extra_skill(cid: str, name: str) -> CapabilityContract:
+    return _mk(
+        CapabilityType.SKILL,
+        cid,
+        "1.0.0",
+        name=name,
+        description=f"{name} description",
+        lifecycle="PUBLISHED",
+    )
+
+
+def test_ttl_search_stale_before_expiry_found_after_without_restart() -> None:
+    now = [1000.0]
+    idx, adapter = _ttl_index(now, ttl_s=30)
+    idx.rebuild()
+    adapter.add(_extra_skill("beta", "Beta"))
+
+    now[0] = 1010.0  # within TTL: the built snapshot is still served
+    assert idx.search(CapabilityQuery(text="beta")) == []
+    assert idx.get(CapabilityRef(CapabilityType.SKILL, "beta", "1.0.0")) is None
+
+    now[0] = 1031.0  # TTL expired: search lazily rebuilds, no restart/hooks
+    hits = idx.search(CapabilityQuery(text="beta"))
+    assert [h.contract.ref.capability_id for h in hits] == ["beta"]
+
+
+def test_ttl_get_rebuilds_after_expiry() -> None:
+    now = [1000.0]
+    idx, adapter = _ttl_index(now, ttl_s=30)
+    idx.rebuild()
+    adapter.add(_extra_skill("gamma", "Gamma"))
+
+    now[0] = 1029.0
+    assert idx.get(CapabilityRef(CapabilityType.SKILL, "gamma", "1.0.0")) is None
+    now[0] = 1030.0  # exactly at the TTL boundary counts as expired
+    got = idx.get(CapabilityRef(CapabilityType.SKILL, "gamma", "1.0.0"))
+    assert got is not None and got.name == "Gamma"
+
+
+def test_ttl_defaults_to_30_and_zero_rebuilds_immediately() -> None:
+    adapter = FakeAdapter(CapabilityType.SKILL, [])
+    idx = CapabilityIndex([adapter])
+    assert idx.ttl_s == 30
+    idx.rebuild()
+    assert idx._built_at is not None
+
+    now = [500.0]
+    zero, zero_adapter = _ttl_index(now, ttl_s=0)
+    zero.rebuild()
+    zero_adapter.add(_extra_skill("delta", "Delta"))
+    hits = zero.search(CapabilityQuery(text="delta"))
+    assert [h.contract.ref.capability_id for h in hits] == ["delta"]
+
+
+def test_ttl_rejects_negative() -> None:
+    with pytest.raises(ValueError, match="ttl"):
+        CapabilityIndex([], ttl_s=-1)
+
+
+def test_ttl_never_built_index_stays_empty() -> None:
+    now = [1000.0]
+    idx, _adapter = _ttl_index(now, ttl_s=30)
+    now[0] = 5000.0
+    assert idx.search(CapabilityQuery(text="alpha")) == []
+    assert idx.get(CapabilityRef(CapabilityType.SKILL, "alpha", "1.0.0")) is None
