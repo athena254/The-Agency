@@ -127,6 +127,36 @@ export interface SubsystemAvailability {
   reason?: string | null
   detail?: string | null
   href?: string | null
+  /** Plain-English explanation from the server; preferred over `reason`. */
+  message?: string | null
+  /** Plain-English next step from the server, when there is one. */
+  fix?: string | null
+}
+
+/**
+ * Bare spaced phrase for a snake_case code/key ("prompt_library" →
+ * "prompt library"). The redundant "owner" marker is dropped when other
+ * words remain, so "owner_skill_read_unavailable" → "skill read
+ * unavailable" and "owner_unavailable" → "unavailable". A lone "owner"
+ * has nothing left after dropping the marker, so it is kept as "owner".
+ * Text that is not a snake_case code (already a sentence) is returned
+ * unchanged.
+ */
+export function humanizeCode(value: string): string {
+  const text = value.trim()
+  if (!/^[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*$/.test(text)) return text
+  const words = text.split('_').filter((word) => word.toLowerCase() !== 'owner')
+  return (words.length ? words : text.split('_')).join(' ').toLowerCase()
+}
+
+/** Sentence form of {@link humanizeCode}: "no_verified_channel_owner_mapping"
+ * → "No verified channel mapping." Plain sentences pass through unchanged. */
+export function humanizeReasonCode(code: string): string {
+  const text = code.trim()
+  if (!text || !/^[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*$/.test(text)) return text
+  const spaced = humanizeCode(text)
+  const sentence = spaced.charAt(0).toUpperCase() + spaced.slice(1)
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`
 }
 
 export interface OwnerCapabilities extends PilotCapabilitiesView {
@@ -138,19 +168,42 @@ export interface OwnerCapabilities extends PilotCapabilitiesView {
   availability?: Record<string, boolean | SubsystemAvailability>
 }
 
+export interface CapabilityState {
+  status: CapabilityStatus
+  /** Server `message` when present, else the humanized `reason`/`detail`. */
+  reason: string
+  message?: string | null
+  fix?: string | null
+  /** Original reason code, kept for a `title` attribute — never visible text. */
+  rawReason?: string | null
+}
+
+function resolvedReason(
+  value: SubsystemAvailability | undefined | null,
+  documentedReason: string,
+): Pick<CapabilityState, 'reason' | 'message' | 'fix' | 'rawReason'> {
+  const message = value?.message?.trim() ? value.message.trim() : null
+  const rawReason = value?.reason ?? value?.detail ?? null
+  return {
+    reason: message ?? (rawReason ? humanizeReasonCode(rawReason) : humanizeReasonCode(documentedReason)),
+    message,
+    fix: value?.fix?.trim() ? value.fix.trim() : null,
+    rawReason,
+  }
+}
+
 export function capabilityState(
   value: boolean | SubsystemAvailability | undefined | null,
   documentedReason: string,
-): { status: CapabilityStatus; reason: string } {
-  const reason = (v: SubsystemAvailability | undefined | null) =>
-    v?.reason ?? v?.detail ?? documentedReason
+): CapabilityState {
+  const reason = (v: SubsystemAvailability | undefined | null) => resolvedReason(v, documentedReason)
   if (value === undefined || value === null) {
-    return { status: 'Unavailable', reason: documentedReason }
+    return { status: 'Unavailable', ...reason(null) }
   }
   if (typeof value === 'boolean') {
     return value
       ? { status: 'Available', reason: 'Reported by the owner-pilot capability surface.' }
-      : { status: 'Unavailable', reason: documentedReason }
+      : { status: 'Unavailable', ...reason(null) }
   }
   const raw = String(value.status ?? '').toLowerCase()
   const known: Record<string, CapabilityStatus> = {
@@ -163,24 +216,24 @@ export function capabilityState(
     'cli only': 'CLI only',
     unavailable: 'Unavailable',
   }
-  if (known[raw]) return { status: known[raw], reason: reason(value) }
+  if (known[raw]) return { status: known[raw], ...reason(value) }
   if (value.enabled === false || value.available === false) {
-    return { status: 'Unavailable', reason: reason(value) }
+    return { status: 'Unavailable', ...reason(value) }
   }
-  if (value.cli_only) return { status: 'CLI only', reason: reason(value) }
-  if (value.requires_authority) return { status: 'Requires authority', reason: reason(value) }
-  if (value.read_only) return { status: 'Read only', reason: reason(value) }
+  if (value.cli_only) return { status: 'CLI only', ...reason(value) }
+  if (value.requires_authority) return { status: 'Requires authority', ...reason(value) }
+  if (value.read_only) return { status: 'Read only', ...reason(value) }
   if (value.enabled === true || value.available === true) {
-    return { status: 'Available', reason: reason(value) }
+    return { status: 'Available', ...reason(value) }
   }
-  return { status: 'Unavailable', reason: documentedReason }
+  return { status: 'Unavailable', ...reason(null) }
 }
 
 export function subsystemState(
   caps: OwnerCapabilities | undefined,
   keys: string[],
   documentedReason: string,
-): { status: CapabilityStatus; reason: string } {
+): CapabilityState {
   const map = { ...(caps?.subsystems ?? {}), ...(caps?.availability ?? {}) }
   for (const key of keys) {
     if (key in map) return capabilityState(map[key], documentedReason)
