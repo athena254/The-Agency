@@ -93,7 +93,7 @@ async function pickTwoParticipants(page: Page): Promise<RosterAgent[]> {
 async function describedByText(control: Locator): Promise<string> {
   return control.evaluate((element) => {
     const ids = (element.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean)
-    return ids.map((id) => element.ownerDocument.getElementById(id)?.textContent ?? '').join(' ')
+    return ids.map((id: string) => element.ownerDocument.getElementById(id)?.textContent ?? '').join(' ')
   })
 }
 
@@ -331,7 +331,7 @@ test('dialog trap: Settings minted-secret dialog traps Tab and Escape restores i
   await expect
     .poll(async () =>
       page.evaluate(() => {
-        const active = document.activeElement
+        const active = (globalThis as any).document.activeElement
         const label = (active?.getAttribute('aria-label') || active?.textContent || '').trim()
         return /new connection|create connection/i.test(label)
       }),
@@ -352,11 +352,12 @@ test('route change moves focus to main/h1 and sets "<Page> — Mission Control" 
 
   const focusedKind = () =>
     page.evaluate(() => {
-      const active = document.activeElement as HTMLElement | null
-      if (!active || active === document.body) return 'body'
+      const doc = (globalThis as any).document
+      const active: any = doc.activeElement
+      if (!active || active === doc.body) return 'body'
       if (active.id === 'main-content') return 'main'
       if (active.tagName === 'H1') return 'h1'
-      if (/^H[1-6]$/.test(active.tagName) && document.getElementById('main-content')?.contains(active)) {
+      if (/^H[1-6]$/.test(active.tagName) && doc.getElementById('main-content')?.contains(active)) {
         return 'main-heading'
       }
       return `${active.tagName}:${(active.getAttribute('aria-label') || active.textContent || '').trim().slice(0, 40)}`
