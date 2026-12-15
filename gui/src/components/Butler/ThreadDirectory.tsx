@@ -64,15 +64,56 @@ export function ThreadDirectory({
   const setDirectTarget = useButler((s) => s.setDirectTarget)
   const setNewConversationOpen = useButler((s) => s.setNewConversationOpen)
   const newConversationOpen = useButler((s) => s.newConversationOpen)
+  const butlerOpen = useButler((s) => s.open)
+  // Only the instance that initiated opening renders the modal portal. The
+  // store flag is global, but both a compact Butler directory and the page
+  // directory can be mounted at once — arming locally guarantees one portal.
+  const [modalArmed, setModalArmed] = useState(false)
+  const [createBusy, setCreateBusy] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
+  const openNewConversation = () => {
+    setCreateBusy(false)
+    setModalArmed(true)
+    setNewConversationOpen(true)
+  }
   const closeNewConversation = () => {
+    if (createBusy) return
+    setModalArmed(false)
     setNewConversationOpen(false)
     setDirectTarget(null)
   }
+  const handleCreated = (id: string) => {
+    setCreateBusy(false)
+    setModalArmed(false)
+    setNewConversationOpen(false)
+    setDirectTarget(null)
+    onSelect(id)
+    window.requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLElement>('[data-testid="thread-composer"], [data-testid="butler-composer"]')
+        ?.focus({ preventScroll: true })
+    })
+  }
   useModalDialog(dialogRef, {
-    active: newConversationOpen,
+    active: modalArmed,
     onEscape: closeNewConversation,
   })
+
+  // External closes (clearAll, another instance, sign-out) disarm this instance.
+  useEffect(() => {
+    if (!newConversationOpen) {
+      setModalArmed(false)
+      setCreateBusy(false)
+    }
+  }, [newConversationOpen])
+
+  // The Threads page no-selection pane only sets the global flag; the page
+  // instance claims it while the Butler window is not open. The compact
+  // instance never claims this way — it arms via its own handlers or the
+  // directTarget effect below.
+  useEffect(() => {
+    if (!compact && newConversationOpen && !butlerOpen) setModalArmed(true)
+  }, [compact, newConversationOpen, butlerOpen])
   const [localVisibility, setLocalVisibility] = useState<VisibilityFilter>('All accessible')
   const [params, setParams] = useSearchParams()
   const requestedVisibility = params.get('visibility') as VisibilityFilter | null
@@ -165,8 +206,13 @@ export function ThreadDirectory({
     if (match) {
       onSelect(match.id)
       setDirectTarget(null)
+      // No new conversation is needed; clear the flag so no instance claims it.
+      setNewConversationOpen(false)
     } else if (!threads.hasNextPage) {
       setNewConversationOpen(true)
+      // Exactly one instance arms: the compact directory when Butler is open,
+      // otherwise the page directory (the compact one is unmounted then).
+      if (compact || !butlerOpen) setModalArmed(true)
     }
   }, [
     directTarget,
@@ -176,6 +222,8 @@ export function ThreadDirectory({
     onSelect,
     setDirectTarget,
     setNewConversationOpen,
+    compact,
+    butlerOpen,
   ])
 
   const hasArchived = all.some(
@@ -229,8 +277,7 @@ export function ThreadDirectory({
             type="button"
             data-testid="thread-new"
             className="mc-btn mc-btn-primary w-full justify-center"
-            onClick={() => setNewConversationOpen(true)}
-            aria-expanded={newConversationOpen}
+            onClick={openNewConversation}
             aria-haspopup="dialog"
           >
             <Plus size={13} aria-hidden="true" /> New conversation
@@ -238,7 +285,7 @@ export function ThreadDirectory({
         </div>
       </div>
 
-      {newConversationOpen
+      {modalArmed
         ? createPortal(
             <div className="fixed inset-0 z-[var(--mc-z-overlay)] flex items-center justify-center p-4">
               <div className="mc-overlay" onClick={closeNewConversation} aria-hidden="true" />
@@ -251,12 +298,9 @@ export function ThreadDirectory({
               >
                 <NewConversation
                   compact={compact}
-                  onCreated={(id) => {
-                    setNewConversationOpen(false)
-                    setDirectTarget(null)
-                    onSelect(id)
-                  }}
+                  onCreated={handleCreated}
                   onCancel={closeNewConversation}
+                  onBusyChange={(busy) => setCreateBusy(busy)}
                 />
               </div>
             </div>,
@@ -370,7 +414,7 @@ export function ThreadDirectory({
                     <button
                       type="button"
                       className="mc-btn mc-btn-primary"
-                      onClick={() => setNewConversationOpen(true)}
+                      onClick={openNewConversation}
                       aria-haspopup="dialog"
                     >
                       <Plus size={13} aria-hidden="true" /> Start a conversation

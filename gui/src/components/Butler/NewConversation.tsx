@@ -22,10 +22,12 @@ export function NewConversation({
   compact,
   onCreated,
   onCancel,
+  onBusyChange,
 }: {
   compact: boolean
   onCreated: (threadId: string) => void
   onCancel: () => void
+  onBusyChange?: (busy: boolean) => void
 }) {
   const token = useAuth((s) => s.ownerToken)
   const csrf = useCsrf()
@@ -67,6 +69,7 @@ export function NewConversation({
   const create = async () => {
     if (!ready) return
     setBusy(true)
+    onBusyChange?.(true)
     setError(null)
     setReplayed(false)
     const name =
@@ -93,6 +96,7 @@ export function NewConversation({
       )
     } finally {
       setBusy(false)
+      onBusyChange?.(false)
     }
   }
 
@@ -112,10 +116,12 @@ export function NewConversation({
         <h3
           id={compact ? 'butler-new-conversation-title' : 'page-new-conversation-title'}
           className="mc-card-title flex-1"
+          tabIndex={-1}
+          data-autofocus
         >
           New conversation
         </h3>
-        <button type="button" className="mc-btn" onClick={onCancel}>
+        <button type="button" className="mc-btn" onClick={onCancel} disabled={busy}>
           Cancel
         </button>
       </div>
