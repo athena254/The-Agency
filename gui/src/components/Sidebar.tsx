@@ -74,7 +74,7 @@ function NavGroups({ onNavigate }: { onNavigate?: () => void }) {
     <>
       {NAV_GROUPS.map((group) => (
         <div key={group.label} className="mb-4">
-          <div className="mc-label px-2 pb-1.5">{group.label}</div>
+          <div className="mc-meta px-2 pb-1.5">{group.label}</div>
           <ul className="space-y-0.5">
             {group.items.map((item) => (
               <li key={item.to}>
@@ -96,7 +96,7 @@ function NavGroups({ onNavigate }: { onNavigate?: () => void }) {
                   {item.locked ? (
                     <span className="inline-flex items-center gap-1 text-amber">
                       <Lock size={10} aria-hidden="true" />
-                      <span className="mc-label text-amber">{item.gate ?? 'Locked'}</span>
+                      <span className="mc-meta text-amber">{item.gate ?? 'Locked'}</span>
                     </span>
                   ) : null}
                 </NavLink>
@@ -150,10 +150,10 @@ function SidebarContent({
           <Crosshair size={16} className="text-signal-strong" aria-hidden="true" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-semibold tracking-tight text-text-1">
+          <div className="truncate mc-text-base font-semibold tracking-tight text-text-1">
             Mission Control
           </div>
-          <div className="mc-label">Agency Console</div>
+          <div className="mc-meta">Agency Console</div>
         </div>
         {onClose ? (
           <button
@@ -172,13 +172,13 @@ function SidebarContent({
       </nav>
 
       <div className="border-t border-line px-4 py-3" aria-live="polite">
-        <div className="mc-label">Runtime</div>
+        <div className="mc-meta">Runtime</div>
         <div className="mt-1 flex items-center gap-2 text-xs text-text-2">
           <span className={`mc-status-dot flex-none ${runtime.tone}`} aria-hidden="true" />
           <span className="sr-only">{runtime.label}</span>
           Local prototype
         </div>
-        <div className="mc-value mt-0.5 text-[10.5px] text-text-3">{runtime.text}</div>
+        <div className="mc-value mt-0.5 mc-text-2xs text-text-3">{runtime.text}</div>
       </div>
     </>
   )
@@ -250,10 +250,10 @@ export function Topbar({
         <Menu size={16} aria-hidden="true" />
       </button>
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-[15px] font-semibold tracking-tight text-text-1">
+        <h1 className="truncate mc-text-15 font-semibold tracking-tight text-text-1">
           {title}
         </h1>
-        {subtitle ? <div className="mc-label mt-0.5 truncate">{subtitle}</div> : null}
+        {subtitle ? <div className="mc-meta mt-0.5 truncate">{subtitle}</div> : null}
       </div>
       <div className="flex flex-none items-center gap-2">
         <WorkspaceSelector />
@@ -261,7 +261,7 @@ export function Topbar({
           className={`mc-status-dot ${tokenVerified ? 'bg-green' : 'bg-amber'}`}
           aria-hidden="true"
         />
-        <span className="mc-label hidden sm:inline">
+        <span className="mc-meta hidden sm:inline">
           {tokenVerified
             ? 'Owner token · verified'
             : token

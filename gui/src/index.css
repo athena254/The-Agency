@@ -59,10 +59,12 @@
     --mc-space-10: 40px;
     --mc-space-12: 48px;
 
+    --mc-text-2xs: 10.5px;
     --mc-text-xs: 11px;
     --mc-text-sm: 12px;
     --mc-text-base: 13px;
     --mc-text-md: 14px;
+    --mc-text-15: 15px;
     --mc-text-lg: 16px;
     --mc-text-xl: 20px;
     --mc-text-2xl: 26px;
@@ -181,13 +183,29 @@
     color: var(--color-text-3);
   }
 
+  /* mc-label is reserved for field labels (<label>, <legend>); mc-meta is
+     the same tier for non-field meta text (table headers, counts, eyebrows). */
   .mc-label {
     font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-size: var(--mc-text-2xs);
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--color-text-3);
   }
+
+  .mc-meta {
+    font-family: var(--font-mono);
+    font-size: var(--mc-text-2xs);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-text-3);
+  }
+
+  /* Type-token utilities backed by the --mc-text-* scale (no arbitrary px). */
+  .mc-text-2xs { font-size: var(--mc-text-2xs); }
+  .mc-text-xs { font-size: var(--mc-text-xs); }
+  .mc-text-base { font-size: var(--mc-text-base); }
+  .mc-text-15 { font-size: var(--mc-text-15); }
 
   .mc-value {
     font-family: var(--font-mono);
@@ -205,8 +223,8 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-height: 30px;
-    padding: 6px 12px;
+    min-height: 40px;
+    padding: 8px 12px;
     font-family: var(--font-mono);
     font-size: var(--mc-text-sm);
     letter-spacing: 0.02em;
@@ -252,8 +270,10 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 30px;
-    height: 30px;
+    min-width: 40px;
+    min-height: 40px;
+    width: 40px;
+    height: 40px;
     flex: none;
     color: var(--color-text-2);
     background: transparent;
@@ -312,11 +332,20 @@
     cursor: not-allowed;
   }
 
+  /* Toast dismiss is a transient floating target — 44px hit area. */
+  .mc-toast-dismiss {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   .mc-input,
   .mc-select,
   .mc-textarea {
     width: 100%;
-    padding: 7px 10px;
+    min-height: 40px;
+    padding: 8px 10px;
     font-family: var(--font-mono);
     font-size: var(--mc-text-base);
     color: var(--color-text-1);

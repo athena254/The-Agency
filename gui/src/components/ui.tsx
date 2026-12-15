@@ -8,7 +8,7 @@
   maps live in components/tones.ts; the toast store in components/toast.ts.
 */
 
-import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react'
 import { BADGE_TONES, DOT_TONES, stateTone, type Tone } from './tones'
 import { useToastStore } from './toast'
@@ -140,16 +140,37 @@ export function Row({
     return (
       <div className="flex flex-col gap-1">
         <dt className="mc-label">{label}</dt>
-        <dd className="mc-value text-[11.5px] text-text-1">{content}</dd>
+        <dd className="mc-value mc-text-xs text-text-1">{content}</dd>
       </div>
     )
   }
   return (
     <div className="flex items-center justify-between gap-3">
       <dt className="mc-label">{label}</dt>
-      <dd className="mc-value text-[11.5px] text-text-1">{content}</dd>
+      <dd className="mc-value mc-text-xs text-text-1">{content}</dd>
     </div>
   )
+}
+
+/**
+ * Panel with named padding variants — the one place panel padding is
+ * decided: `plain` (no padding, headers/dividers inside), `padded` (p-5),
+ * `section` (px-5 py-4), `toolbar` (px-4 py-3). Pages must not sprinkle
+ * ad-hoc p-5 / px-5 py-4 combinations on `.mc-panel` any more.
+ */
+export function Panel({
+  as: Tag = 'section',
+  variant = 'plain',
+  className,
+  ...rest
+}: {
+  as?: 'section' | 'div'
+  variant?: 'plain' | 'padded' | 'section' | 'toolbar'
+  className?: string
+} & Omit<HTMLAttributes<HTMLElement>, 'className'>) {
+  const padding =
+    variant === 'padded' ? 'p-5' : variant === 'section' ? 'px-5 py-4' : variant === 'toolbar' ? 'px-4 py-3' : ''
+  return <Tag className={`mc-panel${padding ? ` ${padding}` : ''}${className ? ` ${className}` : ''}`} {...rest} />
 }
 
 /** Page header — moved out of Memories.tsx where it was mis-homed. */
@@ -612,7 +633,7 @@ export function ToastRegion() {
             <span className="min-w-0 flex-1 text-xs">{toast.text}</span>
             <button
               type="button"
-              className="mc-icon-btn h-6 w-6 flex-none"
+              className="mc-icon-btn mc-toast-dismiss flex-none"
               onClick={() => dismiss(toast.id)}
               aria-label="Dismiss notification"
             >

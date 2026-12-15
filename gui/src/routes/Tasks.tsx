@@ -751,7 +751,7 @@ export function TasksPage() {
                 </button>
               ) : (
                 <div className="mc-panel-raised p-3">
-                  <div className="mc-label mb-1">Reviewable draft</div>
+                  <div className="mc-meta mb-1">Reviewable draft</div>
                   <p className="whitespace-pre-wrap text-xs text-text-1">{draftMessage}</p>
                   <div className="mt-3 flex gap-2">
                     <button type="button" className="mc-btn mc-btn-primary" disabled={busy} onClick={() => void sendDraft()}>
@@ -815,15 +815,15 @@ export function TasksPage() {
                 <caption className="sr-only">Incoming work requests awaiting review</caption>
                 <thead>
                   <tr className="border-b border-line">
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Requested by</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Source</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Task class</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Goal</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Proposed destination</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Scope</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Submitted</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Decision</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal"><span className="sr-only">Review</span></th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Requested by</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Source</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Task class</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Goal</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Proposed destination</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Scope</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Submitted</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Decision</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal"><span className="sr-only">Review</span></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -852,7 +852,7 @@ export function TasksPage() {
                       <td className="px-2 py-2">
                         <button
                           type="button"
-                          className="mc-btn min-h-11"
+                          className="mc-btn"
                           aria-label={`Review incoming request ${item.id}`}
                           onClick={() => {
                             setParam('task', null)
@@ -915,7 +915,7 @@ export function TasksPage() {
             <section key={group.key} className="mc-panel overflow-hidden" aria-label={group.label}>
               <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
                 <h3 className="mc-card-title">{group.label}</h3>
-                <span className="mc-label">
+                <span className="mc-meta">
                   {limited ? 'Loaded' : ''} {group.items.length}
                 </span>
               </div>
@@ -957,7 +957,7 @@ export function TasksPage() {
                           {card.stopRequested ? <Badge tone="amber">Stop requested</Badge> : null}
                         </div>
                         {card.reason || card.outcome ? (
-                          <p className="mt-1 text-[11px] text-amber">
+                          <p className="mt-1 mc-text-xs text-amber">
                             {card.reason ?? card.outcome}
                           </p>
                         ) : null}
@@ -1059,14 +1059,14 @@ export function TasksPage() {
             </dl>
 
             <div className="mt-4 border-t border-line pt-4">
-              <div className="mc-label mb-1">{selected.source === 'planning' ? 'Owner notes' : 'Execution output'}</div>
+              <div className="mc-meta mb-1">{selected.source === 'planning' ? 'Owner notes' : 'Execution output'}</div>
               <div className="whitespace-pre-wrap rounded-control border border-line bg-ink-1 px-3 py-2 text-xs text-text-1">
                 {selected.excerpt ?? 'No notes or output reported.'}
               </div>
             </div>
 
             <div className="mt-4 border-t border-line pt-4">
-              <div className="mc-label mb-1">Timeline</div>
+              <div className="mc-meta mb-1">Timeline</div>
               <p className="mc-caption">
                 {planningById.get(selected.id)?.timeline?.length
                   ? planningById.get(selected.id)?.timeline?.map((event) => `${event.at} ${event.summary}`).join(' · ')
@@ -1075,7 +1075,7 @@ export function TasksPage() {
             </div>
 
             <div className="mt-4 border-t border-line pt-4">
-              <div className="mc-label mb-1">Verification (separate from execution)</div>
+              <div className="mc-meta mb-1">Verification (separate from execution)</div>
               {selected.source === 'execution' ? (
                 verification.isPending ? (
                   <LoadingBlock label="Loading verification…" />
@@ -1099,7 +1099,7 @@ export function TasksPage() {
             </div>
 
             <div className="mt-4 border-t border-line pt-4">
-              <div className="mc-label mb-2">Links</div>
+              <div className="mc-meta mb-2">Links</div>
               <ul className="flex flex-wrap gap-3 text-xs">
                 {selected.threadId ? <li><Link className="mc-link" to={`/threads?thread=${encodeURIComponent(selected.threadId)}`}>Thread</Link></li> : null}
                 {selected.threadId && runsAvailable ? <li><Link className="mc-link" to={`/threads?thread=${encodeURIComponent(selected.threadId)}`}>Runs</Link></li> : null}
@@ -1125,7 +1125,7 @@ export function TasksPage() {
 
             {selected.source === 'execution' && runsAvailable && selected.threadId ? (
               <div className="mt-4 border-t border-line pt-4">
-                <div className="mc-label mb-1">Collaboration runs (scoped to this thread)</div>
+                <div className="mc-meta mb-1">Collaboration runs (scoped to this thread)</div>
                 {selectedRuns.isPending ? (
                   <LoadingBlock label="Loading run summaries…" />
                 ) : selectedRuns.error ? (
@@ -1185,7 +1185,7 @@ export function TasksPage() {
                   {selectedIncoming.id} · {selectedIncoming.work_type ?? 'Task class not reported'}
                 </p>
               </div>
-              <button type="button" className="mc-btn min-h-11" onClick={closeIncoming}>Close details</button>
+              <button type="button" className="mc-btn" onClick={closeIncoming}>Close details</button>
             </div>
 
             <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
@@ -1206,14 +1206,14 @@ export function TasksPage() {
             </dl>
 
             <div className="mt-4 border-t border-line pt-4">
-              <div className="mc-label mb-1">Goal</div>
+              <div className="mc-meta mb-1">Goal</div>
               <p className="whitespace-pre-wrap text-xs text-text-1">{selectedIncoming.goal ?? 'No goal reported.'}</p>
-              <div className="mc-label mb-1 mt-3">Scope</div>
+              <div className="mc-meta mb-1 mt-3">Scope</div>
               <p className="whitespace-pre-wrap text-xs text-text-1">{selectedIncoming.scope ?? 'No scope reported.'}</p>
             </div>
 
             <div className="mt-4 border-t border-line pt-4">
-              <div className="mc-label mb-2">Primary linked work</div>
+              <div className="mc-meta mb-2">Primary linked work</div>
               {primaryDestination(selectedIncoming) ? (
                 <ul className="flex flex-wrap gap-3 text-xs">
                   <li>
@@ -1236,7 +1236,7 @@ export function TasksPage() {
 
             {!selectedIncoming.decision ? (
               <div className="mt-4 border-t border-line pt-4">
-                <div className="mc-label mb-2">Decision</div>
+                <div className="mc-meta mb-2">Decision</div>
                 {canDecideIncoming ? (
                   decisionDraft ? (
                     <div className="mc-panel-raised p-3">
@@ -1257,7 +1257,7 @@ export function TasksPage() {
                       <div className="mt-2 flex flex-wrap gap-2">
                         <button
                           type="button"
-                          className="mc-btn mc-btn-primary min-h-11"
+                          className="mc-btn mc-btn-primary"
                           disabled={
                             busy ||
                             (decisionDraft.decision !== 'accept' && !decisionReason.trim())
@@ -1272,7 +1272,7 @@ export function TasksPage() {
                         >
                           {busy ? 'Recording…' : `Confirm ${decisionDraft.decision.replace(/_/g, ' ')}`}
                         </button>
-                        <button type="button" className="mc-btn min-h-11" onClick={() => setDecisionDraft(null)}>
+                        <button type="button" className="mc-btn" onClick={() => setDecisionDraft(null)}>
                           Cancel
                         </button>
                       </div>
@@ -1281,21 +1281,21 @@ export function TasksPage() {
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        className="mc-btn mc-btn-primary min-h-11"
+                        className="mc-btn mc-btn-primary"
                         onClick={() => { setDecisionDraft({ item: selectedIncoming, decision: 'accept' }); setDecisionReason('') }}
                       >
                         Accept
                       </button>
                       <button
                         type="button"
-                        className="mc-btn min-h-11"
+                        className="mc-btn"
                         onClick={() => { setDecisionDraft({ item: selectedIncoming, decision: 'request_clarification' }); setDecisionReason('') }}
                       >
                         Request clarification
                       </button>
                       <button
                         type="button"
-                        className="mc-btn min-h-11"
+                        className="mc-btn"
                         onClick={() => { setDecisionDraft({ item: selectedIncoming, decision: 'decline' }); setDecisionReason('') }}
                       >
                         Decline
@@ -1313,11 +1313,11 @@ export function TasksPage() {
                 <Notice tone="warning">
                   409 — this request changed on the server. Review the refreshed version and reapply; no decision was sent twice.
                   {staleDecision.item?.decision ? null : staleDecision.item ? (
-                    <button type="button" className="mc-btn ml-2 min-h-11" disabled={busy} onClick={() => void reapplyDecision()}>
+                    <button type="button" className="mc-btn ml-2" disabled={busy} onClick={() => void reapplyDecision()}>
                       Reapply decision
                     </button>
                   ) : (
-                    <button type="button" className="mc-btn ml-2 min-h-11" onClick={() => void incoming.refetch()}>
+                    <button type="button" className="mc-btn ml-2" onClick={() => void incoming.refetch()}>
                       Refresh request
                     </button>
                   )}

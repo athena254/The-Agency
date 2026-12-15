@@ -14,7 +14,7 @@ import {
   type ChannelThread,
   type ConversationThread,
 } from '../../api/conversation'
-import { EmptyState, LoadingBlock } from '../ui'
+import { Badge, EmptyState, LoadingBlock } from '../ui'
 import { useAuth } from '../../stores/auth'
 import { useButler } from '../../stores/butler'
 import { ChannelNotice } from './ChannelNotice'
@@ -356,8 +356,8 @@ export function ThreadDirectory({
                           <span className="min-w-0 flex-1 truncate text-sm text-text-1">
                             {thread.title}
                           </span>
-                          <span className="mc-badge flex-none">{visibleKind(thread)}</span>
-                          <span className="mc-badge flex-none">{visibilityLabel(thread)}</span>
+                          <Badge className="flex-none">{visibleKind(thread)}</Badge>
+                          <Badge className="flex-none">{visibilityLabel(thread)}</Badge>
                         </div>
                         {participants.length ? (
                           <div className="mc-caption mt-1 truncate">

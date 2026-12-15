@@ -674,9 +674,9 @@ export function CalendarPage() {
                         onKeyDown={(event) => gridKeyDown(event, day)}
                         onFocus={() => setFocusOverride(day)}
                       >
-                        <span className="mc-value text-[11px] text-text-2">{Number(day.slice(-2))}</span>
+                        <span className="mc-value mc-text-xs text-text-2">{Number(day.slice(-2))}</span>
                         {(byDate.get(day) ?? []).slice(0, 3).map((entry) => (
-                          <span key={`${entry.source}-${entry.id}`} className="w-full truncate text-[10.5px] text-text-1">{entry.title}</span>
+                          <span key={`${entry.source}-${entry.id}`} className="w-full truncate mc-text-2xs text-text-1">{entry.title}</span>
                         ))}
                         {(byDate.get(day) ?? []).length > 3 ? (
                           <span className="mc-caption" aria-label="More entries">More ({(byDate.get(day) ?? []).length - 3})</span>
@@ -689,7 +689,7 @@ export function CalendarPage() {
             ))}
           </div>
           <div className="mt-3 border-t border-line pt-3">
-            <h4 className="mc-label mb-2">Agenda for {date}</h4>
+            <h4 className="mc-card-title mb-2">Agenda for {date}</h4>
             {(byDate.get(date) ?? []).length === 0 ? (
               <p className="mc-caption">No entries for this date.</p>
             ) : (
@@ -706,7 +706,7 @@ export function CalendarPage() {
               .sort(([a], [b]) => a.localeCompare(b))
               .map(([day, dayEntries]) => (
                 <div key={day} className="border-b border-line last:border-b-0">
-                  <h4 className="mc-label px-4 py-2">{day}</h4>
+                  <h4 className="mc-card-title px-4 py-2">{day}</h4>
                   <ul className="divide-y divide-line px-2 pb-2">
                     {dayEntries.map((entry) => <li key={`${entry.source}-${entry.id}`}>{entryView(entry)}</li>)}
                   </ul>

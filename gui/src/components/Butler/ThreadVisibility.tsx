@@ -15,7 +15,7 @@ import { isPilotAuthFailure, pilotErrorMessage, useCsrf } from '../../api/pilot'
 import { PilotError, useAuth } from '../../stores/auth'
 import { useButler } from '../../stores/butler'
 import { scopeKey, useScope, useWorkspaceContext } from './queries'
-import { useModalDialog } from '../ui'
+import { Badge, useModalDialog } from '../ui'
 import { sharedIds, viewerDescription, visibilityLabel } from './labels'
 
 type Target = 'private' | 'workspace' | 'members'
@@ -118,7 +118,7 @@ export function ThreadVisibility({ thread }: { thread: ConversationThread }) {
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-line bg-ink-2 px-3 py-1.5" data-testid="thread-visibility-control">
       <span className="mc-label">Visibility</span>
-      <span className="mc-badge">{current}</span>
+      <Badge>{current}</Badge>
       <span className="mc-caption min-w-0 flex-1 truncate" title={sharedNames.join(', ')}>
         {viewerDescription(thread, context)}
       </span>
