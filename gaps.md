@@ -1244,3 +1244,109 @@ Whether to switch the main LLM to a faster model or raise the task budget; wheth
 to implement a process sandbox or require Docker; whether to enable `web_fetch`
 (policy B-05) or keep it disabled; whether Google models should replace CrowLLM.
 Do not enable beta ingress or bypass audit/policy/sandbox.
+
+## Frontend inventory — GUI vs backend (2026-12-15)
+
+Verified by three parallel inventories (Frontend Developer page audit,
+architect backend route surface, Section 508 a11y/design critique) against
+`gui/` + prototype/butler/api surfaces. Topology: 14 SPA routes defined once
+(`gui/src/App.tsx`) driving router + sidebar; pilot/owner surface is ~90%
+covered. The gaps are concentrated in five places. (Branch `ecc/mc-frontend`
+MC-5/MC-P1a fixes are flagged [branch] where they already address an item;
+that branch also still needs a rebuilt committed static bundle before merge,
+or the server keeps serving the old UI.)
+
+**Missing UI entirely (backend ready, no screen):**
+
+- **Inventories page** — `GET /api/pilot/inventories/{blueprints,prompts,workflows}`
+  exist with real registry reads; no client, no page. Settings copy wrongly
+  still says "no owner read contract".
+- **Channel conversations** — `GET /api/pilot/channels/threads/{id}/messages`
+  and `POST …/relay` have no caller; `fetchChannelThreads` is defined but
+  never imported; `ChannelNotice` is a dead component. Verified channel
+  threads list in the directory but cannot be opened or answered.
+- **Human workspace sign-in** — `POST/DELETE /api/workspaces/session` never
+  called anywhere in `gui/src`. The whole cookie-session surface (directory,
+  shares, context, visibility) is dead unless a cookie is planted out-of-band;
+  `useWorkspaces` is wrongly gated on the owner token, and Settings fetches
+  workspace context with the Bearer client against a cookie-only endpoint.
+- **Memory approve** — `POST /records/{id}/approve` wired in the API client
+  types but never invoked; Memories can propose/revise/withdraw, never publish.
+- **Run detail view** — `GET /threads/{id}/runs/{run_id}?after=` exists; UI
+  links raw JSON in a new tab instead of rendering run events.
+- **Forge evidence by ID** — backend endpoint exists; main-tree UI links dead-end
+  (`/evidence?evidence=` without required `job_id`). [branch fixes]
+- **Calculator task submission** — client function exists, zero callers.
+- **Workspace members admin + resources browser** — `POST/DELETE …/members`,
+  `GET …/shares`, `GET …/resources*` unused (backend exists, in-memory store).
+
+**Broken/mismatched calls (wrong shapes, silent fallbacks):**
+
+- Forge approval/delivery normalizers read flat fields off `{record}`/`{receipt}`
+  envelopes — every field null, panels render dashes and discard the real
+  `available/reason` signal. Not fixed on branch.
+- `can_message`/`message_unavailable_reason` read by the GUI do not exist on
+  backend `AgentView` — Agents "Message" button can never enable and direct
+  conversations cannot start from Agents, despite `direct_chat=True` hardcoded.
+- History `_job_view` sends `worker/candidate_sha` and no `title`; UI reads
+  `title/trace.worker` — rows show ID slices and `—`.
+- `firstRecord` 404-swallow pattern masked the MC-5 attempts bug indefinitely
+  [branch fixes attempts]; same pattern wraps approval/delivery.
+- Phantom `PATCH /threads/{id}/visibility` called by GUI — no such route
+  (workspace-share branch is the real one).
+- Forge submit form never sends `test_paths/scope/authorize_code/language` —
+  code-scope authorization is impossible from the UI.
+- Capabilities truthfulness: backend hardcodes `skills/evidence: False` while
+  those pages work, and `True` for several subsystems unconditionally; Settings
+  first-key-wins masking hides channels/blueprints/skills/audit states behind
+  `butler/agents/tools/evidence` rows.
+
+**Auth/topology blockers (backend decisions, not just UI):**
+
+- `/v1/*` (port 8000 app) is not mounted by the prototype app serving the SPA;
+  Lattice works only via the Vite dev proxy in development. Production needs a
+  governed proxy/mount or a Lattice availability probe.
+- Machine-intake routes (`/api/agent-intake/v1/*`) are unreachable in pilot
+  mode (owner middleware rejects `agi_` tokens, machine auth rejects owner
+  tokens) — needs a deliberate middleware exemption decision.
+- Three credential systems (owner Bearer, human cookie, peer grant) with no
+  unifying UI state; token *presence* was presented as "verified/Connected"
+  in three places [branch unifies on a real fetch]. Capabilities map and
+  Settings documented-status override compound the dishonesty [branch: Settings
+  half].
+- Transport cap: owner writes >32 KB rejected at guard while memory schema
+  allows 100K `body_md` — large publishes fail at the boundary despite passing
+  validation, with an unhelpful error.
+
+**A11y / design-system debt (Operate mode; branch fixes drawer+verified):**
+
+- Serious: task/incoming drawers and 4 other `aria-modal` dialogs have no
+  focus trap/entry/restore (ButlerHost sheet is the one correct pattern);
+  tab widgets on Forge/Memories lack the APG contract (Agents is correct);
+  route change never moves focus or sets `document.title`; zero form-error
+  association (`aria-invalid`/`aria-describedby` absent app-wide); pending
+  queries render as empty on Dashboard-class panels.
+- Moderate: silent disabled buttons with no discoverable reason; truncated
+  IDs/hashes recoverable only by mouse hover; token-system bypass pervasive
+  (arbitrary 10.5–13px text sizes, mixed panel padding, off-token shadows);
+  duplicated primitives/`mc-badge` bypass; `mc-label` overloaded as eyebrow +
+  table header + nav group; selected tab wears primary-action style; wide
+  tables force 2D scroll at 320px with no focusable region/sticky column;
+  30px default targets with `min-h-11` islands instead of token fix; live-region
+  sprawl + unmounting toasts; reduced-motion turns spinners into strobes;
+  endpoint/jargon copy exposed raw (peer authority, cursor, SHA, IANA).
+- Strengths to keep: focus-visible ring, skip link, table captions/scopes,
+  honest empty/`not reported` copy, single icon set, no gradient/emoji slop.
+  Axe currently covers 4/14 routes at critical/serious only; no keyboard-journey
+  tests on main outside the branch drawer test.
+
+**Deliberately not in the browser (keep out):** forge approve/decide, ship/
+remote-merge/GitHub release, deploy/promote, `-yolo`, consensus signing,
+unsigned/synthesized ballots, peer-grant actuation and bridge execute,
+using machine (`agi_`) credentials from the browser, holding the MCP token.
+The UI renders those receipts read-only — correct by design.
+
+**Static bundle:** main bundle matches main `gui/src` today; the risk is
+merge-time: any UI merge without `npm run build` + committing
+`static/mission-control/` silently serves the old UI. Needs a CI freshness
+check (build + `git diff --exit-code` on the bundle).
