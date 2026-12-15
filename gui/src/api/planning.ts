@@ -135,10 +135,12 @@ export interface SubsystemAvailability {
 
 /**
  * Bare spaced phrase for a snake_case code/key ("prompt_library" →
- * "prompt library"). The redundant "owner" marker is dropped, so
- * "owner_skill_read_unavailable" → "skill read unavailable" and
- * "owner_unavailable" → "unavailable". Text that is not a snake_case
- * code (already a sentence) is returned unchanged.
+ * "prompt library"). The redundant "owner" marker is dropped when other
+ * words remain, so "owner_skill_read_unavailable" → "skill read
+ * unavailable" and "owner_unavailable" → "unavailable". A lone "owner"
+ * has nothing left after dropping the marker, so it is kept as "owner".
+ * Text that is not a snake_case code (already a sentence) is returned
+ * unchanged.
  */
 export function humanizeCode(value: string): string {
   const text = value.trim()

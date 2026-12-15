@@ -363,6 +363,10 @@ export function SettingsPage() {
         entry.state.message ??
           humanizeReasonCode(entry.state.rawReason ?? entry.state.reason),
       )
+    // Distinct primary sentences across entries, in reported-key order, so
+    // no unavailable key's explanation is dropped and duplicates collapse.
+    const distinctPrimariesOf = (entries: typeof states) =>
+      Array.from(new Set(entries.map((entry) => primaryOf(entry))))
     const fixOf = (entries: typeof states) =>
       entries.find((entry) => entry.state.fix)?.state.fix ?? null
     const rawOf = (entries: typeof states) =>
@@ -374,7 +378,7 @@ export function SettingsPage() {
     if (unavailable.length > 0) {
       return {
         status: 'Unavailable' as CapabilityStatus,
-        reason: primaryOf(pick(unavailable)),
+        reason: distinctPrimariesOf(unavailable).join(' '),
         fix: fixOf(unavailable),
         missingNote,
         rawReason: rawOf(unavailable),
@@ -395,10 +399,12 @@ export function SettingsPage() {
         entry.state.status === 'Requires authority' || entry.state.status === 'CLI only',
     )
     if (authority.length > 0) {
-      const entry = pick(authority)
+      // Status comes from the first authority/CLI entry (existing
+      // precedence); pick() may only choose which entry's message/fix text
+      // is shown, never which status wins.
       return {
-        status: entry.state.status,
-        reason: primaryOf(entry),
+        status: authority[0].state.status,
+        reason: primaryOf(pick(authority)),
         fix: fixOf(authority),
         missingNote,
         rawReason: rawOf(authority),
@@ -1401,7 +1407,7 @@ export function SettingsPage() {
           <div className="mb-3 flex flex-wrap gap-2">
             {summaryChips.map((chip) => (
               <Badge key={chip.label} tone={chip.tone}>
-                {chip.dot} {chip.count} {chip.label}
+                <span aria-hidden="true">{chip.dot}</span> {chip.count} {chip.label}
               </Badge>
             ))}
           </div>
@@ -1436,6 +1442,7 @@ export function SettingsPage() {
                       {result.reason}
                       {result.fix ? <span className="text-text-2"> {sentence(result.fix)}</span> : null}
                       {result.missingNote ? <span className="text-text-2"> {result.missingNote}</span> : null}
+                      {result.rawReason ? <span className="sr-only"> Raw reason code: {result.rawReason}.</span> : null}
                     </td>
                     <td className="px-2 py-2 text-xs">
                       {row.external ? (
@@ -1458,7 +1465,7 @@ export function SettingsPage() {
             <ul className="flex flex-wrap gap-3">
               {chatStates.map((item) => (
                 <li key={item.key} className="text-xs text-text-2">
-                  <span title={item.key}>{item.label}</span>: <Badge tone={item.state.status === 'Available' ? 'green' : 'muted'}>{item.state.status}</Badge>
+                  <span title={item.key}>{item.label}<span className="sr-only"> Raw key: {item.key}.</span></span>: <Badge tone={item.state.status === 'Available' ? 'green' : 'muted'}>{item.state.status}</Badge>
                 </li>
               ))}
             </ul>
