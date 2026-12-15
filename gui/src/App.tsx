@@ -20,6 +20,7 @@ import { MemoriesPage } from './routes/Memories'
 import { ObservabilityPage } from './routes/Observability'
 import { EvidencePage } from './routes/Evidence'
 import { SkillsPage } from './routes/Skills'
+import { InventoriesPage } from './routes/Inventories'
 import { LatticePage } from './routes/Lattice'
 import { ForgePage } from './routes/Forge'
 import { SettingsPage } from './routes/Settings'
@@ -75,6 +76,12 @@ const PAGES: { path: string; title: string; subtitle: string; element: ReactNode
     title: 'Skills',
     subtitle: 'Capability registry · read-only',
     element: <SkillsPage />,
+  },
+  {
+    path: '/inventories',
+    title: 'Inventories',
+    subtitle: 'Blueprints, prompts and workflows · read-only',
+    element: <InventoriesPage />,
   },
   {
     path: '/lattice',
