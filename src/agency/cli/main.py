@@ -171,12 +171,39 @@ def start(
     daemon: bool = typer.Option(False, "--daemon/--foreground", help="Run detached in background."),
     log_level: str = typer.Option("info", "--log-level", help="Uvicorn log level."),
     workers: int = typer.Option(1, "--workers", min=1, help="Uvicorn worker processes."),
+    tls_certfile: Path | None = typer.Option(None, "--tls-certfile", help="TLS certificate chain."),  # noqa: B008
+    tls_keyfile: Path | None = typer.Option(None, "--tls-keyfile", help="TLS private key."),  # noqa: B008
 ) -> None:
     """Launch the Agency API server."""
     try:
         host = require_loopback_bind_host(host)
     except ValueError:
         _fail(LOOPBACK_BIND_ERROR)
+    # Deferred import: butler.cli must not be pulled in at module load.
+    from agency.butler.cli import tls_kwargs
+
+    try:
+        tls = tls_kwargs(tls_certfile, tls_keyfile)  # fail closed before any spawn
+    except ValueError as exc:
+        _fail(str(exc))
+        return
+    tls_files = (
+        ("--tls-certfile", tls.get("ssl_certfile")),
+        ("--tls-keyfile", tls.get("ssl_keyfile")),
+    )
+    for flag, value in tls_files:
+        if value is None:
+            continue
+        tls_path = Path(value)
+        try:
+            if not tls_path.is_file():
+                raise OSError(f"{flag} file not found or not readable: {tls_path}")
+            with tls_path.open("rb"):
+                pass
+        except OSError as exc:
+            _fail(str(exc))
+            return
+    scheme = "https" if tls else "http"
     if daemon:
         PID_FILE.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
@@ -195,16 +222,22 @@ def start(
         ]
         if reload:
             cmd.append("--reload")
-        log.info("agency.start.daemon", host=host, port=port)
+        for flag in ("--tls-certfile", "--tls-keyfile"):
+            value = tls.get(flag.replace("--tls-", "ssl_"))
+            if value is not None:
+                cmd.extend([flag, value])
+        log.info("agency.start.daemon", host=host, port=port, tls=bool(tls))
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         PID_FILE.write_text(str(proc.pid), encoding="utf-8")
         console.print(
-            f"[green]Agency server starting[/green] (pid {proc.pid}) on http://{host}:{port}"
+            f"[green]Agency server starting[/green] (pid {proc.pid}) on {scheme}://{host}:{port}"
         )
         return
 
-    console.print(f"[green]Starting Agency server[/green] on http://{host}:{port} (Ctrl+C to stop)")
-    log.info("agency.start.foreground", host=host, port=port, reload=reload)
+    console.print(
+        f"[green]Starting Agency server[/green] on {scheme}://{host}:{port} (Ctrl+C to stop)"
+    )
+    log.info("agency.start.foreground", host=host, port=port, reload=reload, tls=bool(tls))
     try:
         import uvicorn
 
@@ -215,6 +248,7 @@ def start(
             reload=reload,
             log_level=log_level,
             workers=workers,
+            **tls,
         )
     except ImportError:
         _fail("uvicorn is not installed. Install it with: pip install 'uvicorn[standard]'")
