@@ -42,7 +42,7 @@ from agency.forge.cost import CostStore, record_cost
 from agency.forge.evidence import EvidenceReport, EvidenceStore
 from agency.forge.external_agent import ExternalAgentReport, _failure_detail
 from agency.forge.merge_queue import MergeQueueReport, MergeQueueStore, evaluate_merge
-from agency.forge.observability import JobTrace, make_trace
+from agency.forge.observability import JobTrace, PhaseTiming, make_trace
 from agency.forge.promotion_ledger import PromotionLedger, normalize_rung
 from agency.forge.repository_map_config import load_config
 from agency.forge.repository_map_jobs import (
@@ -77,6 +77,10 @@ MAX_ACCEPTANCE_IDS = 16
 MAX_ACCEPTANCE_ID_CHARS = 64
 MAX_CONTRACT_CHARS = 128
 DEFAULT_MAX_RETRIES = 2
+# SG-3/SG-5 bounded striker fallback: at most two striker calls per job; the
+# second is spent only on an empty-change (0-edit) FAIL, with this prompt.
+MAX_STRIKES = 2
+_EDIT_NOW_PROMPT = "PLAN.md already exists; changed_paths required — edit now, do not re-plan"
 DEFAULT_COMMAND = ("opencode", "run", "--auto", "--dir", "{workdir}")
 # Bounded lease/heartbeat controls: a dispatched job refreshes its lease while
 # a worker is alive, so a watcher never mistakes a live job for a crashed one.
@@ -244,6 +248,10 @@ class ForgeJob(BaseModel):
     risky_gold_file: str = ""
     risky_results_file: str = ""
     attempts: int = Field(default=0, ge=0)
+    # Structured striker-fallback ledger (SG-3/SG-5): strikes spent on this
+    # job. Compat default keeps legacy documents loadable; the legacy
+    # "apprentice_fallback" failure_detail substring still counts as one.
+    strike_count: int = Field(default=0, ge=0)
     # Fencing token: bumped on every atomic claim; late results carrying an
     # older generation are refused. Defaults keep legacy documents loadable.
     lease_gen: int = Field(default=0, ge=0)
@@ -354,6 +362,17 @@ def lease_state(
     if age is None:
         return "NO_LEASE"
     return "LIVE" if age <= ttl_s else "STALE"
+
+
+def _effective_strike_count(job: ForgeJob) -> int:
+    """Structured strike count, with the legacy substring marker as fallback.
+
+    Old persisted jobs predate ``strike_count`` (default 0) but carry the
+    ``apprentice_fallback`` marker in ``failure_detail`` from their spent
+    strike; that counts as one strike so the budget survives the upgrade.
+    """
+    legacy = 1 if "apprentice_fallback" in (job.failure_detail or "") else 0
+    return max(job.strike_count, legacy)
 
 
 def trace_from_report(report: Any, *, job_id: str) -> JobTrace:
@@ -1287,6 +1306,10 @@ class BlacksmithOps:
             runner_kwargs["risky_results_file"] = job.risky_results_file
         if job.model:
             runner_kwargs["model"] = job.model
+        # SG-3/SG-5 ledger for this dispatch: starts at the job's effective
+        # count (structured field, legacy marker fallback) and is persisted
+        # back through record_verdict / the crash transition below.
+        strikes_used = _effective_strike_count(job)
         try:
             # forge run workers refresh the lease while the runner is alive;
             # the refresher stops before any verdict/cost write on this conn.
@@ -1309,11 +1332,14 @@ class BlacksmithOps:
                 if job.model:
                     strike_kwargs["model"] = job.model
 
-                def _strike() -> ExternalAgentReport:
+                def _strike(extra_prompt: str = "") -> ExternalAgentReport:
+                    task_text = render_work_order(order, map_context=map_context)
+                    if extra_prompt:
+                        task_text = f"{task_text}\n\n{extra_prompt}"
                     return self._runner(
                         job.repo,
                         list(self._command),
-                        render_work_order(order, map_context=map_context),
+                        task_text,
                         branch=branch,
                         worktree_root=self._worktree_root,
                         run_tests_flag=bool(job.test_paths),
@@ -1364,12 +1390,17 @@ class BlacksmithOps:
                     )
 
                 def _strike_fallback(reason: str, detail: str) -> ExternalAgentReport:
-                    """One bounded striker attempt after an apprentice failure.
+                    """Bounded striker fallback after an apprentice failure.
 
-                    The strike-spent marker rides on a FAIL report (and on the
-                    combined exception when the striker also raises) so a later
-                    attempt never strikes again. Policy refusals propagate.
+                    SG-3/SG-5: an empty-change FAIL (striker explored, 0 edits)
+                    earns ONE additional striker call with the sticky
+                    edit-now prompt, capped at ``MAX_STRIKES`` total strikes
+                    per job (structured ``strike_count``; the legacy marker
+                    rides on FAIL reports/exceptions for old rows). Genuine
+                    verdicts (changed>0 FAIL) and striker exceptions are
+                    final. AssignmentRefused propagates untouched.
                     """
+                    nonlocal strikes_used
                     logger.warning(
                         "blacksmith.apprentice_fallback",
                         job_id=job.job_id,
@@ -1381,14 +1412,61 @@ class BlacksmithOps:
                     except AssignmentRefused:
                         raise
                     except Exception as strike_exc:  # keep both failures
+                        strikes_used += 1
                         raise RuntimeError(
                             "apprentice_fallback: "
                             f"{detail} | striker_exception: "
                             f"{type(strike_exc).__name__}: {strike_exc}"
                         ) from strike_exc
+                    strikes_used += 1
+                    strikes: list[ExternalAgentReport] = [strike_report]
+                    if (
+                        strike_report.gate != "PASS"
+                        and not strike_report.changed_paths
+                        and strikes_used < MAX_STRIKES
+                    ):
+                        logger.warning(
+                            "blacksmith.empty_strike_retry",
+                            job_id=job.job_id,
+                            strike=strikes_used + 1,
+                            detail=(strike_report.failure_detail or "")[:200],
+                        )
+                        try:
+                            retry_report = _strike(_EDIT_NOW_PROMPT)
+                        except AssignmentRefused:
+                            raise
+                        except Exception as strike_exc:  # keep both failures
+                            strikes_used += 1
+                            raise RuntimeError(
+                                "apprentice_fallback: "
+                                f"{detail} | {(strike_report.failure_detail or '')[:300]}"
+                                f" | striker_exception: "
+                                f"{type(strike_exc).__name__}: {strike_exc}"
+                            ) from strike_exc
+                        strikes_used += 1
+                        strikes.append(retry_report)
+                        strike_report = retry_report
+                    if len(strikes) > 1:
+                        # The trace records both strikes (phase names ride
+                        # through trace_from_report); durations unreported.
+                        strike_report = strike_report.model_copy(
+                            update={
+                                "phases": (
+                                    *strike_report.phases,
+                                    *(
+                                        PhaseTiming(name=f"striker_strike_{index}", duration_s=0.0)
+                                        for index in range(1, len(strikes) + 1)
+                                    ),
+                                ),
+                                "caveats": (
+                                    *strike_report.caveats,
+                                    f"apprentice_fallback_strikes={len(strikes)}",
+                                ),
+                            }
+                        )
                     if strike_report.gate != "PASS":
                         parts = [detail[:300]] if detail else []
-                        parts.append((strike_report.failure_detail or "")[:400])
+                        parts.extend((s.failure_detail or "")[:400] for s in strikes)
                         strike_report = strike_report.model_copy(
                             update={
                                 "failure_detail": "apprentice_fallback: "
@@ -1401,10 +1479,11 @@ class BlacksmithOps:
                 if job.role == "striker" and not job.apprentice_scaffold:
                     report = _strike()
                 else:
-                    # Bounded strike budget: at most ONE striker fallback per
-                    # attempt budget. A second identical infrastructure
-                    # failure blocks honestly instead of burning attempts.
-                    strike_spent = "apprentice_fallback" in (job.failure_detail or "")
+                    # Bounded strike budget (SG-3/SG-5): at most MAX_STRIKES
+                    # striker calls per job, counted structurally with the
+                    # legacy substring as fallback. Once spent, identical
+                    # infrastructure failures block instead of burning attempts.
+                    strike_spent = _effective_strike_count(job) >= MAX_STRIKES
                     apprentice_detail = ""
                     apprentice_exc: Exception | None = None
                     try:
@@ -1457,14 +1536,24 @@ class BlacksmithOps:
                 # Denied stays denied: no striker fallback, job blocks.
                 detail = str(exc)[:MAX_DETAIL_CHARS]
                 return self._transition(
-                    job.model_copy(update={"failure_detail": detail}),
+                    job.model_copy(
+                        update={
+                            "failure_detail": detail,
+                            "strike_count": max(_effective_strike_count(job), strikes_used),
+                        }
+                    ),
                     JobState.BLOCKED,
                     "assignment_refused",
                     detail,
                 )
             detail = f"worker_exception: {type(exc).__name__}: {exc}"[:MAX_DETAIL_CHARS]
             failed = self._transition(
-                job.model_copy(update={"failure_detail": detail}),
+                job.model_copy(
+                    update={
+                        "failure_detail": detail,
+                        "strike_count": max(_effective_strike_count(job), strikes_used),
+                    }
+                ),
                 JobState.FAILED,
                 "job_failed",
                 detail,
@@ -1491,7 +1580,12 @@ class BlacksmithOps:
             model=runner_label[:128],
         )
         return self.record_verdict(
-            job.job_id, report, lease_gen=job.lease_gen, attempt=job.attempts, owner=job.lease_owner
+            job.job_id,
+            report,
+            lease_gen=job.lease_gen,
+            attempt=job.attempts,
+            owner=job.lease_owner,
+            strike_count=strikes_used,
         )
 
     def record_verdict(
@@ -1502,13 +1596,16 @@ class BlacksmithOps:
         lease_gen: int | None = None,
         attempt: int | None = None,
         owner: str | None = None,
+        strike_count: int | None = None,
     ) -> ForgeJob | None:
         """Record a worker verdict, refusing results from a superseded lease.
 
         ``lease_gen``/``attempt``/``owner`` are the tokens the worker held at
         claim. When supplied, a late result from an expired and re-dispatched
         lease cannot overwrite the newer attempt. Legacy single-process callers
-        that omit them keep the historical behaviour.
+        that omit them keep the historical behaviour. ``strike_count`` is the
+        SG-3/SG-5 structured fallback ledger; it merges by max with the stored
+        count (and the legacy substring marker) so it can never regress.
         """
         job = self.get(job_id)
         fenced = False
@@ -1546,6 +1643,7 @@ class BlacksmithOps:
             "changed_paths": tuple(report.changed_paths),
             "artifact_sha256": digest,
             "trace": trace_from_report(report, job_id=job_id),
+            "strike_count": max(_effective_strike_count(job), int(strike_count or 0)),
         }
         if report.isolation_violations:
             detail = "isolation violations: " + ", ".join(report.isolation_violations)

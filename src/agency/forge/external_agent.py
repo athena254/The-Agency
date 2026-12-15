@@ -1057,6 +1057,10 @@ def run_external_agent(
         caveats.extend(policy.reasons)
         if diff_report is not None:
             caveats.extend(diff_report.caveats)
+        if parallel_report is not None:
+            # FM-1: surface settled parallel verdicts (incl. UNCERTAIN
+            # timeouts) on the report itself, never a silent PASS fallback.
+            caveats.extend(parallel_report.caveats)
         for gate in required_human_gates(changed):
             caveats.append(f"human_gate_required:{gate}")
         if regression_verdict is not None:

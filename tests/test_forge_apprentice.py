@@ -101,6 +101,55 @@ def test_parse_content_accepts_plain_and_fenced_json() -> None:
     assert _parse_content('{"content": ""}') is None
 
 
+def test_parse_content_skips_prose_braces_and_finds_json_object() -> None:
+    # SG-2: reasoning prose around (and before) the JSON object must not sink
+    # the parse; a valid-JSON object with the wrong shape is skipped too.
+    wrapped = (
+        "Let me think about {the shortener} carefully... "
+        '{"note": "draft"}\n' + _file("x = 1\n") + "\nTrailing reasoning {with} braces } here."
+    )
+    assert _parse_content(wrapped) == "x = 1\n"
+
+
+def test_parse_files_skips_prose_and_salvages_valid_items() -> None:
+    # SG-2: one malformed item must not sink the valid items in the same list.
+    payload = json.dumps(
+        {
+            "files": [
+                {"path": "a.py", "content": "x = 1"},
+                {"path": "b.py"},
+                {"bad": 1},
+                {"path": "c.py", "content": "y = 2"},
+            ]
+        }
+    )
+    wrapped = "Reasoning {step 1} first...\n" + payload + "\n{done}"
+    assert _parse_files(wrapped) == [("a.py", "x = 1"), ("c.py", "y = 2")]
+
+
+def test_apprentice_scaffold_accepts_prose_wrapped_test_file(tmp_path: Path) -> None:
+    # SG-2 live shape: app.py parses, test_app.py arrives wrapped in prose.
+    repo = _git_repo(tmp_path)
+    prose_test = (
+        "I need tests {draft} covering the roundtrip...\n"
+        + _file("import app\n\ndef test_value():\n    assert app.VALUE == 41\n")
+        + "\nThat covers it {ok}"
+    )
+    stub = _StubLLM([_file("VALUE = 41\n"), prose_test])
+    report = run_apprentice(
+        repo,
+        ["unused"],
+        "build a minimal module",
+        run_tests_flag=True,
+        test_paths=["test_app.py"],
+        run_review_flag=False,
+        llm=stub,
+    )
+    assert report.gate == "PASS", report.failure_detail
+    assert set(report.changed_paths) == {"app.py", "test_app.py", "server.py"}
+    assert len(stub.prompts) == 2
+
+
 def test_output_contract_is_binding_in_prompt() -> None:
     assert "ONLY one JSON object" in _OUTPUT_CONTRACT
     assert '"files"' in _OUTPUT_CONTRACT

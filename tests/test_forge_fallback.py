@@ -189,7 +189,7 @@ def test_striker_only_when_asked(tmp_path, monkeypatch):
         ops.close()
 
 
-def test_striker_fallback_bounded_to_one_strike(tmp_path, monkeypatch):
+def test_striker_fallback_bounded_to_two_empty_strikes(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     stub = _StubLLM([RuntimeError("503 burst"), RuntimeError("503 burst")])
     monkeypatch.setattr(apprentice_module, "build_apprentice_llm", lambda: stub)
@@ -204,15 +204,19 @@ def test_striker_fallback_bounded_to_one_strike(tmp_path, monkeypatch):
     try:
         ops.submit("add farewell", "add farewell", str(repo), role="apprentice", route="standard")
         seen = []
+        strike_counts = []
         for _ in range(3):
             done = ops.dispatch_next()
             assert done is not None
             seen.append((done.state, len(calls)))
-        # attempt 1: apprentice infra -> 1 strike. attempts 2-3: no more strikes.
-        assert seen[0][1] == 1
-        assert seen[1][1] == 1
+            strike_counts.append(done.strike_count)
+        # SG-3/SG-5: attempt 1 apprentice infra -> empty strike + ONE edit-now
+        # retry (2 total, structured strike_count). Attempts 2-3: budget spent.
+        assert seen[0][1] == 2
+        assert strike_counts[0] == 2
+        assert seen[1][1] == 2
         assert seen[2][0] is JobState.BLOCKED
-        assert seen[2][1] == 1
+        assert seen[2][1] == 2
     finally:
         ops.close()
 
@@ -312,14 +316,15 @@ def test_apprentice_and_striker_exceptions_fail_honestly(tmp_path, monkeypatch):
         ops.submit("add farewell", "add farewell", str(repo), role="apprentice", route="standard")
         done = ops.dispatch_next()
         assert done is not None and done.state is JobState.FAILED
-        assert len(calls) == 1  # exactly one bounded striker attempt, no loop
+        assert len(calls) == 1  # a striker exception is no empty-strike retry
+        assert done.strike_count == 1
         assert "apprentice lane exploded" in done.failure_detail
         assert "striker exploded" in done.failure_detail
     finally:
         ops.close()
 
 
-def test_apprentice_exception_fallback_bounded_to_one_strike(tmp_path, monkeypatch):
+def test_apprentice_exception_fallback_bounded_to_two_strikes(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     monkeypatch.setattr(apprentice_module, "run_apprentice_edit", _apprentice_lane_boom)
     calls = []
@@ -332,15 +337,17 @@ def test_apprentice_exception_fallback_bounded_to_one_strike(tmp_path, monkeypat
     try:
         ops.submit("add farewell", "add farewell", str(repo), role="apprentice", route="standard")
         first = ops.dispatch_next()
-        assert first is not None and len(calls) == 1
+        # SG-3/SG-5: the empty strike earns exactly one edit-now retry.
+        assert first is not None and len(calls) == 2
+        assert first.strike_count == 2
         assert "apprentice_fallback" in first.failure_detail
         second = ops.dispatch_next()
         assert second is not None and second.state is JobState.FAILED
-        assert len(calls) == 1  # strike already spent: no second fallback
+        assert len(calls) == 2  # strike budget spent: no further fallback
         assert "apprentice lane exploded" in second.failure_detail
         third = ops.dispatch_next()
         assert third is not None and third.state is JobState.BLOCKED
-        assert len(calls) == 1
+        assert len(calls) == 2
     finally:
         ops.close()
 
@@ -427,5 +434,106 @@ def test_genuine_verdict_no_failover(tmp_path, monkeypatch):
         assert done is not None
         assert done.state is JobState.FAILED
         assert calls == []  # verdict is final, striker not burned
+    finally:
+        ops.close()
+
+
+def test_empty_strike_retries_once_with_edit_now_prompt(tmp_path, monkeypatch):
+    # SG-3/SG-5: a 0-edit FAIL strike gets ONE more call, sticky edit-now
+    # prompt, and the job then proceeds on the second strike's edits.
+    repo = _repo(tmp_path)
+    monkeypatch.setattr(apprentice_module, "run_apprentice_edit", _apprentice_lane_boom)
+    calls = []
+    reports = iter(
+        [
+            _report("FAIL", changed=(), failure="explored, 0 edits"),
+            _report("PASS", changed=("greet.py",)),
+        ]
+    )
+
+    def sequence_stub(*args, **kwargs):
+        calls.append((args, kwargs))
+        return next(reports)
+
+    ops = BlacksmithOps(tmp_path / "q.db", runner=sequence_stub)
+    try:
+        ops.submit("add farewell", "add farewell", str(repo), role="apprentice", route="standard")
+        done = ops.dispatch_next()
+        assert done is not None
+        assert len(calls) == 2
+        first_task, second_task = calls[0][0][2], calls[1][0][2]
+        assert "PLAN.md already exists" not in first_task
+        assert "PLAN.md already exists; changed_paths required" in second_task
+        assert "do not re-plan" in second_task
+        assert done.state is JobState.AWAITING_HUMAN
+        assert done.strike_count == 2
+        assert done.trace is not None
+        phase_names = {phase.name for phase in done.trace.phases}
+        assert {"striker_strike_1", "striker_strike_2"} <= phase_names
+    finally:
+        ops.close()
+
+
+def test_empty_strike_retry_capped_at_two_strikes(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    monkeypatch.setattr(apprentice_module, "run_apprentice_edit", _apprentice_lane_boom)
+    calls = []
+
+    def always_empty(*args, **kwargs):
+        calls.append(1)
+        return _report("FAIL", changed=(), failure="0 edits")
+
+    ops = BlacksmithOps(tmp_path / "q.db", runner=always_empty)
+    try:
+        ops.submit("add farewell", "add farewell", str(repo), role="apprentice", route="standard")
+        done = ops.dispatch_next()
+        assert done is not None
+        assert len(calls) == 2  # cap: never a third striker call
+        assert done.state is JobState.FAILED
+        assert done.strike_count == 2
+        assert "apprentice_fallback" in done.failure_detail
+    finally:
+        ops.close()
+
+
+def test_genuine_strike_fail_is_final_no_retry(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    monkeypatch.setattr(apprentice_module, "run_apprentice_edit", _apprentice_lane_boom)
+    calls = []
+
+    def genuine_stub(*args, **kwargs):
+        calls.append(1)
+        return _report("FAIL", changed=("greet.py",), failure="tests failed")
+
+    ops = BlacksmithOps(tmp_path / "q.db", runner=genuine_stub)
+    try:
+        ops.submit("add farewell", "add farewell", str(repo), role="apprentice", route="standard")
+        done = ops.dispatch_next()
+        assert done is not None
+        assert len(calls) == 1  # changed>0 verdict: final, no retry burned
+        assert done.state is JobState.FAILED
+        assert done.strike_count == 1
+    finally:
+        ops.close()
+
+
+def test_empty_strike_retry_refusal_propagates_to_blocked(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    monkeypatch.setattr(apprentice_module, "run_apprentice_edit", _apprentice_lane_boom)
+    calls = []
+
+    def empty_then_refused(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return _report("FAIL", changed=(), failure="0 edits")
+        require_forge_assignment(role="striker", runner_kind=RUNNER_INTERNAL)
+
+    ops = BlacksmithOps(tmp_path / "q.db", runner=empty_then_refused)
+    try:
+        ops.submit("add farewell", "add farewell", str(repo), role="apprentice", route="standard")
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.BLOCKED, done
+        assert len(calls) == 2  # retry attempted once, refusal propagated
+        assert "wrong_runner" in done.failure_detail
     finally:
         ops.close()

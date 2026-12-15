@@ -7,9 +7,15 @@ verdict*. Each callable returns any object exposing a ``gate`` string
 (``PASS``/``FAIL``/``SKIP``/``UNCERTAIN``); a bare string is accepted too.
 No subprocess, network, repository or LLM is created here.
 
-A stalled or raising gate is ``UNCERTAIN``, never a silent ``PASS``. The pool
-is never waited on after a timeout, so a hanging gate cannot hold the caller
-hostage. This module reports a verdict only; it never authorizes merge/deploy.
+A stalled or raising gate is ``UNCERTAIN``, never a silent ``PASS``. After
+the timeout verdict is decided, pending futures are cancelled and the pool
+is joined before this module returns (FM-1 settling): no gate thread — or
+its subprocess/LLM side effects — outlives the verdict, and a late result
+finishing during the join is discarded rather than overwriting it. Running
+callables cannot be force-killed in Python, so a stalled callable delays
+the return until it settles at its own internal bounds (Forge gates are
+bounded by their test/LLM timeouts). This module reports a verdict only;
+it never authorizes merge/deploy.
 """
 
 from __future__ import annotations
@@ -106,9 +112,11 @@ def run_parallel_gates(
     ``gates`` maps gate name to an injected callable; insertion order is
     preserved in the report. A ``SKIP`` outcome is missing evidence and blocks
     review just like ``FAIL``/``UNCERTAIN``. Worker count and per-phase timeout
-    are clamped to bounded ceilings; timed-out gates are cancelled, never
-    waited on. ``review`` is optional and runs on the caller thread's behalf
-    only after all cheap verdicts exist.
+    are clamped to bounded ceilings; timed-out gates are cancelled and their
+    late results discarded (verdict stays ``UNCERTAIN``), and the pool is
+    joined before returning so no gate settles after the verdict (FM-1).
+    ``review`` is optional and runs on the caller thread's behalf only after
+    all cheap verdicts exist.
     """
     if not gates:
         raise ValueError("gates must not be empty")
@@ -127,8 +135,10 @@ def run_parallel_gates(
     permitted = False
 
     pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="forge-cheap-gate")
+    submitted: list[Future[object]] = []
     try:
         futures = {name: pool.submit(fn) for name, fn in gates.items()}
+        submitted.extend(futures.values())
         finished, _pending = wait(futures.values(), timeout=budget_s)
         results = [_collect(name, futures[name], finished) for name in gates]
         outcomes: dict[str, Any] = {}
@@ -146,6 +156,7 @@ def run_parallel_gates(
             caveats.append("review_not_run")
         else:
             review_future = pool.submit(review)
+            submitted.append(review_future)
             review_finished, _ = wait((review_future,), timeout=budget_s)
             review_result = _collect("review", review_future, review_finished)
             if review_future in review_finished:
@@ -154,8 +165,15 @@ def run_parallel_gates(
                 except Exception as exc:  # noqa: BLE001 - verdict already captured
                     logger.debug("forge.parallel_review_outcome_skipped", error=type(exc).__name__)
     finally:
-        # Never block on a timed-out/stalled gate; drop its result entirely.
-        pool.shutdown(wait=False, cancel_futures=True)
+        # FM-1 join-before-verdict: cancel everything still pending (queued
+        # gates never start; running ones get the cooperative signal), then
+        # JOIN the pool. Futures that timed out already recorded UNCERTAIN
+        # and their late results are discarded above — joining only ensures
+        # no gate thread outlives the report or mutates shared state after
+        # the caller has read the verdict.
+        for pending in submitted:
+            pending.cancel()
+        pool.shutdown(wait=True, cancel_futures=True)
 
     for result in results:
         if result.gate == "UNCERTAIN":
