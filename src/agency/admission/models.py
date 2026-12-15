@@ -149,7 +149,7 @@ class OwnerMeteredBinding:
         if type(self.grant) is not OwnerExecutionGrant:
             raise PilotError("forbidden")
         self.grant.__post_init__()
-        if type(self.provider) is not str or self.provider not in {"openai", "echo"}:
+        if type(self.provider) is not str or self.provider not in {"openai", "google", "echo"}:
             raise PilotError("invalid_request")
         _identifier(self.model)
         _identifier(self.provider_config_id)

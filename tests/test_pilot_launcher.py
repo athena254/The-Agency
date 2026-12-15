@@ -118,6 +118,54 @@ def test_check_is_read_only(
     assert "t" * 64 not in output.out + output.err
 
 
+def test_google_configuration_check_is_read_only(
+    private_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agency.prototype import pilot_launcher as launcher
+
+    config = config_file(
+        private_dir,
+        provider="google",
+        model="gemini-3.5-flash-lite",
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+    )
+    token_file(private_dir)
+    before = snapshot(private_dir)
+    assert launcher.main(["--config", str(config), "--data-dir", str(private_dir), "--check"]) == 0
+    assert snapshot(private_dir) == before
+    output = capsys.readouterr()
+    assert "configuration_valid" in output.out
+    assert "synthetic-key-not-real" not in output.out + output.err
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"provider": "google", "timeout": 46},
+        {"provider": "google", "api_key": None},
+        {"provider": "google", "base_url": "http://public.example/v1beta/openai"},
+        {"provider": "google", "temperature": 2.5},
+    ],
+)
+def test_invalid_google_configuration_never_mutates(
+    private_dir: Path, changes: dict[str, object], capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agency.prototype import pilot_launcher as launcher
+
+    values: dict[str, object] = {
+        "model": "gemini-3.5-flash-lite",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+    }
+    values.update(changes)
+    config = config_file(private_dir, **values)
+    token_file(private_dir)
+    before = snapshot(private_dir)
+    assert launcher.main(["--config", str(config), "--data-dir", str(private_dir), "--check"]) == 2
+    assert snapshot(private_dir) == before
+    output = capsys.readouterr()
+    assert "synthetic-key-not-real" not in output.out + output.err
+
+
 @pytest.mark.parametrize(
     "changes",
     [

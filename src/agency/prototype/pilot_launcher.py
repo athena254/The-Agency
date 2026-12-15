@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
 from agency.admission.models import OwnerPrincipal, PilotError
 from agency.admission.spending import SpendingConfig, SpendingLedger
 from agency.core.loopback import require_loopback_bind_host
-from agency.llm.adapter import LLMDispatchSnapshot
+from agency.llm.adapter import _GOOGLE_DEFAULT_BASE_URL, LLMDispatchSnapshot
 from agency.llm.config import LLMConfig, ProviderKind
 
 
@@ -559,14 +559,16 @@ def validate(
         else:
             _plain(repo.parent, directory=True)
         OwnerPrincipal(config.owner_id, "local", config.subject_id)
-        # The dispatch snapshot is the owner coding-dispatch contract and
-        # only admits openai/echo providers; other providers validate via
-        # the LLMConfig construction below.
-        if config.provider in ("openai", "echo"):
+        # Probe the owner-dispatch snapshot contract directly (no adapter
+        # construction: its startup log must not pollute CLI stdout). Google
+        # is admitted by the snapshot; an omitted google base_url probes
+        # against the same default freeze_dispatch substitutes.
+        if config.provider in ("openai", "google", "echo"):
             LLMDispatchSnapshot(
                 provider=config.provider,
                 model=config.model,
-                base_url=config.base_url or "",
+                base_url=config.base_url
+                or (_GOOGLE_DEFAULT_BASE_URL if config.provider == "google" else ""),
                 api_key=config.api_key.get_secret_value() if config.api_key else "",
                 max_tokens=config.max_tokens,
                 temperature=config.temperature,

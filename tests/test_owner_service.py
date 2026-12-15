@@ -141,6 +141,39 @@ async def test_google_provider_config_constructs_owner_service(concrete):
     assert service._dispatch.base_url == "https://generativelanguage.googleapis.com/v1beta"
 
 
+async def test_google_provider_turn_completes(concrete):
+    c = concrete
+    c["config"] = LLMConfig(
+        provider=ProviderKind.GOOGLE,
+        model="gemini-3.5-flash-lite",
+        api_key=SecretStr("SYNTHETIC_GOOGLE_KEY"),
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        timeout=10.0,
+    )
+    service = make_service(c)
+    try:
+        await service.start()
+        _, thread = await service.create_thread(c["owner"], "thread", "Synthetic")
+        payload = OwnerTaskRequest(
+            request_id="google-turn", thread_id=thread.id, message="calculate 2+3"
+        )
+        admitted = await service.submit(c["owner"], payload)
+        result = await terminal(service, c["owner"], admitted.task_id)
+        assert result.state == "COMPLETED"
+        assert result.response == "five"
+        assert result.error_code is None
+        assert result.usage.model_attempts == 2 and result.usage.tool_attempts == 1
+        assert len(c["requests"]) == 2
+        assert all(
+            str(request.url)
+            == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+            for request in c["requests"]
+        )
+        assert not await c["audit"].has_pending_calls()
+    finally:
+        await service.stop()
+
+
 async def test_stop_revokes_dispatch_before_waiting_for_the_admission_lock(concrete, monkeypatch):
     c = concrete
     service = make_service(c)
