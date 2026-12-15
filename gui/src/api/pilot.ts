@@ -390,6 +390,10 @@ export interface ForgeJobInput {
   language?: string
   acceptance?: string[]
   test_paths?: string[]
+  /** Omit (or null) to let the server derive the scope. */
+  scope?: 'docs' | 'code' | null
+  /** Server authorization flag only; the approving owner is derived server-side. */
+  authorize_code?: boolean
 }
 
 export function fetchForgeStatus(csrf: string | null): Promise<ForgeStatusResponse> {

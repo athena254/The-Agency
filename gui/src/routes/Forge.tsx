@@ -212,6 +212,11 @@ export function ForgePage() {
   const [goal, setGoal] = useState('')
   const [title, setTitle] = useState('')
   const [acceptance, setAcceptance] = useState('')
+  const [testPaths, setTestPaths] = useState('')
+  const [language, setLanguage] = useState('')
+  const [jobScope, setJobScope] = useState<'' | 'docs' | 'code'>('')
+  const [authorizeCode, setAuthorizeCode] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   const prefill = params.get('work_order')
   const effectiveTitle = title || prefill?.slice(0, 200) || ''
@@ -344,6 +349,11 @@ export function ForgePage() {
       setGoal('')
       setTitle('')
       setAcceptance('')
+      setTestPaths('')
+      setLanguage('')
+      setJobScope('')
+      setAuthorizeCode(false)
+      setSubmitError(null)
       await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-forge-status') })
       await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-forge-jobs') })
     },
@@ -354,11 +364,32 @@ export function ForgePage() {
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (locked || !effectiveTitle.trim() || !effectiveGoal.trim() || submit.isPending) return
+    const acceptanceLines = acceptance.split('\n').map((line) => line.trim()).filter(Boolean)
+    const testPathLines = testPaths.split('\n').map((line) => line.trim()).filter(Boolean)
+    // Mirror the backend authorize_code validation (forge_api submit): code
+    // authorization requires acceptance + test paths and cannot be combined
+    // with an explicit docs scope. The approving owner is derived by the
+    // server from the authenticated owner — the client sends flags only.
+    if (authorizeCode) {
+      if (jobScope === 'docs') {
+        setSubmitError('Code authorization cannot be combined with a docs scope. Choose code scope or derive.')
+        return
+      }
+      if (acceptanceLines.length === 0 || testPathLines.length === 0) {
+        setSubmitError('Code authorization requires at least one acceptance criterion and one test path.')
+        return
+      }
+    }
+    setSubmitError(null)
     submit.mutate({
       request_id: requestId.trim(),
       title: effectiveTitle.trim(),
       task: effectiveGoal.trim(),
-      acceptance: acceptance.split('\n').map((line) => line.trim()).filter(Boolean),
+      acceptance: acceptanceLines,
+      ...(testPathLines.length ? { test_paths: testPathLines } : {}),
+      ...(language.trim() ? { language: language.trim() } : {}),
+      ...(jobScope ? { scope: jobScope } : {}),
+      ...(authorizeCode ? { authorize_code: true } : {}),
     })
   }
 
@@ -889,9 +920,9 @@ export function ForgePage() {
           <div>
             <h3 className="mc-card-title">New work order</h3>
             <p className="mc-caption mt-1">
-              Clear goal and acceptance criteria only. Code-scope jobs require an approved contract
-              reference before dispatch; this pilot intake cannot supply arbitrary repository or
-              command text.
+              Clear goal and acceptance criteria. Code scope is either derived by the server or
+              authorized with the server-derived owner contract above; this intake cannot supply
+              arbitrary repository or command text, and submitting never ships or approves a job.
             </p>
           </div>
           <button type="button" className="mc-icon-btn" aria-label="Refresh Forge status" onClick={() => void status.refetch()}>
@@ -927,11 +958,46 @@ export function ForgePage() {
             <textarea id="work-acceptance" className="mc-textarea" value={acceptance} disabled={locked} onChange={(e) => setAcceptance(e.target.value)} />
           </div>
           <div className="sm:col-span-2">
+            <label htmlFor="work-test-paths" className="mc-label mb-1 block">Test paths (one per line)</label>
+            <textarea id="work-test-paths" className="mc-textarea" value={testPaths} disabled={locked} onChange={(e) => setTestPaths(e.target.value)} placeholder="tests/test_example.py" />
+          </div>
+          <div>
+            <label htmlFor="work-scope" className="mc-label mb-1 block">Scope</label>
+            <select id="work-scope" className="mc-select" value={jobScope} disabled={locked} onChange={(e) => setJobScope(e.target.value as '' | 'docs' | 'code')}>
+              <option value="">Derive from task</option>
+              <option value="docs">docs</option>
+              <option value="code">code</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="work-language" className="mc-label mb-1 block">Language (optional)</label>
+            <input id="work-language" className="mc-input" value={language} disabled={locked} onChange={(e) => setLanguage(e.target.value)} placeholder="python" />
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="work-authorize-code" className="flex items-start gap-2 text-xs text-text-2">
+              <input
+                id="work-authorize-code"
+                type="checkbox"
+                className="mt-0.5"
+                checked={authorizeCode}
+                disabled={locked}
+                onChange={(e) => setAuthorizeCode(e.target.checked)}
+              />
+              <span>
+                Authorize code scope — sends the <span className="mc-value">authorize_code</span> flag only.
+                The approving owner is derived by the server from your authenticated owner token; this
+                never ships, merges or approves a job. Requires acceptance criteria and test paths, and
+                cannot be combined with a docs scope.
+              </span>
+            </label>
+          </div>
+          <div className="sm:col-span-2">
             <button type="submit" className="mc-btn mc-btn-primary" disabled={locked || !effectiveTitle.trim() || !effectiveGoal.trim() || submit.isPending}>
               Submit work order
             </button>
           </div>
         </form>
+        {submitError ? <div className="mt-3"><ErrorBlock detail={submitError} /></div> : null}
         {submit.error ? <div className="mt-3"><ErrorBlock detail={failureLabel(submit.error)} /></div> : null}
         <details className="mt-4 border-t border-line pt-3">
           <summary className="mc-label cursor-pointer">Metrics and API diagnostics</summary>
