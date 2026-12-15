@@ -10,17 +10,29 @@ A ``PASS`` means no HIGH/CRITICAL findings were raised; it never authorizes
 merge or deploy on its own.
 
 Adjudicated baseline (FM-2): an optional versioned JSON file suppresses
-*blocking* on previously adjudicated findings only. Schema (version 2)::
+*blocking* on previously adjudicated findings only. Schema (version 3)::
 
-    {"version": 2, "findings": [{"rule_id": "...", "path": "...",
-     "message": "...", "content_sha": "<64-hex sha256 of the whitespace-"
-     "normalized source line, or ''>",
-     "fingerprint": "<64-hex sha256>"}]}
+    {"version": 3, "adjudicated_at": "<ISO-8601>",
+     "findings": [{"rule_id": "...", "path": "...",
+      "message": "...", "content_sha": "<64-hex sha256 of the whitespace-"
+      "normalized source line, or ''>",
+      "fingerprint": "<64-hex sha256>",
+      "approver": "<named human>", "expires_at": "<ISO-8601>",
+      "reason": "<bounded justification>"}]}
 
 Only the exact current version is accepted. Version 1 baselines (which had
 no occurrence component, so every occurrence of a rule in a file shared one
-fingerprint) are invalidated fail-closed as ``unsupported_version``; no v1
-baseline is committed in this repo, so none needs migration here.
+fingerprint) and version 2 baselines (no custody fields) are invalidated
+fail-closed as ``unsupported_version``; no v1/v2 baseline is committed in
+this repo, so the v3 break needs no migration here.
+
+Custody guard (FM-2 v3): the baseline file must live OUTSIDE the scanned
+root (resolved symlink-aware) and must not itself be among the changed
+paths — a baseline the change under review can rewrite cannot adjudicate
+that change. Every entry names a human approver, a bounded reason, and an
+expiry at most 90 days after adjudication (expired entries are invalid).
+Critical rules (SEC001/SEC002/SEC005/SEC006) are NEVER baselinable: a
+fingerprinted critical still blocks and is listed as blocking.
 
 Load it via the ``baseline_path`` argument or the
 ``AGENCY_FORGE_SECURITY_BASELINE`` environment variable. No baseline
@@ -37,7 +49,7 @@ import json
 import os
 import re
 import stat
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -51,6 +63,7 @@ from agency.forge.inspection import (
     MAX_PATH_CHARS,
     _has_parent_traversal,
     _is_absolute_input,
+    _is_within,
     _resolve_root,
     _symlink_or_escape,
 )
@@ -61,8 +74,16 @@ Severity = Literal["low", "medium", "high", "critical"]
 ScanGate = Literal["PASS", "FAIL"]
 
 SECURITY_BASELINE_ENV = "AGENCY_FORGE_SECURITY_BASELINE"
-_BASELINE_VERSION = 2
+_BASELINE_VERSION = 3
 _MAX_BASELINE_BYTES = 2_000_000
+_MAX_BASELINE_ENTRY_WINDOW = timedelta(days=90)
+_MAX_APPROVER_CHARS = 120
+_MAX_REASON_CHARS = 1000
+
+# Critical rules that are never baselinable, even by owner adjudication:
+# SEC001 eval, SEC002 exec, SEC005 os.system, SEC006 os.popen (see
+# _DANGEROUS_CALLS below; ids verified against those entries).
+_NEVER_BASELINE_RULE_IDS = frozenset({"SEC001", "SEC002", "SEC005", "SEC006"})
 
 # Dangerous call names (direct, unqualified).
 _DANGEROUS_CALLS: dict[str, tuple[Severity, str]] = {
@@ -171,7 +192,47 @@ def finding_fingerprint(finding: SecurityFinding) -> str:
     return _fingerprint_parts(finding.rule_id, finding.path, finding.message, finding.content_sha)
 
 
-def _load_baseline(path: Path) -> set[str]:
+def _parse_iso(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def _baseline_custody_error(path: Path, *, root: Path, changed_paths: list[str]) -> str | None:
+    """FM-2 custody guard: the baseline must live outside the scan root and
+    outside the change set it adjudicates. Symlink-aware via realpath."""
+    normalized_changed = {_normalize_path(p) for p in changed_paths}
+    if os.name == "nt":
+        normalized_changed |= {os.path.normcase(p) for p in list(normalized_changed)}
+    lexical = _normalize_path(str(path))
+    lexical_key = os.path.normcase(lexical) if os.name == "nt" else lexical
+    if lexical in normalized_changed or lexical_key in normalized_changed:
+        return "baseline_in_changed_paths"
+    try:
+        resolved = Path(os.path.realpath(path))
+    except OSError:
+        return "unreadable"
+    if _is_within(resolved, root) or resolved == root:
+        # A baseline under the root is refused even when it is not itself a
+        # changed path; when it IS a changed path the lexical check above
+        # has already reported the sharper reason.
+        return "baseline_under_scan_root"
+    return None
+
+
+def _load_baseline(
+    path: Path,
+    *,
+    root: Path,
+    changed_paths: list[str],
+    adjudicated_at: datetime,
+) -> set[str]:
     """Return baseline fingerprints, raising ValueError on any problem."""
     try:
         st = path.stat()
@@ -183,6 +244,9 @@ def _load_baseline(path: Path) -> set[str]:
     # from stat alone, never loaded into memory.
     if st.st_size > _MAX_BASELINE_BYTES:
         raise ValueError("too_large")
+    custody_error = _baseline_custody_error(path, root=root, changed_paths=changed_paths)
+    if custody_error is not None:
+        raise ValueError(custody_error)
     try:
         raw = path.read_bytes()
     except OSError as exc:
@@ -198,6 +262,9 @@ def _load_baseline(path: Path) -> set[str]:
     version = doc.get("version")
     if not isinstance(version, int) or isinstance(version, bool) or version != _BASELINE_VERSION:
         raise ValueError("unsupported_version")
+    doc_adjudicated_at = _parse_iso(doc.get("adjudicated_at"))
+    if doc_adjudicated_at is None:
+        raise ValueError("invalid_adjudicated_at")
     entries = doc.get("findings")
     if not isinstance(entries, list):
         raise ValueError("invalid_shape")  # noqa: TRY004
@@ -212,6 +279,9 @@ def _load_baseline(path: Path) -> set[str]:
             raise ValueError("invalid_entry")
         content_sha = entry.get("content_sha")
         fingerprint = entry.get("fingerprint")
+        approver = entry.get("approver")
+        reason = entry.get("reason")
+        expires_at = _parse_iso(entry.get("expires_at"))
         if not all(
             isinstance(v, str) and v.strip() for v in (rule_id, entry_path, message, fingerprint)
         ):
@@ -223,6 +293,20 @@ def _load_baseline(path: Path) -> set[str]:
             )
         ):
             raise ValueError("invalid_entry")
+        if (
+            not isinstance(approver, str)
+            or not approver.strip()
+            or len(approver.strip()) > _MAX_APPROVER_CHARS
+            or not isinstance(reason, str)
+            or not reason.strip()
+            or len(reason.strip()) > _MAX_REASON_CHARS
+            or expires_at is None
+        ):
+            raise ValueError("invalid_entry")
+        if expires_at <= doc_adjudicated_at or expires_at <= adjudicated_at:
+            raise ValueError("entry_expired")
+        if expires_at - doc_adjudicated_at > _MAX_BASELINE_ENTRY_WINDOW:
+            raise ValueError("entry_expiry_beyond_90_days")
         assert isinstance(rule_id, str) and isinstance(entry_path, str)
         assert isinstance(message, str) and isinstance(fingerprint, str)
         if fingerprint != _fingerprint_parts(rule_id, entry_path, message, content_sha):
@@ -349,7 +433,12 @@ def scan_changes(
     baseline_error: str | None = None
     if resolved_baseline is not None:
         try:
-            baseline_fingerprints = _load_baseline(Path(resolved_baseline))
+            baseline_fingerprints = _load_baseline(
+                Path(resolved_baseline),
+                root=real_root,
+                changed_paths=changed_paths,
+                adjudicated_at=created_at,
+            )
         except ValueError as exc:
             baseline_error = str(exc)
 
@@ -473,8 +562,11 @@ def scan_changes(
     blocking: list[SecurityFinding] = []
     baselined: list[SecurityFinding] = []
     for finding in result.findings:
+        # Criticals are never baselinable: matched at match time, so a
+        # fingerprinted critical stays blocking and listed as blocking.
         if (
-            baseline_fingerprints is not None
+            finding.rule_id not in _NEVER_BASELINE_RULE_IDS
+            and baseline_fingerprints is not None
             and finding_fingerprint(finding) in baseline_fingerprints
         ):
             baselined.append(finding)
