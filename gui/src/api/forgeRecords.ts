@@ -7,12 +7,35 @@ export interface ForgeHistoryPage {
 }
 
 export interface ForgeAttempt {
+  /** Exact attempt number reported by the server, when known. */
+  attempt?: number | null
   at: string | null
   actor: string | null
   outcome: string | null
   candidate_sha: string | null
   worktree_ref: string | null
   evidence_id: string | null
+}
+
+export interface ForgeTimelineRow {
+  sequence: number | null
+  event: string | null
+  from_state: string | null
+  to_state: string | null
+  at: string | null
+  attempt: number | null
+}
+
+/** Shape of GET /jobs/{id}/evidence/{evidence_id}?job_id=… (forge_records_api). */
+export interface ForgeEvidenceRecord {
+  job_id: string | null
+  kind: string | null
+  evidence_id: string | null
+  created_at: string | null
+  gate: string | null
+  candidate_sha: string | null
+  /** Remaining scalar server fields (route, language, reviewed_sha, …). */
+  fields: Record<string, string>
 }
 
 export interface ForgeCheckRow {
@@ -26,6 +49,11 @@ export interface ForgeCheckRow {
 
 export interface ForgeAttemptRecord {
   job_id: string | null
+  /** Exact attempt this bundle describes (backend `_attempt_bundle`). */
+  attempt: number | null
+  state: string | null
+  outcome: string | null
+  timeline: ForgeTimelineRow[]
   attempts: ForgeAttempt[]
   checks: ForgeCheckRow[]
   candidate_sha: string | null
@@ -55,7 +83,7 @@ export interface ForgeDeliveryReceipt {
 
 export const FORGE_RECORD_REASONS = {
   history: 'Paginated history is not exposed by this owner Forge API yet; only status.recent is available.',
-  attempts: 'Exact-attempt records are not exposed by this owner Forge API yet.',
+  attempts: 'No exact-attempt record was returned for this job and attempt.',
   approval: 'No approval receipt projection is exposed by this owner Forge API yet.',
   delivery: 'No delivery receipt projection is exposed by this owner Forge API yet.',
   repository_map:
@@ -101,13 +129,32 @@ export function fetchForgeJobHistory(
 
 function normalizeAttempt(value: unknown): ForgeAttempt {
   const row = objectOf(value) ?? {}
+  // Backend `_attempt_bundle` carries outcome as an object
+  // ({event, result, result_label, recorded_at}), not a scalar.
+  const outcome = objectOf(row.outcome)
+  const attemptNumber = typeof row.attempt === 'number' && Number.isFinite(row.attempt) ? row.attempt : null
   return {
-    at: first(row.at, row.recorded_at, row.time, row.created_at),
+    attempt: attemptNumber,
+    at: first(outcome?.recorded_at, row.at, row.recorded_at, row.time, row.created_at),
     actor: first(row.actor, row.worker, row.role),
-    outcome: first(row.outcome, row.result, row.status),
-    candidate_sha: first(row.candidate_sha, row.sha, row.artifact_sha256),
+    outcome: first(outcome?.result, row.outcome, row.result, row.status),
+    candidate_sha: first(row.candidate_sha, row.sha, row.sha256, row.artifact_sha256),
     worktree_ref: first(row.worktree_ref, row.ref),
-    evidence_id: first(row.evidence_id, row.evidence_ref),
+    evidence_id: first(row.evidence_id, row.evidence_ref, row.result_ref),
+  }
+}
+
+function normalizeTimelineRow(value: unknown): ForgeTimelineRow {
+  const row = objectOf(value) ?? {}
+  const sequence = typeof row.sequence === 'number' && Number.isFinite(row.sequence) ? row.sequence : null
+  const attempt = typeof row.attempt === 'number' && Number.isFinite(row.attempt) ? row.attempt : null
+  return {
+    sequence,
+    event: first(row.event),
+    from_state: first(row.from_state),
+    to_state: first(row.to_state),
+    at: first(row.at, row.recorded_at, row.time),
+    attempt,
   }
 }
 
@@ -118,42 +165,69 @@ function normalizeCheck(value: unknown): ForgeCheckRow {
     row.explicitly_not_run === true ||
     row.not_run === true ||
     (result !== null && ['NOT_RUN', 'NOT RUN', 'SKIPPED'].includes(result.toUpperCase()))
+  const displayResult =
+    result !== null && result.toUpperCase() === 'NO_EVIDENCE_AVAILABLE'
+      ? (first(row.result_label) ?? result)
+      : result
   return {
     name: first(row.name, row.check, row.kind, row.type) ?? 'Unnamed check',
-    result: explicitlyNotRun ? null : result,
-    candidate_sha: first(row.candidate_sha, row.sha, row.artifact_sha256),
+    result: explicitlyNotRun ? null : displayResult,
+    // Backend `_checks` rows use `sha256` for the candidate binding.
+    candidate_sha: first(row.candidate_sha, row.sha, row.sha256, row.artifact_sha256),
     at: first(row.at, row.recorded_at, row.time),
-    evidence_id: first(row.evidence_id, row.evidence_ref),
+    evidence_id: first(row.evidence_id, row.evidence_ref, row.result_ref),
     explicitly_not_run: explicitlyNotRun,
   }
 }
 
+/**
+ * Exact-attempt record. The backend route is
+ * GET /jobs/{job_id}/attempts/{attempt} (`_attempt_bundle`); there is no
+ * collection/list route, so the selected attempt number is required.
+ * 404/405/501 (unknown job or attempt beyond the recorded count) yield null.
+ */
 export async function fetchForgeAttemptRecord(
   csrf: string | null,
   jobId: string,
+  attempt: number,
+  signal?: AbortSignal,
 ): Promise<ForgeAttemptRecord | null> {
+  if (!Number.isInteger(attempt) || attempt < 1) return null
   const id = encodeURIComponent(jobId)
   const raw = await firstRecord<Record<string, unknown>>(
-    [
-      `/api/pilot/forge/jobs/${id}/attempts`,
-      `/api/pilot/forge/attempts/${id}`,
-      `/api/pilot/forge/jobs/${id}/record`,
-    ],
+    [`/api/pilot/forge/jobs/${id}/attempts/${encodeURIComponent(String(attempt))}`],
     csrf,
+    signal,
   )
   if (!raw) return null
-  const attemptRows: unknown[] = Array.isArray(raw.attempts)
-    ? raw.attempts
-    : Array.isArray(raw.timeline)
-      ? raw.timeline
-      : []
+  const timelineRows: unknown[] = Array.isArray(raw.timeline) ? raw.timeline : []
+  const timeline = timelineRows.map(normalizeTimelineRow)
+  const attemptNumber =
+    typeof raw.attempt === 'number' && Number.isFinite(raw.attempt) ? raw.attempt : attempt
+  // The bundle describes ONE attempt: synthesize its row from the bundle's
+  // worker/outcome/candidate fields (timeline supplies the last event time).
+  const synthesized = normalizeAttempt({
+    attempt: attemptNumber,
+    worker: raw.worker,
+    outcome: raw.outcome,
+    candidate_sha: raw.candidate_sha,
+    worktree_ref: raw.worktree_ref,
+    evidence_id: raw.evidence_id ?? raw.result_ref,
+    at: timeline.length ? timeline[timeline.length - 1].at : null,
+  })
+  const attemptRows: unknown[] = Array.isArray(raw.attempts) ? raw.attempts : [synthesized]
   const checkRows: unknown[] = Array.isArray(raw.checks)
     ? raw.checks
     : Array.isArray(raw.gates)
       ? raw.gates
       : []
+  const outcomeRow = objectOf(raw.outcome)
   return {
     job_id: first(raw.job_id, raw.jobId),
+    attempt: attemptNumber,
+    state: first(raw.state),
+    outcome: first(outcomeRow?.result, raw.outcome),
+    timeline,
     attempts: attemptRows
       .map(normalizeAttempt)
       .filter((row) => row.actor || row.outcome || row.candidate_sha || row.at || row.evidence_id),
@@ -164,6 +238,46 @@ export async function fetchForgeAttemptRecord(
     worktree_ref: first(raw.worktree_ref, raw.worktreeRef),
     worktree_ref_publishable:
       raw.worktree_ref_publishable === true || raw.worktreeRefPublishable === true,
+  }
+}
+
+/**
+ * Evidence-by-ID read: GET /evidence/{evidence_id}?job_id={job_id}. The job
+ * scope is mandatory on the backend, so both IDs are required. A missing
+ * record (404) yields null so callers can render a graceful missing state;
+ * 401/403 propagate.
+ */
+export async function fetchForgeEvidence(
+  csrf: string | null,
+  evidenceId: string,
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<ForgeEvidenceRecord | null> {
+  const evidence = evidenceId.trim()
+  const job = jobId.trim()
+  if (!evidence || !job) return null
+  const query = new URLSearchParams({ job_id: job }).toString()
+  const raw = await firstRecord<Record<string, unknown>>(
+    [`/api/pilot/forge/evidence/${encodeURIComponent(evidence)}?${query}`],
+    csrf,
+    signal,
+  )
+  if (!raw) return null
+  const view = objectOf(raw.evidence) ?? raw
+  const fields: Record<string, string> = {}
+  for (const [key, value] of Object.entries(view)) {
+    if (['job_id', 'kind', 'report_id', 'created_at', 'gate', 'candidate_sha'].includes(key)) continue
+    if (typeof value === 'string' && value.trim()) fields[key] = value
+    else if (typeof value === 'number' || typeof value === 'boolean') fields[key] = String(value)
+  }
+  return {
+    job_id: first(view.job_id, raw.job_id),
+    kind: first(view.kind),
+    evidence_id: first(view.report_id, raw.result_ref, evidence),
+    created_at: first(view.created_at, view.recorded_at),
+    gate: first(view.gate),
+    candidate_sha: first(view.candidate_sha, view.reviewed_sha),
+    fields,
   }
 }
 

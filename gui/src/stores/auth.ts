@@ -24,6 +24,12 @@ interface AuthState {
   govGrant: string | null
   /** Last owner-auth failure notice. Never contains the token itself. */
   authNotice: string | null
+  /**
+   * Single verified state for the owner token (MC-P1a). True only after a
+   * successful capabilities fetch with the current token; token presence
+   * alone is never "verified" or "connected".
+   */
+  tokenVerified: boolean
   /** Non-secret session identifier used to scope caches and drafts. */
   sessionId: string
   /** Non-secret server principal identifier for "Mine" classification. */
@@ -33,6 +39,7 @@ interface AuthState {
   /** Currently selected workspace; null is the local single-owner scope. */
   workspaceId: string | null
   setOwnerToken: (token: string | null) => void
+  setTokenVerified: (verified: boolean) => void
   setGovGrant: (grant: string | null) => void
   setAuthNotice: (notice: string | null) => void
   setPrincipalId: (id: string | null) => void
@@ -49,6 +56,7 @@ function newSessionId(): string {
 
 export const useAuth = create<AuthState>((set) => ({
   ownerToken: null,
+  tokenVerified: false,
   govGrant: null,
   authNotice: null,
   sessionId: newSessionId(),
@@ -61,12 +69,16 @@ export const useAuth = create<AuthState>((set) => ({
         ? state
         : {
             ownerToken: token,
+            // A new (or cleared) token starts unverified until a
+            // capabilities fetch succeeds with it.
+            tokenVerified: false,
             sessionId: newSessionId(),
             principalId: null,
             humanId: null,
             workspaceId: null,
           },
     ),
+  setTokenVerified: (verified) => set((state) => (state.tokenVerified === verified ? state : { tokenVerified: verified })),
   setGovGrant: (grant) => set({ govGrant: grant }),
   setAuthNotice: (notice) => set({ authNotice: notice }),
   setPrincipalId: (principalId) => set({ principalId }),

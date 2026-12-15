@@ -1,12 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom'
+import { fetchCapabilities, useCsrf } from './api/pilot'
 import { RouteErrorBoundary } from './components/ErrorBoundary'
 import { Notice, ToastRegion } from './components/ui'
 import { rememberMcRoute } from './lib/lastRoute'
 import { useAuth } from './stores/auth'
 import { Sidebar, Topbar } from './components/Sidebar'
 import { ButlerHost } from './components/Butler/ButlerHost'
-import { useScopeGuard } from './components/Butler/queries'
+import { scopeKey, useScope, useScopeGuard } from './components/Butler/queries'
 import { DashboardPage } from './routes/Dashboard'
 import { CalendarPage } from './routes/Calendar'
 import { IdePage } from './routes/Ide'
@@ -102,6 +104,22 @@ function AppShell() {
   const openNav = () => setNavOpen(true)
   const closeNav = () => setNavOpen(false)
   useScopeGuard()
+  // MC-P1a single verified source: the token counts as verified only after
+  // a successful capabilities fetch (shared query key, deduped with pages).
+  const scope = useScope()
+  const token = useAuth((s) => s.ownerToken)
+  const setTokenVerified = useAuth((s) => s.setTokenVerified)
+  const csrf = useCsrf()
+  const capabilities = useQuery({
+    queryKey: scopeKey(scope, 'pilot-capabilities'),
+    queryFn: () => fetchCapabilities(csrf),
+    enabled: Boolean(token && csrf),
+    staleTime: 60_000,
+  })
+  useEffect(() => {
+    if (capabilities.data && token) setTokenVerified(true)
+    else if (capabilities.isError) setTokenVerified(false)
+  }, [capabilities.data, capabilities.isError, token, setTokenVerified])
   const location = useLocation()
   // Path only (never the bearer): Settings restores this route after unlock.
   useEffect(() => {

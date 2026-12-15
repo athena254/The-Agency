@@ -6,6 +6,7 @@
   with a failing assertion first, then made green in the same worktree.
 */
 
+import { AxeBuilder } from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { gotoMC } from './helpers.js'
 
@@ -129,4 +130,68 @@ test('a terminal cancelled task does not claim Stop requested', async ({ page })
   // requested" column heading, which is not a per-task claim.
   await expect(card.getByText('Stop requested', { exact: true })).toHaveCount(0)
   await expect(detail.getByText('Stop requested', { exact: true })).toHaveCount(0)
+})
+
+// MC-P1a: the mobile navigation drawer is a modal dialog. This must run at a
+// mobile viewport — the trigger is lg:hidden, so a desktop-width spec skips
+// the drawer branch entirely (the gap in operate.spec.ts).
+test('mobile drawer traps focus, inerts background, and Escape returns focus to the trigger', async ({ page }) => {
+  test.setTimeout(60_000)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await gotoMC(page)
+
+  const trigger = page.getByRole('button', { name: 'Open navigation' })
+  await expect(trigger, 'drawer trigger is visible at 390px').toBeVisible()
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+
+  const drawer = page.getByRole('dialog', { name: 'Navigation' })
+  await expect(drawer, 'drawer opens as a modal dialog').toBeVisible()
+  await expect(drawer).toHaveAttribute('aria-modal', 'true')
+
+  // Initial focus lands inside the drawer.
+  await expect
+    .poll(async () => drawer.evaluate((node) => node.contains(node.ownerDocument.activeElement)))
+    .toBe(true)
+
+  // Background content is inert while the drawer is open.
+  await expect
+    .poll(async () =>
+      page.locator('#main-content').evaluate((node) => node.closest('[inert]') !== null),
+    )
+    .toBe(true)
+
+  // Tab wraps from the last focusable element back to the first (close).
+  await drawer.locator('a[href]').last().focus()
+  await page.keyboard.press('Tab')
+  await expect(drawer.getByRole('button', { name: 'Close navigation' })).toBeFocused()
+
+  // Shift+Tab wraps from the first focusable element to the last.
+  await page.keyboard.press('Shift+Tab')
+  await expect(drawer.locator('a[href]').last()).toBeFocused()
+
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze()
+  const serious = results.violations.filter(
+    (violation) => violation.impact === 'critical' || violation.impact === 'serious',
+  )
+  expect(serious.map((violation) => violation.id), 'open drawer: axe').toEqual([])
+
+  // Escape closes and returns focus to the trigger.
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+  await expect(trigger).toBeFocused()
+  await expect
+    .poll(async () =>
+      page.locator('#main-content').evaluate((node) => node.closest('[inert]') !== null),
+    )
+    .toBe(false)
+
+  // Reopen and close via a navigation link click.
+  await trigger.click()
+  await expect(drawer).toBeVisible()
+  await drawer.getByRole('link', { name: 'Threads', exact: true }).click()
+  await expect(page).toHaveURL(/\/threads/)
+  await expect(drawer, 'nav click closes the drawer').toBeHidden()
 })

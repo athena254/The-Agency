@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
@@ -183,15 +183,64 @@ function SidebarContent({
   )
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const drawerRef = useRef<HTMLElement>(null)
+  const onCloseRef = useRef(onClose)
+
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
+
   useEffect(() => {
     if (!open) return
+    // Focus management follows the ConfirmDialog pattern: capture the
+    // trigger, move focus into the drawer, trap Tab, inert the background,
+    // and restore focus to the trigger on cleanup (Escape or navigation).
+    const trigger = document.activeElement as HTMLElement | null
+    const drawer = drawerRef.current
+    drawer
+      ?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
+      ?.focus()
+    const inerted: HTMLElement[] = []
+    if (drawer) {
+      for (const sibling of drawer.parentElement?.children ?? []) {
+        if (sibling === drawer || !(sibling instanceof HTMLElement)) continue
+        // The scrim stays clickable so pointer users can dismiss the drawer.
+        if (sibling.classList.contains('mc-overlay')) continue
+        sibling.inert = true
+        inerted.push(sibling)
+      }
+    }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        onCloseRef.current()
+        return
+      }
+      if (event.key !== 'Tab' || !drawer) return
+      const focusable = [...drawer.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter(
+        (node) => node.getClientRects().length > 0,
+      )
+      if (focusable.length === 0) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onClose])
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      for (const node of inerted) node.inert = false
+      trigger?.focus()
+    }
+  }, [open])
 
   return (
     <>
@@ -200,13 +249,16 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       </aside>
       {open ? (
         <>
-          <div className="mc-overlay lg:hidden" onClick={onClose} aria-hidden="true" />
+          <div className="mc-overlay lg:hidden" onClick={() => { onCloseRef.current() }} aria-hidden="true" />
           <aside
+            ref={drawerRef}
             id="mc-sidebar"
+            role="dialog"
+            aria-modal="true"
             className="fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-line bg-ink-1 shadow-xl lg:hidden"
             aria-label="Navigation"
           >
-            <SidebarContent onNavigate={onClose} onClose={onClose} />
+            <SidebarContent onNavigate={() => { onCloseRef.current() }} onClose={() => { onCloseRef.current() }} />
           </aside>
         </>
       ) : (
@@ -228,6 +280,7 @@ export function Topbar({
   navOpen: boolean
 }) {
   const token = useAuth((state) => state.ownerToken)
+  const tokenVerified = useAuth((state) => state.tokenVerified)
 
   return (
     <header className="flex items-center gap-3 border-b border-line bg-ink-1/80 px-4 py-3 backdrop-blur sm:px-6">
@@ -250,11 +303,15 @@ export function Topbar({
       <div className="flex flex-none items-center gap-2">
         <WorkspaceSelector />
         <span
-          className={`mc-status-dot ${token ? 'bg-green' : 'bg-amber'}`}
+          className={`mc-status-dot ${tokenVerified ? 'bg-green' : 'bg-amber'}`}
           aria-hidden="true"
         />
         <span className="mc-label hidden sm:inline">
-          {token ? 'Owner token · session' : 'No owner token'}
+          {tokenVerified
+            ? 'Owner token · verified'
+            : token
+              ? 'Owner token · unverified'
+              : 'No owner token'}
         </span>
       </div>
     </header>

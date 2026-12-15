@@ -29,6 +29,7 @@ interface AttentionItem {
 export function DashboardPage() {
   const scope = useScope()
   const token = useAuth((s) => s.ownerToken)
+  const tokenVerified = useAuth((s) => s.tokenVerified)
   const csrf = useCsrf()
   const health = useQuery({
     queryKey: scopeKey(scope, 'health'),
@@ -168,7 +169,11 @@ export function DashboardPage() {
         <div>
           <div className="mc-label">Owner mode</div>
           <div className="text-sm text-text-1">
-            {token ? `Connected · ${capabilities.data?.mode ?? 'mode not reported'}` : 'Not connected'}
+            {tokenVerified
+              ? `Connected · ${capabilities.data?.mode ?? 'mode not reported'}`
+              : token
+                ? 'Token present — not verified'
+                : 'Not connected'}
           </div>
         </div>
         <div>
@@ -253,6 +258,8 @@ export function DashboardPage() {
             <div className="p-4"><ErrorBlock title="Planning source unavailable" detail={failureLabel(planning.error)} onRetry={() => void planning.refetch()} /></div>
           ) : !token ? (
             <p className="px-5 py-4 text-xs text-text-3">Owner token required.</p>
+          ) : tasks.isPending || planning.isPending ? (
+            <LoadingBlock label="Loading active tasks…" />
           ) : activeTasks.length + activePlanning.length === 0 ? (
             <EmptyState title="No active work" detail="Running execution and in-progress planning items appear here." />
           ) : (
@@ -273,6 +280,11 @@ export function DashboardPage() {
               ))}
             </ul>
           )}
+          {(tasks.data?.tasks.length ?? 0) >= 50 || (planning.data?.items.length ?? 0) >= 50 ? (
+            <p className="border-t border-line px-5 py-2 mc-caption">
+              Loaded window only — this panel reads up to 50 tasks and 50 planning items.
+            </p>
+          ) : null}
         </div>
 
         <div className="mc-panel overflow-hidden">
@@ -282,6 +294,10 @@ export function DashboardPage() {
           </div>
           {forge.error ? (
             <div className="p-4"><ErrorBlock detail={failureLabel(forge.error)} onRetry={() => void forge.refetch()} /></div>
+          ) : !token ? (
+            <p className="px-5 py-4 text-xs text-text-3">Owner token required.</p>
+          ) : forge.isPending ? (
+            <LoadingBlock label="Loading Forge jobs…" />
           ) : recentJobs.length === 0 ? (
             <EmptyState title="No recent jobs" detail="Only server-reported recent jobs are shown; no sample data is generated." />
           ) : (
@@ -295,6 +311,11 @@ export function DashboardPage() {
               ))}
             </ul>
           )}
+          {recentJobs.length > 5 ? (
+            <p className="border-t border-line px-5 py-2 mc-caption">
+              Showing the first 5 of {recentJobs.length} recent jobs reported by the server.
+            </p>
+          ) : null}
         </div>
       </section>
 
