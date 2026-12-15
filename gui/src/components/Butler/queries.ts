@@ -4,12 +4,16 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   fetchAgentCandidates,
+  fetchChannelMessages,
+  fetchChannelThreads,
   fetchMessagePage,
   fetchThreadPage,
   fetchWorkspaceContext,
   fetchWorkspaceDirectory,
+  isVerifiedChannelThread,
   workspaceErrorReason,
   type AgentCandidate,
+  type ConversationThread,
   type RunSummary,
 } from '../../api/conversation'
 import { pilotRequest, useAuth } from '../../stores/auth'
@@ -58,13 +62,13 @@ export function useScopeGuard() {
 
 export function useWorkspaces() {
   const scope = useScope()
-  const token = useAuth((s) => s.ownerToken)
+  // Human workspaces ride their own HttpOnly-cookie session, never the owner
+  // bearer: the directory loads only while a human sign-in is present.
+  const humanId = useAuth((s) => s.humanId)
   return useQuery({
-    queryKey: ['mc', scope.session, 'all', 'workspaces'],
+    queryKey: ['mc', scope.session, 'all', 'workspaces', humanId],
     queryFn: ({ signal }) => fetchWorkspaceDirectory(signal),
-    // Locked: the directory is owner-scoped, so polling/focus refetch would
-    // only spam 401s (audit P2-1). Unlocked behaviour is unchanged.
-    enabled: Boolean(token),
+    enabled: Boolean(humanId),
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   })
@@ -72,11 +76,12 @@ export function useWorkspaces() {
 
 export function useWorkspaceContext() {
   const scope = useScope()
+  const humanId = useAuth((s) => s.humanId)
   const setHumanId = useAuth((s) => s.setHumanId)
   const query = useQuery({
-    queryKey: scopeKey(scope, 'workspace-context'),
+    queryKey: [...scopeKey(scope, 'workspace-context'), humanId],
     queryFn: ({ signal }) => fetchWorkspaceContext(scope.workspaceId as string, signal),
-    enabled: Boolean(scope.workspaceId),
+    enabled: Boolean(scope.workspaceId && humanId),
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   })
@@ -118,6 +123,40 @@ export function useMessagePages(
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     enabled: Boolean(token && csrf && threadId),
+    refetchInterval: poll ? 2_000 : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+  })
+}
+
+/**
+ * Verified channel directory, shared (same key) with ThreadDirectory so the
+ * conversation view can enrich a pilot-listed thread with its binding.
+ */
+export function useChannelDirectory(csrf: string | null, token: string | null) {
+  const scope = useScope()
+  return useQuery({
+    queryKey: scopeKey(scope, 'channel-threads'),
+    queryFn: ({ signal }) => fetchChannelThreads(csrf, scope.workspaceId, null, signal),
+    enabled: Boolean(token && csrf),
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+  })
+}
+
+export function useChannelMessages(
+  csrf: string | null,
+  token: string | null,
+  thread: ConversationThread | null,
+  poll = false,
+) {
+  const scope = useScope()
+  return useQuery({
+    queryKey: scopeKey(scope, 'channel-messages', thread?.shared_thread_id ?? null),
+    queryFn: ({ signal }) =>
+      fetchChannelMessages(csrf, thread!.shared_thread_id as string, signal),
+    enabled: Boolean(token && csrf && isVerifiedChannelThread(thread)),
     refetchInterval: poll ? 2_000 : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,

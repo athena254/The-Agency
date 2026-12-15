@@ -16,15 +16,13 @@ export async function gotoMC(page: Page, route = '/'): Promise<void> {
 /**
  * Console hygiene guard for the shell journeys.
  *
- * `GET /api/workspaces` is deliberately requested without the owner bearer:
- * human workspaces use a separate cookie session, so a signed-out console is
- * expected to receive a 401 there (see src/api/conversation.ts). Chromium
- * reports that 401 as a generic console error, so every such message is
- * attributed by the exact URL in its console location — not by a global
- * allowance. Any other 401 response or console error, including one from an
- * authenticated endpoint called while signed out, is reported, never filtered.
+ * Human workspace queries are gated on a human cookie session (see
+ * src/api/conversation.ts), so a signed-out console makes no workspace
+ * request at all and expects no 401. Any 401 response or console error,
+ * including one from an authenticated endpoint called while signed out, is
+ * reported, never filtered.
  */
-const INTENTIONAL_UNAUTHENTICATED_PROBES = ['/api/workspaces'] as const
+const INTENTIONAL_UNAUTHENTICATED_PROBES: readonly string[] = []
 const UNAUTHORIZED_CONSOLE_MESSAGE =
   'Failed to load resource: the server responded with a status of 401 (Unauthorized)'
 

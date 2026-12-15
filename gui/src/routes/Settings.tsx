@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, Eye, EyeOff, Plus } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { takeMcRoute } from '../lib/lastRoute'
@@ -16,13 +16,28 @@ import {
 import {
   createAgentConnection,
   fetchAgentConnections,
-  fetchWorkspaceContext,
   hasConnectionAction,
   revokeAgentConnection,
   rotateAgentConnection,
   updateAgentConnection,
   type AgentConnection,
 } from '../api/agentConnections'
+import {
+  addWorkspaceMember,
+  fetchWorkspaceContext,
+  fetchWorkspaceDirectory,
+  fetchWorkspaceMembers,
+  fetchWorkspaceResource,
+  fetchWorkspaceResources,
+  fetchWorkspaceShares,
+  isWorkspaceAuthFailure,
+  removeWorkspaceMember,
+  signInHuman,
+  signOutHuman,
+  workspaceErrorReason,
+  workspaceResourceHref,
+  type WorkspaceResource,
+} from '../api/conversation'
 import { useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
 import { formatDateTime } from '../lib/format'
@@ -151,7 +166,8 @@ function documentedStatus(row: SubsystemRow): CapabilityStatus {
 
 export function SettingsPage() {
   const scope = useScope()
-  const { ownerToken, tokenVerified, setTokenVerified, setOwnerToken, setAuthNotice, workspaceId, setWorkspaceId } = useAuth()
+  const { ownerToken, tokenVerified, setTokenVerified, setOwnerToken, setAuthNotice, workspaceId, setWorkspaceId, humanId, setHumanId } = useAuth()
+  const queryClient = useQueryClient()
   const [draft, setDraft] = useState(ownerToken ?? '')
   // Token presence alone is not verification (MC-P1a): start verified only
   // when the shared auth state says a capabilities fetch already succeeded.
@@ -183,6 +199,15 @@ export function SettingsPage() {
     })
   const [actionError, setActionError] = useState<string | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<AgentConnection | null>(null)
+  const [humanDraft, setHumanDraft] = useState('')
+  const [secretDraft, setSecretDraft] = useState('')
+  const [humanBusy, setHumanBusy] = useState(false)
+  const [humanError, setHumanError] = useState<string | null>(null)
+  const [memberDraft, setMemberDraft] = useState('')
+  const [memberRole, setMemberRole] = useState('Operator')
+  const [memberBusy, setMemberBusy] = useState(false)
+  const [memberError, setMemberError] = useState<string | null>(null)
+  const [selectedResource, setSelectedResource] = useState<WorkspaceResource | null>(null)
   const dismissRef = useRef<HTMLButtonElement>(null)
   const secretDialogRef = useRef<HTMLDivElement>(null)
 
@@ -201,10 +226,33 @@ export function SettingsPage() {
     },
   })
 
+  // Workspace context rides the human cookie session (conversation.ts), not
+  // the owner bearer: agent-connections CRUD below stays on the owner token.
   const context = useQuery({
-    queryKey: [...scopeKey(scope, 'workspace-context'), workspace],
-    queryFn: () => fetchWorkspaceContext(csrf, workspace),
-    enabled: Boolean(ownerToken && csrf && workspace),
+    queryKey: [...scopeKey(scope, 'workspace-context'), workspace, humanId],
+    queryFn: ({ signal }) => fetchWorkspaceContext(workspace, signal),
+    enabled: Boolean(humanId && workspace),
+  })
+  const membersQuery = useQuery({
+    queryKey: [...scopeKey(scope, 'workspace-members'), workspace, humanId],
+    queryFn: ({ signal }) => fetchWorkspaceMembers(workspace, signal),
+    enabled: Boolean(humanId && workspace),
+  })
+  const sharesQuery = useQuery({
+    queryKey: [...scopeKey(scope, 'workspace-shares'), workspace, humanId],
+    queryFn: ({ signal }) => fetchWorkspaceShares(workspace, signal),
+    enabled: Boolean(humanId && workspace),
+  })
+  const resourcesQuery = useQuery({
+    queryKey: [...scopeKey(scope, 'workspace-resources'), workspace, humanId],
+    queryFn: ({ signal }) => fetchWorkspaceResources(workspace, signal),
+    enabled: Boolean(humanId && workspace),
+  })
+  const resourceDetail = useQuery({
+    queryKey: [...scopeKey(scope, 'workspace-resource'), selectedResource?.id ?? 'none'],
+    queryFn: ({ signal }) =>
+      fetchWorkspaceResource(workspace, selectedResource!.kind, selectedResource!.id, signal),
+    enabled: Boolean(humanId && workspace && selectedResource),
   })
   const connections = useQuery({
     queryKey: [...scopeKey(scope, 'agent-connections'), workspace],
@@ -319,12 +367,19 @@ export function SettingsPage() {
         (value) => value === action || value === 'manage_agent_connections',
       ))
 
-  const workspaceStatus: { status: CapabilityStatus; reason: string } = !workspace
-    ? capabilityState(undefined, 'No workspace selected. Enter a workspace ID to read membership and role.')
-    : context.isPending
-      ? { status: 'Unavailable', reason: 'Loading workspace context…' }
-      : context.error
-        ? capabilityState(false, failureLabel(context.error))
+  const workspaceStatus: { status: CapabilityStatus; reason: string } = !humanId
+    ? capabilityState(false, 'No human workspace session is active. Sign in to workspaces to read membership and role.')
+    : !workspace
+      ? capabilityState(undefined, 'No workspace selected. Enter a workspace ID to read membership and role.')
+      : context.isPending
+        ? { status: 'Unavailable', reason: 'Loading workspace context…' }
+        : context.error
+          ? capabilityState(
+              false,
+              isWorkspaceAuthFailure(context.error)
+                ? 'No human workspace session is active. Sign in to workspaces to continue.'
+                : failureLabel(context.error),
+            )
         : can('manage_agent_connections')
           ? { status: 'Available', reason: 'The server reports workspace management actions.' }
           : context.data?.role?.toLowerCase() === 'viewer'
@@ -349,6 +404,114 @@ export function SettingsPage() {
       else next.delete('workspace')
       return next
     })
+  }
+
+  const canManageMembers = Boolean(
+    context.data?.available_actions.includes('members.manage'),
+  )
+
+  const dropWorkspaceQueries = () => {
+    queryClient.removeQueries({
+      predicate: (query) =>
+        query.queryKey.some(
+          (key) =>
+            typeof key === 'string' &&
+            (key.startsWith('workspace-') || key === 'workspaces' || key.startsWith('channel-')),
+        ),
+    })
+  }
+
+  const submitHumanSignIn = async (event: FormEvent) => {
+    event.preventDefault()
+    if (humanBusy || !humanDraft.trim() || !secretDraft) return
+    setHumanBusy(true)
+    setHumanError(null)
+    try {
+      const session = await signInHuman(humanDraft.trim(), secretDraft)
+      // The secret is never stored; only non-secret identifiers are kept.
+      setSecretDraft('')
+      setHumanId(session.human_id)
+      void queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey.includes('workspaces'),
+      })
+      try {
+        const directory = await fetchWorkspaceDirectory()
+        const first = directory.workspaces[0]
+        if (first && !workspace) {
+          setWorkspaceId(first.id)
+          setParams((previous) => {
+            const next = new URLSearchParams(previous)
+            next.set('workspace', first.id)
+            return next
+          })
+        }
+      } catch {
+        // Signed in; the workspace section surfaces the directory failure.
+      }
+    } catch (error) {
+      setHumanError(
+        isWorkspaceAuthFailure(error)
+          ? 'Sign-in was rejected. Check the human ID and secret, then try again.'
+          : workspaceErrorReason(error),
+      )
+    } finally {
+      setHumanBusy(false)
+    }
+  }
+
+  const submitHumanSignOut = async () => {
+    if (humanBusy) return
+    setHumanBusy(true)
+    setHumanError(null)
+    try {
+      await signOutHuman()
+    } catch {
+      // An expired session is already signed out server-side; clear locally.
+    } finally {
+      setHumanId(null)
+      setWorkspaceId(null)
+      setWorkspaceDraft(null)
+      setSelectedResource(null)
+      setHumanBusy(false)
+      dropWorkspaceQueries()
+      setParams((previous) => {
+        const next = new URLSearchParams(previous)
+        next.delete('workspace')
+        return next
+      })
+    }
+  }
+
+  const submitAddMember = async (event: FormEvent) => {
+    event.preventDefault()
+    if (memberBusy || !memberDraft.trim() || !workspace) return
+    setMemberBusy(true)
+    setMemberError(null)
+    try {
+      await addWorkspaceMember(workspace, memberDraft.trim(), memberRole)
+      setMemberDraft('')
+      void context.refetch()
+      void membersQuery.refetch()
+    } catch (error) {
+      setMemberError(workspaceErrorReason(error))
+    } finally {
+      setMemberBusy(false)
+    }
+  }
+
+  const submitRemoveMember = async (memberHumanId: string) => {
+    if (memberBusy || !workspace) return
+    setMemberBusy(true)
+    setMemberError(null)
+    try {
+      await removeWorkspaceMember(workspace, memberHumanId)
+      void context.refetch()
+      void membersQuery.refetch()
+    } catch (error) {
+      setMemberError(workspaceErrorReason(error))
+    } finally {
+      setMemberBusy(false)
+    }
   }
 
   const verifyToken = async (event: FormEvent) => {
@@ -594,6 +757,70 @@ export function SettingsPage() {
         </details>
       </Panel>
 
+      <section className="mc-panel px-5 py-4" aria-label="Human workspace sign-in" id="human-workspace-signin">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="mc-section-title">Human workspace sign-in</h3>
+          <Badge tone={humanId ? 'green' : 'muted'}>
+            {humanId ? `Signed in as ${humanId}` : 'Not signed in'}
+          </Badge>
+        </div>
+        <p className="mb-3 text-xs leading-relaxed text-text-3">
+          Human workspaces use their own cookie session, separate from the owner token above. The
+          secret is sent once at sign-in and is never stored in this page. Workspace sessions,
+          members and shares are held in memory by the server today and do not survive a server
+          restart.
+        </p>
+        {humanId ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-text-1">Signed in as {humanId}</span>
+            <button
+              type="button"
+              className="mc-btn mc-btn-danger min-h-11"
+              disabled={humanBusy}
+              onClick={() => void submitHumanSignOut()}
+            >
+              Sign out of workspaces
+            </button>
+          </div>
+        ) : (
+          <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void submitHumanSignIn(event)}>
+            <div className="min-w-[10rem] flex-1">
+              <label htmlFor="human-workspace-id" className="mc-label mb-1 block">Human ID</label>
+              <input
+                id="human-workspace-id"
+                className="mc-input min-h-11"
+                value={humanDraft}
+                onChange={(event) => setHumanDraft(event.target.value)}
+                autoComplete="username"
+                spellCheck={false}
+              />
+            </div>
+            <div className="min-w-[10rem] flex-1">
+              <label htmlFor="human-workspace-secret" className="mc-label mb-1 block">Secret</label>
+              <input
+                id="human-workspace-secret"
+                className="mc-input min-h-11"
+                type="password"
+                value={secretDraft}
+                onChange={(event) => setSecretDraft(event.target.value)}
+                autoComplete="current-password"
+                spellCheck={false}
+              />
+            </div>
+            <button
+              type="submit"
+              className="mc-btn mc-btn-primary min-h-11"
+              disabled={humanBusy || !humanDraft.trim() || !secretDraft}
+            >
+              {humanBusy ? 'Signing in…' : 'Sign in to workspaces'}
+            </button>
+          </form>
+        )}
+        {humanError ? (
+          <div className="mt-3"><ErrorBlock detail={humanError} onRetry={() => setHumanError(null)} /></div>
+        ) : null}
+      </section>
+
       <Panel variant="section" aria-label="Workspace membership and role">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="mc-section-title">Workspace</h3>
@@ -615,27 +842,45 @@ export function SettingsPage() {
           </div>
           <button type="submit" className="mc-btn">Use workspace</button>
         </form>
-        <p className="mc-caption">The selected workspace is kept in the URL and used by Tasks → Incoming and agent connections.</p>
-        {!ownerToken ? (
-          <div className="mt-3"><Notice tone="info">Sign in to read workspace membership and role.</Notice></div>
+        <p className="mc-caption">The selected workspace is kept in the URL and used by Tasks → Incoming and agent connections. Sessions, members, shares and channel bindings are kept in memory by the server today and do not survive a server restart.</p>
+        {!humanId ? (
+          <div className="mt-3">
+            <Notice tone="info">
+              Sign in with a human workspace account above to read membership and role — the owner
+              token alone does not unlock workspaces.{' '}
+              <a className="mc-link" href="#human-workspace-signin">Sign in to workspaces</a>
+            </Notice>
+          </div>
         ) : !workspace ? (
           <div className="mt-3"><Notice tone="info">No workspace selected. Enter a workspace ID to read its context.</Notice></div>
         ) : context.isPending ? (
           <LoadingBlock label="Loading workspace context…" />
         ) : context.error ? (
-          <div className="mt-3"><ErrorBlock detail={failureLabel(context.error)} onRetry={() => void context.refetch()} /></div>
+          isWorkspaceAuthFailure(context.error) ? (
+            <div className="mt-3">
+              <Notice tone="warning">
+                Your human workspace session is no longer active.{' '}
+                <a className="mc-link" href="#human-workspace-signin">Sign in to workspaces</a> to continue.
+              </Notice>
+            </div>
+          ) : (
+            <div className="mt-3"><ErrorBlock detail={failureLabel(context.error)} onRetry={() => void context.refetch()} /></div>
+          )
         ) : (
           <div className="mt-3 space-y-3">
             <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-3">
-              <Row label="Workspace" value={context.data?.workspace_id ?? workspace} />
+              <Row label="Workspace" value={context.data?.id ?? workspace} />
               <Row label="Role" value={context.data?.role ?? 'Not reported'} />
               <Row
                 label="Available actions"
                 value={context.data?.available_actions.length ? context.data.available_actions.join(', ') : 'None reported'}
               />
             </dl>
-            {context.data?.member_summary ? (
-              <p className="mc-caption">Membership: {context.data.member_summary}</p>
+            {context.data?.memberSummary ? (
+              <p className="mc-caption">Membership: {context.data.memberSummary}</p>
+            ) : null}
+            {memberError ? (
+              <div><ErrorBlock detail={memberError} onRetry={() => setMemberError(null)} /></div>
             ) : null}
             <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Workspace members table">
               <table className="w-full text-left">
@@ -644,22 +889,59 @@ export function SettingsPage() {
                   <tr className="border-b border-line">
                     <th scope="col" className="mc-meta px-2 py-2 font-normal">Member</th>
                     <th scope="col" className="mc-meta px-2 py-2 font-normal">Role</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {context.data?.members.length ? (
-                    context.data.members.map((member) => (
-                      <tr key={`${member.name}-${member.role}`}>
+                  {(membersQuery.data ?? context.data?.members ?? []).length ? (
+                    (membersQuery.data ?? context.data?.members ?? []).map((member) => (
+                      <tr key={member.id}>
                         <td className="px-2 py-1.5 text-xs text-text-1">{member.name}</td>
-                        <td className="px-2 py-1.5 text-xs text-text-2">{member.role}</td>
+                        <td className="px-2 py-1.5 text-xs text-text-2">{member.role ?? 'Not reported'}</td>
+                        <td className="px-2 py-1.5">
+                          {canManageMembers ? (
+                            <button
+                              type="button"
+                              className="mc-btn min-h-11"
+                              disabled={memberBusy}
+                              aria-label={`Remove member ${member.name}`}
+                              onClick={() => void submitRemoveMember(member.id)}
+                            >
+                              Remove
+                            </button>
+                          ) : (
+                            <span className="mc-caption">Requires members.manage</span>
+                          )}
+                        </td>
                       </tr>
                     ))
                   ) : (
-                    <tr><td colSpan={2} className="px-2 py-2 mc-caption">Individual members are not reported; the server exposes a role summary instead.</td></tr>
+                    <tr><td colSpan={3} className="px-2 py-2 mc-caption">Individual members are not reported; the server exposes a role summary instead.</td></tr>
                   )}
                 </tbody>
               </table>
             </div>
+            {canManageMembers ? (
+              <form className="flex flex-wrap items-end gap-2" data-testid="add-member-form" onSubmit={(event) => void submitAddMember(event)}>
+                <div className="min-w-[10rem] flex-1">
+                  <label htmlFor="new-member-id" className="mc-label mb-1 block">New member human ID</label>
+                  <input id="new-member-id" className="mc-input min-h-11" value={memberDraft} onChange={(event) => setMemberDraft(event.target.value)} autoComplete="off" spellCheck={false} />
+                </div>
+                <div>
+                  <label htmlFor="new-member-role" className="mc-label mb-1 block">Role</label>
+                  <select id="new-member-role" className="mc-select min-h-11 w-auto" value={memberRole} onChange={(event) => setMemberRole(event.target.value)}>
+                    <option>Administrator</option>
+                    <option>Operator</option>
+                    <option>Viewer</option>
+                  </select>
+                </div>
+                <button type="submit" className="mc-btn min-h-11" disabled={memberBusy || !memberDraft.trim()}>
+                  {memberBusy ? 'Adding…' : 'Add member'}
+                </button>
+              </form>
+            ) : (
+              <p className="mc-caption">Adding or removing members requires the members.manage action.</p>
+            )}
             <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Workspace connectors table">
               <table className="w-full text-left">
                 <caption className="sr-only">Workspace connector summary</caption>
@@ -682,6 +964,151 @@ export function SettingsPage() {
                   )}
                 </tbody>
               </table>
+            </div>
+
+            <div>
+              <h4 className="mc-label mb-2">Shares</h4>
+              {sharesQuery.isPending ? (
+                <LoadingBlock label="Loading shares…" />
+              ) : sharesQuery.error ? (
+                isWorkspaceAuthFailure(sharesQuery.error) ? (
+                  <Notice tone="warning">Your human workspace session is no longer active. <a className="mc-link" href="#human-workspace-signin">Sign in to workspaces</a> to continue.</Notice>
+                ) : (
+                  <ErrorBlock detail={failureLabel(sharesQuery.error)} onRetry={() => void sharesQuery.refetch()} />
+                )
+              ) : !(sharesQuery.data ?? []).length ? (
+                <p className="mc-caption">No shares are recorded for this workspace.</p>
+              ) : (
+                <div className="mc-table-wrap">
+                  <table className="w-full text-left" data-testid="workspace-shares-table">
+                    <caption className="sr-only">Workspace shares</caption>
+                    <thead>
+                      <tr className="border-b border-line">
+                        <th scope="col" className="mc-label px-2 py-2 font-normal">Resource</th>
+                        <th scope="col" className="mc-label px-2 py-2 font-normal">Visibility</th>
+                        <th scope="col" className="mc-label px-2 py-2 font-normal">Shared with</th>
+                        <th scope="col" className="mc-label px-2 py-2 font-normal">Shared by</th>
+                        <th scope="col" className="mc-label px-2 py-2 font-normal">Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {(sharesQuery.data ?? []).map((share) => (
+                        <tr key={share.id}>
+                          <td className="px-2 py-1.5 text-xs text-text-1">{share.resource.kind}:{share.resource.id}</td>
+                          <td className="px-2 py-1.5 text-xs text-text-2">{share.visibility}</td>
+                          <td className="px-2 py-1.5 text-xs text-text-2">{share.shared_with.length ? share.shared_with.join(', ') : '—'}</td>
+                          <td className="px-2 py-1.5 text-xs text-text-2">{share.shared_by}</td>
+                          <td className="px-2 py-1.5 text-xs text-text-2">{share.reason}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h4 className="mc-label mb-2">Resources</h4>
+              {resourcesQuery.isPending ? (
+                <LoadingBlock label="Loading resources…" />
+              ) : resourcesQuery.error ? (
+                isWorkspaceAuthFailure(resourcesQuery.error) ? (
+                  <Notice tone="warning">Your human workspace session is no longer active. <a className="mc-link" href="#human-workspace-signin">Sign in to workspaces</a> to continue.</Notice>
+                ) : (
+                  <ErrorBlock detail={failureLabel(resourcesQuery.error)} onRetry={() => void resourcesQuery.refetch()} />
+                )
+              ) : !(resourcesQuery.data ?? []).length ? (
+                <p className="mc-caption">No resources are visible to this session in this workspace.</p>
+              ) : (
+                <div className="mc-table-wrap">
+                  <table className="w-full text-left" data-testid="workspace-resources-table">
+                    <caption className="sr-only">Workspace resources</caption>
+                    <thead>
+                      <tr className="border-b border-line">
+                        <th scope="col" className="mc-label px-2 py-2 font-normal">Title</th>
+                        <th scope="col" className="mc-label px-2 py-2 font-normal">Kind</th>
+                        <th scope="col" className="mc-label px-2 py-2 font-normal">Visibility</th>
+                        <th scope="col" className="mc-label px-2 py-2 font-normal">Owner</th>
+                        <th scope="col" className="mc-label px-2 py-2 font-normal">Open</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {(resourcesQuery.data ?? []).map((resource) => {
+                        const href = workspaceResourceHref(resource)
+                        return (
+                          <tr key={resource.id}>
+                            <td className="px-2 py-1.5 text-xs text-text-1">{resource.title}</td>
+                            <td className="px-2 py-1.5 text-xs text-text-2">{resource.kind}</td>
+                            <td className="px-2 py-1.5 text-xs text-text-2">{resource.visibility}</td>
+                            <td className="px-2 py-1.5 text-xs text-text-2">{resource.owner_human_id}</td>
+                            <td className="px-2 py-1.5">
+                              <div className="flex flex-wrap gap-1">
+                                <button
+                                  type="button"
+                                  className="mc-btn min-h-11"
+                                  aria-expanded={selectedResource?.id === resource.id}
+                                  onClick={() => setSelectedResource(resource)}
+                                >
+                                  Details
+                                </button>
+                                {href ? (
+                                  <Link className="mc-btn min-h-11" to={href}>Open</Link>
+                                ) : null}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {selectedResource ? (
+                <div className="mc-panel mt-3 px-3 py-3" data-testid="workspace-resource-detail" aria-label="Resource details">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="mc-label">Resource details</span>
+                    <button type="button" className="mc-btn min-h-11" onClick={() => setSelectedResource(null)}>Close</button>
+                  </div>
+                  {resourceDetail.isPending ? (
+                    <LoadingBlock label="Loading resource…" />
+                  ) : resourceDetail.error ? (
+                    isWorkspaceAuthFailure(resourceDetail.error) ? (
+                      <Notice tone="warning">Your human workspace session is no longer active. <a className="mc-link" href="#human-workspace-signin">Sign in to workspaces</a> to continue.</Notice>
+                    ) : (
+                      <ErrorBlock detail={failureLabel(resourceDetail.error)} onRetry={() => void resourceDetail.refetch()} />
+                    )
+                  ) : (
+                    <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-3">
+                      <Row label="Title" value={(resourceDetail.data ?? selectedResource).title} />
+                      <Row label="Kind" value={(resourceDetail.data ?? selectedResource).kind} />
+                      <Row label="ID" value={(resourceDetail.data ?? selectedResource).id} />
+                      <Row label="Visibility" value={(resourceDetail.data ?? selectedResource).visibility} />
+                      <Row label="Owner" value={(resourceDetail.data ?? selectedResource).owner_human_id} />
+                      <Row
+                        label="Shared with"
+                        value={(resourceDetail.data ?? selectedResource).shared_with.length
+                          ? (resourceDetail.data ?? selectedResource).shared_with.join(', ')
+                          : 'None'}
+                      />
+                      <Row
+                        label="Linked record"
+                        value={
+                          typeof (resourceDetail.data ?? selectedResource).payload?.pilot_id === 'string'
+                            ? String((resourceDetail.data ?? selectedResource).payload?.pilot_id)
+                            : 'Not reported'
+                        }
+                      />
+                      <Row
+                        label="Updated"
+                        value={(resourceDetail.data ?? selectedResource).updated_at ?? 'Not reported'}
+                      />
+                    </dl>
+                  )}
+                  {!workspaceResourceHref(selectedResource) ? (
+                    <p className="mc-caption mt-2">This resource kind has no page to open yet; the metadata above is the honest detail view.</p>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </div>
         )}

@@ -224,7 +224,7 @@ function PageShell({
               <Link className="mc-link" to="/settings">
                 Unlock in Settings
               </Link>{' '}
-              to continue.
+              to continue. Human workspace sign-in is separate and also lives in Settings.
             </Notice>
           </div>
         ) : null}
