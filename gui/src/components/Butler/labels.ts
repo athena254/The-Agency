@@ -178,6 +178,36 @@ export function handoffLabel(
   return `${from} → ${to} · Handoff`
 }
 
+/**
+ * Plain-English rendering of a failed turn's raw error code. The code itself
+ * is never the primary visible text; it stays available via title/aria only.
+ */
+export function humanizedTurnError(errorCode: string | null | undefined): string {
+  const code = (errorCode ?? '').toLowerCase()
+  if (code.includes('quota')) {
+    return "The model provider's quota is exhausted — wait for it to reset or switch provider, then send again."
+  }
+  if (code.includes('deadline') || code.includes('timeout') || code.includes('timed_out')) {
+    return 'This took too long and was stopped. Try again.'
+  }
+  if (code.includes('conflict')) {
+    return 'Another message was still being processed. Try again in a moment.'
+  }
+  return 'This message could not be completed.'
+}
+
+/**
+ * Visible text for a DENIED/FAILED turn: the task view's plain-English
+ * `response` when the backend provides one, else the humanized fallback.
+ */
+export function turnFailureText(input: {
+  response?: string | null
+  error_code?: string | null
+}): string {
+  const response = input.response?.trim()
+  return response ? response : humanizedTurnError(input.error_code)
+}
+
 export type ConnectionState = 'connected' | 'sign-in' | 'unavailable'
 
 export function connectionOf(

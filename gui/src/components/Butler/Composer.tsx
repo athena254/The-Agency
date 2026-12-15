@@ -11,10 +11,10 @@ import {
   type ConversationThread,
 } from '../../api/conversation'
 import { fetchTask, isPilotAuthFailure, pilotErrorMessage, useCsrf } from '../../api/pilot'
-import { useAuth } from '../../stores/auth'
+import { PilotError, useAuth } from '../../stores/auth'
 import { draftKey, useButler, type PendingSubmission } from '../../stores/butler'
 import { scopeKey, useScope } from './queries'
-import { visibleKind } from './labels'
+import { humanizedTurnError, visibleKind } from './labels'
 import { StartCollaboration } from './StartCollaboration'
 
 const SETTLED_TASK_STATES = new Set(['COMPLETED', 'FAILED', 'DENIED', 'CANCELLED', 'UNCERTAIN'])
@@ -151,7 +151,13 @@ export function Composer({
             target_agent_id: target === 'butler' ? undefined : target,
             reply_to_message_id: replyTo,
           })
-      patchSubmission(requestId, { state: 'queued', taskId: result.task_id, serverState: result.state })
+      patchSubmission(requestId, {
+        state: 'queued',
+        taskId: result.task_id,
+        serverState: result.state,
+        error: undefined,
+        conflict: false,
+      })
       clearDraft(draftId)
       setAnnouncement(
         channelBound
@@ -169,8 +175,21 @@ export function Composer({
         setAuthNotice(pilotErrorMessage(err))
         setOwnerToken(null)
       }
-      patchSubmission(requestId, { state: 'ambiguous', error: availabilityReason(err) })
-      setAnnouncement('Submission needs checking.')
+      if (err instanceof PilotError && err.status === 409) {
+        // Concurrent turn still being processed: nothing was admitted, so the
+        // draft is deliberately NOT cleared — the panel offers Retry with the
+        // same text (same request ID, exactly as the ambiguous retry does).
+        const text = humanizedTurnError('conflict')
+        patchSubmission(requestId, { state: 'ambiguous', conflict: true, error: text })
+        setAnnouncement(text)
+      } else {
+        patchSubmission(requestId, {
+          state: 'ambiguous',
+          conflict: false,
+          error: availabilityReason(err),
+        })
+        setAnnouncement('Submission needs checking.')
+      }
     } finally {
       setBusy(false)
     }
@@ -246,12 +265,12 @@ export function Composer({
                   })
                 }
               >
-                Retry exactly
+                {submission.conflict ? 'Retry' : 'Retry exactly'}
               </button>
             ) : null}
           </div>
           {submission.error ? (
-            <div className="mc-caption mt-1 flex items-start gap-1 text-amber">
+            <div className="mc-caption mt-1 flex items-start gap-1 text-amber" role="alert">
               <AlertTriangle size={12} className="mt-0.5 flex-none" aria-hidden="true" />
               <span>{submission.error}</span>
             </div>

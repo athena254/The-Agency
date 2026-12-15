@@ -1,21 +1,38 @@
 /* Chronological, inert transcript shared by the compact window and Threads page. */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { ArrowDown, CornerUpLeft } from 'lucide-react'
+import { AlertTriangle, ArrowDown, CornerUpLeft } from 'lucide-react'
 import {
   availabilityReason,
   type AgentCandidate,
   type ConversationMessage,
 } from '../../api/conversation'
-import { useCsrf } from '../../api/pilot'
+import { fetchTask, useCsrf } from '../../api/pilot'
 import { useAuth } from '../../stores/auth'
 import { formatDateTime } from '../../lib/format'
-import { EmptyState } from '../ui'
+import { EmptyState, Notice } from '../ui'
 import { RunDetailPanel } from '../RunDetailPanel'
-import { authorOf, executorLabel, handoffLabel } from './labels'
+import { authorOf, executorLabel, handoffLabel, turnFailureText } from './labels'
 import { activeRun, cancelRun, scopeKey, useRuns, useScope } from './queries'
+
+/**
+ * A turn's task outcome may ride on the message row (additive wire fields)
+ * or, today, only on the task view fetched by `task_id`. Both are read
+ * defensively; a structural extension keeps the caller's type unchanged.
+ */
+interface TurnMessage extends ConversationMessage {
+  task_state?: string | null
+  state?: string | null
+  response?: string | null
+  error_code?: string | null
+}
+
+function inlineTaskState(message: ConversationMessage): string | null {
+  const turn = message as TurnMessage
+  return turn.task_state ?? turn.state ?? null
+}
 
 function RunStrip({ threadId, poll }: { threadId: string; poll: boolean }) {
   const csrf = useCsrf()
@@ -124,6 +141,43 @@ export function Transcript({
     )
   }, [messages])
 
+  // DENIED/FAILED state, response text and error_code live on the task view,
+  // not the message row. Fetch each distinct non-owner turn's task once
+  // (same query key the composer uses) unless the row already carries it.
+  const csrf = useCsrf()
+  const token = useAuth((s) => s.ownerToken)
+  const scope = useScope()
+  const taskIds = useMemo(
+    () => [
+      ...new Set(
+        rows
+          .filter(
+            (message) =>
+              message.task_id &&
+              !inlineTaskState(message) &&
+              authorOf(message, agents, participants).kind !== 'owner',
+          )
+          .map((message) => message.task_id as string),
+      ),
+    ],
+    [rows, agents, participants],
+  )
+  const taskResults = useQueries({
+    queries: taskIds.map((taskId) => ({
+      queryKey: scopeKey(scope, 'pilot-task', taskId),
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchTask(csrf, taskId, signal),
+      enabled: Boolean(token && csrf),
+    })),
+  })
+  const taskById = useMemo(() => {
+    const byId = new Map<string, Awaited<ReturnType<typeof fetchTask>>>()
+    taskIds.forEach((taskId, index) => {
+      const data = taskResults[index]?.data
+      if (data) byId.set(taskId, data)
+    })
+    return byId
+  }, [taskIds, taskResults])
+
   useEffect(() => {
     const element = scroller.current
     if (!element) return
@@ -202,6 +256,18 @@ export function Transcript({
               const targetNames = (message.target_agent_ids ?? [])
                 .map((id) => agents.find((agent) => agent.id === id)?.name ?? participants.find((p) => p.id === id)?.name ?? id)
                 .join(', ')
+              const turn = message as TurnMessage
+              const fetchedTask = message.task_id ? taskById.get(message.task_id) : undefined
+              const turnState = (inlineTaskState(message) ?? fetchedTask?.state ?? '').toUpperCase()
+              const failedTurn =
+                author.kind !== 'owner' && (turnState === 'DENIED' || turnState === 'FAILED')
+              const failureText = failedTurn
+                ? turnFailureText({
+                    response: turn.response ?? fetchedTask?.response,
+                    error_code: turn.error_code ?? fetchedTask?.error_code,
+                  })
+                : null
+              const failureCode = turn.error_code ?? fetchedTask?.error_code ?? null
               return (
                 <li key={message.id}>
                   <article className="rounded-control border border-line bg-ink-1 px-3 py-2" aria-label={`Message from ${author.label}`}>
@@ -234,6 +300,18 @@ export function Transcript({
                     <p className="mt-1 whitespace-pre-wrap break-words text-sm text-text-1">
                       {message.content}
                     </p>
+                    {failureText ? (
+                      <div
+                        className="mt-2"
+                        data-testid="turn-failure-notice"
+                        title={failureCode ? `Error code: ${failureCode}` : undefined}
+                      >
+                        <Notice tone="danger">
+                          <AlertTriangle size={14} className="mt-0.5 flex-none" aria-hidden="true" />
+                          <span>{failureText}</span>
+                        </Notice>
+                      </div>
+                    ) : null}
                     {handoff ? (
                       <div className="mc-panel mt-2 flex flex-wrap items-center gap-2 px-2 py-1.5">
                         <span className="mc-meta">{handoff}</span>
