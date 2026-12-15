@@ -805,6 +805,37 @@ test('Lattice keeps governance authority distinct from the owner bearer', async 
   await expect(page.locator('#main-content')).not.toContainText(OWNER_TOKEN)
 })
 
+test('Inventories page renders each registry kind honestly from the API', async ({ page }) => {
+  await signIn(page, 'Inventories', /\/inventories/)
+  await expect(page.getByRole('heading', { name: 'Inventories' })).toBeVisible()
+  for (const [tab, kind] of [
+    ['Blueprints', 'blueprints'],
+    ['Prompts', 'prompts'],
+    ['Workflows', 'workflows'],
+  ] as const) {
+    await page.getByRole('tab', { name: tab }).click()
+    const response = await page.request.get(`/api/pilot/inventories/${kind}`, {
+      headers: authHeaders(),
+    })
+    expect(response.ok(), `${kind} inventory must be served: ${response.status()}`).toBeTruthy()
+    const body = (await response.json()) as {
+      available: boolean
+      reason: string | null
+      rows: { id: string; version: string; state: string; provenance: string }[]
+    }
+    if (!body.available) {
+      await expect(page.getByText(new RegExp(`${tab} inventory unavailable`))).toContainText(
+        body.reason ?? 'not collected',
+      )
+    } else if (body.rows.length > 0) {
+      await expect(page.getByRole('cell', { name: body.rows[0].id })).toBeVisible()
+      await expect(page.getByRole('cell', { name: body.rows[0].version })).toBeVisible()
+    } else {
+      await expect(page.getByText(new RegExp(`No ${tab.toLowerCase()} registered`))).toBeVisible()
+    }
+  }
+})
+
 test('Settings capability table shows honest states and never displays the bearer', async ({ page }) => {
   await signIn(page, 'Settings', /\/settings/)
   const table = page.locator(T.capabilitiesTable)
