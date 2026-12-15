@@ -1375,3 +1375,163 @@ rebuild + commit the static bundle in the same integration (never merge UI
 source without it). Known pre-existing failure carried on all lanes: axe
 `color-contrast` on `/` at all viewports (baseline-verified) — token contrast
 tuning remains open.
+
+## Live daily-use audit — 2026-12-15
+
+Scope was one owner on this Windows checkout at `69ebf33` with the local Codex
+adapter changes. The audit exercised the running API, standalone Butler, owner
+pilot, Mission Control, and Forge. The matrix created one `LT-TEST-*` pilot
+conversation and two completed tasks, and sent two standalone Butler test
+messages on the authenticated rerun. Fixture and pipeline checks used
+disposable files.
+
+### Live results
+
+- The signed-in Codex CLI and Agency's shared Codex adapter both returned the
+  exact requested marker with `gpt-6-luna`. The adapter took 12.53 seconds.
+  A separate real Butler routing call through Luna returned the expected
+  `research` label in 7.62 seconds within its 10-second budget. These were direct
+  adapter and routing checks. The owner pilot still runs its API-backed provider.
+- The first `scripts/live_feature_tests.py --mutating` run reported 40 PASS,
+  10 FAIL and 1 NOT-EXPOSED. All nine authentication and fixture failures passed
+  on rerun with the configured API token registry and an isolated E2E server.
+  Across the two runs, 49 checks passed, LT-48 remained a failure, and LT-39
+  remained unavailable. The standalone Butler pong and arithmetic cases passed.
+  Pilot calculation returned 42 with a passing verification receipt in 8.12
+  seconds. Pilot chat returned pong with a completed receipt in 6.17 seconds.
+- Playwright loaded Pilot, Dashboard, Settings and Forge at 1280, 390 and
+  320 pixels with HTTP 200, zero page exceptions and zero document-level
+  horizontal overflow before sign-in. The served JavaScript matched the
+  checkout. After sign-in, Dashboard, Agents and Forge updated the browser
+  title and focused the main region. Mobile Escape closed navigation and
+  restored focus. The invalid token showed a clear rejection with
+  `aria-invalid=true`. The valid token was absent from browser storage and cookies.
+- Forge's live HTTP and CLI status checks passed. The local pipeline passed a
+  real passing pytest case, failed a real failing assertion, and failed when
+  pytest collected zero tests (exit 5). Workflow dispatch, remote channels,
+  merges, releases, and production-service restart or recovery were outside
+  this run.
+
+### Confirmed gaps
+
+1. **The running Butler cannot use subscription-backed Luna yet.** The live
+   CLI succeeds, but the checkout is untrusted so Codex skips its project
+   model default. The owner pilot's launcher accepts only `provider: "openai"`
+   and uses its metered HTTP dispatch. Expose the effective provider and model
+   in readiness, and qualify a Codex dispatch that preserves owner usage
+   accounting before enabling it in the pilot. Keep the legacy routing
+   timing visible during rollout. [Project model](.codex/config.toml) ·
+   [Pilot provider schema](src/agency/prototype/pilot_launcher.py) ·
+   [Butler routing budget](src/agency/butler/server.py)
+
+2. **Lattice reports 12,277 nodes as agents (LT-48).** The manifest and
+   owner roster both returned 303 agents, and standalone Butler reported 307.
+   Lattice reported 12,277 agent nodes. A read-only SQLite query found 12,277
+   distinct stored `agent_id` values, so removing duplicate rows by exact ID
+   would not explain the gap. Report current registered agents separately from
+   accumulated graph nodes and reconcile which logical identities those nodes
+   represent before changing or deleting historical data. [Lattice aggregation](src/agency/lattice/backends/sqlite.py) ·
+   [LT-48](scripts/live_feature_tests.py)
+
+3. **The standard live test run misreports missing prerequisites as product
+   failures.** The default token file produced four HTTP 401 failures and the
+   absent fixture on port 8300 produced five connection or latency failures.
+   Supplying the configured registry and starting the isolated fixture cleared
+   all nine. Validate prerequisites before the matrix, report unavailable
+   dependencies distinctly, and measure latency only for reachable endpoints.
+   [Live matrix setup and LT-49](scripts/live_feature_tests.py)
+
+4. **The running pilot exposes three inventory endpoints without their
+   registries (LT-39).** Blueprints, prompts and workflows all returned HTTP 200,
+   `available=false`, the corresponding `*_registry_unavailable` reason and
+   zero rows. Connect the scoped read registries in the owner launcher, or show
+   explicitly in Mission Control which inventory is unavailable and why.
+   [Inventory API](src/agency/prototype/inventories_api.py) ·
+   [Owner startup](src/agency/prototype/pilot_launcher.py)
+
+5. **Forge can report PASS without saying the review was skipped.** A real
+   passing test run with `run_review_flag=False` produced overall PASS,
+   `review=None`, and only the `release_not_authorized` caveat. Add
+   `review_not_run` to the pipeline receipt and display it beside the verdict,
+   as the pipeline already does for missing test and security evidence.
+   [Forge pipeline](src/agency/forge/pipeline.py)
+
+6. **The E2E fixture leaves SQLite files locked after ASGI shutdown on Windows.**
+   The fixture passed its HTTP tests, then cleanup hit WinError 32. A second
+   reproduction entered and exited the app's lifespan in one process. Renaming
+   `e2e-skills.db`, `forge_jobs.db`, and `owner.db` still failed with WinError 32
+   after shutdown. Close the fixture-owned stores from its lifespan and assert
+   that the fixture directory can be removed while the process is still alive.
+   [Fixture startup and lifespan](src/agency/prototype/e2e_app.py)
+
+7. **One invalid token save triggers redundant failed requests.** The desktop
+   browser issued seven HTTP 401 responses for a single invalid owner token
+   save, including two capability requests. Mission Control rejected the token
+   visibly. Gate dependent reads on completed owner verification and reuse
+   the initial successful capability response. [Owner settings](gui/src/routes/Settings.tsx)
+
+## Live rerun after finishing lanes — 2026-12-15 (LE-13)
+
+Full stack restarted on merged code (API :8000, Butler :8001, pilot :47110,
+all reporting `0.3.7`); matrix rerun against the running Butler with the
+working Agency key substituted for the Butler key in the test process only
+(LE-6 workaround; `.env` untouched).
+
+**Fixed and verified live:**
+
+- **LE-9/LE-7** — `/new <title>` instantly creates + switches (response
+  carries `thread_id` + `request_id`); `/current` returns real deterministic
+  state; all turns in the thread carry the same `thread_id`/`request_id`.
+- **LE-12** — `GET /v1/agents` with owner bearer returns 200 redacted roster
+  (`{id,name,domain}`, count matches health).
+- **LE-1 (draft path)** — with gateway wired (`BUTLER_FORGE_DB` set),
+  "Build me a weather tool…" returns 200 with a created-not-submitted draft;
+  "Ship my app" returns 200 decision-required text. (Without gateway config
+  both remain 400 — deployment choice, now documented in code.)
+- **LE-8/LE-11 receipts** — failures return `state: failed` with a pollable
+  `task_id` in the text; successes carry structured receipts.
+- **Cross-process executor bug found and fixed during this test:**
+  factory-seeded UUID agents failed instantly with
+  `capability assignment refused: assignment executor unavailable` because
+  the API-server dispatcher lacked them in its kernel registry (and
+  `app.state.agent_registry` was a separate object from the orchestrator's).
+  Fixed by governed-seeding parity in the API lifespan + registry unification
+  (`72d395c`/`8091e31`); research turns now complete cross-process.
+- **Startup check:** `butler.llm_resolved source_var_name=AGENCY_LLM_API_KEY`
+  + `butler.llm_startup_check status=ok` in live logs (LE-6 nuance: the
+  configured pointer targets the working Agency key, so default-config
+  Butler now self-verifies at boot instead of failing per-turn invisibly).
+
+**Still short (new/remaining):**
+
+- **LE-13a (recall semantics):** "What did I ask you to look up first?" —
+  completed but answered incorrectly ("you haven't asked me anything yet")
+  despite `/current` reporting 6 messages carried verbatim in the same
+  thread. Thread identity/reattach works; the executing agent does not use
+  thread history reliably for recall questions.
+- **LE-13b (coding degradation):** reverse-string turn returned
+  `state: completed` with body "Could not produce a final answer…
+  execution failed" — the deliverable was lost while the turn reported
+  completed. (Previous run delivered the function.)
+- **LE-13c (routing):** "Explain why the sky is blue" still routed to a
+  coding-domain agent (UUID `coding-agent`) though it completed correctly.
+  LE-10's general-mapping only fires when the LLM route answers "general";
+  keyword/LLM choice still picks coding for explanation prompts.
+- **Latency:** research turn 112s, coding turn 19s (failed), explain 20s —
+  free-tier provider latency dominates; turn-deadline receipts now keep
+  clients informed instead of hanging (LE-8), but raw speed is provider-bound.
+
+**Independent live probes (same session):**
+
+- **§10 second-provider comparison: PASS both legs** on current HEAD
+  (`scripts/second_provider_comparison.py`, evidence generated 2026-12-15,
+  secret-scanned): default crowllm/nemotron marker exact + 17+25 task `42`
+  correct (1 attempt, 0 backoffs); google/gemini-3.5-flash-lite marker + task
+  pass. The earlier Google-soak leg remains the only un-run qualification.
+- **§17 PAK re-probe: adapter live-verified** — fresh clone of
+  `msitarzewski/agency-agents` parses **283 agents** (was 268 in Nov);
+  `build_pak_sync_plan` probe call in the harness used the wrong argument
+  shape (harness bug, not adapter); no startup/catalog behavior change.
+- **Empero `empero/otter-alpha`:** still `503 model_unavailable` on chat
+  (third confirmation across ~1 hour; `/models` 200, key authenticated).
+  Provider-side; Agency retry/failure handling remains correct.
