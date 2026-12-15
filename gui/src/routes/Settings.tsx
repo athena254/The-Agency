@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Copy, Eye, EyeOff, Plus } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -36,6 +36,7 @@ import {
   Notice,
   PageHeader,
   Row,
+  useModalDialog,
 } from '../components/ui'
 
 /*
@@ -170,22 +171,22 @@ export function SettingsPage() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<AgentConnection | null>(null)
   const dismissRef = useRef<HTMLButtonElement>(null)
+  const secretDialogRef = useRef<HTMLDivElement>(null)
 
   const workspaceInput = workspaceDraft ?? workspace
   const connectionWorkspace = connectionWorkspaceDraft ?? workspace
 
-  useEffect(() => {
-    if (!minted) return
-    dismissRef.current?.focus()
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMinted(null)
-        setCopied(false)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [minted])
+  // Shared modal discipline for the shown-once secret: seed focus on the
+  // safe dismiss action, trap Tab, inert the page, Escape clears it, and
+  // focus returns to the invoking Rotate/Create control.
+  useModalDialog(secretDialogRef, {
+    active: Boolean(minted),
+    initialFocusRef: dismissRef,
+    onEscape: () => {
+      setMinted(null)
+      setCopied(false)
+    },
+  })
 
   const context = useQuery({
     queryKey: [...scopeKey(scope, 'workspace-context'), workspace],
@@ -851,6 +852,7 @@ export function SettingsPage() {
         <div className="fixed inset-0 z-[var(--mc-z-overlay)] flex items-center justify-center p-4">
           <div className="mc-overlay" aria-hidden="true" />
           <div
+            ref={secretDialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="mc-secret-title"

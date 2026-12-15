@@ -8,7 +8,7 @@
   maps live in components/tones.ts; the toast store in components/toast.ts.
 */
 
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react'
 import { BADGE_TONES, DOT_TONES, stateTone, type Tone } from './tones'
 import { useToastStore } from './toast'
@@ -163,6 +163,116 @@ export function PageHeader({ title, detail }: { title: string; detail: string })
 }
 
 /* ------------------------------------------------------------------ */
+/* Shared modal / drawer discipline                                    */
+/* ------------------------------------------------------------------ */
+
+export const MODAL_FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/**
+ * Focus discipline for modal dialogs and full-screen drawers, generalised
+ * from the ButlerHost sheet trap and the Sidebar drawer: capture the
+ * invoking element, move focus into the surface (explicit initial focus,
+ * else `[data-autofocus]`, else first focusable, else the container),
+ * optionally inert the background, trap Tab inside, close on Escape
+ * (capture phase, so a nested dialog wins over an outer sheet), and
+ * restore focus to the invoking element on cleanup.
+ *
+ * `inertBackground` defaults on for true modals; pass `false` (and
+ * `trapTab: false`) for side drawers where the page stays usable.
+ * Callers keep `role="dialog"` + `aria-modal` + labelledby/describedby
+ * wiring on the container itself — this hook owns behaviour, not markup.
+ */
+export function useModalDialog(
+  containerRef: RefObject<HTMLElement | null>,
+  {
+    active,
+    onEscape,
+    initialFocusRef,
+    inertBackground = true,
+    trapTab = true,
+  }: {
+    active: boolean
+    onEscape?: () => void
+    initialFocusRef?: RefObject<HTMLElement | null>
+    inertBackground?: boolean
+    trapTab?: boolean
+  },
+) {
+  const onEscapeRef = useRef(onEscape)
+  useEffect(() => {
+    onEscapeRef.current = onEscape
+  }, [onEscape])
+
+  useEffect(() => {
+    if (!active) return
+    const container = containerRef.current
+    if (!container) return
+    const activeElement = document.activeElement
+    const trigger =
+      activeElement instanceof HTMLElement && activeElement !== document.body ? activeElement : null
+
+    const focusTarget =
+      initialFocusRef?.current ??
+      container.querySelector<HTMLElement>('[data-autofocus]') ??
+      container.querySelector<HTMLElement>(MODAL_FOCUSABLE_SELECTOR) ??
+      container
+    focusTarget.focus()
+
+    const inerted: HTMLElement[] = []
+    if (inertBackground) {
+      // A fixed wrapper (scrim + panel) is the inert boundary; a bare
+      // drawer element inerts its own siblings in the shell instead.
+      let boundary: HTMLElement = container
+      const parent = container.parentElement
+      if (parent && window.getComputedStyle(parent).position === 'fixed') boundary = parent
+      for (const sibling of boundary.parentElement?.children ?? []) {
+        if (sibling === boundary || !(sibling instanceof HTMLElement)) continue
+        // The scrim stays clickable so pointer users can dismiss.
+        if (sibling.classList.contains('mc-overlay')) continue
+        if (sibling.inert) continue
+        sibling.inert = true
+        inerted.push(sibling)
+      }
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onEscapeRef.current?.()
+        return
+      }
+      if (!trapTab || event.key !== 'Tab') return
+      const focusable = [...container.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE_SELECTOR)].filter(
+        (node) => node.getClientRects().length > 0,
+      )
+      if (focusable.length === 0) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      } else if (!container.contains(document.activeElement as Node)) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true)
+      for (const node of inerted) node.inert = false
+      if (trigger?.isConnected) trigger.focus()
+    }
+    // One activation per open; option refs are read at activation time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active])
+}
+
+/* ------------------------------------------------------------------ */
 /* Confirm dialog (destructive actions)                                */
 /* ------------------------------------------------------------------ */
 
@@ -185,34 +295,23 @@ export function ConfirmDialog({
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
-  const onCancelRef = useRef(onCancel)
-
-  useEffect(() => {
-    onCancelRef.current = onCancel
-  }, [onCancel])
-
-  useEffect(() => {
-    if (!open) return
-    // The destructive action must never be the initial focus. Keep the
-    // confirm ref for the fallback when a Cancel control is not rendered.
-    const trigger = document.activeElement as HTMLElement | null
-    const initial = cancelRef.current ?? confirmRef.current
-    initial?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCancelRef.current()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      trigger?.focus()
-    }
-  }, [open])
+  const dialogRef = useRef<HTMLDivElement>(null)
+  // The destructive action must never be the initial focus: Cancel is the
+  // seeded initial target, with Confirm only as the hook's fallback.
+  useModalDialog(dialogRef, {
+    active: open,
+    initialFocusRef: cancelRef,
+    onEscape: () => {
+      if (!busy) onCancel()
+    },
+  })
 
   if (!open) return null
   return (
     <div className="fixed inset-0 z-[var(--mc-z-overlay)] flex items-center justify-center p-4">
       <div className="mc-overlay" onClick={busy ? undefined : onCancel} aria-hidden="true" />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="mc-confirm-title"

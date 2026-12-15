@@ -24,6 +24,7 @@ import {
 import { NavLink } from 'react-router-dom'
 import { api, isAuthRequired, type HealthResponse } from '../api/client'
 import { useAuth } from '../stores/auth'
+import { useModalDialog } from './ui'
 import { WorkspaceSelector } from './Butler/WorkspaceSelector'
 import { scopeKey, useScope } from './Butler/queries'
 
@@ -183,9 +184,6 @@ function SidebarContent({
   )
 }
 
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const drawerRef = useRef<HTMLElement>(null)
   const onCloseRef = useRef(onClose)
@@ -194,53 +192,10 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     onCloseRef.current = onClose
   }, [onClose])
 
-  useEffect(() => {
-    if (!open) return
-    // Focus management follows the ConfirmDialog pattern: capture the
-    // trigger, move focus into the drawer, trap Tab, inert the background,
-    // and restore focus to the trigger on cleanup (Escape or navigation).
-    const trigger = document.activeElement as HTMLElement | null
-    const drawer = drawerRef.current
-    drawer
-      ?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
-      ?.focus()
-    const inerted: HTMLElement[] = []
-    if (drawer) {
-      for (const sibling of drawer.parentElement?.children ?? []) {
-        if (sibling === drawer || !(sibling instanceof HTMLElement)) continue
-        // The scrim stays clickable so pointer users can dismiss the drawer.
-        if (sibling.classList.contains('mc-overlay')) continue
-        sibling.inert = true
-        inerted.push(sibling)
-      }
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onCloseRef.current()
-        return
-      }
-      if (event.key !== 'Tab' || !drawer) return
-      const focusable = [...drawer.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter(
-        (node) => node.getClientRects().length > 0,
-      )
-      if (focusable.length === 0) return
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      for (const node of inerted) node.inert = false
-      trigger?.focus()
-    }
-  }, [open])
+  // Shared modal discipline: first focusable (Close) takes focus, Tab is
+  // trapped, the shell behind the drawer is inert, Escape closes, and
+  // focus returns to the Open navigation trigger on cleanup.
+  useModalDialog(drawerRef, { active: open, onEscape: () => onCloseRef.current() })
 
   return (
     <>

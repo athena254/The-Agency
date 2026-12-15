@@ -130,6 +130,13 @@ test('a terminal cancelled task does not claim Stop requested', async ({ page })
   // requested" column heading, which is not a per-task claim.
   await expect(card.getByText('Stop requested', { exact: true })).toHaveCount(0)
   await expect(detail.getByText('Stop requested', { exact: true })).toHaveCount(0)
+
+  // Shared drawer discipline (useModalDialog): focus lands on the drawer
+  // heading on open, Escape closes it, and focus returns to the card.
+  await expect(detail.locator('h3')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(detail).toBeHidden()
+  await expect(card).toBeFocused()
 })
 
 // MC-P1a: the mobile navigation drawer is a modal dialog. This must run at a

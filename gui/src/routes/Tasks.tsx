@@ -38,7 +38,7 @@ import {
 import { useAuth, pilotRequest } from '../stores/auth'
 import { scopeKey, useRuns, useScope } from '../components/Butler/queries'
 import { useToast } from '../components/toast'
-import { Badge, ConfirmDialog, EmptyState, ErrorBlock, LoadingBlock, Notice } from '../components/ui'
+import { Badge, ConfirmDialog, EmptyState, ErrorBlock, LoadingBlock, Notice, useModalDialog } from '../components/ui'
 import { formatDateTime } from '../lib/format'
 import { PilotGate } from './PilotShared'
 
@@ -144,6 +144,10 @@ export function TasksPage() {
   const boardRef = useRef<HTMLDivElement>(null)
   const scrollPosition = useRef(0)
   const cardRefs = useRef(new Map<string, HTMLButtonElement>())
+  const taskDetailRef = useRef<HTMLElement>(null)
+  const incomingDetailRef = useRef<HTMLElement>(null)
+  const taskHeadingRef = useRef<HTMLHeadingElement>(null)
+  const incomingHeadingRef = useRef<HTMLHeadingElement>(null)
 
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params)
@@ -441,6 +445,30 @@ export function TasksPage() {
     setDecisionError(null)
     setStaleDecision(null)
   }
+
+  // Drawer focus discipline (non-modal side/full-screen drawers): focus
+  // lands on the heading, Escape closes, and focus returns to the invoking
+  // card / Review button captured by the shared hook. The page behind a
+  // desktop side drawer stays usable, so no inert background or Tab trap.
+  // A nested modal (e.g. cancel ConfirmDialog) owns Escape while open.
+  const drawerEscape = (close: () => void) => () => {
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+    close()
+  }
+  useModalDialog(taskDetailRef, {
+    active: Boolean(selected),
+    initialFocusRef: taskHeadingRef,
+    inertBackground: false,
+    trapTab: false,
+    onEscape: drawerEscape(closeDetail),
+  })
+  useModalDialog(incomingDetailRef, {
+    active: Boolean(selectedIncoming),
+    initialFocusRef: incomingHeadingRef,
+    inertBackground: false,
+    trapTab: false,
+    onEscape: drawerEscape(closeIncoming),
+  })
 
   const applyDecision = async (
     target: { id: string; version: number },
@@ -955,6 +983,7 @@ export function TasksPage() {
 
       {selected ? (
         <aside
+          ref={taskDetailRef}
           data-testid="task-detail"
           aria-label={`Details for ${selected.title}`}
           className="fixed inset-0 z-40 overflow-y-auto bg-ink-1 p-5 md:inset-y-0 md:left-auto md:right-0 md:w-[min(480px,50vw)] md:border-l md:border-line md:p-4"
@@ -962,7 +991,7 @@ export function TasksPage() {
           <div className="mc-panel p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="mc-section-title break-words">{selected.title}</h3>
+                <h3 ref={taskHeadingRef} tabIndex={-1} className="mc-section-title break-words">{selected.title}</h3>
                 <p className="mc-caption mt-1">{selected.id} · {selected.type}</p>
               </div>
               <button type="button" className="mc-btn" onClick={closeDetail}>Close details</button>
@@ -1125,6 +1154,7 @@ export function TasksPage() {
 
       {selectedIncoming ? (
         <aside
+          ref={incomingDetailRef}
           data-testid="incoming-detail"
           aria-label={`Incoming request ${selectedIncoming.id}`}
           className="fixed inset-0 z-40 overflow-y-auto bg-ink-1 p-5 md:inset-y-0 md:left-auto md:right-0 md:w-[min(480px,50vw)] md:border-l md:border-line md:p-4"
@@ -1132,7 +1162,7 @@ export function TasksPage() {
           <div className="mc-panel p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="mc-section-title break-words">{selectedIncoming.goal ?? 'Incoming request'}</h3>
+                <h3 ref={incomingHeadingRef} tabIndex={-1} className="mc-section-title break-words">{selectedIncoming.goal ?? 'Incoming request'}</h3>
                 <p className="mc-caption mt-1">
                   {selectedIncoming.id} · {selectedIncoming.work_type ?? 'Task class not reported'}
                 </p>
