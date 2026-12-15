@@ -31,6 +31,8 @@ Run with::
     uvicorn agency.api.server:app --host 127.0.0.1 --port 8000
     # or
     agency start
+    # TLS (fail closed: cert and key together, loopback bind unchanged):
+    agency start --tls-certfile server.cert.pem --tls-keyfile server.key.pem
 """
 
 from __future__ import annotations
