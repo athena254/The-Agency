@@ -110,6 +110,27 @@ AGENCY_REQUEST_DOMAINS_ENV = "AGENCY_AGENT_REQUEST_DOMAINS"
 AGENCY_REQUEST_APPROVER_ENV = "AGENCY_AGENT_REQUEST_APPROVER"
 DEFAULT_REQUEST_APPROVER = "factory-improvement"
 
+#: Lifecycle permissions granted to exactly the env-named governor approver
+#: (``AGENCY_AGENT_REQUEST_APPROVER``): approve, recover and classify. The
+#: autonomy auto-approver keeps only ``AUTO_APPROVAL_PERMISSIONS`` — in
+#: particular it never gains ``agent.classify``/``agent.recover``.
+GOVERNOR_PERMISSIONS = frozenset({"agent.approve", "agent.recover", "agent.classify"})
+
+
+def governor_approver_from_env() -> str:
+    """The env-named governor approver identity (``AGENCY_AGENT_REQUEST_APPROVER``)."""
+    return os.environ.get(AGENCY_REQUEST_APPROVER_ENV, "").strip() or DEFAULT_REQUEST_APPROVER
+
+
+def build_governor_authorizer(approver: str) -> Callable[[str, str], bool]:
+    """Authorizer granting exactly ``approver`` the governor permissions."""
+    governor = approver.strip()
+
+    def authorizer(actor: str, permission: str) -> bool:
+        return bool(governor) and actor == governor and permission in GOVERNOR_PERMISSIONS
+
+    return authorizer
+
 
 # --------------------------------------------------------------------------- #
 # Response models (Pydantic v2, kernel-anchored where applicable)
@@ -201,11 +222,12 @@ def _build_requested_agent_service(
     """Compose the requested-agent entrypoint service from the default stores."""
     prompts = PromptRegistry(_database_path("AGENCY_PROMPTS_DB", "data/prompts.db"))
     skills = SkillRegistry(_database_path("AGENCY_SKILL_DB_PATH", "data/skills.db"))
-    approver = os.environ.get(AGENCY_REQUEST_APPROVER_ENV, "").strip() or DEFAULT_REQUEST_APPROVER
+    approver = governor_approver_from_env()
+    governor_authorizer = build_governor_authorizer(approver)
     factory = AgentFactory(
         _database_path("AGENCY_FACTORY_DB", "data/factory.db"),
         authorizer=lambda actor, permission: (
-            (permission == "agent.approve" and actor == approver)
+            governor_authorizer(actor, permission)
             or (permission in AUTO_APPROVAL_PERMISSIONS and actor == AUTO_APPROVER)
         ),
         kernel_registry=kernel_registry,

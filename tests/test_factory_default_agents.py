@@ -64,14 +64,15 @@ def _registry(tmp_path) -> PromptRegistry:
     return reg
 
 
-def _allow_approve_and_recover(actor: str, permission: str) -> bool:
-    return permission in {"agent.approve", "agent.recover"}
+def _allow_governor_permissions(actor: str, permission: str) -> bool:
+    # H-2a: seeding pre-gates all three permissions (approve/recover/classify).
+    return permission in {"agent.approve", "agent.recover", "agent.classify"}
 
 
 def _default_factory(
     tmp_path,
     *,
-    authorizer: Callable[[str, str], bool] = _allow_approve_and_recover,
+    authorizer: Callable[[str, str], bool] = _allow_governor_permissions,
     kernel_registry: KernelRegistry | None = None,
     factory_db: str = "factory.db",
 ) -> tuple[AgentFactory, PromptRegistry]:
@@ -141,7 +142,7 @@ def test_seed_creates_active_blueprints_with_composed_prompts(tmp_path) -> None:
     factory, prompts = _default_factory(tmp_path)
     try:
         issued = seed_default_agent_blueprints(
-            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
         )
         assert set(issued) == set(DEFAULT_AGENT_DOMAINS)
         for domain, agent in issued.items():
@@ -168,10 +169,10 @@ def test_seed_is_idempotent(tmp_path) -> None:
     factory, prompts = _default_factory(tmp_path)
     try:
         first = seed_default_agent_blueprints(
-            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
         )
         second = seed_default_agent_blueprints(
-            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
         )
         assert {d: a.id for d, a in second.items()} == {d: a.id for d, a in first.items()}
         for domain in DEFAULT_AGENT_DOMAINS:
@@ -198,13 +199,13 @@ def test_seed_fails_closed_on_blank_approver(tmp_path) -> None:
     try:
         with pytest.raises(ValueError, match="approver"):
             seed_default_agent_blueprints(
-                factory, prompts, _allow_approve_and_recover, approver="  "
+                factory, prompts, _allow_governor_permissions, approver="  "
             )
         with pytest.raises(ValueError, match="self-approval"):
             seed_default_agent_blueprints(
                 factory,
                 prompts,
-                _allow_approve_and_recover,
+                _allow_governor_permissions,
                 approver="factory-default-agents",
             )
         assert factory.list_versions("personal-agent") == []
@@ -230,7 +231,7 @@ def test_seed_records_approver_provenance(tmp_path) -> None:
     factory, prompts = _default_factory(tmp_path)
     try:
         seed_default_agent_blueprints(
-            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
         )
         for domain in DEFAULT_AGENT_DOMAINS:
             bid = default_agent_blueprint_id(domain)
@@ -249,7 +250,7 @@ def test_seed_recovers_active_identity_after_restart(tmp_path) -> None:
     factory, prompts = _default_factory(tmp_path, factory_db="persistent-factory.db")
     try:
         first = seed_default_agent_blueprints(
-            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
         )
     finally:
         factory.close()
@@ -259,7 +260,7 @@ def test_seed_recovers_active_identity_after_restart(tmp_path) -> None:
     restarted_prompts = PromptRegistry(str(tmp_path / "prompts.db"))
     restarted_factory = AgentFactory(
         str(tmp_path / "persistent-factory.db"),
-        authorizer=_allow_approve_and_recover,
+        authorizer=_allow_governor_permissions,
         allowed_capabilities=set(DEFAULT_AGENT_DOMAINS) | {"respond"},
         kernel_registry=KernelRegistry(),
         runtime_registry=RuntimeAgentRegistry(),
@@ -270,7 +271,7 @@ def test_seed_recovers_active_identity_after_restart(tmp_path) -> None:
         recovered = seed_default_agent_blueprints(
             restarted_factory,
             restarted_prompts,
-            _allow_approve_and_recover,
+            _allow_governor_permissions,
             approver="human-lead",
         )
         for domain, agent in recovered.items():
@@ -291,7 +292,7 @@ def test_startup_roster_is_exactly_approved_domains(tmp_path) -> None:
     factory, prompts = _default_factory(tmp_path)
     try:
         issued = seed_default_agent_blueprints(
-            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
         )
         assert set(issued) == {
             "coding",
@@ -328,7 +329,7 @@ def test_seed_rejects_unapproved_domain(tmp_path, monkeypatch, bad_domain) -> No
         )
         with pytest.raises(ValueError, match="unapproved default domains"):
             seed_default_agent_blueprints(
-                factory, prompts, _allow_approve_and_recover, approver="human-lead"
+                factory, prompts, _allow_governor_permissions, approver="human-lead"
             )
         assert factory.list_versions(default_agent_blueprint_id(bad_domain)) == []
         assert factory.list_versions(default_agent_blueprint_id("coding")) == []
@@ -341,10 +342,10 @@ def test_repeat_startup_and_rollback_preserve_logical_roster(tmp_path) -> None:
     factory, prompts = _default_factory(tmp_path)
     try:
         first = seed_default_agent_blueprints(
-            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
         )
         second = seed_default_agent_blueprints(
-            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
         )
         assert {d: a.id for d, a in second.items()} == {d: a.id for d, a in first.items()}
 
@@ -382,7 +383,7 @@ def test_startup_replaces_pre_upgrade_active_default_through_reversion(tmp_path)
     factory, prompts = _default_factory(tmp_path)
     try:
         first = seed_default_agent_blueprints(
-            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
         )
         bid = default_agent_blueprint_id("research")
         assert factory.get(bid, "1.0.0").status is BlueprintStatus.ACTIVE
@@ -401,7 +402,7 @@ def test_startup_replaces_pre_upgrade_active_default_through_reversion(tmp_path)
         )
         factory.approve(bid, "1.0.1", approver="human-lead", evidence="prepared upgrade")
         upgraded = seed_default_agent_blueprints(
-            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
         )
         assert factory.get(bid, "1.0.1").status is BlueprintStatus.ACTIVE
         assert factory.get(bid, "1.0.0").status is BlueprintStatus.REVOKED
@@ -420,7 +421,7 @@ def test_each_issued_identity_resolves_in_all_three_directories(tmp_path) -> Non
     router = MessageRouter()
     try:
         issued = seed_default_agent_blueprints(
-            factory, prompts, _allow_approve_and_recover, approver="human-lead"
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
         )
         for agent in issued.values():
             router.register_agent(agent)

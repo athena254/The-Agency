@@ -49,6 +49,14 @@ DEFAULT_AGENT_PROMPT_VERSION = "1.0.0"
 DEFAULT_AGENT_BLUEPRINT_VERSION = "1.0.0"
 DEFAULT_AGENT_CREATOR = "factory-default-agents"
 DEFAULT_AGENT_OWNER = "owner-default"
+#: Permissions the seed approver must hold before any blueprint write: the
+#: factory re-checks ``agent.recover``/``agent.classify`` on restart paths,
+#: so an approve-only authorizer could seed rows it could never recover.
+DEFAULT_AGENT_SEED_PERMISSIONS: tuple[str, ...] = (
+    "agent.approve",
+    "agent.recover",
+    "agent.classify",
+)
 
 
 def default_agent_blueprint_id(domain: str) -> str:
@@ -129,17 +137,22 @@ def seed_default_agent_blueprints(
     if unapproved:
         raise ValueError(f"unapproved default domains: {sorted(unapproved)} (fail closed).")
     # Explicit pre-gate through the caller-supplied callback: no write happens
-    # unless the approver is authorized for agent.approve. The factory's own
-    # construction-time authorizer re-enforces this on every lifecycle write
-    # (defense in depth); recovery re-checks for agent.recover there.
-    try:
-        allowed = authorizer(approver, "agent.approve")
-    except PermissionError:
-        raise
-    except Exception as exc:
-        raise PermissionError(f"authorizer failed closed: {exc}") from exc
-    if allowed is not True:
-        raise PermissionError(f"approver {approver!r} denied for agent.approve (fail closed).")
+    # unless the approver is authorized for ALL THREE lifecycle permissions
+    # the seeding lifecycle can reach (approve for new rows, classify for a
+    # pre-upgrade legacy row, recover for restart rehydration). Failing fast
+    # here keeps an approve-only authorizer from seeding blueprints that a
+    # later restart could neither classify nor recover. The factory's own
+    # construction-time authorizer re-enforces each permission on the
+    # corresponding lifecycle write (defense in depth).
+    for permission in DEFAULT_AGENT_SEED_PERMISSIONS:
+        try:
+            allowed = authorizer(approver, permission)
+        except PermissionError:
+            raise
+        except Exception as exc:
+            raise PermissionError(f"authorizer failed closed: {exc}") from exc
+        if allowed is not True:
+            raise PermissionError(f"approver {approver!r} denied for {permission} (fail closed).")
 
     ensure_builtin_prompts(prompt_registry)
     issued: dict[str, Agent] = {}
@@ -239,6 +252,7 @@ __all__ = [
     "DEFAULT_AGENT_DOMAINS",
     "DEFAULT_AGENT_OWNER",
     "DEFAULT_AGENT_PROMPT_VERSION",
+    "DEFAULT_AGENT_SEED_PERMISSIONS",
     "RETIRED_DEFAULT_DOMAINS",
     "default_agent_blueprint_id",
     "default_agent_manifest",
