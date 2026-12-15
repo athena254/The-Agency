@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Code, Lock } from 'lucide-react'
+import { Code, Copy, Lock } from 'lucide-react'
 import {
   fetchCodingReceipt,
   fetchCodingStatus,
@@ -15,11 +16,16 @@ import { currentCacheScope } from '../api/client'
 import { useTaskSettle } from '../api/useTaskSettle'
 import { scopeKey, useScope } from '../components/Butler/queries'
 import { useAuth } from '../stores/auth'
-import { EmptyState, Panel } from '../components/ui'
+import { EmptyState, PageHeader, Panel } from '../components/ui'
 import { useToast } from '../components/toast'
 import { stateTone } from '../components/tones'
 import { LockedPanel } from './Locked'
 import { Chip, LoadingBlock, PanelRow, PilotErrorNote, PilotGate, StateChip } from './PilotShared'
+
+/** Minimal pilot-config fragment for the bounded coding fixture. */
+const CODING_CONFIG_SNIPPET = `"coding": {
+  "repo": "/path/to/fixture-repository"
+}`
 
 export function CodingPage() {
   const scope = useScope()
@@ -77,6 +83,15 @@ export function CodingPage() {
     [csrf],
   )
 
+  const copyConfigSnippet = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(CODING_CONFIG_SNIPPET)
+      toast('Config snippet copied', 'success')
+    } catch {
+      toast('Copy failed — select the snippet and copy it manually.', 'danger')
+    }
+  }, [toast])
+
   const { view, settled: receipt, error: pollError } = useTaskSettle<CodingReceiptView>({
     csrf,
     taskId,
@@ -122,19 +137,37 @@ export function CodingPage() {
 
   const threadList = threads.data?.threads ?? []
   const available = status.data?.available ?? false
+  // Only `not_configured` tells us something precise (the fixture is not
+  // configured). Every other reason stays generic — do not guess which
+  // requirement is failing.
+  const notConfigured = status.data?.reason === 'not_configured'
+  const needsItems = [
+    {
+      label: 'Pilot coding fixture configured',
+      hint: 'Add the coding section to the pilot config (it may also be auto-enabled at startup), then restart.',
+      marker: notConfigured ? '✕' : '○',
+      status: notConfigured ? 'Missing' : 'Not ready',
+    },
+    {
+      label: 'Fixture repository initialized',
+      hint: 'The fixture repository contains m.py with the baseline x = 1.',
+      marker: '○',
+      status: notConfigured ? 'Check once the fixture is configured' : 'Not ready',
+    },
+    {
+      label: 'Reachable model provider',
+      hint: 'The configured model provider must be reachable for the one model call this fixture makes.',
+      marker: '○',
+      status: notConfigured ? 'Check once the fixture is configured' : 'Not ready',
+    },
+  ]
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-sm font-semibold text-text-1">Owner pilot coding</h2>
-          <p className="mt-0.5 text-xs text-text-3">
-            Bounded <span className="mc-value">literal-assignment-v1</span> fixture: one edit to
-            m.py, one model call, no tests and no release authority.
-          </p>
-        </div>
-        <span className="mc-value text-xs text-text-3">POST /api/pilot/coding-tasks</span>
-      </div>
+      <PageHeader
+        title="Owner pilot coding"
+        detail="Bounded literal-assignment-v1 fixture: one edit to m.py, one model call, no tests and no release authority."
+      />
 
       <PilotGate>
         {status.isLoading ? (
@@ -142,12 +175,79 @@ export function CodingPage() {
         ) : status.error ? (
           <PilotErrorNote error={status.error} />
         ) : status.data && !available ? (
-          <LockedPanel
-            icon={Lock}
-            title="Coding is unavailable"
-            detail={`This pilot has no coding executor (reason: ${status.data.reason}). No coding task can be submitted and no receipt can be read.`}
-            gates={['coding executor not configured']}
-          />
+          <>
+            <LockedPanel
+              icon={Lock}
+              title="Coding is unavailable"
+              detail={
+                notConfigured
+                  ? 'This pilot has no coding executor configured yet, so no coding task can be submitted and no receipt can be read. The steps below show what to set up — and where to go meanwhile.'
+                  : 'The coding executor is not ready yet, so no coding task can be submitted and no receipt can be read. The steps below show what to check — and where to go meanwhile.'
+              }
+              gates={[notConfigured ? 'coding executor not configured' : 'coding executor not ready']}
+            />
+
+            <Panel variant="padded" className="mt-4 space-y-5">
+              <div>
+                <h3 className="text-sm font-semibold text-text-1">What this page needs</h3>
+                <ul className="mt-3 space-y-2">
+                  {needsItems.map((item) => (
+                    <li key={item.label} className="flex gap-2 text-sm text-text-2">
+                      <span aria-hidden="true" className="flex-none text-amber">
+                        {item.marker}
+                      </span>
+                      <span>
+                        <span className="font-medium text-text-1">
+                          {item.label} — {item.status}
+                        </span>
+                        <span className="block text-xs leading-relaxed text-text-3">{item.hint}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div>
+                <div className="mc-meta mb-2">
+                  Add this coding section to your pilot config (replace the repository path):
+                </div>
+                <pre className="whitespace-pre-wrap rounded-control border border-line bg-ink-1 px-3 py-2 mc-value mc-text-xs text-text-1">
+                  {CODING_CONFIG_SNIPPET}
+                </pre>
+                <button
+                  type="button"
+                  className="mc-btn mt-2"
+                  onClick={() => void copyConfigSnippet()}
+                >
+                  <Copy size={13} aria-hidden="true" /> Copy config snippet
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <Link className="mc-btn mc-btn-primary" to="/threads">
+                  Open Threads to talk to Butler
+                </Link>
+                <Link className="mc-btn" to="/settings">
+                  Review provider in Settings
+                </Link>
+                <Link className="mc-btn" to="/forge">
+                  Open Forge
+                </Link>
+              </div>
+
+              <details>
+                <summary className="mc-meta cursor-pointer">Technical detail</summary>
+                <div className="mt-2 space-y-1 text-xs leading-relaxed text-text-3">
+                  <p>
+                    Reason code: <span className="mc-value">{status.data.reason}</span>
+                  </p>
+                  <p>
+                    Submit endpoint: <span className="mc-value">POST /api/pilot/coding-tasks</span>
+                  </p>
+                </div>
+              </details>
+            </Panel>
+          </>
         ) : (
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <Panel variant="padded" className="flex flex-col">
@@ -165,19 +265,22 @@ export function CodingPage() {
                   void submit()
                 }}
               >
-                <div>
-                  <label htmlFor="coding-request" className="mc-label mb-1 block">
-                    Request ID
-                  </label>
-                  <input
-                    id="coding-request"
-                    className="mc-input"
-                    value={requestId}
-                    onChange={(e) => setRequestId(e.target.value)}
-                    maxLength={128}
-                    autoComplete="off"
-                  />
-                </div>
+                <details>
+                  <summary className="mc-meta cursor-pointer">Advanced — request ID</summary>
+                  <div className="mt-2">
+                    <label htmlFor="coding-request" className="mc-label mb-1 block">
+                      Request ID
+                    </label>
+                    <input
+                      id="coding-request"
+                      className="mc-input"
+                      value={requestId}
+                      onChange={(e) => setRequestId(e.target.value)}
+                      maxLength={128}
+                      autoComplete="off"
+                    />
+                  </div>
+                </details>
                 <div>
                   <label htmlFor="coding-thread" className="mc-label mb-1 block">
                     Thread
@@ -197,7 +300,11 @@ export function CodingPage() {
                   </select>
                   {threadList.length === 0 ? (
                     <p className="mt-1 mc-text-xs text-amber">
-                      No threads yet — create one on the Threads page.
+                      No threads yet —{' '}
+                      <Link className="mc-link" to="/threads">
+                        create one on the Threads page
+                      </Link>
+                      .
                     </p>
                   ) : null}
                 </div>
