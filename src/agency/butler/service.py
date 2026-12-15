@@ -964,11 +964,35 @@ class ButlerService:
         )
         execution.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
         try:
-            response, task_id = await asyncio.wait_for(
+            # LE-13b (fix-2): ``_execute_result`` returns the execution status
+            # alongside the body. A non-completed execution keeps its partial
+            # body but must stamp a failed turn/receipt — never "completed".
+            # Older double/stub ``_execute_result`` implementations return a
+            # bare ``(output, task_id)`` pair; those default to completed so
+            # their contract is unchanged.
+            exec_result = await asyncio.wait_for(
                 asyncio.shield(execution), timeout=_remaining_until(turn_deadline)
             )
-            result = "completed"
-            receipt_state = "completed"
+            response, task_id, *exec_tail = exec_result
+            task_id = task_id or task_holder.get("task_id") or None
+            exec_status = exec_tail[0] if exec_tail else "completed"
+            if exec_status == "completed":
+                result = "completed"
+                receipt_state = "completed"
+            else:
+                result = "failed"
+                receipt_state = "failed"
+                raw_error_class = exec_tail[1] if len(exec_tail) > 1 else None
+                error_class = (
+                    raw_error_class
+                    if isinstance(raw_error_class, str) and raw_error_class
+                    else "ButlerExecutionError"
+                )
+                raw_error_status = exec_tail[2] if len(exec_tail) > 2 else None
+                error_status = raw_error_status if type(raw_error_status) is int else None
+                self._log.warning(
+                    "butler.execute_failed_status", task_id=task_id, status=exec_status
+                )
         except (ButlerAuditError, MeteredDenied, MeteredError):
             raise
         except TimeoutError as exc:
@@ -1773,10 +1797,31 @@ class ButlerService:
         *,
         beta_principal: BetaPrincipal | None = None,
     ) -> str:
-        """Run a turn; the string API stays compatible with existing callers."""
-        output, _task_id = await self._execute_result(
+        """Run a turn; the string API stays compatible with existing callers.
+
+        LE-13b: this string-only surface has no status channel, so a
+        non-completed execution raises :class:`ButlerExecutionError`
+        (fail-fast, as before for empty outputs) instead of returning a
+        success-looking partial body. Typed callers that want the partial
+        body use :meth:`handle_message_turn`, which reports ``failed``.
+        """
+        exec_result = await self._execute_result(
             agent, message, context, beta_principal=beta_principal
         )
+        output, task_id, *exec_tail = exec_result
+        exec_status = exec_tail[0] if exec_tail else "completed"
+        if exec_status != "completed":
+            raw_error_class = exec_tail[1] if len(exec_tail) > 1 else None
+            raw_error_status = exec_tail[2] if len(exec_tail) > 2 else None
+            raise ButlerExecutionError(
+                f"Task execution failed with status: {exec_status}",
+                task_id=task_id,
+                status=exec_status,
+                error_class=raw_error_class
+                if isinstance(raw_error_class, str) and raw_error_class
+                else "ButlerExecutionError",
+                error_status=raw_error_status if type(raw_error_status) is int else None,
+            )
         return output
 
     async def _execute_result(
@@ -1787,8 +1832,16 @@ class ButlerService:
         beta_principal: BetaPrincipal | None = None,
         *,
         task_holder: dict[str, str] | None = None,
-    ) -> tuple[str, str | None]:
-        """Run a turn and return its output with the real durable task ID.
+    ) -> tuple[str, str | None, str, str | None, int | None]:
+        """Run a turn and return output, durable task ID and execution status.
+
+        LE-13b (fix-2): the returned tuple is ``(output, task_id, status,
+        error_class, error_status)``. A non-completed execution no longer
+        raises here merely for having a body — callers decide: the typed
+        turn path preserves the partial body under a ``failed`` receipt,
+        while the string ``execute()`` API re-raises as
+        :class:`ButlerExecutionError`. ``error_class``/``error_status`` are
+        ``None`` on completion and the structured fields otherwise.
 
         Refuse beta before creating a task on the legacy registry. Context and
         sender are never identity grants.
@@ -1854,6 +1907,8 @@ class ButlerService:
                 execution_status=final.status.value,
             )
             status_value = final.status.value
+            error_class: str | None = None
+            error_status: int | None = None
             if final.status is not TaskStatus.COMPLETED:
                 await self._audit_append(
                     agent=agent.id,
@@ -1868,24 +1923,22 @@ class ButlerService:
                     task_id=task.task_id,
                     status=final.status.value,
                 )
-                if not output_text.strip():
-                    # LE-11b: structured facts from the terminal output dict
-                    # (never parsed out of the string ``error`` field).
-                    raw_error_class = (
-                        final.output.get("error_class") if isinstance(final.output, dict) else None
-                    )
-                    raw_error_status = (
-                        final.output.get("error_status") if isinstance(final.output, dict) else None
-                    )
-                    raise ButlerExecutionError(
-                        f"Task execution failed with status: {final.status.value}",
-                        task_id=task.task_id,
-                        status=final.status.value,
-                        error_class=raw_error_class
-                        if isinstance(raw_error_class, str) and raw_error_class
-                        else "ButlerExecutionError",
-                        error_status=raw_error_status if type(raw_error_status) is int else None,
-                    )
+                # LE-11b + LE-13b: structured facts from the terminal output
+                # dict (never parsed out of the string ``error`` field),
+                # extracted whether or not a partial body survives. Status
+                # propagates to the caller instead of raising here.
+                raw_error_class = (
+                    final.output.get("error_class") if isinstance(final.output, dict) else None
+                )
+                raw_error_status = (
+                    final.output.get("error_status") if isinstance(final.output, dict) else None
+                )
+                error_class = (
+                    raw_error_class
+                    if isinstance(raw_error_class, str) and raw_error_class
+                    else "ButlerExecutionError"
+                )
+                error_status = raw_error_status if type(raw_error_status) is int else None
         else:
             result = await self._orchestrator.execute_task(task.task_id, context=context)
             output = assessed_output(
@@ -1897,6 +1950,8 @@ class ButlerService:
                 execution_status=result.status.value,
             )
             status_value = result.status.value
+            error_class = None
+            error_status = None
             if result.status is not ExecutionStatus.COMPLETED:
                 await self._audit_append(
                     agent=agent.id,
@@ -1911,18 +1966,16 @@ class ButlerService:
                     task_id=task.task_id,
                     status=result.status.value,
                 )
-                if not str(result.output or "").strip():
-                    raw_error_class = getattr(result, "error_class", None)
-                    raw_error_status = getattr(result, "error_status", None)
-                    raise ButlerExecutionError(
-                        f"Task execution failed with status: {result.status.value}",
-                        task_id=task.task_id,
-                        status=result.status.value,
-                        error_class=raw_error_class
-                        if isinstance(raw_error_class, str) and raw_error_class
-                        else "ButlerExecutionError",
-                        error_status=raw_error_status if type(raw_error_status) is int else None,
-                    )
+                # LE-13b: same propagation as the dispatcher branch above —
+                # structured facts travel with the status, body preserved.
+                raw_error_class = getattr(result, "error_class", None)
+                raw_error_status = getattr(result, "error_status", None)
+                error_class = (
+                    raw_error_class
+                    if isinstance(raw_error_class, str) and raw_error_class
+                    else "ButlerExecutionError"
+                )
+                error_status = raw_error_status if type(raw_error_status) is int else None
         await self._audit_append(
             agent=agent.id,
             action="butler.execute",
@@ -1933,7 +1986,7 @@ class ButlerService:
         self._log.info(
             "butler.executed", agent_id=agent.id, task_id=task.task_id, status=status_value
         )
-        return output, task.task_id
+        return output, task.task_id, status_value, error_class, error_status
 
     # ------------------------------------------------------------------ #
     # LLM routing

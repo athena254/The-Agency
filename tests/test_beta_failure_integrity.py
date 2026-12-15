@@ -267,6 +267,12 @@ async def test_butler_execute_failed_task_raises_not_success_text(
 async def test_butler_handle_message_failed_task_is_explicit_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """LE-13b fix-2: partial body is preserved, status is honestly failed.
+
+    The typed turn (not the string API) carries the status: body text may
+    hold the partial output, but ``status``/``receipt_state`` must say
+    ``failed`` — never ``completed`` — for a non-completed task.
+    """
     failed = ExecutionResult(
         task_id="task-1",
         status=ExecutionStatus.FAILED,
@@ -276,10 +282,11 @@ async def test_butler_handle_message_failed_task_is_explicit_error(
     svc = _service_with(_StubOrchestrator(failed))
     agent = _agent()
     _patch_service(svc, agent, monkeypatch)
-    response = await svc.handle_message("hello", "tester", {}, memory_enabled=False)
-    assert response
-    assert "fabricated success text" not in response
-    assert response.strip().lower() != "fabricated success text".lower()
+    turn = await svc.handle_message_turn("hello", "tester", {}, memory_enabled=False)
+    assert turn.status == "failed"
+    assert turn.receipt_state == "failed"
+    assert turn.task_id == "task-1"
+    assert "fabricated success text" in turn.text
 
 
 @pytest.mark.asyncio

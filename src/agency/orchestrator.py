@@ -1723,6 +1723,15 @@ class AgencyOrchestrator:
             stored_context = task.input.get("context")
             if isinstance(stored_context, dict):
                 context = stored_context
+        if not recalled_context:
+            # LE-13a: the early render above ran on the caller's context,
+            # which is None on the dispatcher path (dispatch.py calls
+            # ``execute_task(task)`` with one argument). Re-render once from
+            # the stored context just loaded so submitted recall is not
+            # silently dropped. Guarded so an inline render is never doubled;
+            # a malformed stored recall raises TypeError exactly like a
+            # malformed caller-supplied one (A1-T06 contract).
+            recalled_context = _render_recalled_context(context)
 
         # External submitters have no agent identity: execution is routed to
         # input.agent_id, the submitter's identity when registered, or the
@@ -2444,8 +2453,15 @@ class AgencyOrchestrator:
                 exec_status = "completed"
                 self._log.info("fast_direct_deterministic_arithmetic", task_id=task_id)
             else:
+                # LE-13a fast-direct: the bare-description prompt bypasses
+                # ``system_context`` (where classic recall merges), so append
+                # the rendered recall here — exactly once, only when present.
+                # Pinned/arithmetic fast turns never reach this branch (no
+                # model call), so they are unaffected.
                 subtask_text = (
-                    description
+                    f"{description}\n\n{recalled_context}"
+                    if fast_direct and recalled_context
+                    else description
                     if fast_direct
                     else _compose_subtask_task_text(
                         system_context=system_context,
