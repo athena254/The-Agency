@@ -747,6 +747,19 @@ environment only and are not recorded here. Two runs, ~10 minutes apart.
   `TokenRegistry.from_env` — the variable is a token-*file path* by design
   (`src/agency/api/auth.py`), but the failure mode should be a clear
   configuration error naming the expected format.
+- **LE-6 (configured-key audit, same day):** probing every key in `.env`
+  (values never printed): `AGENCY_LLM_API_KEY` works (adapter round-trip on
+  `crowllm.com` / `nemotron-3.5-super-vl:free` returned `OK`), as do
+  `GOOGLE_API_KEY` (models 200), `NVIDIA_API_KEY` (models 200),
+  `TELEGRAM_BOT_TOKEN` (`getMe` ok), `AGENCY_FORGE_LLM_API_KEY`
+  (tokenrouter chat 200 `OK`), and `AGENCY_API_TOKENS` (token file present,
+  1 entry). Two keys do **not** work: `BUTLER_LLM_API_KEY` returns
+  `401 "This API key is not valid"` from the same host/model the Agency key
+  succeeds on — default-config Butler decision/LLM calls will fail until it
+  is rotated or pointed at the working key; `FELO_API_KEY` returns
+  `401 unauthorized` (v1; v2 endpoint 404). The user-supplied Empero key
+  authenticated (`/models` 200) but its free model was `model_unavailable`
+  (LE-0). Rotate/replace the Butler and Felo keys.
 - Note on tree state during the run: the working tree carried uncommitted
   concurrent edits by another session (`butler/service.py`,
   `orchestrator.py` assessment threading, `prototype/pilot_launcher.py`
