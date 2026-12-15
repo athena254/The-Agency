@@ -15,7 +15,6 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
 from agency.admission.auth import OwnerAuthenticator
-from agency.forge import orchestration
 from agency.forge.external_agent import ExternalAgentReport
 from agency.forge.inspection import InspectionReport
 from agency.forge.orchestration import BlacksmithOps
@@ -42,6 +41,10 @@ _PAYLOAD = {
     "acceptance": ["tests pass"],
     "test_paths": ["tests/test_example.py"],
 }
+# Dispatch-to-completion tests submit docs-scope work: a code test path
+# derives "code" scope at the wire choke point and contract-blocks dispatch
+# before the fake runner can settle the job as AWAITING_HUMAN.
+_DOCS_PAYLOAD = {**_PAYLOAD, "test_paths": ["docs/example.md"]}
 _ERROR_KEYS = {
     "error",
     "code",
@@ -99,7 +102,9 @@ class FakeRunner:
 def fake_external_agent(monkeypatch: pytest.MonkeyPatch) -> FakeRunner:
     runner = FakeRunner()
     runner.release.set()
-    monkeypatch.setattr(orchestration, "run_external_agent", runner)
+    # BlacksmithOps local-imports run_external_agent at construction, so
+    # patch its home module (this fixture runs before that construction).
+    monkeypatch.setattr("agency.forge.external_agent.run_external_agent", runner)
     return runner
 
 
@@ -519,7 +524,7 @@ async def test_dispatch_start_and_status(forge_api, fake_external_agent):
     assert initial.status_code == 200, initial.text
     assert initial.json() == {"running": False, "last": None}
 
-    created = await client.post("/api/pilot/forge/jobs", json=_PAYLOAD)
+    created = await client.post("/api/pilot/forge/jobs", json=_DOCS_PAYLOAD)
     assert created.status_code == 202, created.text
     job_id = created.json()["job"]["job_id"]
 
@@ -548,7 +553,7 @@ async def test_dispatch_receipt_names_claimed_job_before_worker_settles(
     forge_api: Any, fake_external_agent: Any
 ) -> None:
     client, c, _app, _tmp_path = forge_api
-    created = await client.post("/api/pilot/forge/jobs", json=_PAYLOAD)
+    created = await client.post("/api/pilot/forge/jobs", json=_DOCS_PAYLOAD)
     assert created.status_code == 202, created.text
     job_id = created.json()["job"]["job_id"]
 
@@ -581,7 +586,7 @@ async def test_dispatch_receipt_names_claimed_job_before_worker_settles(
 
 async def test_dispatch_conflict_and_concurrent_reads(forge_api, fake_external_agent):
     client, c, _app, _tmp_path = forge_api
-    created = await client.post("/api/pilot/forge/jobs", json=_PAYLOAD)
+    created = await client.post("/api/pilot/forge/jobs", json=_DOCS_PAYLOAD)
     assert created.status_code == 202, created.text
     job_id = created.json()["job"]["job_id"]
 
@@ -606,7 +611,7 @@ async def test_dispatch_conflict_and_concurrent_reads(forge_api, fake_external_a
         assert metrics.status_code == 200, metrics.text
         assert metrics.json()["metrics"]["total_jobs"] == 1
         second = await client.post(
-            "/api/pilot/forge/jobs", json={**_PAYLOAD, "request_id": "forge-2"}
+            "/api/pilot/forge/jobs", json={**_DOCS_PAYLOAD, "request_id": "forge-2"}
         )
         assert second.status_code == 202, second.text
     finally:
@@ -724,7 +729,7 @@ async def test_close_forge_joins_dispatch_within_bound(
                     "Origin": "http://127.0.0.1",
                 },
             )
-            created = await client.post("/api/pilot/forge/jobs", json=_PAYLOAD)
+            created = await client.post("/api/pilot/forge/jobs", json=_DOCS_PAYLOAD)
             assert created.status_code == 202, created.text
             response = await client.post("/api/pilot/forge/dispatch", json={})
             assert response.status_code == 202, response.text
