@@ -13,6 +13,14 @@ from agency.capability.attestation import (
     inspect_impact,
     requested_permissions,
 )
+from agency.capability.bundles import (
+    BundleMemberRef,
+    BundleStatus,
+    CapabilityBundle,
+    CapabilityBundleRegistry,
+    CapabilityBundleStore,
+    MemberRef,
+)
 from agency.capability.composition import (
     AgentCompositionRequest,
     CompositionDraft,
@@ -72,7 +80,12 @@ __all__ = [
     "AgentCompositionRequest",
     "AttestationError",
     "AttestationStore",
+    "BundleMemberRef",
+    "BundleStatus",
     "CapabilityAdapter",
+    "CapabilityBundle",
+    "CapabilityBundleRegistry",
+    "CapabilityBundleStore",
     "CapabilityContract",
     "CapabilityError",
     "CapabilityIndex",
@@ -101,6 +114,7 @@ __all__ = [
     "EvaluationRunner",
     "EvaluationSuite",
     "IndexBuildReport",
+    "MemberRef",
     "PromptCapabilityAdapter",
     "ProvenanceRef",
     "PublicationAttestation",
