@@ -110,6 +110,74 @@ async def test_router_discovers_dynamically_registered_agents() -> None:
     assert agent.id == "marketing-campaign-strategist"
 
 
+def _router_agent(agent_id: str, name: str, domain: str):
+    from agency.kernel.identity import Agent
+
+    return Agent(id=agent_id, name=name, domain=domain)
+
+
+_ROUTER_ROSTER = (
+    ("coding-agent", "Coding Agent", "coding"),
+    ("healthcare-clinical-evidence-agent", "Healthcare Clinical Evidence", "healthcare"),
+    ("testing-evidence-collector", "Testing Evidence Collector", "testing"),
+    ("research-agent", "Research Agent", "research"),
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reversed"])
+async def test_router_weak_evidence_name_tie_falls_back_to_research(reverse: bool) -> None:
+    """LE-10: a name-score-1 tie must not crown an arbitrary specialist.
+
+    ``detect_domain`` says "evidence" but no agent owns that domain; both
+    evidence-named specialists score exactly 1 on name overlap, so the
+    winner would otherwise be decided by registration order. The margin
+    rule sends weak winners to the research/general fallback instead.
+    """
+    specs = list(reversed(_ROUTER_ROSTER)) if reverse else list(_ROUTER_ROSTER)
+    router = MessageRouter()
+    for agent_id, name, domain in specs:
+        router.register_agent(_router_agent(agent_id, name, domain))
+
+    agent = await router.route("verify the evidence behind X")
+
+    assert agent.id == "research-agent"
+    assert agent.id != "healthcare-clinical-evidence-agent"
+
+
+@pytest.mark.asyncio
+async def test_router_weak_single_token_specialist_falls_back_to_research() -> None:
+    """LE-10 deterministic path: a one-token name hit is below the margin."""
+    router = MessageRouter()
+    router.register_agent(_router_agent("coding-agent", "Coding Agent", "coding"))
+    router.register_agent(_router_agent("sky-observer", "Sky Observer", "astronomy"))
+    router.register_agent(_router_agent("research-agent", "Research Agent", "research"))
+
+    agent = await router.route("explain why the sky is blue")
+
+    assert agent.id == "research-agent"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reversed"])
+async def test_router_domain_match_prefers_canonical_agent(reverse: bool) -> None:
+    """LE-10: within a domain, ``<domain>-agent`` beats registration order."""
+    specs = [
+        ("custom-evidence-collector", "Custom Evidence Collector", "evidence"),
+        ("evidence-agent", "Evidence Agent", "evidence"),
+        ("research-agent", "Research Agent", "research"),
+    ]
+    if reverse:
+        specs.reverse()
+    router = MessageRouter()
+    for agent_id, name, domain in specs:
+        router.register_agent(_router_agent(agent_id, name, domain))
+
+    agent = await router.route("verify the evidence report")
+
+    assert agent.id == "evidence-agent"
+
+
 @pytest.mark.asyncio
 async def test_manifest_agents_load_and_refresh(
     service: ButlerService, tmp_path, monkeypatch

@@ -20,8 +20,10 @@ import pytest
 import pytest_asyncio
 
 from agency.butler.config import ButlerConfig
-from agency.butler.router import MessageRouter
+from agency.butler.decision import FakeJevClient, JevDecisionModel
+from agency.butler.router import MessageRouter, pick_domain_agent
 from agency.butler.service import ButlerService
+from agency.kernel.identity import Agent
 from agency.llm.adapter import LLMAdapter
 from agency.orchestrator import AgencyOrchestrator
 
@@ -385,6 +387,286 @@ async def test_fast_direct_pinned_reply_never_waits_on_hanging_executor(
     assert result.status.value == "completed"
     assert result.output == "pong"
     assert counters.tool_driver_calls == 0
+
+
+# ---------------------------------------------------------------------- #
+# LE-10 routing quality + LE-2 fast-path invariance/audit reason
+# ---------------------------------------------------------------------- #
+
+
+def _bare_service(specs: list[tuple[str, str, str]], **config_overrides: Any) -> ButlerService:
+    """Unstarted ButlerService over a hand-built router (no seeding/sync)."""
+    router = MessageRouter()
+    for agent_id, name, domain in specs:
+        router.register_agent(Agent(id=agent_id, name=name, domain=domain))
+    return ButlerService(
+        config=ButlerConfig(llm_provider="none", persona_enabled=False, **config_overrides),
+        orchestrator=AgencyOrchestrator(memory_db_path=":memory:"),
+        router=router,
+    )
+
+
+_CODING_RESEARCH = [
+    ("coding-agent", "Coding Agent", "coding"),
+    ("research-agent", "Research Agent", "research"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        pytest.param("general", "research", id="general-maps-to-research"),
+        pytest.param("not coding, research", "research", id="negated-coding"),
+        pytest.param("not research, coding", "coding", id="negated-research"),
+        pytest.param("coding", "coding", id="exact"),
+        pytest.param("The answer is coding.", "coding", id="word-boundary"),
+        pytest.param("research, then coding", "research", id="earliest-position"),
+        pytest.param("researcher", None, id="substring-is-not-a-match"),
+    ],
+)
+async def test_llm_route_parsing(reply: str, expected: str | None) -> None:
+    """LE-10: exact match first, then earliest non-negated word-boundary."""
+    service = _bare_service(_CODING_RESEARCH)
+    prompts: list[str] = []
+
+    async def fake_llm(prompt: str, context: dict[str, Any]) -> str:
+        prompts.append(prompt)
+        return reply
+
+    domain = await service._llm_route(fake_llm, "explain why the sky is blue", {"sender": "t"})
+    assert domain == expected
+    # "general" is an allowed answer even though no agent owns that domain.
+    assert "general" in prompts[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", ["general", "not coding, research"])
+async def test_service_route_general_and_negated_replies_pick_research_agent(
+    fast_service: tuple[ButlerService, _Counters], reply: str
+) -> None:
+    """LE-10 end-to-end: general/negated LLM replies land on research-agent,
+    never on a forced specialist (coding-agent)."""
+    service, _counters = fast_service
+
+    async def fake_llm(prompt: str, context: dict[str, Any]) -> str:
+        return reply
+
+    service._llm = fake_llm
+    agent = await service.route("explain why the sky is blue", {"sender": "t"})
+    assert agent.id == "research-agent"
+
+
+def test_pick_domain_agent_canonical_best_name_and_general() -> None:
+    """LE-10 helper: canonical id wins; else best name score; general->research."""
+    custom = Agent(
+        id="custom-evidence-collector", name="Custom Evidence Collector", domain="evidence"
+    )
+    canonical = Agent(id="evidence-agent", name="Evidence Agent", domain="evidence")
+    for roster in ([custom, canonical], [canonical, custom]):
+        picked = pick_domain_agent(roster, "evidence", "verify the evidence")
+        assert picked is not None and picked.id == "evidence-agent"
+
+    beta = Agent(id="beta-helper", name="Beta Evidence Helper", domain="evidence")
+    alpha = Agent(id="alpha-helper", name="Alpha Helper", domain="evidence")
+    picked = pick_domain_agent([alpha, beta], "evidence", "evidence beta please")
+    assert picked is not None and picked.id == "beta-helper"
+
+    coding = Agent(id="coding-agent", name="Coding Agent", domain="coding")
+    research = Agent(id="research-agent", name="Research Agent", domain="research")
+    picked = pick_domain_agent([coding, research], "general", "anything")
+    assert picked is not None and picked.id == "research-agent"
+    assert pick_domain_agent([coding], "evidence", "verify the evidence") is None
+
+
+@pytest.mark.asyncio
+async def test_service_llm_loop_prefers_canonical_domain_agent(
+    fast_service: tuple[ButlerService, _Counters],
+) -> None:
+    """LE-10: the LLM-route loop uses the same canonical preference."""
+    service, _counters = fast_service
+    service._router.register_agent(
+        Agent(id="custom-evidence-collector", name="Custom Evidence Collector", domain="evidence")
+    )
+    service._router.register_agent(
+        Agent(id="evidence-agent", name="Evidence Agent", domain="evidence")
+    )
+
+    async def fake_llm(prompt: str, context: dict[str, Any]) -> str:
+        return "evidence"
+
+    service._llm = fake_llm
+    agent = await service.route("verify the evidence report", {"sender": "t"})
+    assert agent.id == "evidence-agent"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "prompt, expected_reason",
+    [
+        pytest.param("Summarize the evidence count?", "domain:evidence", id="domain"),
+        pytest.param("Hello!", "greeting", id="greeting"),
+        pytest.param("Reply with exactly: pong", "exact", id="exact"),
+        pytest.param("What is 2+2? Reply with just the number.", "arithmetic", id="arithmetic"),
+    ],
+)
+async def test_fast_direct_agent_reasons_per_branch(prompt: str, expected_reason: str) -> None:
+    """LE-2: each fast branch reports its audit reason."""
+    service = _bare_service(
+        [
+            ("coding-agent", "Coding Agent", "coding"),
+            ("evidence-agent", "Evidence Agent", "evidence"),
+        ]
+    )
+    agent, reason = await service._fast_direct_agent(prompt)
+    assert agent is not None
+    assert reason == expected_reason
+
+
+@pytest.mark.asyncio
+async def test_fast_direct_agent_disabled_under_jev_decision() -> None:
+    """LE-2: decision_provider=jev disables the fast path entirely."""
+    service = _bare_service(_CODING_RESEARCH, decision_provider="jev")
+    agent, reason = await service._fast_direct_agent("What is 2+2? Reply with just the number.")
+    assert agent is None
+    assert reason is None
+
+
+async def _started_custom_service(
+    monkeypatch: pytest.MonkeyPatch, *, decision_provider: str = "none"
+) -> tuple[ButlerService, _Counters]:
+    monkeypatch.setattr("agency.orchestrator.acquire_lattice", _no_lattice)
+    orchestrator = AgencyOrchestrator(
+        memory_db_path=":memory:",
+        llm=LLMAdapter(provider="echo", model="echo"),
+    )
+    router = MessageRouter()
+    for agent_id, name, domain in _CODING_RESEARCH:
+        agent = await orchestrator.register_agent(name, domain, ["respond"], agent_id=agent_id)
+        router.register_agent(agent)
+    service = ButlerService(
+        config=ButlerConfig(
+            llm_provider="none",
+            persona_enabled=False,
+            decision_provider=decision_provider,
+        ),
+        orchestrator=orchestrator,
+        router=router,
+    )
+    if decision_provider == "jev":
+        service._decision_model = JevDecisionModel(
+            FakeJevClient({"routes_to_research": 0.9}), router
+        )
+    counters = _Counters(orchestrator)
+    await service.start()
+    return service, counters
+
+
+@pytest.mark.asyncio
+async def test_arithmetic_fast_before_and_after_priming_thread_history(
+    fast_service: tuple[ButlerService, _Counters],
+) -> None:
+    """LE-2 invariance: history never changes fast-path eligibility.
+
+    Eligibility is f(text, decision_enabled, roster) only, so the same
+    arithmetic prompt stays fast (zero routing-LLM calls) after a priming
+    turn has entered the thread history, and the audit evidence carries
+    the fast reason both times.
+    """
+    service, counters = fast_service
+    routed_llm_calls: list[str] = []
+
+    async def fake_llm(prompt: str, context: dict[str, Any]) -> str:
+        routed_llm_calls.append(prompt)
+        return "evidence"
+
+    service._llm = fake_llm
+    workspace = service.create_workspace("tester", "le2")
+    thread = service.create_thread("tester", workspace.id, "le2")
+    context = {"thread_id": thread.id}
+    prompt = "What is 2+2? Reply with just the number."
+
+    first = await service.handle_message_turn(prompt, "tester", dict(context))
+    assert first.status == "completed"
+    assert first.text.splitlines()[0] == "4"
+
+    # Prime the thread with an unrelated completed turn.
+    primed = await service.handle_message_turn(
+        "Summarize the evidence count?", "tester", dict(context)
+    )
+    assert primed.status == "completed"
+    planner_after_prime = counters.planner_calls
+
+    second = await service.handle_message_turn(prompt, "tester", dict(context))
+    assert second.status == "completed"
+    assert second.text.splitlines()[0] == "4"
+    assert routed_llm_calls == []
+    assert counters.planner_calls == planner_after_prime
+
+    entries = await service._audit.query()
+    route_evidence = [e.evidence or {} for e in entries if e.action == "butler.route"]
+    arithmetic_evidence = [ev for ev in route_evidence if ev.get("message_length") == len(prompt)]
+    assert len(arithmetic_evidence) == 2
+    for evidence in arithmetic_evidence:
+        assert evidence.get("fast_direct") is True
+        assert evidence.get("fast_reason") == "domain:research"
+
+
+@pytest.mark.asyncio
+async def test_unowned_domain_confident_ask_uses_route_without_fast_audit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LE-2: eligible text with no owning agent falls through to route().
+
+    The routing LLM must be consulted and the ``butler.route`` audit
+    evidence stays on the non-fast shape (no fast_direct/fast_reason).
+    """
+    service, _counters = await _started_custom_service(monkeypatch)
+    try:
+        routed_llm_calls: list[str] = []
+
+        async def fake_llm(prompt: str, context: dict[str, Any]) -> str:
+            routed_llm_calls.append(prompt)
+            return "research"
+
+        service._llm = fake_llm
+        prompt = "Summarize the evidence count?"
+        turn = await service.handle_message_turn(prompt, "tester", {})
+        assert turn.status == "completed"
+        assert len(routed_llm_calls) >= 1
+
+        entries = await service._audit.query()
+        route_evidence = [e.evidence or {} for e in entries if e.action == "butler.route"]
+        assert route_evidence[-1] == {"message_length": len(prompt)}
+        tasks = await service.orchestrator.list_tasks()
+        assert tasks[-1].input["context"].get("_fast_direct") is not True
+    finally:
+        await service.stop()
+
+
+@pytest.mark.asyncio
+async def test_jev_arithmetic_turn_is_not_fast_and_audit_shape_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LE-2: under decision_provider=jev an arithmetic ask takes route()."""
+    service, _counters = await _started_custom_service(monkeypatch, decision_provider="jev")
+    try:
+        # start() replaced the tool driver the helper wrapped; re-wrap so a
+        # fresh counter set sees every stage (mirrors the fallthrough test).
+        counters = _Counters(service.orchestrator)
+        prompt = "What is 2+2? Reply with just the number."
+        turn = await service.handle_message_turn(prompt, "tester", {})
+        assert turn.status == "completed"
+        assert turn.text.splitlines()[0] != "4"
+        assert counters.planner_calls + counters.executor_calls + counters.tool_driver_calls >= 1
+
+        entries = await service._audit.query()
+        route_evidence = [e.evidence or {} for e in entries if e.action == "butler.route"]
+        assert route_evidence[-1] == {"message_length": len(prompt)}
+        tasks = await service.orchestrator.list_tasks()
+        assert tasks[-1].input["context"].get("_fast_direct") is not True
+    finally:
+        await service.stop()
 
 
 def test_fast_path_patterns_are_bounded() -> None:

@@ -40,7 +40,12 @@ from agency.butler.decision import JevDecisionModel, RoutingDecision, TypeSafeJe
 from agency.butler.documents import DocumentError, load_base
 from agency.butler.knowledge import augment_description, select_knowledge
 from agency.butler.persona import PersonaFraming
-from agency.butler.router import FORGE_DRAFT_DOMAIN, FORGE_RELEASE_DOMAIN, MessageRouter
+from agency.butler.router import (
+    FORGE_DRAFT_DOMAIN,
+    FORGE_RELEASE_DOMAIN,
+    MessageRouter,
+    pick_domain_agent,
+)
 from agency.butler.threads import Thread, ThreadMessage, ThreadStore, Workspace
 from agency.factory.default_agents import DEFAULT_AGENT_DOMAINS, seed_default_agent_blueprints
 from agency.kernel.audit import AuditEntry, AuditLog
@@ -685,7 +690,7 @@ class ButlerService:
         # are always stripped first. Everything else uses the public
         # routing seam below, unchanged.
         merged.pop("_fast_direct", None)
-        fast_agent = await self._fast_direct_agent(text)
+        fast_agent, fast_reason = await self._fast_direct_agent(text)
         fast_direct = fast_agent is not None
         if fast_direct:
             merged["_fast_direct"] = True
@@ -700,9 +705,14 @@ class ButlerService:
             result="routed",
             target=agent.id,
             # Non-fast evidence stays byte-identical to the pre-fast-path
-            # shape (pinned by test_default_config_audit_evidence_unchanged).
+            # shape (pinned by test_default_config_audit_evidence_unchanged);
+            # only the fast path additionally records ``fast_reason``.
             evidence=(
-                {"message_length": len(text), "fast_direct": True}
+                {
+                    "message_length": len(text),
+                    "fast_direct": True,
+                    "fast_reason": fast_reason,
+                }
                 if fast_direct
                 else {"message_length": len(text)}
             ),
@@ -1252,10 +1262,16 @@ class ButlerService:
         except Exception:  # noqa: BLE001 — summarization must not block turns.
             self._log.debug("butler.summarize_failed", thread_id=thread_id)
 
-    async def _fast_direct_agent(self, text: str) -> Agent | None:
+    async def _fast_direct_agent(self, text: str) -> tuple[Agent | None, str | None]:
         """Return the keyword-routed agent for an eligible simple turn.
 
-        ``None`` means "not fast": the caller must use the full
+        Eligibility is a function of ``(text, decision_enabled, roster)``
+        only — :func:`_fast_direct_eligible` on the text, the config flag,
+        and the router roster — and is history-independent by construction:
+        no thread or memory context is consulted, so variance across
+        restarts comes from roster composition, never from prior turns.
+
+        ``(None, None)`` means "not fast": the caller must use the full
         :meth:`route` chain (decision model / LLM router / keyword).
         A keyword-detected domain with no owning agent also falls through,
         as does any eligible text when a decision model is configured.
@@ -1265,21 +1281,24 @@ class ButlerService:
         "what is" detects the research domain, so an arithmetic ask on a
         roster without a research agent would otherwise miss the fast
         path entirely.)
+
+        The second element is the audit ``fast_reason`` for the branch
+        taken: ``domain:<d>``, ``greeting``, ``exact``, or ``arithmetic``.
         """
         if self._config.decision_enabled or not _fast_direct_eligible(text):
-            return None
+            return None, None
         domain = self._router.detect_domain(text)
         if domain is not None:
-            for agent in self._router.list_agents():
-                if agent.domain.strip().lower() == domain.strip().lower():
-                    return agent
-        if (
-            _FAST_GREETING_RE.match(text)
-            or _FAST_EXACT_REPLY_RE.match(text)
-            or _deterministic_arithmetic_output(text) is not None
-        ):
-            return await self._router.route(text, {})
-        return None
+            picked = pick_domain_agent(self._router.list_agents(), domain, text)
+            if picked is not None:
+                return picked, f"domain:{domain}"
+        if _FAST_GREETING_RE.match(text):
+            return await self._router.route(text, {}), "greeting"
+        if _FAST_EXACT_REPLY_RE.match(text):
+            return await self._router.route(text, {}), "exact"
+        if _deterministic_arithmetic_output(text) is not None:
+            return await self._router.route(text, {}), "arithmetic"
+        return None, None
 
     async def route(self, message: str, context: dict[str, Any]) -> Agent:
         """Select the handling agent, preferring the decision model when configured."""
@@ -1327,15 +1346,15 @@ class ButlerService:
                         "judgments": dict(decision.judgments),
                     },
                 )
-                for agent in self._router.list_agents():
-                    if agent.domain.strip().lower() == decision.domain.strip().lower():
-                        self._log.info(
-                            "butler.decision_routed",
-                            source=decision.source,
-                            domain=decision.domain,
-                            confidence=decision.confidence,
-                        )
-                        return agent, decision
+                picked = pick_domain_agent(self._router.list_agents(), decision.domain, message)
+                if picked is not None:
+                    self._log.info(
+                        "butler.decision_routed",
+                        source=decision.source,
+                        domain=decision.domain,
+                        confidence=decision.confidence,
+                    )
+                    return picked, decision
                 self._log.warning("butler.decision_unresolved", domain=decision.domain)
         llm = self._llm or self._build_llm_from_config()
         if llm is not None:
@@ -1345,10 +1364,10 @@ class ButlerService:
                     timeout=self._config.routing_timeout,
                 )
                 if domain:
-                    for agent in self._router.list_agents():
-                        if agent.domain.strip().lower() == domain.strip().lower():
-                            self._log.info("butler.llm_routed", domain=domain)
-                            return agent, None
+                    picked = pick_domain_agent(self._router.list_agents(), domain, message)
+                    if picked is not None:
+                        self._log.info("butler.llm_routed", domain=domain)
+                        return picked, None
                     self._log.warning("butler.llm_unknown_domain", domain=domain)
             except TimeoutError:
                 self._log.warning("butler.routing_timeout", layer="llm")
@@ -1586,10 +1605,17 @@ class ButlerService:
         self, llm: LLMCallable, message: str, context: dict[str, Any]
     ) -> str | None:
         self._reject_unmetered_model_dispatch(context)
-        domains = sorted({a.domain for a in self._router.list_agents()} or set(_DEFAULT_DOMAINS))
+        domains = sorted(
+            {a.domain.strip().lower() for a in self._router.list_agents()}
+            or {d.strip().lower() for d in _DEFAULT_DOMAINS}
+        )
+        # "general" is always an allowed answer (no roster need own it); it
+        # maps explicitly to the seeded research domain, whose canonical
+        # research-agent the routing loops then prefer.
+        allowed = sorted(set(domains) | {"general"})
         prompt = (
             "Classify the user message into exactly one of these domains: "
-            + ", ".join(domains)
+            + ", ".join(allowed)
             + ". Reply with only the domain name.\nMessage: "
             + message[:2000]
         )
@@ -1597,10 +1623,21 @@ class ButlerService:
         if asyncio.iscoroutine(raw) or isinstance(raw, Awaitable):
             raw = await raw
         text = str(raw).strip().lower()
-        for domain in domains:
-            if domain.lower() in text:
-                return domain
-        return None
+        if text in allowed:
+            return "research" if text == "general" else text
+        # Otherwise the earliest non-negated word-boundary domain mention
+        # wins ("not coding, research" -> research; "researcher" -> none).
+        best: tuple[int, int, str] | None = None
+        for domain in allowed:
+            for match in re.finditer(rf"\b{re.escape(domain)}\b", text):
+                if re.search(r"\b(?:not|no|never)\s+$", text[: match.start()]):
+                    continue
+                candidate = (match.start(), -len(domain), domain)
+                if best is None or candidate < best:
+                    best = candidate
+        if best is None:
+            return None
+        return "research" if best[2] == "general" else best[2]
 
     async def _ollama_llm(self, prompt: str, context: dict[str, Any]) -> str:
         """Route via a local Ollama server (lazy import so core stays light)."""
