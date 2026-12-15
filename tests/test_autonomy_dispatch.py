@@ -8,9 +8,11 @@ the A5 assignment journal, and never re-dispatches progressed records.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
-from agency.agents.planner import AgentPlanner, Subtask, SubtaskSpec
+from agency.agents.planner import AgentPlanner, Subtask, SubtaskSpec, SubtaskStatus
 from agency.agents.registry import AgentRegistry
 from agency.autonomy.assignment_journal import AssignmentJournal
 from agency.autonomy.engine import (
@@ -102,6 +104,12 @@ async def test_dispatch_materialises_children_and_journals_terminal() -> None:
 @pytest.mark.asyncio
 async def test_dispatch_failed_and_uncertain_recorded_honestly() -> None:
     planner, result = _engine_run()
+    # §20 dep-aware dispatch: a failed/uncertain dependency skips its
+    # dependents, so this honest-outcomes case uses independent subtasks.
+    graph0 = planner.get_plan(result.plan_id)
+    assert graph0 is not None
+    for sub in graph0.subtasks:
+        sub.depends_on = []
     delegate = _Recorder(
         [
             DispatchOutcome(status="failed", child_task_id=None, detail="unknown target agent"),
@@ -128,6 +136,10 @@ async def test_dispatch_failed_and_uncertain_recorded_honestly() -> None:
 @pytest.mark.asyncio
 async def test_delegate_exception_maps_to_uncertain() -> None:
     planner, result = _engine_run()
+    graph0 = planner.get_plan(result.plan_id)
+    assert graph0 is not None
+    for sub in graph0.subtasks:
+        sub.depends_on = []  # independent: see failed/uncertain case above
 
     async def broken(subtask: Subtask, agent_id: str) -> DispatchOutcome:
         raise RuntimeError("delegate exploded")
@@ -197,6 +209,184 @@ async def test_submit_autonomous_task_dispatches_children(tmp_path) -> None:
         await orch.stop()
 
 
+# --------------------------------------------------------------------------- #
+# §20 bounded parallel dispatch
+
+
+def _strategy_n(count: int):
+    def strategy(_task: str) -> list[SubtaskSpec]:
+        return [
+            SubtaskSpec(title=f"step-{i}", required_capabilities=["research"]) for i in range(count)
+        ]
+
+    return strategy
+
+
+def _engine_run_n(count: int, *, independent: bool = True):
+    reg = _registry()
+    planner = AgentPlanner(reg, strategy=_strategy_n(count))
+    result = run_autonomous("parallel probe", reg, planner, available_tools=set())
+    graph = planner.get_plan(result.plan_id)
+    assert graph is not None
+    # The planner claims its one agent for step-0 only; dispatch tests assign
+    # the rest explicitly (the engine contract is assigned subtasks).
+    for sub in graph.subtasks:
+        sub.assigned_agent_id = "a1"
+        sub.status = SubtaskStatus.ASSIGNED
+        if independent:
+            sub.depends_on = []
+    return planner, result, graph
+
+
+class _TrackingDelegate:
+    def __init__(self, delays: dict[str, float] | None = None) -> None:
+        self.delays = delays or {}
+        self.in_flight = 0
+        self.max_in_flight = 0
+        self.started: list[str] = []
+        self.finished: list[str] = []
+
+    async def __call__(self, subtask: Subtask, agent_id: str) -> DispatchOutcome:
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        self.started.append(subtask.title)
+        try:
+            await asyncio.sleep(self.delays.get(subtask.title, 0.01))
+            return DispatchOutcome(
+                status="completed", child_task_id=f"child-{subtask.title}", detail="ok"
+            )
+        finally:
+            self.in_flight -= 1
+            self.finished.append(subtask.title)
+
+
+@pytest.mark.asyncio
+async def test_parallel_cap_bounds_in_flight_and_orders_dispatches() -> None:
+    planner, result, graph = _engine_run_n(4)
+    delegate = _TrackingDelegate(
+        {f"step-{i}": 0.05 - i * 0.01 for i in range(4)}  # later steps finish first
+    )
+    dispatched = await dispatch_assignments(result, planner, delegate=delegate, max_parallel=2)
+    assert delegate.max_in_flight == 2
+    assert [d["status"] for d in dispatched.dispatches] == ["completed"] * 4
+    # dispatches are ordered by subtask index, not completion order.
+    assert [d["subtask_id"] for d in dispatched.dispatches] == [
+        s.subtask_id for s in graph.subtasks
+    ]
+
+
+@pytest.mark.asyncio
+async def test_dependency_order_respected_under_parallel_cap() -> None:
+    planner, result, _graph = _engine_run_n(3, independent=False)  # planner chain
+    delegate = _TrackingDelegate()
+    dispatched = await dispatch_assignments(result, planner, delegate=delegate, max_parallel=3)
+    assert delegate.started == ["step-0", "step-1", "step-2"]
+    assert delegate.max_in_flight == 1  # chain: each level is a singleton
+    assert [d["status"] for d in dispatched.dispatches] == ["completed"] * 3
+
+
+@pytest.mark.asyncio
+async def test_default_cap_is_sequential_equivalence() -> None:
+    planner, result, _graph = _engine_run_n(3)
+    delegate = _TrackingDelegate()
+    dispatched = await dispatch_assignments(result, planner, delegate=delegate)
+    assert delegate.max_in_flight == 1
+    assert delegate.started == ["step-0", "step-1", "step-2"]
+    assert _dispatch_actions(dispatched) == ["dispatched"] * 3
+
+
+@pytest.mark.asyncio
+async def test_claim_phase_precedes_any_delegate_await(tmp_path) -> None:
+    planner, result, graph = _engine_run_n(3)
+    journal_path = str(tmp_path / "journal.db")
+    seen_states: list[list[str]] = []
+
+    class CheckingDelegate:
+        async def __call__(self, subtask: Subtask, agent_id: str) -> DispatchOutcome:
+            # Every assignment in the ready level is already RUNNING in the
+            # journal before the first delegate runs (ASSIGNED⇒never-started).
+            states = [
+                journal.get(_journal_id("assign", result.plan_id, s.subtask_id)).state
+                for s in graph.subtasks
+            ]
+            seen_states.append(states)
+            return DispatchOutcome(status="completed", child_task_id="c", detail="ok")
+
+    with AssignmentJournal(journal_path) as journal:
+        dispatched = await dispatch_assignments(
+            result, planner, delegate=CheckingDelegate(), journal=journal, max_parallel=3
+        )
+        assert [d["status"] for d in dispatched.dispatches] == ["completed"] * 3
+        # The first delegate call already sees the whole level RUNNING;
+        # later calls may legitimately see finished siblings COMPLETED.
+        assert seen_states and all(s == "RUNNING" for s in seen_states[0])
+        for d in dispatched.dispatches:
+            assert journal.get(str(d["assignment_id"])).state == "COMPLETED"
+    # Journal recovery: reopening never re-dispatches progressed records.
+    recorder = _Recorder([])
+    with AssignmentJournal(journal_path) as reopened:
+        again = await dispatch_assignments(
+            dispatched, planner, delegate=recorder, journal=reopened, max_parallel=3
+        )
+        assert recorder.calls == []
+        assert [d["status"] for d in again.dispatches] == ["skipped"] * 3
+
+
+@pytest.mark.asyncio
+async def test_failed_dependency_skips_dependent_but_not_independent() -> None:
+    planner, result, graph = _engine_run_n(3, independent=False)
+    # step-2 becomes independent of the chain; step-1 depends on step-0.
+    graph.subtasks[2].depends_on = []
+    calls: list[str] = []
+
+    async def delegate(subtask: Subtask, agent_id: str) -> DispatchOutcome:
+        calls.append(subtask.title)
+        if subtask.title == "step-0":
+            return DispatchOutcome(status="failed", child_task_id=None, detail="boom")
+        return DispatchOutcome(status="completed", child_task_id="c2", detail="ok")
+
+    dispatched = await dispatch_assignments(result, planner, delegate=delegate, max_parallel=2)
+    assert calls == ["step-0", "step-2"]
+    by_title = {s.title: d for s, d in zip(graph.subtasks, dispatched.dispatches)}
+    assert by_title["step-0"]["status"] == "failed"
+    assert by_title["step-1"]["status"] == "skipped"
+    assert "dependency" in str(by_title["step-1"]["detail"])
+    assert by_title["step-2"]["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_submit_autonomous_task_parent_is_container_not_executed(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    executed: list[str] = []
+    original = AgencyOrchestrator.execute_task
+
+    async def spy(self: AgencyOrchestrator, task_id: object, context: object = None, **kw: object):  # type: ignore[no-untyped-def]
+        executed.append(str(getattr(task_id, "task_id", task_id)))
+        return await original(self, task_id, context, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(AgencyOrchestrator, "execute_task", spy)
+    orch = AgencyOrchestrator(
+        config={"autonomy_max_parallel": 2},
+        memory_db_path=str(tmp_path / "memory.db"),
+    )
+    await orch.start()
+    await orch.start_dispatcher()
+    try:
+        await orch.register_agent("researcher", "general", ["research"])
+        result = await orch.submit_autonomous_task("Step 1: research things. Step 2: wrap up.")
+        assert [d["status"] for d in result.dispatches] == ["completed", "completed"]
+        child = await orch.get_task(str(result.dispatches[0]["child_task_id"]))
+        parent = await orch.get_task(str(child.parent_id))
+        # The umbrella parent was held BLOCKED (dispatcher claims PENDING
+        # only), never executed, then terminalized from dispatch outcomes.
+        assert str(parent.task_id) not in executed
+        assert parent.status is TaskStatus.COMPLETED
+        assert parent.output.get("all_completed") is True
+    finally:
+        await orch.stop()
+
+
 @pytest.mark.asyncio
 async def test_submit_autonomous_task_without_dispatcher_fails_honestly(tmp_path) -> None:
     orch = AgencyOrchestrator(memory_db_path=str(tmp_path / "memory.db"))
@@ -205,7 +395,10 @@ async def test_submit_autonomous_task_without_dispatcher_fails_honestly(tmp_path
         await orch.register_agent("researcher", "general", ["research"])
         result = await orch.submit_autonomous_task("Step 1: research things.")
         assert result.dispatches
-        assert all(d["status"] == "failed" for d in result.dispatches)
+        # First subtask fails honestly (no dispatcher); its chained dependent
+        # is recorded skipped under §20 dep-aware dispatch, never dispatched.
+        assert result.dispatches[0]["status"] == "failed"
+        assert all(d["status"] in ("failed", "skipped") for d in result.dispatches)
         assert all(d["child_task_id"] is None for d in result.dispatches)
         assert "no dispatcher" in str(result.dispatches[0]["detail"])
     finally:

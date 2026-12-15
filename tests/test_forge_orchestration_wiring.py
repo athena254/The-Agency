@@ -78,7 +78,7 @@ def test_autonomous_task_passes_forge_dependencies(monkeypatch) -> None:
 
     def fake_run(*_args: object, **kwargs: object) -> object:
         captured.update(kwargs)
-        return SimpleNamespace(spawns=[], assignments=[])
+        return SimpleNamespace(spawns=[], assignments=[], dispatches=[])
 
     async def fake_dispatch(result: object, *_args: object, **_kwargs: object) -> object:
         return result
@@ -93,6 +93,12 @@ def test_autonomous_task_passes_forge_dependencies(monkeypatch) -> None:
 
     orch = AgencyOrchestrator(factory=object(), tool_specs={"x": ("code", "tests")})
     monkeypatch.setattr(orch, "submit_task", fake_submit_task)
+
+    async def fake_update_status(task_id: object, status: object, **_kwargs: object) -> None:
+        # §20 umbrella parent: BLOCKED hold, then terminalized from outcomes.
+        assert task_id == "parent"
+
+    monkeypatch.setattr(orch._task_manager, "update_status", fake_update_status)
 
     result = asyncio.run(orch.submit_autonomous_task("probe", required_tools=["x"]))
 
