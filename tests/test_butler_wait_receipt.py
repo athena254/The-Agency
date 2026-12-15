@@ -173,3 +173,79 @@ async def test_persona_framing_preserves_structured_receipt(
         assert turn.receipt_state == "completed"
     finally:
         await service.stop()
+
+
+@pytest.mark.asyncio
+async def test_timeout_receipt_error_fields_are_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Timeout receipts are running receipts, never failure receipts."""
+    service = ButlerService(
+        config=ButlerConfig(timeout=0.2, persona_enabled=False),
+        orchestrator=AgencyOrchestrator(memory_db_path=":memory:", skill_db_path=":memory:"),
+    )
+    await service.start()
+    release = asyncio.Event()
+
+    async def fake_execute(
+        _agent: Any,
+        _message: str,
+        _context: dict[str, Any],
+        *,
+        beta_principal: Any = None,
+        task_holder: dict[str, str] | None = None,
+    ) -> tuple[str, str]:
+        if task_holder is not None:
+            task_holder["task_id"] = "task-timeout-fields"
+        await release.wait()
+        return "done", "task-timeout-fields"
+
+    monkeypatch.setattr(service, "_execute_result", fake_execute)
+    try:
+        turn = await service.handle_message_turn("hello there", "owner", {})
+        assert turn.status == "timeout"
+        assert turn.task_id == "task-timeout-fields"
+        assert turn.error_class is None
+        assert turn.error_status is None
+    finally:
+        release.set()
+        await service.stop()
+
+
+@pytest.mark.asyncio
+async def test_failure_receipt_preserves_holder_task_id_without_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LE-11a: a failed turn keeps the holder task link; secrets never surface."""
+    canary = "CANARY-SECRET-DO-NOT-LEAK"
+    service = ButlerService(
+        config=ButlerConfig(timeout=1.0, persona_enabled=False),
+        orchestrator=AgencyOrchestrator(memory_db_path=":memory:", skill_db_path=":memory:"),
+    )
+    await service.start()
+
+    async def fake_execute(
+        _agent: Any,
+        _message: str,
+        _context: dict[str, Any],
+        *,
+        beta_principal: Any = None,
+        task_holder: dict[str, str] | None = None,
+    ) -> tuple[str, str]:
+        if task_holder is not None:
+            task_holder["task_id"] = "task-failed-1"
+        raise RuntimeError(f"provider exploded: {canary}")
+
+    monkeypatch.setattr(service, "_execute_result", fake_execute)
+    try:
+        turn = await service.handle_message_turn("hello there", "owner", {})
+        assert turn.status == "failed"
+        assert turn.receipt_state == "failed"
+        assert turn.task_id == "task-failed-1"
+        assert turn.error_class == "RuntimeError"
+        assert turn.error_status is None
+        assert "(task task-failed-1)" in turn.text
+        assert canary not in turn.text
+        assert canary not in str(turn.error_class)
+    finally:
+        await service.stop()

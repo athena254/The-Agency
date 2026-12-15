@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import math
 import os
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -117,6 +119,41 @@ _FAST_MULTI_STEP_RE = re.compile(
     re.IGNORECASE,
 )
 
+# --------------------------------------------------------------------------- #
+# Whole-turn deadline allocation (LE-8): ``ButlerConfig.timeout`` bounds the
+# whole reply — context assembly, routing, the execution wait and persona
+# framing — not just the execution wait. Context gets at most 20% of the
+# budget, routing one cumulative 25% sub-deadline shared by the decision and
+# LLM layers, execution the remainder, and persona whatever remains after
+# execution. The monotonic deadline travels in the turn context under the
+# reserved ``_turn_deadline`` key (callers may never supply it — it is popped
+# at the turn boundary like ``_fast_direct``/``beta_principal``) so layers
+# that only receive a context dict (``route()``, ``_execute_result()``) can
+# clamp their waits without a signature change. Audit appends stay outside
+# every slice: fail-closed audit must never be timed out silently.
+# --------------------------------------------------------------------------- #
+
+_TURN_CONTEXT_FRACTION = 0.20
+_TURN_ROUTING_FRACTION = 0.25
+_MIN_TURN_SLICE_S = 0.001
+_TURN_DEADLINE_KEY = "_turn_deadline"
+
+
+def _turn_deadline_from(context: Any) -> float | None:
+    """Extract a validated monotonic turn deadline from a context dict."""
+    if not isinstance(context, dict):
+        return None
+    value = context.get(_TURN_DEADLINE_KEY)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    deadline = float(value)
+    return deadline if math.isfinite(deadline) else None
+
+
+def _remaining_until(deadline: float) -> float:
+    """Seconds left until ``deadline``, guarded so waits never go non-positive."""
+    return max(_MIN_TURN_SLICE_S, deadline - time.monotonic())
+
 
 def _fast_direct_eligible(message: str) -> bool:
     """Whether ``message`` matches a conservative simple-answer pattern."""
@@ -172,10 +209,36 @@ class ButlerTurn:
     # Typed Forge draft when this turn created one (B-3); submission still
     # needs the separate explicit confirm action, never this turn.
     forge_draft: ForgeDraft | None = None
+    # LE-11a failure receipt: sanitized error class/status on failed turns
+    # only. Never exception text or provider bodies; ``None`` otherwise
+    # (completed and timeout receipts carry no error fields).
+    error_class: str | None = None
+    error_status: int | None = None
 
 
 class ButlerExecutionError(RuntimeError):
-    """Non-completed orchestrator execution without raw output or secrets."""
+    """Non-completed orchestrator execution without raw output or secrets.
+
+    Carries the durable receipt fields (``task_id``/``status``/
+    ``error_class``/``error_status``) so a failed turn can name the task
+    and transport adapters can surface class/status only — never the
+    exception message or a provider body.
+    """
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        task_id: str | None = None,
+        status: str | None = None,
+        error_class: str | None = None,
+        error_status: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.task_id = task_id
+        self.status = status
+        self.error_class = error_class
+        self.error_status = error_status
 
 
 class ButlerAuditError(RuntimeError):
@@ -587,6 +650,10 @@ class ButlerService:
         if beta_principal is not None:
             raise RuntimeError("beta execution disabled: policy, budget and audit gates missing")
         await self._ensure_started()
+        # LE-8: the whole-turn reply deadline clock starts here, right
+        # after startup. Audit appends below stay outside every slice.
+        turn_budget = float(self._config.timeout)
+        turn_deadline = time.monotonic() + turn_budget
         # Pick up manifest changes (agents added/removed) before routing.
         self.sync_manifest_agents()
         if not message or not message.strip():
@@ -603,6 +670,8 @@ class ButlerService:
         merged: dict[str, Any] = {**context, "sender": sender}
         merged.pop("beta_principal", None)  # Context is data, never an identity channel.
         merged.pop("memory_context", None)  # Recalled memory is never caller-supplied.
+        merged.pop(_TURN_DEADLINE_KEY, None)  # The turn deadline is never caller-supplied.
+        merged[_TURN_DEADLINE_KEY] = turn_deadline
         thread_id = merged.get("thread_id")
         if thread_id is not None:
             # Authorize before routing, recalling, executing, or writing anything.
@@ -670,14 +739,34 @@ class ButlerService:
         # Recall earlier conversation with this sender so the agent has
         # continuity (parity with OpenClaw/Hermes). Best-effort — never
         # blocks the turn.
+        # Context slice (LE-8): at most 20% of the turn budget; on expiry
+        # the turn continues with empty context.
+        context_deadline = min(
+            turn_deadline,
+            time.monotonic() + _TURN_CONTEXT_FRACTION * turn_budget,
+        )
         if engine is not None:
             # One source per turn: layered thread context only — sender-global
             # memory is never blended into a thread's prompt.
             assert thread_id is not None  # engine is non-None only with a thread.
-            assembled = await engine.assemble(sender, thread_id, text)
-            memory_context = assembled.render()
+            try:
+                assembled = await asyncio.wait_for(
+                    engine.assemble(sender, thread_id, text),
+                    timeout=_remaining_until(context_deadline),
+                )
+                memory_context = assembled.render()
+            except TimeoutError:
+                self._log.warning("butler.context_timeout", layer="thread")
+                memory_context = ""
         elif memory_enabled:
-            memory_context = await self._recall_history(sender, text)
+            try:
+                memory_context = await asyncio.wait_for(
+                    self._recall_history(sender, text),
+                    timeout=_remaining_until(context_deadline),
+                )
+            except TimeoutError:
+                self._log.warning("butler.context_timeout", layer="recall")
+                memory_context = ""
         else:
             memory_context = ""
         if memory_context:
@@ -718,18 +807,22 @@ class ButlerService:
             ),
         )
 
-        # The reply deadline governs waiting only. The durable task keeps
-        # running after a timeout, so the receipt below can name its ID.
+        # Execution slice (LE-8): the remainder of the whole-turn budget
+        # after context and routing. The deadline governs waiting only.
+        # The durable task keeps running after a timeout, so the receipt
+        # below can name its ID.
         task_holder: dict[str, str] = {}
         task_id: str | None = None
         receipt_state = "failed"
+        error_class: str | None = None
+        error_status: int | None = None
         execution = asyncio.create_task(
             self._execute_result(agent, text, merged, task_holder=task_holder)
         )
         execution.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
         try:
             response, task_id = await asyncio.wait_for(
-                asyncio.shield(execution), timeout=self._config.timeout
+                asyncio.shield(execution), timeout=_remaining_until(turn_deadline)
             )
             result = "completed"
             receipt_state = "completed"
@@ -748,7 +841,18 @@ class ButlerService:
                 "butler.execute_timeout", error_type=type(exc).__name__, task_id=task_id
             )
         except Exception as exc:  # noqa: BLE001 — execution errors become a failed turn.
-            response = "Sorry, I could not process that request."
+            # LE-11a failure receipt: keep the durable task link published
+            # at submit time, and surface only the sanitized error
+            # class/status — never ``str(exc)`` or a provider body.
+            task_id = task_holder.get("task_id") or getattr(exc, "task_id", None) or None
+            error_class = getattr(exc, "error_class", None) or type(exc).__name__
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            if type(status_code) is int:
+                error_status = status_code
+            elif isinstance(exc, ButlerExecutionError) and type(exc.error_status) is int:
+                error_status = exc.error_status
+            reference = f" (task {task_id})" if task_id else ""
+            response = f"Sorry, I could not process that request.{reference}"
             result = "failed"
             self._log.warning("butler.execute_failed", error_type=type(exc).__name__)
 
@@ -769,14 +873,31 @@ class ButlerService:
             persona = self._ensure_persona()
             if persona is not None:
                 framing_meta: dict[str, Any] = {}
-                response = await persona.frame(
-                    response,
-                    message=text,
-                    agent_name=agent.name,
-                    thread_context=thread_id is not None,
-                    evidence=framing_meta,
-                )
-                framing = str(framing_meta.get("framing", "verbatim"))
+                # Persona slice (LE-8): whatever remains of the turn budget
+                # after execution; on expiry the verbatim reply stands.
+                try:
+                    response = await asyncio.wait_for(
+                        persona.frame(
+                            response,
+                            message=text,
+                            agent_name=agent.name,
+                            thread_context=thread_id is not None,
+                            evidence=framing_meta,
+                        ),
+                        timeout=_remaining_until(turn_deadline),
+                    )
+                    framing = str(framing_meta.get("framing", "verbatim"))
+                except TimeoutError:
+                    framing = "verbatim_timeout"
+                    framing_meta["framing"] = framing
+                    self._log.warning("butler.persona_framing_timeout")
+                except (ButlerAuditError, MeteredDenied, MeteredError):
+                    raise
+                except Exception as exc:  # noqa: BLE001 — framing must never fail the turn.
+                    framing = "verbatim"
+                    self._log.warning(
+                        "butler.persona_framing_failed", error_type=type(exc).__name__
+                    )
         if notice and "Runtime assessment:" not in response:
             response = response + notice
 
@@ -813,6 +934,8 @@ class ButlerService:
             receipt_state=receipt_state,
             request_id=request_id,
             project_id=self._thread_project_id(sender, thread_id),
+            error_class=error_class,
+            error_status=error_status,
         )
 
     async def cancel_task(self, task_id: str, *, principal: str) -> bool:
@@ -959,6 +1082,11 @@ class ButlerService:
         can fail closed instead of showing a failed turn as success.
         """
         await self._ensure_started()
+        # LE-8 (shared helper, trivial here): the isolated path shares the
+        # whole-turn deadline — routing reads it from the context and the
+        # execution wait below clamps to what remains. There is no context
+        # assembly or persona slice on this path.
+        turn_deadline = time.monotonic() + float(self._config.timeout)
         if not message or not message.strip():
             raise ValueError("message must not be empty.")
         text = message.strip()
@@ -971,7 +1099,7 @@ class ButlerService:
             text = text[: self._config.max_message_length]
 
         # No caller-supplied context is trusted; only the fixed sender.
-        merged: dict[str, Any] = {"sender": sender}
+        merged: dict[str, Any] = {"sender": sender, _TURN_DEADLINE_KEY: turn_deadline}
         started = datetime.now(UTC)
         await self._audit_append(
             agent=None,
@@ -993,12 +1121,15 @@ class ButlerService:
         reply_text = "Sorry, I could not process that request."
         assessment = None
         task_id = None
+        # The reserved deadline is consumed by routing above; never hand
+        # it to the isolated execution context.
+        merged.pop(_TURN_DEADLINE_KEY, None)
         try:
             result = await asyncio.wait_for(
                 self._orchestrator.converse_isolated(
                     text, agent.id, context=merged, history=history
                 ),
-                timeout=self._config.timeout,
+                timeout=_remaining_until(turn_deadline),
             )
             status = str(result.status.value)
             output = result.output
@@ -1324,10 +1455,28 @@ class ButlerService:
             target="routing",
             evidence={"message_length": len(message)},
         )
+        # Routing slice (LE-8): ONE cumulative sub-deadline shared by the
+        # decision and LLM layers — at most ``routing_timeout``, and at
+        # most 25% of the whole-turn budget when a turn deadline is
+        # threaded through the context. Each layer waits only for what
+        # remains of the shared sub-deadline; expiry falls back to the
+        # keyword router. Direct ``route()`` callers without a deadline
+        # keep the plain ``routing_timeout`` sub-budget.
+        routing_slice = float(self._config.routing_timeout)
+        turn_deadline = _turn_deadline_from(context)
+        if turn_deadline is not None:
+            routing_slice = min(
+                routing_slice,
+                _TURN_ROUTING_FRACTION * float(self._config.timeout),
+            )
+        routing_deadline = time.monotonic() + routing_slice
+        if turn_deadline is not None:
+            routing_deadline = min(routing_deadline, turn_deadline)
         if self._config.decision_enabled:
             try:
                 decision = await asyncio.wait_for(
-                    self._decide(message, context), timeout=self._config.routing_timeout
+                    self._decide(message, context),
+                    timeout=_remaining_until(routing_deadline),
                 )
             except TimeoutError:
                 self._log.warning("butler.routing_timeout", layer="decision")
@@ -1361,7 +1510,7 @@ class ButlerService:
             try:
                 domain = await asyncio.wait_for(
                     self._llm_route(llm, message, context),
-                    timeout=self._config.routing_timeout,
+                    timeout=_remaining_until(routing_deadline),
                 )
                 if domain:
                     picked = pick_domain_agent(self._router.list_agents(), domain, message)
@@ -1470,6 +1619,12 @@ class ButlerService:
             raise TypeError("beta_principal must be a BetaPrincipal")
         if beta_principal is not None:
             raise RuntimeError("beta execution disabled: policy, budget and audit gates missing")
+        # LE-8: consume the reserved turn deadline here (popped like the
+        # other server-stamped context keys) so it never persists into the
+        # durable task context; the dispatcher wait below clamps to it.
+        turn_deadline = _turn_deadline_from(context)
+        if isinstance(context, dict):
+            context.pop(_TURN_DEADLINE_KEY, None)
         await self._audit_append(
             agent=agent.id,
             action="butler.execute_intent",
@@ -1498,7 +1653,12 @@ class ButlerService:
             # One execution authority: the dispatcher claims and runs the task
             # (bounded by the caller's turn timeout); this coroutine just
             # awaits the terminal state and reads the stored result payload.
-            final = await self._orchestrator.wait_task_result(task.task_id)
+            if turn_deadline is not None:
+                final = await self._orchestrator.wait_task_result(
+                    task.task_id, timeout=_remaining_until(turn_deadline)
+                )
+            else:
+                final = await self._orchestrator.wait_task_result(task.task_id)
             raw_assessment = final.output.get("assessment")
             assessment = None
             if isinstance(raw_assessment, dict):
@@ -1532,7 +1692,11 @@ class ButlerService:
                 )
                 if not output_text.strip():
                     raise ButlerExecutionError(
-                        f"Task execution failed with status: {final.status.value}"
+                        f"Task execution failed with status: {final.status.value}",
+                        task_id=task.task_id,
+                        status=final.status.value,
+                        error_class="ButlerExecutionError",
+                        error_status=None,
                     )
         else:
             result = await self._orchestrator.execute_task(task.task_id, context=context)
@@ -1561,7 +1725,11 @@ class ButlerService:
                 )
                 if not str(result.output or "").strip():
                     raise ButlerExecutionError(
-                        f"Task execution failed with status: {result.status.value}"
+                        f"Task execution failed with status: {result.status.value}",
+                        task_id=task.task_id,
+                        status=result.status.value,
+                        error_class="ButlerExecutionError",
+                        error_status=None,
                     )
         await self._audit_append(
             agent=agent.id,
@@ -1676,7 +1844,12 @@ class ButlerService:
             raise RuntimeError("httpx is required for HTTP LLM routing.") from exc
         model = self._config.llm_model or "gpt-4o-mini"
         url = self._config.llm_base_url.strip() or "https://api.openai.com/v1/chat/completions"
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        # Routing-adapter provider clamp (LE-8): the HTTP routing call
+        # never outlives the routing slice. Executor provider timeouts
+        # are a separate follow-up (LE-11b) and stay untouched here.
+        async with httpx.AsyncClient(
+            timeout=min(30.0, float(self._config.routing_timeout))
+        ) as client:
             resp = await client.post(
                 url,
                 headers={"Authorization": f"Bearer {api_key}"},

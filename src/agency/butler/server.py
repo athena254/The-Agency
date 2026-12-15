@@ -75,6 +75,13 @@ def _build_llm_callable(config: ButlerConfig):  # type: ignore[no-untyped-def]
         model=config.llm_model or None,
         load_dotenv=False,
     )
+    # Routing-adapter provider clamp (LE-8): this adapter serves routing
+    # only, so its provider timeout never exceeds the smaller of the
+    # whole-turn budget and the routing slice. Executor provider
+    # timeouts are a separate follow-up (LE-11b) and stay untouched.
+    llm_config = llm_config.model_copy(
+        update={"timeout": min(float(config.timeout), float(config.routing_timeout))}
+    )
     adapter = LLMAdapter(config=llm_config)
     if adapter.echo_mode:
         return None
@@ -113,6 +120,10 @@ class MessageResponse(BaseModel):
     state: str | None = None
     receipt_state: str | None = None
     task_id: str | None = None
+    # LE-11a additive failure receipt: sanitized error class/status,
+    # forwarded on failed turns only (never exception text/provider bodies).
+    error_class: str | None = None
+    error_status: int | None = None
     thread_id: str | None = None
     project_id: str | None = None
     request_id: str | None = None
@@ -345,6 +356,8 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             state=turn.receipt_state or turn.status,
             receipt_state=turn.receipt_state or None,
             task_id=turn.task_id,
+            error_class=getattr(turn, "error_class", None) if turn.status == "failed" else None,
+            error_status=getattr(turn, "error_status", None) if turn.status == "failed" else None,
             thread_id=turn.thread_id,
             project_id=getattr(turn, "project_id", None),
             request_id=getattr(turn, "request_id", None),
