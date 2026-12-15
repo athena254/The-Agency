@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom'
 import { fetchCapabilities, useCsrf } from './api/pilot'
@@ -125,6 +125,17 @@ function AppShell() {
   useEffect(() => {
     rememberMcRoute(`${location.pathname}${location.search}`)
   }, [location.pathname, location.search])
+  // Route change (not search-only, not initial mount): name the new page in
+  // the tab title and move focus to <main> so keyboard/screen-reader users
+  // land at the top of the new page instead of a stale trigger.
+  const firstPathname = useRef(location.pathname)
+  useEffect(() => {
+    if (firstPathname.current === location.pathname) return
+    firstPathname.current = location.pathname
+    const page = PAGES.find((candidate) => candidate.path === location.pathname)
+    document.title = page ? `${page.title} — Mission Control` : 'Mission Control'
+    document.getElementById('main-content')?.focus({ preventScroll: true })
+  }, [location.pathname])
 
   return (
     <div className="mc-app flex h-dvh overflow-hidden">
