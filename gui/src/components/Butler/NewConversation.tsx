@@ -107,9 +107,14 @@ export function NewConversation({
   }
 
   return (
-    <div className={`border-b border-line ${compact ? 'p-3' : 'p-4'} space-y-3`}>
+    <div className="space-y-3 p-4">
       <div className="flex items-center gap-2">
-        <h3 className="mc-card-title flex-1">New conversation</h3>
+        <h3
+          id={compact ? 'butler-new-conversation-title' : 'page-new-conversation-title'}
+          className="mc-card-title flex-1"
+        >
+          New conversation
+        </h3>
         <button type="button" className="mc-btn" onClick={onCancel}>
           Cancel
         </button>
@@ -252,7 +257,7 @@ export function NewConversation({
         </div>
       ) : null}
 
-      <div className="mc-panel px-3 py-2 text-xs text-text-2">
+      <div className="border border-line px-3 py-2 text-xs text-text-2">
         <div className="mc-label mb-1">Before creating</div>
         <div>Participants: {chosen.length ? chosen.map((a) => a.name).join(', ') : 'Butler'}</div>
         <div>

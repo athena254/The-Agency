@@ -1,6 +1,7 @@
 /* Searchable owner-thread directory shared by the compact window and Threads page. */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AlertTriangle, Plus, RefreshCw } from 'lucide-react'
@@ -14,7 +15,7 @@ import {
   type ChannelThread,
   type ConversationThread,
 } from '../../api/conversation'
-import { Badge, EmptyState, LoadingBlock } from '../ui'
+import { Badge, EmptyState, LoadingBlock, useModalDialog } from '../ui'
 import { useAuth } from '../../stores/auth'
 import { useButler } from '../../stores/butler'
 import { ChannelNotice } from './ChannelNotice'
@@ -63,6 +64,15 @@ export function ThreadDirectory({
   const setDirectTarget = useButler((s) => s.setDirectTarget)
   const setNewConversationOpen = useButler((s) => s.setNewConversationOpen)
   const newConversationOpen = useButler((s) => s.newConversationOpen)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const closeNewConversation = () => {
+    setNewConversationOpen(false)
+    setDirectTarget(null)
+  }
+  useModalDialog(dialogRef, {
+    active: newConversationOpen,
+    onEscape: closeNewConversation,
+  })
   const [localVisibility, setLocalVisibility] = useState<VisibilityFilter>('All accessible')
   const [params, setParams] = useSearchParams()
   const requestedVisibility = params.get('visibility') as VisibilityFilter | null
@@ -201,42 +211,58 @@ export function ThreadDirectory({
       data-testid={testId}
       aria-label="Thread directory"
     >
-      <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
-        <h2 className="mc-section-title flex-1 truncate">Threads</h2>
-        <button
-          type="button"
-          data-testid="thread-new"
-          className="mc-btn mc-btn-primary flex-none"
-          onClick={() => setNewConversationOpen(!newConversationOpen)}
-          aria-expanded={newConversationOpen}
-        >
-          <Plus size={13} aria-hidden="true" /> New conversation
-        </button>
-        <button
-          type="button"
-          className="mc-icon-btn flex-none"
-          onClick={() => void threads.refetch()}
-          disabled={threads.isFetching}
-          aria-label="Refresh threads"
-        >
-          <RefreshCw size={13} className={threads.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-        </button>
+      <div className="border-b border-line">
+        <div className="flex items-center gap-2 px-3 pt-2.5">
+          <h2 className="mc-section-title flex-1">Threads</h2>
+          <button
+            type="button"
+            className="mc-icon-btn flex-none"
+            onClick={() => void threads.refetch()}
+            disabled={threads.isFetching}
+            aria-label="Refresh threads"
+          >
+            <RefreshCw size={13} className={threads.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="px-3 pb-2.5 pt-2">
+          <button
+            type="button"
+            data-testid="thread-new"
+            className="mc-btn mc-btn-primary w-full justify-center"
+            onClick={() => setNewConversationOpen(true)}
+            aria-expanded={newConversationOpen}
+            aria-haspopup="dialog"
+          >
+            <Plus size={13} aria-hidden="true" /> New conversation
+          </button>
+        </div>
       </div>
 
-      {newConversationOpen ? (
-        <NewConversation
-          compact={compact}
-          onCreated={(id) => {
-            setNewConversationOpen(false)
-            setDirectTarget(null)
-            onSelect(id)
-          }}
-          onCancel={() => {
-            setNewConversationOpen(false)
-            setDirectTarget(null)
-          }}
-        />
-      ) : null}
+      {newConversationOpen
+        ? createPortal(
+            <div className="fixed inset-0 z-[var(--mc-z-overlay)] flex items-center justify-center p-4">
+              <div className="mc-overlay" onClick={closeNewConversation} aria-hidden="true" />
+              <div
+                ref={dialogRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={compact ? 'butler-new-conversation-title' : 'page-new-conversation-title'}
+                className="mc-panel-raised relative z-50 max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto shadow-[var(--mc-shadow-overlay)]"
+              >
+                <NewConversation
+                  compact={compact}
+                  onCreated={(id) => {
+                    setNewConversationOpen(false)
+                    setDirectTarget(null)
+                    onSelect(id)
+                  }}
+                  onCancel={closeNewConversation}
+                />
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
 
       {!token ? (
         <div className="p-4" role="status">
@@ -275,33 +301,38 @@ export function ThreadDirectory({
                 </button>
               ))}
             </div>
-            <div
-              className="flex flex-wrap gap-1"
-              role="group"
-              aria-label="Thread visibility"
-              data-testid="thread-visibility"
-            >
-              {VISIBILITY_FILTERS.map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={`mc-btn ${visibility === value ? 'mc-btn-primary' : ''}`}
-                  aria-pressed={visibility === value}
-                  onClick={() => setVisibility(value)}
-                >
-                  {value}
-                </button>
-              ))}
+            <div className="flex items-center gap-2" data-testid="thread-visibility">
+              <label
+                htmlFor={compact ? 'butler-thread-visibility' : 'page-thread-visibility'}
+                className="mc-label flex-none"
+              >
+                Visibility
+              </label>
+              <select
+                id={compact ? 'butler-thread-visibility' : 'page-thread-visibility'}
+                className="mc-select min-w-0 flex-1"
+                value={visibility}
+                onChange={(event) => setVisibility(event.target.value as VisibilityFilter)}
+              >
+                {VISIBILITY_FILTERS.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
             </div>
             {visibility !== 'All accessible' && !visibilityKnown ? (
               <p className="mc-caption" role="status">
                 Visibility metadata is not exposed by this server. No threads can be classified.
               </p>
             ) : null}
-            <ChannelNotice
-              channels={channels}
-              reason={channelQuery.error ? availabilityReason(channelQuery.error) : channelQuery.data?.reason}
-            />
+            <div className="min-w-0 [&>div]:mt-0 [&>div]:py-1.5">
+              <ChannelNotice
+                compact
+                channels={channels}
+                reason={channelQuery.error ? availabilityReason(channelQuery.error) : channelQuery.data?.reason}
+              />
+            </div>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto">
@@ -334,6 +365,18 @@ export function ThreadDirectory({
                       ? 'The server did not report thread ownership or sharing metadata.'
                       : 'Adjust the search or filter to see more threads.'
                 }
+                action={
+                  all.length === 0 ? (
+                    <button
+                      type="button"
+                      className="mc-btn mc-btn-primary"
+                      onClick={() => setNewConversationOpen(true)}
+                      aria-haspopup="dialog"
+                    >
+                      <Plus size={13} aria-hidden="true" /> Start a conversation
+                    </button>
+                  ) : undefined
+                }
               />
             ) : (
               <ul className="divide-y divide-line">
@@ -347,8 +390,10 @@ export function ThreadDirectory({
                       <button
                         type="button"
                         aria-current={selectedId === thread.id ? 'true' : undefined}
-                        className={`block w-full px-3 py-3 text-left transition-colors ${
-                          selectedId === thread.id ? 'bg-signal-dim' : 'hover:bg-ink-1'
+                        className={`block min-h-11 w-full border-l-2 px-3 py-3 text-left transition-colors ${
+                          selectedId === thread.id
+                            ? 'border-signal bg-signal-dim'
+                            : 'border-transparent hover:bg-ink-1'
                         }`}
                         onClick={() => onSelect(thread.id)}
                       >

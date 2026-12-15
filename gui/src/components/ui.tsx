@@ -66,11 +66,20 @@ export function LoadingBlock({ label = 'Loading…' }: { label?: string }) {
   )
 }
 
-export function EmptyState({ title, detail }: { title: string; detail: string }) {
+export function EmptyState({
+  title,
+  detail,
+  action,
+}: {
+  title: string
+  detail: string
+  action?: ReactNode
+}) {
   return (
     <div className="px-5 py-10 text-center">
       <div className="text-sm text-text-2">{title}</div>
       <div className="mt-1 text-xs text-text-3">{detail}</div>
+      {action ? <div className="mt-3">{action}</div> : null}
     </div>
   )
 }

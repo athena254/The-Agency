@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, MessageSquareText } from 'lucide-react'
 import type { ConversationThread } from '../api/conversation'
 import { useCsrf } from '../api/pilot'
 import { useAuth } from '../stores/auth'
@@ -20,6 +20,7 @@ export function ThreadsPage() {
   const [params, setParams] = useSearchParams()
   const selectedThreadId = useButler((s) => s.selectedThreadId)
   const setActiveThread = useButler((s) => s.setActiveThread)
+  const setNewConversationOpen = useButler((s) => s.setNewConversationOpen)
   const threads = useThreadPages(csrf, token)
 
   const threadId = params.get('thread')
@@ -73,7 +74,7 @@ export function ThreadsPage() {
         </div>
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-[280px_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-[320px_minmax(0,1fr)]">
         <div className={`min-h-0 flex-col ${thread ? 'hidden md:flex' : 'flex'}`}>
           <ThreadDirectory
             testId="thread-directory"
@@ -100,8 +101,17 @@ export function ThreadsPage() {
             <ConversationView thread={thread} prefix="thread" />
           </div>
         ) : (
-          <div className="mc-panel hidden items-center justify-center md:flex">
-            <p className="mc-caption">Select a thread to read its messages.</p>
+          <div className="mc-panel hidden flex-col items-center justify-center gap-3 p-6 text-center md:flex">
+            <MessageSquareText size={24} className="text-text-3" aria-hidden="true" />
+            <p className="text-sm text-text-1">Select a thread to read its messages</p>
+            <button
+              type="button"
+              className="mc-btn"
+              onClick={() => setNewConversationOpen(true)}
+              aria-haspopup="dialog"
+            >
+              New conversation
+            </button>
           </div>
         )}
       </div>
