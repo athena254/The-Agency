@@ -468,6 +468,60 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     except Exception:
         log.exception("butler.startup_failed")
         raise
+    # Manifest bootstrap parity (fin-execfix): ``service.start()`` seeds
+    # factory agents into the orchestrator kernel but manifest agents only
+    # into the router, so a manifest agent claimed by THIS process's
+    # dispatcher would fail assignment validation. Bootstrap the manifest
+    # into the kernel registry here -- after start (factory seeding done)
+    # and before the dispatcher starts below, so no task can be claimed
+    # before both agent sets validate. The canonical coding/blacksmith
+    # identities are registered first, mirroring the API lifespan: the
+    # manifest's unclassified legacy rows for those two agents are only
+    # admissible as canonical skips, and without them the bootstrap aborts
+    # on the first entry before any DOMAIN manifest agent is installed.
+    _bootstrap_orchestrator = (
+        orchestrator if orchestrator is not None else getattr(service, "_orchestrator", None)
+    )
+    _kernel_registry = (
+        getattr(_bootstrap_orchestrator, "_identity_registry", None)
+        if _bootstrap_orchestrator is not None
+        else None
+    )
+    _runtime_registry = (
+        getattr(_bootstrap_orchestrator, "_runtime_registry", None)
+        if _bootstrap_orchestrator is not None
+        else None
+    )
+    if _kernel_registry is not None:
+        try:
+            from agency.agents.bootstrap import bootstrap_agents
+
+            if _runtime_registry is not None:
+                from agency.agents.coding_bootstrap import bootstrap_coding_agent
+                from agency.autonomy.blacksmith import activate_blacksmith
+                from agency.factory.prompts import PromptRegistry
+                from agency.factory.prompts_builtin import ensure_builtin_prompts
+                from agency.factory.service import AgentFactory
+
+                bootstrap_coding_agent(_kernel_registry, _runtime_registry)
+                blacksmith_prompts = PromptRegistry(":memory:")
+                ensure_builtin_prompts(blacksmith_prompts)
+                activate_blacksmith(
+                    AgentFactory(
+                        ":memory:",
+                        kernel_registry=_kernel_registry,
+                        runtime_registry=_runtime_registry,
+                        allowed_capabilities={"forge"},
+                        is_prompt_published=blacksmith_prompts.is_published,
+                        prompt_resolver=blacksmith_prompts,
+                    )
+                )
+            bootstrap_agents(_kernel_registry)
+        except Exception as exc:  # noqa: BLE001 - startup must not crash
+            log.warning(
+                "butler.startup.agent_bootstrap_failed",
+                error_type=type(exc).__name__,
+            )
     log.info("butler.api_startup", version=__version__)
     # Pinned genesis + grant ledger when available — enables the signed-grant
     # alternative on POST /v1/message (gaps.md #18 route swap).

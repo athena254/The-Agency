@@ -296,6 +296,49 @@ def _build_requested_agent_service(
     )
 
 
+def _seed_governed_defaults(kernel_registry: Any, runtime_registry: Any) -> dict[str, Any]:
+    """Seed governed factory default agents into ``kernel_registry``.
+
+    API-side parity for the Butler lifespan's governed seeding (fin-execfix):
+    Butler seeds factory-issued UUID agents into ITS orchestrator kernel and
+    routes turns to them over the shared task queue, so the API process --
+    whose dispatcher claims that queue -- must seed the same ``factory.db``
+    identities into the registry its dispatch validation reads, or every
+    such task is refused "assignment executor unavailable".
+
+    The factory/prompt construction mirrors ``butler/server.py`` (same env
+    paths, governor authorizer, allowed capabilities) but stays local to
+    the API lifespan: Butler keeps its factory open for ``ButlerService``
+    seeding, while here the issued identities live on in the registries
+    after this helper closes its own DB handles. Returns the issued
+    identities keyed by domain (see ``seed_default_agent_blueprints``).
+    """
+    from agency.factory.default_agents import (
+        DEFAULT_AGENT_DOMAINS,
+        seed_default_agent_blueprints,
+    )
+
+    prompts = PromptRegistry(_database_path("AGENCY_PROMPTS_DB", "data/prompts.db"))
+    governor = governor_approver_from_env()
+    governor_authorizer = build_governor_authorizer(governor)
+    factory = AgentFactory(
+        _database_path("AGENCY_FACTORY_DB", "data/factory.db"),
+        authorizer=governor_authorizer,
+        allowed_capabilities=set(DEFAULT_AGENT_DOMAINS) | {"respond"},
+        kernel_registry=kernel_registry,
+        runtime_registry=runtime_registry,
+        is_prompt_published=prompts.is_published,
+        prompt_resolver=prompts,
+    )
+    try:
+        return seed_default_agent_blueprints(
+            factory, prompts, governor_authorizer, approver=governor
+        )
+    finally:
+        factory.close()
+        prompts.close()
+
+
 async def _finish_cleanup(task: asyncio.Task[BaseException | None]) -> None:
     """Keep cleanup owned and awaited even if its caller is cancelled again."""
     cancelled: asyncio.CancelledError | None = None
@@ -415,6 +458,18 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             },
         )
         application.state.orchestrator = orchestrator
+        # Registry identity (fin-execfix): ``app.state.agent_registry`` must
+        # BE the orchestrator's identity registry -- the one
+        # ``_validate_assignment_at_dispatch`` reads. It previously was a
+        # fresh, separate ``AgentRegistry`` (likewise runtime), so agents
+        # bootstrapped/seeded via app.state were invisible to dispatch.
+        # Unify to the orchestrator's singletons before any bootstrap below.
+        _identity_registry = getattr(orchestrator, "_identity_registry", None)
+        if _identity_registry is not None:
+            application.state.agent_registry = _identity_registry
+        _runtime_registry = getattr(orchestrator, "_runtime_registry", None)
+        if _runtime_registry is not None:
+            application.state.runtime_registry = _runtime_registry
         await orchestrator.start()
         # Dispatcher starts below, after fencing attach + §18b reconcile.
 
@@ -487,6 +542,20 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             except BaseException as exc:  # noqa: BLE001 - startup must not crash
                 log.warning(
                     "api.startup.agent_bootstrap_failed",
+                    error_type=type(exc).__name__,
+                )
+            try:
+                # Governed factory-default parity (fin-execfix): Butler
+                # routes to factory-issued UUID agents over the shared task
+                # queue this process's dispatcher claims, so the same
+                # factory.db identities must exist in THE kernel registry
+                # dispatch validates against (unified above).
+                _seed_governed_defaults(kernel_registry, runtime_registry)
+            except BaseException as exc:  # noqa: BLE001 - startup must not crash
+                # Loud, not silent: factory agents' tasks will fail dispatch
+                # validation until seeding succeeds on a later startup.
+                log.error(
+                    "api.startup.governed_seed_failed",
                     error_type=type(exc).__name__,
                 )
             # Requested-agent entrypoint service (gaps.md #6): built only when
