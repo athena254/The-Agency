@@ -101,6 +101,11 @@ class TaskStatusUpdateRequest(BaseModel):
 
     status: TaskStatus
     error: str | None = Field(default=None)
+    # Gap-19 fence: a claimed RUNNING row requires the caller's full lease
+    # snapshot; bare PATCHes on such rows are refused (409). Unleased rows
+    # apply without either field.
+    expected_lease_owner: str | None = Field(default=None)
+    expected_lease_gen: int | None = Field(default=None, ge=0)
 
 
 class TaskMessageCreateRequest(BaseModel):
@@ -286,7 +291,13 @@ async def update_task_status(
                 detail="callers may only cancel their own tasks (status=blocked)",
             )
     try:
-        return await manager.update_status(task_id, payload.status, error=payload.error)
+        return await manager.update_status(
+            task_id,
+            payload.status,
+            error=payload.error,
+            expected_lease_owner=payload.expected_lease_owner,
+            expected_lease_gen=payload.expected_lease_gen,
+        )
     except KeyError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:

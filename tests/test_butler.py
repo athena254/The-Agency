@@ -292,8 +292,9 @@ async def test_http_message_flow() -> None:
 # ------------------------------------------------------------------ #
 
 
-def _allow_approve_and_recover(actor: str, permission: str) -> bool:
-    return permission in {"agent.approve", "agent.recover"}
+def _allow_governor_permissions(actor: str, permission: str) -> bool:
+    # H-2a: seeding pre-gates all three permissions (approve/recover/classify).
+    return permission in {"agent.approve", "agent.recover", "agent.classify"}
 
 
 def _wired_service(tmp_path) -> tuple[ButlerService, AgentFactory, PromptRegistry]:
@@ -301,7 +302,7 @@ def _wired_service(tmp_path) -> tuple[ButlerService, AgentFactory, PromptRegistr
     prompts = PromptRegistry(str(tmp_path / "prompts.db"))
     factory = AgentFactory(
         str(tmp_path / "factory.db"),
-        authorizer=_allow_approve_and_recover,
+        authorizer=_allow_governor_permissions,
         allowed_capabilities=set(DEFAULT_AGENT_DOMAINS) | {"respond"},
         kernel_registry=orchestrator._identity_registry,
         runtime_registry=orchestrator._runtime_registry,
@@ -313,7 +314,7 @@ def _wired_service(tmp_path) -> tuple[ButlerService, AgentFactory, PromptRegistr
         orchestrator=orchestrator,
         factory=factory,
         prompt_registry=prompts,
-        seed_authorizer=_allow_approve_and_recover,
+        seed_authorizer=_allow_governor_permissions,
         seed_approver="human-lead",
     )
     return service, factory, prompts

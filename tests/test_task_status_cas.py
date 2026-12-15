@@ -58,6 +58,8 @@ async def test_cas_applies_when_status_matches(tmp_path) -> None:
             status=TaskStatus.COMPLETED,
             output={"summary": "done"},
             expected_status=TaskStatus.RUNNING,
+            expected_lease_owner=claimed.lease_owner,
+            expected_lease_gen=claimed.lease_gen,
         )
         assert outcome is TaskWriteResult.APPLIED
         seen = await manager_a.get_task(task.task_id)
@@ -76,9 +78,14 @@ async def test_manager_update_status_end_to_end_across_processes(tmp_path) -> No
         manager_a = TaskManager(store_a)
         task = await manager_a.create_task(title="shared", created_by="api")
         manager_b = TaskManager(store_b)
-        await manager_b.take_next_pending()
+        claimed_b = await manager_b.take_next_pending()
+        assert claimed_b is not None
         completed = await manager_b.update_status(
-            task.task_id, TaskStatus.COMPLETED, output={"summary": "ok"}
+            task.task_id,
+            TaskStatus.COMPLETED,
+            output={"summary": "ok"},
+            expected_lease_owner=claimed_b.lease_owner,
+            expected_lease_gen=claimed_b.lease_gen,
         )
         assert completed.status is TaskStatus.COMPLETED
         # The other process observes the terminal record through the store.
@@ -96,13 +103,16 @@ async def test_terminal_record_immutable_under_second_writer(tmp_path) -> None:
     ):
         manager_a = TaskManager(store_a)
         task = await manager_a.create_task(title="shared", created_by="api")
-        await TaskManager(store_b).take_next_pending()
+        claimed_b = await TaskManager(store_b).take_next_pending()
+        assert claimed_b is not None
         assert (
             await store_b.update_task(
                 task.task_id,
                 status=TaskStatus.COMPLETED,
                 output={"summary": "winner"},
                 expected_status=TaskStatus.RUNNING,
+                expected_lease_owner=claimed_b.lease_owner,
+                expected_lease_gen=claimed_b.lease_gen,
             )
             is TaskWriteResult.APPLIED
         )
@@ -169,9 +179,14 @@ async def test_stale_write_fails_closed_not_overwrites(tmp_path) -> None:
         assert seen.output == {}
 
         # proc-b re-claims and completes; the legitimate record stands.
-        await TaskManager(store_b).take_next_pending()
+        reclaimed_b = await TaskManager(store_b).take_next_pending()
+        assert reclaimed_b is not None
         await TaskManager(store_b).update_status(
-            task.task_id, TaskStatus.COMPLETED, output={"summary": "ok"}
+            task.task_id,
+            TaskStatus.COMPLETED,
+            output={"summary": "ok"},
+            expected_lease_owner=reclaimed_b.lease_owner,
+            expected_lease_gen=reclaimed_b.lease_gen,
         )
         final = await manager_a.get_task(task.task_id)
         assert final is not None and final.status is TaskStatus.COMPLETED
@@ -196,13 +211,21 @@ async def test_manager_yields_to_terminal_record_without_raising(
 
         # proc-b terminalizes the task after proc-a's read.
         await TaskManager(store_b).update_status(
-            task.task_id, TaskStatus.COMPLETED, output={"summary": "winner"}
+            task.task_id,
+            TaskStatus.COMPLETED,
+            output={"summary": "winner"},
+            expected_lease_owner=stale_snapshot.lease_owner,
+            expected_lease_gen=stale_snapshot.lease_gen,
         )
 
         _patch_first_read_stale(manager_a, stale_snapshot, monkeypatch)
         # Must not raise: the late writer observes the terminal record.
         yielded = await manager_a.update_status(
-            task.task_id, TaskStatus.FAILED, error="late writer"
+            task.task_id,
+            TaskStatus.FAILED,
+            error="late writer",
+            expected_lease_owner=stale_snapshot.lease_owner,
+            expected_lease_gen=stale_snapshot.lease_gen,
         )
         assert yielded.status is TaskStatus.COMPLETED
         assert yielded.output == {"summary": "winner"}
@@ -259,12 +282,20 @@ async def test_yielded_terminal_write_records_no_duplicate_parent_result(
         # proc-b executes and terminalizes the child (notifies the parent).
         manager_b = TaskManager(store_b)
         await manager_b.update_status(
-            child.task_id, TaskStatus.COMPLETED, output={"summary": "winner"}
+            child.task_id,
+            TaskStatus.COMPLETED,
+            output={"summary": "winner"},
+            expected_lease_owner=stale_snapshot.lease_owner,
+            expected_lease_gen=stale_snapshot.lease_gen,
         )
 
-        # proc-a's late FAILED write must yield, not duplicate the notify.
         _patch_first_read_stale(manager_a, stale_snapshot, monkeypatch)
-        yielded = await manager_a.update_status(child.task_id, TaskStatus.FAILED)
+        yielded = await manager_a.update_status(
+            child.task_id,
+            TaskStatus.FAILED,
+            expected_lease_owner=stale_snapshot.lease_owner,
+            expected_lease_gen=stale_snapshot.lease_gen,
+        )
         assert yielded.status is TaskStatus.COMPLETED
 
         seen = await manager_a.get_task(parent.task_id)
@@ -321,9 +352,15 @@ async def test_lease_cleared_by_cas_terminal_write(tmp_path) -> None:
     async with TaskStore(db, owner_id="proc-a", lease_seconds=60) as store:
         manager = TaskManager(store)
         task = await manager.create_task(title="t", created_by="u")
-        await manager.take_next_pending()
+        claimed = await manager.take_next_pending()
+        assert claimed is not None
         assert await manager.heartbeat_many([task.task_id]) == 1
-        await manager.update_status(task.task_id, TaskStatus.COMPLETED)
+        await manager.update_status(
+            task.task_id,
+            TaskStatus.COMPLETED,
+            expected_lease_owner=claimed.lease_owner,
+            expected_lease_gen=claimed.lease_gen,
+        )
         assert await manager.heartbeat_many([task.task_id]) == 0
         seen = await manager.get_task(task.task_id)
         assert seen is not None and seen.status is TaskStatus.COMPLETED

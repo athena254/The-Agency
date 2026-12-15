@@ -104,6 +104,12 @@ def test_build_capability_index_projects_all_three_registries(
     }
 
 
+def test_build_capability_index_passes_ttl_through() -> None:
+    skills, prompts, tools = _registries()
+    index = build_capability_index(skills=skills, prompts=prompts, tools=tools, ttl_s=7)
+    assert index.ttl_s == 7
+
+
 def test_build_capability_index_propagates_registry_failure() -> None:
     skills, prompts, _ = _registries()
 

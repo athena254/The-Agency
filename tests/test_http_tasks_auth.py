@@ -200,7 +200,11 @@ async def test_running_task_responses_exclude_lease_fields(app_and_state) -> Non
         listed = await client.get("/v1/tasks", headers=_auth(AGENT1_TOKEN))
         patched = await client.patch(
             f"/v1/tasks/{created['task_id']}/status",
-            json={"status": "blocked"},
+            json={
+                "status": "blocked",
+                "expected_lease_owner": claimed.lease_owner,
+                "expected_lease_gen": claimed.lease_gen,
+            },
             headers=_auth(OWNER_TOKEN),
         )
     assert fetched.status_code == 200

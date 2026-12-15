@@ -204,6 +204,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     config = getattr(application.state, "butler_config", None) or ButlerConfig()
     service = getattr(application.state, "butler", None)
     task_store: TaskStore | None = None
+    governed_factory: Any = None
+    governed_prompts: Any = None
     # Defined even on the library-injected-service path (no server-owned
     # dispatcher there); the built path below re-reads app.state.
     orchestrator: AgencyOrchestrator | None = None
@@ -231,8 +233,40 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 },
             )
             application.state.orchestrator = orchestrator
+        # Governed default-agent seeding (H-2a): the same env-named governor
+        # authorizer the api server builds (approve+recover+classify for
+        # exactly the governor approver) is installed on the factory AND
+        # passed as the seed authorizer/approver, so startup seeding issues
+        # factory identities — including classifying pre-upgrade legacy rows
+        # and recovering after registry loss — instead of legacy ungoverned
+        # registrations. Prompt callbacks mirror api/server.
+        from agency.api.server import build_governor_authorizer, governor_approver_from_env
+        from agency.factory.default_agents import DEFAULT_AGENT_DOMAINS
+        from agency.factory.prompts import PromptRegistry
+        from agency.factory.service import AgentFactory
+
+        governed_prompts = PromptRegistry(_database_path("AGENCY_PROMPTS_DB", "data/prompts.db"))
+        governor = governor_approver_from_env()
+        governor_authorizer = build_governor_authorizer(governor)
+        governed_factory = AgentFactory(
+            _database_path("AGENCY_FACTORY_DB", "data/factory.db"),
+            authorizer=governor_authorizer,
+            allowed_capabilities=set(DEFAULT_AGENT_DOMAINS) | {"respond"},
+            kernel_registry=getattr(orchestrator, "_identity_registry", None),
+            runtime_registry=getattr(orchestrator, "_runtime_registry", None),
+            is_prompt_published=governed_prompts.is_published,
+            prompt_resolver=governed_prompts,
+        )
         llm = _build_llm_callable(config)
-        service = ButlerService(config=config, orchestrator=orchestrator, llm=llm)
+        service = ButlerService(
+            config=config,
+            orchestrator=orchestrator,
+            llm=llm,
+            factory=governed_factory,
+            prompt_registry=governed_prompts,
+            seed_authorizer=governor_authorizer,
+            seed_approver=governor,
+        )
         application.state.butler = service
     try:
         await service.start()
@@ -268,6 +302,16 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 await task_store.close()
             except Exception:
                 log.exception("butler.task_store_close_failed")
+        if governed_factory is not None:
+            try:
+                governed_factory.close()
+            except Exception:
+                log.exception("butler.factory_close_failed")
+        if governed_prompts is not None:
+            try:
+                governed_prompts.close()
+            except Exception:
+                log.exception("butler.prompt_registry_close_failed")
         detach_grant_authority(application)
         log.info("butler.api_shutdown")
 

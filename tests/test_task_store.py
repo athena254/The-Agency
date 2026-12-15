@@ -229,17 +229,44 @@ async def test_zombie_lease_gen_write_refused_live_attempt_wins(tmp_path) -> Non
 
 @pytest.mark.asyncio
 async def test_update_without_lease_gen_params_still_applies(tmp_path) -> None:
-    """Backwards compat: no expected lease params -> status CAS as before."""
+    """Backwards compat: no expected lease params -> status CAS as before.
+
+    Gap-19 fence: that holds for unleased rows; a claimed RUNNING row
+    requires the full lease snapshot (bare -> STALE, snapshot -> APPLIED).
+    """
     async with TaskStore(str(tmp_path / "tasks.db"), owner_id="proc-a") as store:
         manager = TaskManager(store)
         task = await manager.create_task(title="t", created_by="u")
-        await manager.take_next_pending()
         assert (
             await store.update_task(
                 task.task_id,
                 status=TaskStatus.COMPLETED,
                 output={"summary": "done"},
+                expected_status=TaskStatus.PENDING,
+            )
+            is TaskWriteResult.APPLIED
+        )
+
+        claimed_task = await manager.create_task(title="claimed", created_by="u")
+        claimed = await manager.take_next_pending()
+        assert claimed is not None and claimed.task_id == claimed_task.task_id
+        assert (
+            await store.update_task(
+                claimed_task.task_id,
+                status=TaskStatus.COMPLETED,
+                output={"summary": "bare"},
                 expected_status=TaskStatus.RUNNING,
+            )
+            is TaskWriteResult.STALE
+        )
+        assert (
+            await store.update_task(
+                claimed_task.task_id,
+                status=TaskStatus.COMPLETED,
+                output={"summary": "done"},
+                expected_status=TaskStatus.RUNNING,
+                expected_lease_owner=claimed.lease_owner,
+                expected_lease_gen=claimed.lease_gen,
             )
             is TaskWriteResult.APPLIED
         )
@@ -287,7 +314,11 @@ async def test_manager_running_write_fenced_by_stale_lease_gen(
         seen = await manager_b.get_task(task.task_id)
         assert seen is not None and seen.status is TaskStatus.RUNNING and seen.output == {}
         await manager_b.update_status(
-            task.task_id, TaskStatus.COMPLETED, output={"summary": "live"}
+            task.task_id,
+            TaskStatus.COMPLETED,
+            output={"summary": "live"},
+            expected_lease_owner=claimed_b.lease_owner,
+            expected_lease_gen=claimed_b.lease_gen,
         )
         final = await manager_b.get_task(task.task_id)
         assert final is not None and final.status is TaskStatus.COMPLETED
