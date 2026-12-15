@@ -72,6 +72,42 @@ _T = TypeVar("_T")
 _State = Literal["ADMITTED", "RUNNING", "COMPLETED", "FAILED", "DENIED", "CANCELLED", "UNCERTAIN"]
 _snapshot_model = cast(Callable[[type[_T], object], _T], _model_snapshot)
 
+# Admission is durable and queueing (LE-15a); execution stays serialized
+# because the beta audit log admits only one pending provider/tool intent
+# at a time and the native coding executor is a singleton claim. The bound
+# keeps queued work from piling past the durable per-turn deadline.
+_MAX_INFLIGHT_TURNS = 8
+
+_GENERIC_DENIAL_RESPONSE = "This request could not be completed. Please try again."
+_DENIAL_RESPONSES = {
+    "quota": (
+        "The model provider's quota is exhausted. Wait for it to reset, or switch "
+        "the pilot provider in its config, then send your message again."
+    ),
+    "timeout": "This request took too long and was not completed. Please try again.",
+    "deadline": "This request took too long and was not completed. Please try again.",
+    "disabled": (
+        "This request could not be completed because the pilot is unavailable "
+        "or stopping. Please try again later."
+    ),
+    "uncertainty": (
+        "The outcome of this request is uncertain, so nothing was published from "
+        "it. Check the thread before sending again."
+    ),
+    "forbidden": "This request was refused and was not run.",
+    "unauthorized": "This request was not run because the caller is not the signed in owner.",
+    "conflict": (
+        "This request conflicts with a request already stored and was not run "
+        "again. Send a new request if you still want it run."
+    ),
+    "invalid_request": "This request was not valid and was not run.",
+    "not_found": "The requested thread or task could not be found, so this request was not run.",
+    "too_large": "This request is too large and was not run.",
+    "media": "This request uses a format that is not supported and was not run.",
+    "audit": "A required record could not be saved, so this request was not completed.",
+    "store": "The pilot store is unavailable, so this request was not completed.",
+}
+
 
 class OwnerPilotService:
     def __init__(
@@ -187,10 +223,62 @@ class OwnerPilotService:
         self._stopping = False
         self._blocked = False
         self._gate = asyncio.Lock()
-        self._execution: asyncio.Task[BaseException | None] | None = None
-        self._lease: RequestLease | None = None
-        self._active_task_id: str | None = None
+        self._execution_lock = asyncio.Lock()
+        self._thread_locks: dict[str, asyncio.Lock] = {}
+        self._executions: dict[str, asyncio.Task[BaseException | None]] = {}
+        self._leases: dict[str, RequestLease] = {}
+        self._coding_tasks: set[str] = set()
+        self._coding_uncertain_task_id: str | None = None
+        self._last_execution_task: asyncio.Task[BaseException | None] | None = None
+        self._last_lease: RequestLease | None = None
         self._operations: set[asyncio.Task[Any]] = set()
+
+    # Compatibility views for existing callers/tests that read the most
+    # recent execution/lease; the service itself tracks them per task.
+    @property
+    def _execution(self) -> asyncio.Task[BaseException | None] | None:
+        return self._last_execution_task
+
+    @property
+    def _lease(self) -> RequestLease | None:
+        return self._last_lease
+
+    def _active_executions(self) -> list[asyncio.Task[BaseException | None]]:
+        return [task for task in self._executions.values() if not task.done()]
+
+    def _has_active_execution(self) -> bool:
+        return any(not task.done() for task in self._executions.values())
+
+    def _register_lease(self, lease: RequestLease) -> None:
+        self._leases[lease.task_id] = lease
+        self._last_lease = lease
+
+    def _spawn_execution(
+        self, principal: OwnerPrincipal, row: AdmissionRecord, *, coding: bool = False
+    ) -> asyncio.Task[BaseException | None]:
+        task = asyncio.create_task(self._execute(principal, row))
+        task_id = row.task_id or ""
+        self._executions[task_id] = task
+        self._last_execution_task = task
+        if coding:
+            self._coding_tasks.add(task_id)
+
+        def settled(_done: asyncio.Task[BaseException | None], tid: str = task_id) -> None:
+            self._executions.pop(tid, None)
+            self._coding_tasks.discard(tid)
+
+        task.add_done_callback(settled)
+        return task
+
+    async def _admission_uncertain(self, principal: OwnerPrincipal) -> bool:
+        if self._blocked or self._stopping:
+            return True
+        if self._has_active_execution():
+            # A pending provider/tool intent at admission belongs to the turn
+            # already executing; this turn queues behind it and the full
+            # uncertainty check runs again when its execution starts.
+            return await self._store.has_uncertainty(principal)
+        return await self._uncertainty(principal)
 
     async def _retain(self, operation: Coroutine[Any, Any, _T]) -> _T:
         task = asyncio.create_task(operation)
@@ -281,8 +369,8 @@ class OwnerPilotService:
 
     async def stop(self) -> None:
         self._stopping = True  # Synchronous fence before any lifecycle await.
-        if self._lease is not None:
-            self._budget.revoke(self._lease)
+        for lease in tuple(self._leases.values()):
+            self._budget.revoke(lease)
         self._store.fence_publication()
         await self._retain(self._stop())
 
@@ -290,16 +378,19 @@ class OwnerPilotService:
         async with self._gate:
             if self._closed:
                 return
-            if self._execution is not None:
-                if self._lease is not None:
-                    self._budget.revoke(self._lease)
-                if not self._execution.done() and not self._execution.cancelling():
-                    self._execution.cancel()
-                await asyncio.gather(self._execution, return_exceptions=True)
-                # Drain the actual task and inspect its typed result, not an
-                # outer cancelled waiter. No pending audit is ever cleared.
-                if not self._execution.cancelled():
-                    self._execution.result()
+            executions = list(self._executions.values())
+            if executions:
+                for lease in tuple(self._leases.values()):
+                    self._budget.revoke(lease)
+                for execution in executions:
+                    if not execution.done() and not execution.cancelling():
+                        execution.cancel()
+                await asyncio.gather(*executions, return_exceptions=True)
+                # Drain the actual tasks and inspect their typed results, not
+                # an outer cancelled waiter. No pending audit is ever cleared.
+                for execution in executions:
+                    if not execution.cancelled():
+                        execution.result()
             audit_failed = False
             if self._ready:
                 try:
@@ -314,6 +405,11 @@ class OwnerPilotService:
     @staticmethod
     def _view(row: AdmissionRecord) -> OwnerTaskView:
         result = json.loads(row.result_json) if row.state == "COMPLETED" and row.result_json else {}
+        response = result.get("response")
+        if response is None and row.state in {"DENIED", "FAILED"}:
+            # LE-15c: terminal denials/failures carry a plain-English reason;
+            # error_code stays unchanged for API compatibility.
+            response = _DENIAL_RESPONSES.get(row.error_code or "", _GENERIC_DENIAL_RESPONSE)
         return OwnerTaskView(
             request_id=row.request_id,
             task_id=row.task_id or "",
@@ -321,7 +417,7 @@ class OwnerPilotService:
             state=cast(_State, row.state),
             replayed=row.replayed,
             cancel_requested=row.cancel_requested,
-            response=result.get("response"),
+            response=response,
             assessment=ExecutionAssessment.model_validate(result["assessment"])
             if result.get("assessment")
             else None,
@@ -537,12 +633,14 @@ class OwnerPilotService:
         async with self._gate:
             await self._scope(principal)
             row = await self._store.request_cancel(principal, task_id, request_id)
-            if task_id == self._active_task_id and self._execution is not None:
-                if self._lease is not None:
-                    self._budget.revoke(self._lease)
-                if not self._execution.done():
-                    self._execution.cancel()
-                await asyncio.shield(self._execution)
+            execution = self._executions.get(task_id)
+            if execution is not None:
+                lease = self._leases.get(task_id)
+                if lease is not None:
+                    self._budget.revoke(lease)
+                if not execution.done():
+                    execution.cancel()
+                await asyncio.shield(execution)
             from dataclasses import replace
 
             return self._view(
@@ -583,9 +681,18 @@ class OwnerPilotService:
                 return self._view(replace(saved.admission, replayed=True))
             if self._coding is None or self._stopping:
                 raise PilotError("disabled")
-            if self._execution is not None and not self._execution.done():
+            # The coding executor is a singleton claim: a second coding turn
+            # cannot queue behind another coding turn. A normal turn running
+            # only queues this one (LE-15a).
+            if any(
+                not self._executions[tid].done()
+                for tid in self._coding_tasks
+                if tid in self._executions
+            ):
                 raise PilotError("conflict")
-            if await self._uncertainty(principal):
+            if len(self._active_executions()) >= _MAX_INFLIGHT_TURNS:
+                raise PilotError("conflict")
+            if await self._admission_uncertain(principal):
                 raise PilotError("uncertainty", uncertain=True)
             profile = self._coding_profile
             assert profile is not None and self._coding_sha is not None
@@ -633,9 +740,9 @@ class OwnerPilotService:
                     self._blocked = True
                 raise
             if not row.replayed:
-                self._active_task_id = row.task_id
                 self._coding_uncertain = None
-                self._execution = asyncio.create_task(self._execute(principal, row))
+                self._coding_uncertain_task_id = None
+                self._spawn_execution(principal, row, coding=True)
             return self._view(row)
 
     async def get_coding_receipt(self, principal: OwnerPrincipal, task_id: str) -> dict[str, Any]:
@@ -700,9 +807,9 @@ class OwnerPilotService:
                 from dataclasses import replace
 
                 return self._view(replace(existing, replayed=True))
-            if self._execution is not None and not self._execution.done():
+            if len(self._active_executions()) >= _MAX_INFLIGHT_TURNS:
                 raise PilotError("conflict")
-            if await self._uncertainty(principal):
+            if await self._admission_uncertain(principal):
                 raise PilotError("uncertainty", uncertain=True)
             row = await self._store.admit(
                 principal,
@@ -711,8 +818,7 @@ class OwnerPilotService:
                 payload={"thread_id": values["thread_id"], "message": values["message"]},
             )
             if not row.replayed:
-                self._active_task_id = row.task_id
-                self._execution = asyncio.create_task(self._execute(principal, row))
+                self._spawn_execution(principal, row)
             return self._view(row)
 
     async def _execute(
@@ -720,7 +826,13 @@ class OwnerPilotService:
     ) -> BaseException | None:
         try:
             async with asyncio.timeout(max(0.0, row.created_at + 120.0 - time.time())):
-                await self._perform(principal, row)
+                # Per-thread lock first (same-thread turns run in submission
+                # order and see committed context), then the global execution
+                # lock: the audit log admits one pending intent at a time, so
+                # execution itself stays serialized while admission queues.
+                thread_lock = self._thread_locks.setdefault(row.thread_id or "", asyncio.Lock())
+                async with thread_lock, self._execution_lock:
+                    await self._perform(principal, row)
         except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 -- retain real outcome
             if isinstance(exc, NativeCodingUncertain):
                 self._blocked = True
@@ -735,7 +847,7 @@ class OwnerPilotService:
                 and native._uncertain_task is not None
             ):
                 await asyncio.gather(native._uncertain_task, return_exceptions=True)
-            if self._coding_uncertain is not None:
+            if self._coding_uncertain is not None and self._coding_uncertain_task_id == row.task_id:
                 await asyncio.gather(self._coding_uncertain, return_exceptions=True)
             try:
                 # Always inspect durable audit even for forbidden/denied errors.
@@ -750,6 +862,7 @@ class OwnerPilotService:
                     self._blocked = True
                 current = await self._store.get(principal, row.task_id or "")
                 if current.state in {"ADMITTED", "RUNNING"}:
+                    lease = self._leases.get(row.task_id or "")
                     uncertain = (
                         pending
                         or current.result_json is not None
@@ -759,9 +872,17 @@ class OwnerPilotService:
                         or isinstance(exc, PilotError)
                         and exc.uncertain
                     )
-                    if not uncertain and self._lease is not None and self._budget.owns(self._lease):
+                    if (
+                        isinstance(exc, TimeoutError)
+                        and lease is None
+                        and current.result_json is None
+                    ):
+                        # Expired while queued before any reservation/dispatch:
+                        # no provider effect exists to be uncertain about.
+                        uncertain = False
+                    if not uncertain and lease is not None and self._budget.owns(lease):
                         try:
-                            await self._budget.finish_request(self._lease, success=False)
+                            await self._budget.finish_request(lease, success=False)
                         except Exception:  # noqa: BLE001 -- storage/child failures must fail closed
                             uncertain = True
                     code = (
@@ -792,8 +913,9 @@ class OwnerPilotService:
                 self._blocked = True
             return exc
         finally:
-            if self._lease is not None:
-                self._budget.revoke(self._lease)
+            lease = self._leases.pop(row.task_id or "", None)
+            if lease is not None:
+                self._budget.revoke(lease)
         return None
 
     async def _perform_coding(self, principal: OwnerPrincipal, saved: CodingRecord) -> None:
@@ -807,7 +929,7 @@ class OwnerPilotService:
         if await self._uncertainty(principal):
             raise PilotError("uncertainty", uncertain=True)
         lease = await self._budget.reserve_request(principal, row.request_id, task_id)
-        self._lease = lease
+        self._register_lease(lease)
         await self._budget.mark_running(lease)
         grant = OwnerExecutionGrant(
             lease, self._budget, allowed_tools=frozenset(), max_tool_calls=1, max_model_calls=1
@@ -888,6 +1010,7 @@ class OwnerPilotService:
             if current_binding != binding:
                 raise PilotError("conflict", uncertain=True)
             if self._coding_uncertain is None:
+                self._coding_uncertain_task_id = task_id
                 self._coding_uncertain = asyncio.create_task(
                     self._store.mark_coding_uncertain(
                         row.sequence, binding=binding, phase=phase, reason=reason
@@ -962,7 +1085,7 @@ class OwnerPilotService:
         if self._stopping or await self._uncertainty(principal):
             raise PilotError("uncertainty", uncertain=True)
         lease = await self._budget.reserve_request(principal, row.request_id, row.task_id)
-        self._lease = lease
+        self._register_lease(lease)
         await self._budget.mark_running(lease)
         if await self._uncertainty(principal):
             raise PilotError("uncertainty", uncertain=True)
