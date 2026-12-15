@@ -1955,9 +1955,13 @@ class AgencyOrchestrator:
                 expected_lease_gen=expected_lease_gen,
             )
         token = fence.token
+        # §18b: propagate the grant digest as the execution idempotency key
+        # into the running context so downstream tools/actuators can dedupe
+        # against the fencing receipt. Never mutate the caller's dict.
+        exec_context: dict[str, Any] = {**(context or {}), "execution_idempotency_key": digest}
         result = await self._execute_running(
             task,
-            context,
+            exec_context,
             recalled_context,
             expected_lease_owner=expected_lease_owner,
             expected_lease_gen=expected_lease_gen,

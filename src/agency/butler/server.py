@@ -35,9 +35,10 @@ from agency.api.authority import (
     attach_grant_authority,
     detach_grant_authority,
     intake_dependency,
+    reconcile_fencing_intents,
     require_peer_authority,
 )
-from agency.butler.config import ButlerConfig
+from agency.butler.config import ButlerConfig, resolve_butler_llm_config
 from agency.butler.service import ButlerService
 from agency.kernel.task_store import TaskStore
 from agency.kernel.tasks import TaskManager
@@ -55,11 +56,15 @@ def _build_llm_callable(config: ButlerConfig):  # type: ignore[no-untyped-def]
     """Build an LLM routing callable from Butler config via LLMAdapter.
 
     Returns ``LLMAdapter.generate`` bound method when an LLM provider is
-    configured, else ``None`` (keyword routing fallback).
+    configured, else ``None`` (keyword routing fallback). Key/model/base_url
+    come from the one unified resolver (``resolve_butler_llm_config``) shared
+    with the service HTTP dispatch — never from a second precedence chain.
     """
     if not config.llm_enabled:
         return None
     try:
+        from pydantic import SecretStr
+
         from agency.llm.adapter import LLMAdapter
         from agency.llm.config import ProviderKind, load_config
     except ImportError:
@@ -70,18 +75,31 @@ def _build_llm_callable(config: ButlerConfig):  # type: ignore[no-untyped-def]
     except ValueError:
         log.warning("butler.unknown_llm_provider", provider=config.llm_provider)
         return None
+    resolved = resolve_butler_llm_config(config)
+    log.info(
+        "butler.llm_resolved",
+        provider=resolved.provider,
+        model=resolved.model,
+        source_var_name=resolved.source_var_name,
+    )
     llm_config = load_config(
         provider=provider,
-        model=config.llm_model or None,
+        model=resolved.model or None,
         load_dotenv=False,
     )
+    updates: dict[str, Any] = {
+        # Resolver wins over load_config's own env scan: parity with the
+        # service HTTP path is the point of the unification.
+        "api_key": SecretStr(resolved.api_key) if resolved.api_key else None,
+        "timeout": min(float(config.timeout), float(config.routing_timeout)),
+    }
+    if resolved.base_url:
+        updates["base_url"] = resolved.base_url
     # Routing-adapter provider clamp (LE-8): this adapter serves routing
     # only, so its provider timeout never exceeds the smaller of the
     # whole-turn budget and the routing slice. Executor provider
     # timeouts are a separate follow-up (LE-11b) and stay untouched.
-    llm_config = llm_config.model_copy(
-        update={"timeout": min(float(config.timeout), float(config.routing_timeout))}
-    )
+    llm_config = llm_config.model_copy(update=updates)
     adapter = LLMAdapter(config=llm_config)
     if adapter.echo_mode:
         return None
@@ -270,10 +288,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         application.state.butler = service
     try:
         await service.start()
-        if orchestrator is not None:
-            # Server-owned queue consumer: chat turns flow through the shared
-            # dispatcher (library ButlerService callers stay inline).
-            await orchestrator.start_dispatcher()
     except Exception:
         log.exception("butler.startup_failed")
         raise
@@ -285,6 +299,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     # this process shares the task queue with the api server, so its
     # dispatcher must fence grant-admitted claims exactly like the api one.
     fencing_commit = attach_fencing_commit(application, orchestrator)
+    if orchestrator is not None:
+        # §18b: reconcile crash-window intents BEFORE the dispatcher starts.
+        await reconcile_fencing_intents(application, orchestrator)
+        # Server-owned queue consumer: chat turns flow through the shared
+        # dispatcher (library ButlerService callers stay inline).
+        await orchestrator.start_dispatcher()
     try:
         yield
     finally:

@@ -18,6 +18,9 @@ All values can be supplied via environment variables (prefixed with
 
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Self
 
 from pydantic import Field, field_validator, model_validator
@@ -128,4 +131,116 @@ class ButlerConfig(BaseSettings):
         return self.decision_provider.strip().lower() == "jev"
 
 
-__all__ = ["ButlerConfig"]
+# --------------------------------------------------------------------------- #
+# Unified Butler LLM resolution (Wave 4 item 3)
+# --------------------------------------------------------------------------- #
+
+_PROVIDER_DEFAULT_MODELS: dict[str, str] = {
+    "openai": "gpt-4o-mini",
+    "custom": "gpt-4o-mini",
+    "anthropic": "claude-sonnet-4-20250514",
+    "openrouter": "openrouter/auto",
+    "google": "gemini-3.5-flash-lite",
+    "gemini": "gemini-3.5-flash-lite",
+    "ollama": "llama3.1",
+    "local": "local-model",
+    "echo": "echo",
+    "inception": "mercury-3",
+    "inceptionlabs": "mercury-3",
+    "inception-labs": "mercury-3",
+    "mercury": "mercury-3",
+    "mercury3": "mercury-3",
+    "mercury-3": "mercury-3",
+    "pollinations": "openai-fast",
+}
+
+_PROVIDER_KEY_VARS: dict[str, tuple[str, ...]] = {
+    "openai": ("OPENAI_API_KEY", "AGENCY_OPENAI_API_KEY"),
+    "anthropic": ("ANTHROPIC_API_KEY", "AGENCY_ANTHROPIC_API_KEY"),
+    "openrouter": ("OPENROUTER_API_KEY", "AGENCY_OPENROUTER_API_KEY"),
+    "google": ("GOOGLE_API_KEY", "GEMINI_API_KEY", "AGENCY_GOOGLE_API_KEY"),
+    "gemini": ("GOOGLE_API_KEY", "GEMINI_API_KEY", "AGENCY_GOOGLE_API_KEY"),
+    "inception": ("INCEPTION_API_KEY", "AGENCY_INCEPTION_API_KEY"),
+    "inceptionlabs": ("INCEPTION_API_KEY", "AGENCY_INCEPTION_API_KEY"),
+    "inception-labs": ("INCEPTION_API_KEY", "AGENCY_INCEPTION_API_KEY"),
+    "mercury": ("INCEPTION_API_KEY", "AGENCY_INCEPTION_API_KEY"),
+    "mercury3": ("INCEPTION_API_KEY", "AGENCY_INCEPTION_API_KEY"),
+    "mercury-3": ("INCEPTION_API_KEY", "AGENCY_INCEPTION_API_KEY"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ButlerLLMResolved:
+    """One resolved Butler LLM endpoint + key.
+
+    ``source_var_name`` names the env var the key came from (or ``explicit``
+    / ``None``); it is the ONLY credential-adjacent value suitable for logs —
+    key material itself must never be logged.
+    """
+
+    provider: str
+    model: str
+    base_url: str
+    api_key: str | None
+    source_var_name: str | None
+
+
+def _env_value(env: Mapping[str, str], name: str) -> str:
+    value = env.get(name, "")
+    return value.strip() if isinstance(value, str) else ""
+
+
+def resolve_butler_llm_config(
+    config: ButlerConfig,
+    env: Mapping[str, str] | None = None,
+    *,
+    explicit_api_key: str | None = None,
+) -> ButlerLLMResolved:
+    """Resolve the Butler LLM provider/model/base_url/key exactly once.
+
+    Precedence for the key: explicit override > the ``api_key_env_var``
+    pointer target > ``LLM_API_KEY`` > ``AGENCY_LLM_API_KEY`` >
+    provider-specific vars. A pointer target that is PRESENT wins even when
+    its value turns out wrong — failures surface at the startup probe,
+    never as a silent fallback to another key. Used by BOTH the server
+    routing adapter and the service HTTP dispatch so the two paths can
+    never diverge on source.
+    """
+    mapping: Mapping[str, str] = os.environ if env is None else env
+    provider = config.llm_provider.strip().lower() or "none"
+    model = (
+        config.llm_model.strip()
+        or _env_value(mapping, "LLM_MODEL")
+        or _env_value(mapping, "AGENCY_LLM_MODEL")
+        or _PROVIDER_DEFAULT_MODELS.get(provider, "")
+    )
+    base_url = config.llm_base_url.strip()
+
+    api_key: str | None = None
+    source_var_name: str | None = None
+    if explicit_api_key and explicit_api_key.strip():
+        api_key = explicit_api_key.strip()
+        source_var_name = "explicit"
+    else:
+        candidates: list[str] = []
+        pointer = config.api_key_env_var.strip()
+        if pointer:
+            candidates.append(pointer)
+        candidates.extend(["LLM_API_KEY", "AGENCY_LLM_API_KEY"])
+        candidates.extend(_PROVIDER_KEY_VARS.get(provider, ()))
+        for name in candidates:
+            value = _env_value(mapping, name)
+            if value:
+                api_key = value
+                source_var_name = name
+                break
+    return ButlerLLMResolved(
+        provider=provider,
+        model=model,
+        base_url=base_url,
+        api_key=api_key,
+        source_var_name=source_var_name,
+    )
+
+
+__all__ = ["ButlerConfig", "ButlerLLMResolved", "resolve_butler_llm_config"]
