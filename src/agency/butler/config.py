@@ -18,7 +18,9 @@ All values can be supplied via environment variables (prefixed with
 
 from __future__ import annotations
 
-from pydantic import Field, field_validator
+from typing import Self
+
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -88,6 +90,23 @@ class ButlerConfig(BaseSettings):
         le=1_000_000,
         description="Hard cap on the framed reply length in chars (adds a truncation marker).",
     )
+
+    @model_validator(mode="after")
+    def _validate_routing_timeout_within_timeout(self) -> Self:
+        """Reject an explicit routing slice larger than the whole-turn budget.
+
+        ``timeout`` is the whole-turn reply deadline and routing shares
+        one sub-budget of it, so an explicit ``routing_timeout`` above
+        ``timeout`` can never be honored. When ``routing_timeout`` is
+        left at its 10s default, per-turn allocation clamps routing to
+        25% of the turn budget anyway, so small turn budgets stay valid.
+        """
+        if "routing_timeout" in self.model_fields_set and self.routing_timeout > self.timeout:
+            raise ValueError(
+                "routing_timeout must not exceed timeout "
+                f"({self.routing_timeout:g}s > {self.timeout:g}s)"
+            )
+        return self
 
     @field_validator("decision_provider")
     @classmethod
