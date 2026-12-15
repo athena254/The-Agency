@@ -187,6 +187,39 @@ export interface RunSummary {
   updated_at?: string
 }
 
+export interface RunEventView {
+  id?: string
+  sequence?: number
+  created_at?: string
+  kind?: string
+  agent_id?: string | null
+  target_agent_id?: string | null
+  message_id?: string | null
+  task_id?: string | null
+  evidence_id?: string | null
+  safe_summary?: string | null
+}
+
+export interface RunDetailResponse {
+  run: RunSummary
+  events: RunEventView[]
+  next_after: number
+}
+
+/** GET /threads/{id}/runs/{run_id}?after= — incremental run event window. */
+export function fetchRunDetail(
+  csrf: string | null,
+  threadId: string,
+  runId: string,
+  after = 0,
+  signal?: AbortSignal,
+): Promise<RunDetailResponse> {
+  return pilotRequest<RunDetailResponse>(
+    `/api/pilot/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}?after=${Math.max(0, Math.floor(after))}`,
+    { csrf, signal },
+  )
+}
+
 export interface AgentCandidate {
   id: string
   name: string
