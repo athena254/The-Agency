@@ -16,8 +16,9 @@ import os
 import re
 import shutil
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
@@ -85,6 +86,10 @@ DEFAULT_HEARTBEAT_INTERVAL_S = 1.0
 MAX_HEARTBEAT_INTERVAL_S = 30.0
 DEFAULT_LEASE_TTL_S = 90.0
 MAX_HEARTBEAT_JOIN_S = 2.0
+#: FA-6 linear splitter: a parent job may spawn at most this many children.
+MAX_LINEAR_STEPS = 4
+#: Bounded candidate scan for dependency-aware dispatch (no unbounded peek).
+DISPATCH_SCAN_LIMIT = 100
 
 _CODE_INTENT_RE = re.compile(
     r"\b(?:web\s?app|website|web\sapplication)\b"
@@ -228,6 +233,13 @@ class ForgeJob(BaseModel):
     # Fencing token: bumped on every atomic claim; late results carrying an
     # older generation are refused. Defaults keep legacy documents loadable.
     lease_gen: int = Field(default=0, ge=0)
+    # FA-6 linear-splitter links: a container parent spawns single-role
+    # children; each child depends on the previous step's job. Defaults keep
+    # legacy documents loadable. Containers are never claimed by dispatch.
+    parent_job_id: str = ""
+    depends_on: tuple[str, ...] = ()
+    step_index: int = Field(default=-1, ge=-1)
+    container: bool = False
     # Authorized acceptance: "docs" is the lightweight/legacy route; "code"
     # requires an approved contract digest before dispatch.
     scope: Literal["docs", "code"] = "docs"
@@ -258,6 +270,19 @@ class ForgeJob(BaseModel):
             if role == "apprentice" and not str(data.get("job_class") or "").strip():
                 data = {**data, "job_class": "standard"}
         return data
+
+
+@dataclass(frozen=True, slots=True)
+class LinearStep:
+    """One single-role step of an FA-6 linear split (see BlacksmithOps)."""
+
+    title: str
+    task: str
+    role: str = "apprentice"
+    job_class: str = ""
+    acceptance: tuple[str, ...] = ()
+    test_paths: tuple[str, ...] = ()
+    scope: str | None = None
 
 
 class BlacksmithStatus(BaseModel):
@@ -656,6 +681,10 @@ class BlacksmithOps:
         job_class: str = "",
         promotion_evidence: PromotionEvidence | None = None,
         apprentice_scaffold: bool = False,
+        parent_job_id: str = "",
+        depends_on: Sequence[str] = (),
+        step_index: int = -1,
+        container: bool = False,
     ) -> ForgeJob:
         if not isinstance(repo, str) or not Path(repo).is_absolute():
             raise ValueError(f"repo must be an absolute path, got {repo!r}.")
@@ -727,6 +756,10 @@ class BlacksmithOps:
             scope=scope_text,  # type: ignore[arg-type]
             acceptance_ids=ids,
             contract_sha256=contract,
+            parent_job_id=str(parent_job_id or "")[:64],
+            depends_on=tuple(str(d).strip() for d in depends_on if str(d).strip())[:16],
+            step_index=max(-1, int(step_index)),
+            container=bool(container),
             state=JobState.QUEUED,
             created_at=now,
             updated_at=now,
@@ -752,6 +785,14 @@ class BlacksmithOps:
         acceptance_ids: tuple[str, ...] | list[str] = (),
         contract_sha256: str = "",
         apprentice_scaffold: bool = False,
+        role: str = "striker",
+        job_class: str = "",
+        route: str = "standard",
+        tool_budget: int = 40,
+        parent_job_id: str = "",
+        depends_on: Sequence[str] = (),
+        step_index: int = -1,
+        container: bool = False,
     ) -> tuple[ForgeJob, bool]:
         """Insert a job and its request key in one transaction.
 
@@ -802,6 +843,9 @@ class BlacksmithOps:
                 raise ValueError(
                     "an Apprentice scaffold needs explicit code scope, trivial route, and tests."
                 )
+            effective_role = (
+                "apprentice" if apprentice_scaffold else normalize_forge_role(str(role))
+            )
             now = _now()
             job = ForgeJob(
                 job_id=str(uuid4()),
@@ -814,12 +858,19 @@ class BlacksmithOps:
                 scope=effective_scope,
                 acceptance_ids=normalized_ids,
                 contract_sha256=normalized_contract,
+                parent_job_id=str(parent_job_id or "")[:64],
+                depends_on=tuple(str(d).strip() for d in depends_on if str(d).strip())[:16],
+                step_index=max(-1, int(step_index)),
+                container=bool(container),
+                tool_budget=max(1, min(200, int(tool_budget))),
                 state=JobState.QUEUED,
                 created_at=now,
                 updated_at=now,
-                role="apprentice" if apprentice_scaffold else "striker",
-                route="trivial" if apprentice_scaffold else "standard",
-                job_class="trivial" if apprentice_scaffold else "",
+                role=effective_role,
+                route="trivial" if apprentice_scaffold else str(route or "standard")[:32],
+                job_class="trivial"
+                if apprentice_scaffold
+                else str(job_class or "").strip().lower()[:32],
                 apprentice_scaffold=apprentice_scaffold,
             )
             self._conn.execute(
@@ -843,6 +894,134 @@ class BlacksmithOps:
         self._notify(job, "job_submitted", "", JobState.QUEUED.value, "")
         logger.info("blacksmith.job_submitted", job_id=job.job_id, title=job.title)
         return job, False
+
+    def submit_linear_split(
+        self,
+        *,
+        title: str,
+        repo: str,
+        steps: Sequence[LinearStep | dict[str, Any]],
+        parent_task: str = "",
+    ) -> tuple[ForgeJob, tuple[ForgeJob, ...]]:
+        """FA-6: spawn <=4 single-role children chained by dependency.
+
+        The parent is a container job: ``dispatch_next`` never claims it.
+        Each child is created only via :meth:`submit_once` with request key
+        ``"{parent}:{step}:{role}"`` and depends on the previous child's
+        job id, so dispatch is sequential and the children share the parent
+        branch one at a time (no concurrent worktree divergence claim).
+        ``_validate_assignment`` refusals (e.g. a missing worker grant)
+        block that step without invoking any worker; successors then block
+        on the failed dependency instead of dispatching. When every child
+        is terminal the parent is forced PASSED (all success) or FAILED.
+        """
+        normalized: list[LinearStep] = []
+        for step in steps:
+            if isinstance(step, LinearStep):
+                normalized.append(step)
+            elif isinstance(step, dict):
+                allowed = {
+                    "title",
+                    "task",
+                    "role",
+                    "job_class",
+                    "acceptance",
+                    "test_paths",
+                    "scope",
+                }
+                unknown = set(step) - allowed
+                if unknown:
+                    raise ValueError(f"unknown linear step fields: {sorted(unknown)}")
+                normalized.append(LinearStep(**step))
+            else:
+                raise TypeError("linear steps must be LinearStep or dict")
+        if not 1 <= len(normalized) <= MAX_LINEAR_STEPS:
+            raise ValueError(
+                f"linear split needs 1..{MAX_LINEAR_STEPS} steps, got {len(normalized)}"
+            )
+        parent = self.submit(
+            title,
+            str(parent_task or title),
+            repo,
+            role=normalized[0].role,
+            scope="docs",
+            container=True,
+        )
+        children: list[ForgeJob] = []
+        previous_id = ""
+        for index, step in enumerate(normalized):
+            role = normalize_forge_role(str(step.role or "apprentice"))
+            child, _created = self.submit_once(
+                request_key=f"{parent.job_id}:{index}:{role}",
+                fingerprint=f"linear:{index}:{role}"[:128],
+                title=step.title,
+                task=step.task,
+                repo=repo,
+                acceptance=tuple(step.acceptance),
+                test_paths=tuple(step.test_paths),
+                scope=step.scope if step.scope in ("docs", "code") else None,  # type: ignore[arg-type]
+                role=role,
+                job_class=step.job_class,
+                parent_job_id=parent.job_id,
+                depends_on=(previous_id,) if previous_id else (),
+                step_index=index,
+            )
+            children.append(child)
+            previous_id = child.job_id
+        logger.info(
+            "blacksmith.linear_split_submitted",
+            parent_job_id=parent.job_id,
+            children=len(children),
+        )
+        return parent, tuple(children)
+
+    def _aggregate_linear_parent(self, parent_id: str) -> ForgeJob | None:
+        """Force a container parent from its children once all are terminal.
+
+        Success is PASSED/AWAITING_HUMAN; terminal failure is BLOCKED,
+        UNCERTAIN, or FAILED with the attempt budget spent. A retryable
+        FAILED child keeps the parent open.
+        """
+        try:
+            parent = self.get(parent_id)
+        except KeyError:
+            return None
+        if not parent.container or parent.state in (JobState.PASSED, JobState.FAILED):
+            return parent if parent.container else None
+        rows = self._conn.execute("SELECT document FROM forge_jobs").fetchall()
+        children = [
+            job
+            for row in rows
+            if (job := ForgeJob.model_validate_json(row[0])).parent_job_id == parent_id
+        ]
+        if not children:
+            return None
+        success = (JobState.PASSED, JobState.AWAITING_HUMAN)
+
+        def _terminal_failure(job: ForgeJob) -> bool:
+            return job.state in (JobState.BLOCKED, JobState.UNCERTAIN) or (
+                job.state is JobState.FAILED and job.attempts >= self._max_attempts
+            )
+
+        if any(job.state not in success and not _terminal_failure(job) for job in children):
+            return None
+        children.sort(key=lambda c: c.step_index)
+        detail = "linear children: " + ", ".join(
+            f"{c.step_index}:{c.state.value}" for c in children
+        )
+        target = (
+            JobState.PASSED if all(job.state in success for job in children) else JobState.FAILED
+        )
+        return self._transition(
+            parent.model_copy(
+                update={
+                    "failure_detail": "" if target is JobState.PASSED else detail[:MAX_DETAIL_CHARS]
+                }
+            ),
+            target,
+            "linear_parent_aggregated",
+            detail[:MAX_DETAIL_CHARS],
+        )
 
     def ingest_backlog(
         self,
@@ -896,6 +1075,74 @@ class BlacksmithOps:
             (JobState.QUEUED.value, JobState.FAILED.value, self._max_attempts),
         ).fetchone()
         return ForgeJob.model_validate_json(row[0]) if row is not None else None
+
+    def _dependency_state(self, job_id: str) -> str:
+        """``success`` | ``failed`` | ``pending`` | ``missing`` for one dependency."""
+        row = self._conn.execute(
+            "SELECT document FROM forge_jobs WHERE job_id = ?", (job_id,)
+        ).fetchone()
+        if row is None:
+            return "missing"
+        dep = ForgeJob.model_validate_json(row[0])
+        if dep.state in (JobState.PASSED, JobState.AWAITING_HUMAN):
+            return "success"
+        if dep.state in (JobState.BLOCKED, JobState.UNCERTAIN) or (
+            dep.state is JobState.FAILED and dep.attempts >= self._max_attempts
+        ):
+            return "failed"
+        return "pending"
+
+    def _select_dispatchable(self) -> tuple[ForgeJob | None, ForgeJob | None]:
+        """First QUEUED/retryable job whose dependencies are all met.
+
+        Bounded scan over up to ``DISPATCH_SCAN_LIMIT`` candidates in queue
+        order: container jobs are invisible, jobs with unmet (but live)
+        dependencies are skipped without head-of-line blocking, and jobs
+        whose dependency terminally failed/missing are transitioned to
+        BLOCKED (``dependency_blocked``) without any worker invocation —
+        the first such job is returned as the fallback outcome when no
+        eligible job exists. ``_peek_next`` stays the cheap read; this is
+        the selection ``dispatch_next`` actually claims from.
+        """
+        rows = self._conn.execute(
+            "SELECT document FROM forge_jobs WHERE state = ?"
+            " OR (state = ? AND attempts < ?)"
+            " ORDER BY created_at, rowid LIMIT ?",
+            (
+                JobState.QUEUED.value,
+                JobState.FAILED.value,
+                self._max_attempts,
+                DISPATCH_SCAN_LIMIT,
+            ),
+        ).fetchall()
+        blocked_fallback: ForgeJob | None = None
+        for row in rows:
+            job = ForgeJob.model_validate_json(row[0])
+            # The state column is authoritative for eligibility (documents
+            # can lag it); re-check against the column value we selected.
+            if job.container:
+                continue
+            if not job.depends_on:
+                return job, blocked_fallback
+            outcomes = [(dep, self._dependency_state(dep)) for dep in job.depends_on]
+            if all(state == "success" for _dep, state in outcomes):
+                return job, blocked_fallback
+            failed = [(dep, state) for dep, state in outcomes if state in ("failed", "missing")]
+            if failed:
+                detail = (
+                    "dependency_blocked: " + ", ".join(f"{dep}={state}" for dep, state in failed)
+                )[:MAX_DETAIL_CHARS]
+                updated = self._transition(
+                    job.model_copy(update={"failure_detail": detail}),
+                    JobState.BLOCKED,
+                    "dependency_blocked",
+                    detail,
+                )
+                if updated is not None and blocked_fallback is None:
+                    blocked_fallback = updated
+                continue
+            # Live-unmet dependency: skip this candidate, keep scanning.
+        return None, blocked_fallback
 
     def _claim_job(self, candidate: ForgeJob) -> ForgeJob | None:
         """Atomically claim ``candidate`` under a short BEGIN IMMEDIATE.
@@ -1112,9 +1359,9 @@ class BlacksmithOps:
         )
 
     def dispatch_next(self) -> ForgeJob | None:
-        job = self._peek_next()
+        job, dependency_blocked = self._select_dispatchable()
         if job is None:
-            return None
+            return dependency_blocked
         # Policy refusal surfaces before the contract gate: a job the
         # assignment policy would refuse outright (wrong runner, risky
         # apprentice class, unpromoted rung) should say so, not hide behind
@@ -1778,6 +2025,8 @@ class BlacksmithOps:
             )
             return None
         self._notify(updated, event, from_state, to_state.value, detail)
+        if updated.parent_job_id:
+            self._aggregate_linear_parent(updated.parent_job_id)
         return updated
 
     def _notify(
@@ -1855,6 +2104,7 @@ __all__ = [
     "BlacksmithStatus",
     "ForgeJob",
     "JobState",
+    "LinearStep",
     "gate_breakdown",
     "heartbeat_age_s",
     "lease_state",
