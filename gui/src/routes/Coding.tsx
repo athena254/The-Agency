@@ -23,8 +23,8 @@ import { LockedPanel } from './Locked'
 import { Chip, LoadingBlock, PanelRow, PilotErrorNote, PilotGate, StateChip } from './PilotShared'
 
 /** Minimal pilot-config fragment for the bounded coding fixture. */
-const CODING_CONFIG_SNIPPET = `"coding": {
-  "repo": "/path/to/fixture-repository"
+const CODING_CONFIG_SNIPPET = String.raw`"coding": {
+  "repo": "C:\\path\\to\\fixture-repository"
 }`
 
 export function CodingPage() {
@@ -214,6 +214,9 @@ export function CodingPage() {
                 <pre className="whitespace-pre-wrap rounded-control border border-line bg-ink-1 px-3 py-2 mc-value mc-text-xs text-text-1">
                   {CODING_CONFIG_SNIPPET}
                 </pre>
+                <p className="mt-2 text-xs leading-relaxed text-text-3">
+                  Use an absolute path outside the pilot data directory.
+                </p>
                 <button
                   type="button"
                   className="mc-btn mt-2"
@@ -236,7 +239,9 @@ export function CodingPage() {
               </div>
 
               <details>
-                <summary className="mc-meta cursor-pointer">Technical detail</summary>
+                <summary className="mc-meta flex min-h-6 cursor-pointer items-center py-1">
+                  Technical detail
+                </summary>
                 <div className="mt-2 space-y-1 text-xs leading-relaxed text-text-3">
                   <p>
                     Reason code: <span className="mc-value">{status.data.reason}</span>
@@ -265,8 +270,15 @@ export function CodingPage() {
                   void submit()
                 }}
               >
+                {!requestId.trim() ? (
+                  <p role="status" className="mc-text-xs text-amber">
+                    Request ID is required to submit — open “Advanced — request ID” below.
+                  </p>
+                ) : null}
                 <details>
-                  <summary className="mc-meta cursor-pointer">Advanced — request ID</summary>
+                  <summary className="mc-meta flex min-h-6 cursor-pointer items-center py-1">
+                    Advanced — request ID
+                  </summary>
                   <div className="mt-2">
                     <label htmlFor="coding-request" className="mc-label mb-1 block">
                       Request ID

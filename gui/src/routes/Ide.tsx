@@ -257,9 +257,10 @@ export function IdePage() {
         )}
       </section>
 
-      {/* Context column — hidden while capabilities are pending and in
-          pilot mode (the pilot branch above returns without it). */}
-      {capabilitiesPending ? null : (
+      {/* Context column — available state only: hidden while locked (single
+          explainer panel, no all-dashes assessment), while capabilities are
+          pending, and in pilot mode (that branch returns without it). */}
+      {locked || capabilitiesPending ? null : (
       <aside className="mc-panel w-full flex-none overflow-y-auto p-5 lg:w-80">
         <h2 className="text-sm font-semibold text-text-1">Last assessment</h2>
         <div className="mc-meta mt-0.5">honest status, not verification</div>
