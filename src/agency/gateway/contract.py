@@ -112,6 +112,12 @@ CREATE TABLE IF NOT EXISTS gateway_turn_metrics (
     repeated_submissions INTEGER NOT NULL DEFAULT 0,
     updated_at          TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS gateway_drafts (
+    request_id TEXT PRIMARY KEY,
+    owner_id   TEXT NOT NULL,
+    draft_json TEXT NOT NULL,
+    sequence   INTEGER NOT NULL
+);
 """
 
 
@@ -768,6 +774,49 @@ class GatewayStore:
             else bool(row["route_agreement"]),
             repeated_submissions=int(row["repeated_submissions"]),
         )
+
+    # ------------------------------------------------------------------ #
+    # Durable Forge drafts (survive restart; sequence-bound)
+    # ------------------------------------------------------------------ #
+
+    def save_forge_draft(
+        self, request_id: str, owner_id: str, draft_json: str, sequence: int
+    ) -> None:
+        """Persist one owner's draft snapshot under its decision sequence.
+
+        A re-draft of the same request overwrites the snapshot (and its
+        sequence), mirroring the service's in-memory overwrite semantics.
+        """
+        request = _require_id(request_id, "request_id")
+        owner = _require_id(owner_id, "owner_id")
+        if type(draft_json) is not str or not draft_json.strip():
+            raise ValueError("draft_json must be a non-blank string")
+        if type(sequence) is not int or sequence < 1:
+            raise ValueError("sequence must be a positive integer")
+        conn = self._connection()
+        with conn:
+            conn.execute(
+                "INSERT INTO gateway_drafts (request_id, owner_id, draft_json, sequence)"
+                " VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(request_id) DO UPDATE SET owner_id = excluded.owner_id,"
+                " draft_json = excluded.draft_json, sequence = excluded.sequence",
+                (request, owner, draft_json, sequence),
+            )
+
+    def load_forge_draft(self, request_id: str, owner_id: str) -> tuple[str, int] | None:
+        """Load ``(draft_json, sequence)`` for this owner only, or None."""
+        row = (
+            self._connection()
+            .execute(
+                "SELECT draft_json, sequence FROM gateway_drafts"
+                " WHERE request_id = ? AND owner_id = ?",
+                (_require_id(request_id, "request_id"), _require_id(owner_id, "owner_id")),
+            )
+            .fetchone()
+        )
+        if row is None:
+            return None
+        return str(row["draft_json"]), int(row["sequence"])
 
     def status(self, request_id: str) -> dict[str, Any]:
         """Factual status: state, stable link, verified facts and audit counters."""

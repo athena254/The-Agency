@@ -102,30 +102,36 @@ class ThreadCommands:
     # Execution
     # ------------------------------------------------------------------ #
 
-    def execute(self, owner: str, command: str, args: str) -> CommandResult:
-        """Execute one parsed command for ``owner``."""
+    def execute(
+        self, owner: str, command: str, args: str, workspace_id: str | None = None
+    ) -> CommandResult:
+        """Execute one parsed command for ``owner``.
+
+        ``workspace_id`` scopes reads (and ``/new`` placement) to one of the
+        owner's workspaces when the caller supplies a workspace context.
+        """
         if command == "new":
-            return self.cmd_new(owner, args)
+            return self.cmd_new(owner, args, workspace_id=workspace_id)
         if command == "threads":
-            return self.cmd_threads(owner)
+            return self.cmd_threads(owner, workspace_id=workspace_id)
         if command == "switch":
             return self.cmd_switch(owner, args)
         if command == "current":
-            return self.cmd_current(owner)
+            return self.cmd_current(owner, workspace_id=workspace_id)
         raise CommandError(unknown_command_text(command))
 
     # ------------------------------------------------------------------ #
     # /new
     # ------------------------------------------------------------------ #
 
-    def cmd_new(self, owner: str, title: str) -> CommandResult:
-        """Create a thread in the owner's default workspace."""
+    def cmd_new(self, owner: str, title: str, workspace_id: str | None = None) -> CommandResult:
+        """Create a thread in the owner's default (or requested) workspace."""
         clean_title = title.strip()
         if not clean_title:
             raise CommandError("Usage: /new <thread title> — a title is required.")
-        workspace = self._default_workspace(owner)
+        workspace = self._workspace_for_new(owner, workspace_id)
         thread = self._threads.create_thread(owner, workspace.id, clean_title)
-        self._threads.set_active_thread(owner, thread.id)
+        self._threads.set_active_thread(owner, thread.id, workspace_id=workspace.id)
         log.info("butler.cmd_new", owner=owner, thread_id=thread.id)
         return CommandResult(
             handled=True,
@@ -133,6 +139,19 @@ class ThreadCommands:
             thread_id=thread.id,
             switched=True,
         )
+
+    def _workspace_for_new(self, owner: str, workspace_id: str | None) -> Workspace:
+        """The requested owned workspace, else the owner's default workspace.
+
+        An unknown or foreign workspace id is indistinguishable from a
+        missing one here: creation falls back to the default workspace
+        rather than leaking another owner's workspace existence.
+        """
+        if workspace_id:
+            for workspace in self._threads.list_workspaces(owner):
+                if workspace.id == workspace_id:
+                    return workspace
+        return self._default_workspace(owner)
 
     def _default_workspace(self, owner: str) -> Workspace:
         """The owner's oldest workspace, creating one when none exists."""
@@ -145,9 +164,9 @@ class ThreadCommands:
     # /threads
     # ------------------------------------------------------------------ #
 
-    def cmd_threads(self, owner: str) -> CommandResult:
+    def cmd_threads(self, owner: str, workspace_id: str | None = None) -> CommandResult:
         """List all of the owner's threads across their workspaces."""
-        active = self._threads.get_active_thread(owner)
+        active = self._threads.get_active_thread(owner, workspace_id)
         lines: list[str] = []
         for workspace in self._threads.list_workspaces(owner):
             threads = self._threads.list_threads(owner, workspace.id)
@@ -197,7 +216,7 @@ class ThreadCommands:
         raise CommandError(f"No thread titled '{clean_ref}'. Use /threads to list yours.")
 
     def _switch_to(self, owner: str, thread: Thread) -> CommandResult:
-        self._threads.set_active_thread(owner, thread.id)
+        self._threads.set_active_thread(owner, thread.id, workspace_id=thread.workspace_id)
         log.info("butler.cmd_switch", owner=owner, thread_id=thread.id)
         return CommandResult(
             handled=True,
@@ -216,9 +235,9 @@ class ThreadCommands:
     # /current
     # ------------------------------------------------------------------ #
 
-    def cmd_current(self, owner: str) -> CommandResult:
+    def cmd_current(self, owner: str, workspace_id: str | None = None) -> CommandResult:
         """Show the owner's active thread and its context state."""
-        active = self._threads.get_active_thread(owner)
+        active = self._threads.get_active_thread(owner, workspace_id)
         if active is None:
             return CommandResult(
                 handled=True,

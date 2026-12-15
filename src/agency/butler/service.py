@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import math
 import os
 import re
@@ -405,6 +406,31 @@ class ButlerService:
         if self._forge_gateway is None or self._forge_job_gateway is None:
             raise RuntimeError("forge gateway not configured")
         entry = self._forge_drafts.get((binding.owner_id, request_id))
+        if entry is None:
+            # Restart fallback: the durable gateway_drafts row carries the
+            # same snapshot + DECISION_NEEDED sequence the draft turn wrote.
+            store = getattr(self._forge_gateway, "_store", None)
+            loaded = (
+                store.load_forge_draft(request_id, binding.owner_id) if store is not None else None
+            )
+            if loaded is not None:
+                try:
+                    from agency.gateway.bridge import ForgeDraft
+
+                    raw, sequence = loaded
+                    data = json.loads(raw)
+                    draft = ForgeDraft(
+                        request_id=str(data["request_id"]),
+                        product=str(data["product"]),
+                        user_goal=str(data["user_goal"]),
+                        assumptions=tuple(str(v) for v in data["assumptions"]),
+                        acceptance=tuple(str(v) for v in data["acceptance"]),
+                        decision=str(data["decision"]),
+                    )
+                    entry = (draft, int(sequence))
+                    self._forge_drafts[(binding.owner_id, request_id)] = entry
+                except Exception:  # noqa: BLE001 — a corrupt row is an unknown draft.
+                    entry = None
         if entry is None:
             raise ValueError(f"unknown forge draft for request {request_id!r}")
         draft, sequence = entry
@@ -802,10 +828,18 @@ class ButlerService:
             target="converse",
             evidence={"message_length": len(text)},
         )
+        context_workspace = merged.get("workspace_id")
+        context_workspace = (
+            context_workspace
+            if isinstance(context_workspace, str) and context_workspace.strip()
+            else None
+        )
         parsed = ThreadCommands.parse(text) if commands_enabled else None
         if parsed is not None:
             command, args = parsed
-            command_result = await self._run_command(sender, command, args, started)
+            command_result = await self._run_command(
+                sender, command, args, started, workspace_id=context_workspace
+            )
             command_thread_id = command_result.thread_id or thread_id
             return ButlerTurn(
                 text=command_result.text,
@@ -820,7 +854,7 @@ class ButlerService:
         # persisted active thread applies only when the caller opted into
         # conversational commands (trusted channels).
         if thread_id is None and commands_enabled:
-            active = self.thread_store.get_active_thread(sender)
+            active = self.thread_store.get_active_thread(sender, context_workspace)
             if active is not None:
                 thread_id = active.id
 
@@ -1427,6 +1461,27 @@ class ButlerService:
                 receipt_state="failed",
             )
         self._forge_drafts[(record.owner_id, request_id)] = (draft, sequence)
+        # Durable mirror: confirm after a restart loads this row instead of
+        # failing closed on the empty in-memory dict. The sequence binds the
+        # snapshot to its DECISION_NEEDED event, exactly like the dict entry.
+        try:
+            store.save_forge_draft(
+                request_id,
+                record.owner_id,
+                json.dumps(
+                    {
+                        "request_id": draft.request_id,
+                        "product": draft.product,
+                        "user_goal": draft.user_goal,
+                        "assumptions": list(draft.assumptions),
+                        "acceptance": list(draft.acceptance),
+                        "decision": draft.decision,
+                    }
+                ),
+                sequence,
+            )
+        except Exception as exc:  # noqa: BLE001 — in-memory entry stays authoritative here.
+            self._log.warning("butler.forge_draft_persist_failed", error_type=type(exc).__name__)
         response = (
             "Forge draft created (not submitted):\n"
             f"Product: {draft.product}\n"
@@ -1474,12 +1529,17 @@ class ButlerService:
             return None
 
     async def _run_command(
-        self, sender: str, command: str, args: str, started: datetime
+        self,
+        sender: str,
+        command: str,
+        args: str,
+        started: datetime,
+        workspace_id: str | None = None,
     ) -> CommandResult:
         """Execute a parsed command; errors become user-visible replies."""
         outcome = "ok"
         try:
-            command_result = self.commands.execute(sender, command, args)
+            command_result = self.commands.execute(sender, command, args, workspace_id=workspace_id)
         except CommandError as exc:
             command_result = CommandResult(handled=False, text=str(exc))
             outcome = "error"

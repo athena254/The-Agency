@@ -15,11 +15,15 @@ Run with::
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any
+from uuid import uuid4
 
 import structlog
 from fastapi import Depends, FastAPI, HTTPException, Request, status
@@ -38,8 +42,10 @@ from agency.api.authority import (
     reconcile_fencing_intents,
     require_peer_authority,
 )
+from agency.butler.commands import ThreadCommands
 from agency.butler.config import ButlerConfig, resolve_butler_llm_config
 from agency.butler.service import ButlerService
+from agency.gateway.contract import AuthorizationError
 from agency.kernel.task_store import TaskStore
 from agency.kernel.tasks import TaskManager
 from agency.orchestrator import AgencyOrchestrator
@@ -50,6 +56,70 @@ def _database_path(env_var: str, default: str) -> str:
 
 
 log = structlog.get_logger(__name__)
+
+_CALLER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+
+def _wire_forge_gateway(
+    application: FastAPI, config: ButlerConfig, service: ButlerService
+) -> tuple[Any, Any]:
+    """Compose the forge-draft gateway when ``forge_db`` is configured.
+
+    Mirrors the prototype composition (``prototype/app.py``): the gateway
+    ledger lives beside the Forge DB unless ``gateway_db`` is set, and the
+    job gateway is a ``ForgeGateway`` over the same DB/repo. Unlike the
+    prototype's silent unwired fallback, a configured-but-invalid path
+    fails startup closed — an operator who configured Forge must not get a
+    silently draft-less Butler. Returns the owned ``(store, forge)`` pair
+    (or ``(None, None)``) so lifespan shutdown can close exactly what it
+    built; a caller-wired gateway/service is left untouched.
+    """
+    if getattr(application.state, "butler_gateway", None) is not None:
+        return None, None
+    if getattr(service, "_forge_gateway", None) is not None:
+        return None, None
+    if not config.forge_db:
+        return None, None
+    forge_db = Path(config.forge_db).expanduser()
+    if not forge_db.is_absolute() or not forge_db.parent.is_dir():
+        raise RuntimeError("butler forge_db must be an absolute path in an existing directory")
+    if config.forge_repo is None:
+        raise RuntimeError("butler forge_repo is required when forge_db is configured")
+    forge_repo = Path(config.forge_repo).expanduser()
+    if not forge_repo.is_absolute() or not forge_repo.is_dir():
+        raise RuntimeError("butler forge_repo must be an existing absolute directory")
+    if config.gateway_db:
+        gateway_db = Path(config.gateway_db).expanduser()
+        if not gateway_db.is_absolute() or not gateway_db.parent.is_dir():
+            raise RuntimeError(
+                "butler gateway_db must be an absolute path in an existing directory"
+            )
+    else:
+        gateway_db = forge_db.with_name("butler_gateway.db")
+    store: Any = None
+    forge: Any = None
+    try:
+        from agency.gateway.bridge import ButlerGateway
+        from agency.gateway.contract import GatewayStore
+        from agency.prototype.forge_api import ForgeGateway
+
+        store = GatewayStore(str(gateway_db))
+        gateway = ButlerGateway(store, service, service.thread_store)
+        forge = ForgeGateway(forge_db, forge_repo)
+    except Exception as exc:
+        if forge is not None:
+            try:
+                forge.shutdown()
+            except Exception:  # noqa: BLE001 — startup failure cleanup is best effort.
+                log.warning("butler.forge_gateway_startup_cleanup_failed")
+        if store is not None:
+            store.close()
+        raise RuntimeError("butler forge gateway wiring failed") from exc
+    service.attach_forge_gateway(gateway, forge)
+    application.state.butler_gateway = gateway
+    application.state.butler_gateway_store = store
+    application.state.forge_gateway = forge
+    return store, forge
 
 
 def _build_llm_callable(config: ButlerConfig):  # type: ignore[no-untyped-def]
@@ -206,6 +276,110 @@ async def _agents_authority(request: Request) -> str:
     return "bearer"
 
 
+async def _admit_gateway_turn(
+    request: Request,
+    service: ButlerService,
+    gateway: Any,
+    principal: Principal,
+    payload: MessageRequest,
+) -> MessageResponse:
+    """One HTTP turn through ``ButlerGateway.admit_turn`` (gateway-wired only).
+
+    Trust basis: the caller identity was already verified by the route's
+    intake dependency (bearer registry or signed grant), and the sender is
+    bound server-side to that verified caller — never to the request body.
+    A first authenticated turn therefore self-provisions a ``local``
+    binding (installation = account = caller_id) plus thread access, and
+    auto-creates an active thread via the deterministic commands machinery
+    when the principal has none. Admission then runs the ordinary service
+    turn exactly once (replays return the stored receipt), so forge-draft
+    turns create drafts instead of surfacing as agent-less 400s.
+    """
+    sender = principal.caller_id
+    if _CALLER_ID_RE.fullmatch(sender) is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid caller identity for gateway binding.",
+        )
+    context = payload.context if isinstance(payload.context, dict) else {}
+    raw_workspace = context.get("workspace_id")
+    context_workspace = (
+        raw_workspace if isinstance(raw_workspace, str) and raw_workspace.strip() else None
+    )
+    raw_thread = context.get("thread_id")
+    thread_id = raw_thread if isinstance(raw_thread, str) and raw_thread.strip() else None
+    if thread_id is not None:
+        # Owner-scoped check before any binding/admission work: unknown and
+        # foreign ids raise the same KeyError the unwired path maps to 404.
+        service.thread_store.get_thread(sender, thread_id)
+    else:
+        active = service.thread_store.get_active_thread(sender, context_workspace)
+        thread_id = active.id if active is not None else None
+    if thread_id is None:
+        created = service.commands.execute(sender, "new", "General", workspace_id=context_workspace)
+        thread_id = created.thread_id
+    if thread_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Gateway thread provisioning unavailable.",
+        )
+    store = gateway._store
+    binding = store.bind_account(sender, "local", sender, sender)
+    store.grant_thread_access(sender, thread_id, sender, write=True)
+    store.allow_destination(sender, thread_id, "local", sender)
+    raw_request_id = context.get("request_id")
+    request_id = (
+        raw_request_id
+        if isinstance(raw_request_id, str) and _CALLER_ID_RE.fullmatch(raw_request_id)
+        else f"local-{uuid4().hex}"
+    )
+    fingerprint = hashlib.sha256(f"{sender}\n{thread_id}\n{payload.message}".encode()).hexdigest()
+    receipt = await gateway.admit_turn(
+        binding=binding,
+        message=payload.message,
+        request_id=request_id,
+        thread_id=thread_id,
+        destination_id=sender,
+        conversation_id=sender,
+        fingerprint=fingerprint,
+        commands_enabled=True,
+    )
+    log.info(
+        "butler.api.message",
+        sender=sender,
+        role=principal.role,
+        auth_kind=getattr(request.state, "auth_kind", "gateway"),
+        grant_id=getattr(request.state, "grant_id", None),
+        gateway_replayed=receipt.replayed,
+    )
+    response_thread_id = thread_id
+    if ThreadCommands.parse(payload.message) is not None:
+        active_after = service.thread_store.get_active_thread(sender, context_workspace)
+        if active_after is not None:
+            response_thread_id = active_after.id
+    agent = next(
+        (row for row in service.router.list_agents() if row.id == receipt.agent_id),
+        None,
+    )
+    try:
+        project_id = service.thread_store.get_thread(sender, response_thread_id).workspace_id
+    except KeyError:
+        project_id = None
+    return MessageResponse(
+        response=receipt.reply_text,
+        agent_id=agent.id if agent is not None else receipt.agent_id,
+        agent_name=agent.name if agent is not None else None,
+        domain=agent.domain if agent is not None else None,
+        state=receipt.state,
+        receipt_state=receipt.state,
+        task_id=receipt.task_id,
+        thread_id=response_thread_id,
+        project_id=project_id or None,
+        request_id=receipt.request_id,
+        status_link=receipt.status_link,
+    )
+
+
 def _get_service(request: Request) -> ButlerService:
     service = getattr(request.app.state, "butler", None)
     if not isinstance(service, ButlerService):
@@ -286,6 +460,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             seed_approver=governor,
         )
         application.state.butler = service
+    # Forge-draft gateway composition (forge_db-gated): a configured-but-
+    # invalid path raises here, before the service starts serving turns.
+    gateway_store, gateway_forge = _wire_forge_gateway(application, config, service)
     try:
         await service.start()
     except Exception:
@@ -317,6 +494,19 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 await fencing_commit.close()
             except Exception:
                 log.exception("butler.fencing_store_close_failed")
+        if gateway_forge is not None:
+            try:
+                gateway_forge.shutdown()
+            except Exception:
+                log.exception("butler.forge_gateway_close_failed")
+            application.state.forge_gateway = None
+        if gateway_store is not None:
+            try:
+                gateway_store.close()
+            except Exception:
+                log.exception("butler.gateway_store_close_failed")
+            application.state.butler_gateway_store = None
+            application.state.butler_gateway = None
         if task_store is not None:
             try:
                 await task_store.close()
@@ -420,6 +610,27 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
         # path, the verified grant issuer — so thread selection and
         # sender-scoped memory recall are safe to enable.
         sender = principal.caller_id
+        # Gateway-wired composition: admit through ButlerGateway (local
+        # self-binding + auto-provisioned active thread). The unwired path
+        # below is byte-for-byte the historical behavior.
+        gateway = getattr(request.app.state, "butler_gateway", None)
+        if gateway is not None:
+            try:
+                return await _admit_gateway_turn(request, service, gateway, principal, payload)
+            except KeyError:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Thread not found.",
+                ) from None
+            except AuthorizationError as exc:
+                raise HTTPException(
+                    status_code=(
+                        status.HTTP_409_CONFLICT
+                        if exc.code == "conflict"
+                        else status.HTTP_403_FORBIDDEN
+                    ),
+                    detail="Gateway admission denied.",
+                ) from None
         # One real turn produces the reply and the identity of the agent that
         # actually ran. No second route() call for response metadata: a
         # classifier may be nondeterministic, and the reported agent must be

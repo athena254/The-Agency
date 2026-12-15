@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Self
 
 from pydantic import Field, field_validator, model_validator
@@ -93,6 +94,29 @@ class ButlerConfig(BaseSettings):
         le=1_000_000,
         description="Hard cap on the framed reply length in chars (adds a truncation marker).",
     )
+    forge_db: Path | None = Field(
+        default=None,
+        description=(
+            "Forge jobs DB path; when set, the server lifespan wires the "
+            "Butler forge-draft gateway (forge_db-gated, like the prototype)."
+        ),
+    )
+    forge_repo: Path | None = Field(
+        default=None,
+        description="Repository the Forge gateway submits jobs against (required with forge_db).",
+    )
+    gateway_db: Path | None = Field(
+        default=None,
+        description="Butler gateway ledger DB path; defaults beside forge_db.",
+    )
+
+    @field_validator("forge_db", "forge_repo", "gateway_db", mode="before")
+    @classmethod
+    def _blank_forge_paths_to_none(cls, value: object) -> object:
+        """Empty env values mean unset, not the current directory."""
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value
 
     @model_validator(mode="after")
     def _validate_routing_timeout_within_timeout(self) -> Self:
