@@ -699,3 +699,57 @@ operator watches, records gaps here, and routes fixes to specialist subagents.
   **Closed 2026-12-14 (merge `945982f`):** SG-10 code+tests closed — markers
   `e2f6e58` + tests `8e03fd7` merged; the operator relaunch rule remains a process
   note (not code).
+
+## Live qualification watch — 2026-12-15 (Empero `empero/otter-alpha` via Butler)
+
+Live exercise against `https://api.empero.org/v1` with `empero/otter-alpha`
+(the free model: prompt/completion pricing `0`/`0`, 1M context), driven
+through the Agency's own LLM config, adapter, and Butler HTTP server
+(`agency.butler.server:app`, version `0.3.6`). Keys were supplied via process
+environment only and are not recorded here. Two runs, ~10 minutes apart.
+
+- **Model discovery PASS.** `GET /models` 200 (7 models); `empero/otter-alpha`
+ present and free. Agency config precedence verified live: process-env
+  `AGENCY_LLM_PROVIDER/BASE_URL/MODEL/API_KEY` loads as
+  `openai` / `https://api.empero.org/v1` / `empero/otter-alpha`.
+- **LE-0 (provider-side, capacity): inference unavailable throughout.**
+  Direct `chat/completions` probes (×3) and Agency-adapter calls (retries
+  with backoff, then honest `HTTPStatusError`) all returned
+  `503 {"code":"model_unavailable","message":"the model is unavailable right
+  now; try again shortly"}`. Same SG-10 saturation class: model listing alive,
+  inference down. No Agency-side fix; retest when the model recovers. The
+  adapter's retry/backoff and honest failure behaved correctly.
+- **Butler arithmetic fast-path PASS (deterministic, no LLM).** Turn 1
+  completed with `42` and a runtime-assessment suffix; run 1 follow-up
+  completed with `43`. Health reported version `0.3.6`, 307 agents.
+- **LE-1 (B-3 transport gap, live-confirmed):** `POST /v1/message`
+  "Build me a weather tool…" returned `400 {"detail":"No routed agent for
+  this message."}` on the standalone Butler server. The B-3 draft path
+  requires a gateway-admitted request (`ButlerGateway.admit_turn` + attached
+  forge gateway, wired in the prototype app composition); `butler.server`
+  composition constructs no gateway, so chat-initiated drafts fail closed
+  with an unhelpful 400 instead of the typed draft/decision response.
+- **LE-2 (route nondeterminism):** the identical follow-up prompt completed
+  via fast-path in run 1 but took the LLM route and failed in run 2
+  (thread/context state changed eligibility). Same input, sender, and server
+  config; different execution path across restarts.
+- **LE-3 (routing quality):** "Explain in two sentences why the sky appears
+  blue" routed to `coding-agent` (domain `coding`), not research/general.
+- **LE-4 (failure opacity):** LLM-dependent turns that failed on the 503
+  returned HTTP 200 with `state: failed`, `task_id: null`, and the generic
+  "Sorry, I could not process that request." The provider cause (503
+  `model_unavailable`) appears only in server logs/audit, not in the turn
+  response or a receipt the user can poll (cf. B-2 receipt semantics on the
+  owner-pilot path). Execution itself was honest: tasks FAILED with audit
+  entries, no fabricated output.
+- **LE-5 (startup config hygiene):** setting `AGENCY_API_TOKENS` to an inline
+  token crashes Butler startup with a raw `FileNotFoundError` traceback from
+  `TokenRegistry.from_env` — the variable is a token-*file path* by design
+  (`src/agency/api/auth.py`), but the failure mode should be a clear
+  configuration error naming the expected format.
+- Note on tree state during the run: the working tree carried uncommitted
+  concurrent edits by another session (`butler/service.py`,
+  `orchestrator.py` assessment threading, `prototype/pilot_launcher.py`
+  runtime-name fix) — the turn assessment suffix above came from that
+  in-progress code. It was not committed or reviewed as part of this
+  qualification; verify separately before relying on it.
