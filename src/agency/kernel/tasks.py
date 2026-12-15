@@ -359,11 +359,18 @@ class TaskManager:
                 if outcome is TaskWriteResult.STALE:
                     fresh = await self._store.get_task(task_id)
                     actual = fresh.status.value if fresh is not None else "gone"
-                    lease_note = (
-                        f"; lease snapshot (owner={fence_owner!r}, gen={fence_gen!r}) is stale"
-                        if supplied
-                        else ""
-                    )
+                    # Lease owner/gen stay server-side: this message can reach
+                    # API callers (PATCH surfaces str(exc) as the 409 detail).
+                    if supplied:
+                        self._log.warning(
+                            "task.status_write_stale",
+                            task_id=task_id,
+                            fence_lease_owner=fence_owner,
+                            fence_lease_gen=fence_gen,
+                            actual=actual,
+                            attempted=status.value,
+                        )
+                    lease_note = "; lease snapshot is stale" if supplied else ""
                     raise ValueError(
                         f"stale task write: {task_id!r} is {actual!r}, not "
                         f"{current.status.value!r}; transition to "
@@ -387,11 +394,19 @@ class TaskManager:
                         and task.lease_owner != expected_lease_owner
                     ) or (expected_lease_gen is not None and task.lease_gen != expected_lease_gen)
                     if lease_stale:
+                        # Lease owner/gen stay server-side: error text must not
+                        # disclose the claiming process to API callers.
+                        self._log.warning(
+                            "task.status_write_stale",
+                            task_id=task_id,
+                            expected_lease_owner=expected_lease_owner,
+                            expected_lease_gen=expected_lease_gen,
+                            current_lease_owner=task.lease_owner,
+                            current_lease_gen=task.lease_gen,
+                            attempted=status.value,
+                        )
                         raise ValueError(
-                            f"stale task write: {task_id!r} lease snapshot "
-                            f"(owner={expected_lease_owner!r}, gen={expected_lease_gen!r}) "
-                            f"does not match current lease "
-                            f"(owner={task.lease_owner!r}, gen={task.lease_gen!r}); "
+                            f"stale task write: {task_id!r} lease snapshot is stale; "
                             f"transition to {status.value!r} refused"
                         )
                 if task is not None and task.status is not current.status:

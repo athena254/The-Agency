@@ -182,6 +182,70 @@ async def test_oversized_description_rejected(app_and_state) -> None:
     assert response.status_code == 413
 
 
+def _assert_no_lease_fields(body: dict[str, Any]) -> None:
+    assert "lease_owner" not in body
+    assert "lease_gen" not in body
+
+
+@pytest.mark.asyncio
+async def test_running_task_responses_exclude_lease_fields(app_and_state) -> None:
+    app = app_and_state
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        created = await _submit(client, AGENT1_TOKEN)
+        _assert_no_lease_fields(created)
+        claimed = await app.state.task_manager.claim_task(created["task_id"])
+        assert claimed is not None and claimed.status is TaskStatus.RUNNING
+        assert claimed.lease_owner  # internal record still carries the claim
+        fetched = await client.get(f"/v1/tasks/{created['task_id']}", headers=_auth(AGENT1_TOKEN))
+        listed = await client.get("/v1/tasks", headers=_auth(AGENT1_TOKEN))
+        patched = await client.patch(
+            f"/v1/tasks/{created['task_id']}/status",
+            json={"status": "blocked"},
+            headers=_auth(OWNER_TOKEN),
+        )
+    assert fetched.status_code == 200
+    body = fetched.json()
+    _assert_no_lease_fields(body)
+    assert body["status"] == "running"
+    assert body["output"] == {}
+    assert listed.status_code == 200
+    for item in listed.json():
+        _assert_no_lease_fields(item)
+    assert patched.status_code == 200
+    _assert_no_lease_fields(patched.json())
+    assert patched.json()["status"] == "blocked"
+
+
+@pytest.mark.asyncio
+async def test_stale_patch_detail_excludes_lease_values(app_and_state, tmp_path: Path) -> None:
+    from unittest.mock import AsyncMock
+
+    from agency.kernel.task_store import TaskStore
+    from agency.kernel.tasks import TaskWriteResult
+
+    app = app_and_state
+    owner = "claim-host:4242:instance-zombie"
+    async with TaskStore(str(tmp_path / "tasks.db"), owner_id=owner, lease_seconds=60) as store:
+        app.state.task_manager = TaskManager(store)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            created = await _submit(client, AGENT1_TOKEN)
+            claimed = await app.state.task_manager.claim_task(created["task_id"])
+            assert claimed is not None and claimed.lease_owner == owner
+            # Simulate the CAS losing a race after the manager's read.
+            store.update_task = AsyncMock(return_value=TaskWriteResult.STALE)  # type: ignore[method-assign]
+            response = await client.patch(
+                f"/v1/tasks/{created['task_id']}/status",
+                json={"status": "completed"},
+                headers=_auth(OWNER_TOKEN),
+            )
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert owner not in detail
+    assert "lease_owner" not in detail
+    assert "lease_gen" not in detail
+    assert f"gen={claimed.lease_gen}" not in detail
+
+
 @pytest.mark.asyncio
 async def test_messages_append_scoped(app_and_state) -> None:
     app = app_and_state

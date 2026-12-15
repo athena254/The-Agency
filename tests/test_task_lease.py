@@ -199,6 +199,53 @@ def test_default_owner_id_is_unique_per_instance() -> None:
 
 
 @pytest.mark.asyncio
+async def test_stale_snapshot_error_excludes_lease_values_in_memory() -> None:
+    manager = TaskManager()
+    task = await manager.create_task(title="t", created_by="u")
+    claimed = await manager.claim_task(task.task_id)
+    assert claimed is not None and claimed.lease_owner
+    zombie_owner = "zombie-host:4242:instance"
+    zombie_gen = 987654321
+    with pytest.raises(ValueError) as excinfo:
+        await manager.update_status(
+            task.task_id,
+            TaskStatus.COMPLETED,
+            expected_lease_owner=zombie_owner,
+            expected_lease_gen=zombie_gen,
+        )
+    message = str(excinfo.value)
+    assert "stale task write" in message
+    assert zombie_owner not in message
+    assert str(zombie_gen) not in message
+    assert claimed.lease_owner not in message
+    assert f"gen={claimed.lease_gen}" not in message
+
+
+@pytest.mark.asyncio
+async def test_stale_snapshot_error_excludes_lease_values_with_store(tmp_path) -> None:
+    db = str(tmp_path / "tasks.db")
+    zombie_owner = "zombie-host:4242:instance"
+    zombie_gen = 987654321
+    async with TaskStore(db, owner_id="proc-a", lease_seconds=60) as store:
+        manager = TaskManager(store)
+        task = await manager.create_task(title="t", created_by="u")
+        claimed = await manager.claim_task(task.task_id)
+        assert claimed is not None and claimed.lease_owner == "proc-a"
+        with pytest.raises(ValueError) as excinfo:
+            await manager.update_status(
+                task.task_id,
+                TaskStatus.COMPLETED,
+                expected_lease_owner=zombie_owner,
+                expected_lease_gen=zombie_gen,
+            )
+    message = str(excinfo.value)
+    assert "stale task write" in message
+    assert zombie_owner not in message
+    assert str(zombie_gen) not in message
+    assert "proc-a" not in message
+
+
+@pytest.mark.asyncio
 async def test_orchestrator_pending_to_running_stamps_lease(tmp_path) -> None:
     """Inline execute_task on a PENDING store-backed task claims it with a
     lease (owner/gen/expiry) instead of a lease-less RUNNING stamp."""
