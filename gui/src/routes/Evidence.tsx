@@ -11,6 +11,7 @@ import {
   LoadingBlock,
   Notice,
   PageHeader as Header,
+  Panel,
   Row,
   StateBadge,
 } from '../components/ui'
@@ -123,7 +124,7 @@ function ForgeEvidencePanel({
   retry: () => void
 }) {
   return (
-    <section className="mc-panel px-5 py-4" data-testid="forge-evidence" aria-label="Linked Forge evidence">
+    <Panel variant="section" data-testid="forge-evidence" aria-label="Linked Forge evidence">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <h2 className="mc-card-title">Linked Forge evidence</h2>
         <Badge tone="muted">{evidenceId.slice(0, 12)}</Badge>
@@ -161,7 +162,7 @@ function ForgeEvidencePanel({
           ))}
         </dl>
       )}
-    </section>
+    </Panel>
   )
 }
 
@@ -174,11 +175,11 @@ function EvidenceSummary({ view }: { view: RiskView }) {
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
       {rows.map(([label, counts]) => (
-        <div key={label} className="mc-panel px-4 py-3">
-          <div className="mc-label mb-2">{label}</div>
+        <Panel as="div" variant="toolbar" key={label}>
+          <div className="mc-meta mb-2">{label}</div>
           <div className="flex flex-wrap gap-1.5">
             {Object.entries(counts).length === 0 ? (
-              <span className="mc-value text-[11px] text-text-3">none recorded</span>
+              <span className="mc-value mc-text-xs text-text-3">none recorded</span>
             ) : (
               Object.entries(counts).map(([key, count]) => (
                 <Badge key={key} tone="muted">
@@ -187,7 +188,7 @@ function EvidenceSummary({ view }: { view: RiskView }) {
               ))
             )}
           </div>
-        </div>
+        </Panel>
       ))}
     </div>
   )
@@ -266,7 +267,7 @@ function FindingRow({ finding }: { finding: FindingView }) {
         {finding.severity ? <StateBadge state={finding.severity} /> : null}
         <StateBadge state={finding.verification_status} />
         <Badge tone="muted">{finding.strongest_level ?? 'LEVEL_0_HYPOTHESIS'}</Badge>
-        <span className="mc-value ml-auto text-[11px] text-text-3">
+        <span className="mc-value ml-auto mc-text-xs text-text-3">
           {finding.risk_category} · exposure {finding.risk_exposure.toFixed(2)}
         </span>
       </div>

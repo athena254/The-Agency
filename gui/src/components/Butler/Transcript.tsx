@@ -42,14 +42,14 @@ function RunStrip({ threadId, poll }: { threadId: string; poll: boolean }) {
   return (
     <div className="mx-3 mt-2 rounded-control border border-line bg-ink-1 px-2 py-1.5" data-testid="run-strip">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="mc-label">Run {run.id}</span>
+        <span className="mc-meta">Run {run.id}</span>
         <span className="mc-caption">{state}</span>
         {typeof run.completed_turns === 'number' ? (
           <span className="mc-caption">turns {run.completed_turns}</span>
         ) : null}
         <button
           type="button"
-          className="mc-link text-[11px]"
+          className="mc-link mc-text-xs"
           onClick={() => setShowRun(true)}
           title="Open run detail in this console"
         >
@@ -208,14 +208,14 @@ export function Transcript({
                     <div className="flex flex-wrap items-baseline gap-2">
                       <span className="text-xs font-semibold text-text-1">{author.label}</span>
                       <span
-                        className="mc-value text-[10.5px] text-text-3"
+                        className="mc-value mc-text-2xs text-text-3"
                         title={message.created_at}
                       >
                         {formatDateTime(message.created_at ?? null, true)}
                       </span>
                       <button
                         type="button"
-                        className="mc-link ml-auto text-[11px]"
+                        className="mc-link ml-auto mc-text-xs"
                         onClick={() => onReply(message)}
                       >
                         <CornerUpLeft size={11} className="inline" aria-hidden="true" /> Reply
@@ -236,10 +236,10 @@ export function Transcript({
                     </p>
                     {handoff ? (
                       <div className="mc-panel mt-2 flex flex-wrap items-center gap-2 px-2 py-1.5">
-                        <span className="mc-label">{handoff}</span>
+                        <span className="mc-meta">{handoff}</span>
                         {message.task_id ? (
                           <Link
-                            className="mc-link text-[11px]"
+                            className="mc-link mc-text-xs"
                             to={`/tasks?task=${encodeURIComponent(message.task_id)}`}
                           >
                             View run

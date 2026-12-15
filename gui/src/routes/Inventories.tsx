@@ -13,6 +13,7 @@ import {
   EmptyState,
   Notice,
   PageHeader as Header,
+  Panel,
   StateBadge,
 } from '../components/ui'
 import { useAuth } from '../stores/auth'
@@ -132,11 +133,11 @@ function InventoryBody({
   }
   if (!view?.available) {
     return (
-      <div className="mc-panel px-5 py-4">
+      <Panel as="div" variant="section">
         <p className="mc-caption">
           {label} inventory unavailable: {view?.reason ?? 'not collected'}
         </p>
-      </div>
+      </Panel>
     )
   }
   if (view.rows.length === 0) {
@@ -162,16 +163,16 @@ function InventoryBody({
           <caption className="sr-only">{label} inventory</caption>
           <thead>
             <tr className="border-b border-line">
-              <th scope="col" className="mc-label px-5 py-3 font-normal">
+              <th scope="col" className="mc-meta px-5 py-3 font-normal">
                 ID
               </th>
-              <th scope="col" className="mc-label px-3 py-3 font-normal">
+              <th scope="col" className="mc-meta px-3 py-3 font-normal">
                 Version
               </th>
-              <th scope="col" className="mc-label px-3 py-3 font-normal">
+              <th scope="col" className="mc-meta px-3 py-3 font-normal">
                 State
               </th>
-              <th scope="col" className="mc-label px-5 py-3 font-normal">
+              <th scope="col" className="mc-meta px-5 py-3 font-normal">
                 Provenance
               </th>
             </tr>
@@ -180,18 +181,18 @@ function InventoryBody({
             {view.rows.map((row) => (
               <tr key={`${row.id}@${row.version}`} className="hover:bg-ink-1">
                 <td className="max-w-72 px-5 py-3">
-                  <div className="mc-value truncate text-[11px] text-text-2" title={row.id}>
+                  <div className="mc-value truncate mc-text-xs text-text-2" title={row.id}>
                     {row.id}
                   </div>
                 </td>
                 <td className="px-3 py-3">
-                  <span className="mc-value text-[11px] text-text-2">{row.version}</span>
+                  <span className="mc-value mc-text-xs text-text-2">{row.version}</span>
                 </td>
                 <td className="px-3 py-3">
                   <StateBadge state={row.state} />
                 </td>
                 <td className="px-5 py-3">
-                  <span className="mc-value text-[11px] text-text-3">{row.provenance}</span>
+                  <span className="mc-value mc-text-xs text-text-3">{row.provenance}</span>
                 </td>
               </tr>
             ))}

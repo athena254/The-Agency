@@ -364,7 +364,7 @@ export function ThreadDirectory({
                             {participants.map((p) => p.name).join(', ')}
                           </div>
                         ) : null}
-                        <div className="mc-value mt-1 text-[10.5px] text-text-3">
+                        <div className="mc-value mt-1 mc-text-2xs text-text-3">
                           {activityOf(thread)}
                           {thread.state ? ` · ${thread.state}` : ''}
                         </div>

@@ -192,7 +192,7 @@ export function ForgeRepositoryMapPanel({
     const label = labelById.get(endpoint) ?? endpoint.slice(0, 16)
     return (
       <li key={`${direction}-${edge.source}-${edge.target}-${index}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2 text-xs">
-        <span className="mc-label">{direction === 'outgoing' ? 'Outgoing' : 'Incoming'}</span>
+        <span className="mc-meta">{direction === 'outgoing' ? 'Outgoing' : 'Incoming'}</span>
         <button
           type="button"
           className="mc-link text-left"
@@ -335,7 +335,7 @@ export function ForgeRepositoryMapPanel({
       <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
         {mode === 'list' ? (
         <div ref={resultsPane} className={node ? 'hidden min-w-0 md:block' : 'min-w-0'}>
-          <div className="mc-label mb-1">Results</div>
+          <div className="mc-meta mb-1">Results</div>
           {visibleResults.length ? (
             <ul className="divide-y divide-line" aria-label="Repository map results" data-testid="repo-map-results">
               {visibleResults.map((item) => (
@@ -351,7 +351,7 @@ export function ForgeRepositoryMapPanel({
                       <span className="text-text-1">{item.label}</span>
                       <Badge tone="muted">{item.kind}</Badge>
                     </span>
-                    <span className="mc-value text-[11px] text-text-3">{sourceReference(item.path, item.line)}</span>
+                    <span className="mc-value mc-text-xs text-text-3">{sourceReference(item.path, item.line)}</span>
                   </button>
                 </li>
               ))}
@@ -364,7 +364,7 @@ export function ForgeRepositoryMapPanel({
         </div>
         ) : (
         <div ref={graphPane} className="min-w-0">
-          <div className="mc-label mb-1">Graph</div>
+          <div className="mc-meta mb-1">Graph</div>
           <ForgeRepositoryMapGraph
             results={results}
             edges={edges}
@@ -385,7 +385,7 @@ export function ForgeRepositoryMapPanel({
             <button type="button" className="mc-btn md:hidden" onClick={goBack}>
               <ChevronLeft size={13} /> Back to results
             </button>
-            <div className="mc-label">Details</div>
+            <div className="mc-meta">Details</div>
           </div>
           <h4
             ref={detailHeading}
@@ -408,22 +408,22 @@ export function ForgeRepositoryMapPanel({
                 <Row label="Node" value={selectedNode.id} />
               </dl>
               <div>
-                <div className="mc-label mb-1">Source reference</div>
+                <div className="mc-meta mb-1">Source reference</div>
                 {selectedNode.source_link ? (
                   <>
                     <a href={selectedNode.source_link} className="mc-link break-all text-xs">Open source record</a>
-                    <div className="mc-value mt-1 break-all text-[11px] text-text-3">
+                    <div className="mc-value mt-1 break-all mc-text-xs text-text-3">
                       {sourceReference(selectedNode.path, selectedNode.line)}
                     </div>
                   </>
                 ) : (
-                  <div className="mc-value break-all text-[11px] text-text-2">
+                  <div className="mc-value break-all mc-text-xs text-text-2">
                     {sourceReference(selectedNode.path, selectedNode.line)}
                   </div>
                 )}
               </div>
               <div>
-                <div className="mc-label mb-1">Relationships</div>
+                <div className="mc-meta mb-1">Relationships</div>
                 {outgoing.length || incoming.length ? (
                   <ul className="divide-y divide-line">
                     {outgoing.map((edge, index) => renderEdge(edge, 'outgoing', index))}

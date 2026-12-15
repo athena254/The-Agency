@@ -3,6 +3,7 @@ import { Gauge, Wallet, Wrench } from 'lucide-react'
 import { fetchCapabilities, fetchSpending, fetchToolStatus, useCsrf } from '../api/pilot'
 import { useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
+import { Panel } from '../components/ui'
 import { Chip, LoadingBlock, PanelRow, PilotErrorNote } from './PilotShared'
 
 export function CapabilitiesPanel() {
@@ -19,12 +20,12 @@ export function CapabilitiesPanel() {
 
   return (
     <>
-    <div className="mc-panel flex flex-col p-5">
+    <Panel as="div" variant="padded" className="flex flex-col">
       <div className="mb-4 flex items-center justify-between gap-3">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
           <Gauge size={14} className="text-text-3" /> Capabilities
         </h3>
-        <span className="mc-label">GET /api/pilot/capabilities</span>
+        <span className="mc-meta">GET /api/pilot/capabilities</span>
       </div>
 
       {caps.isLoading ? (
@@ -48,7 +49,7 @@ export function CapabilitiesPanel() {
           </dl>
 
           <div className="mt-4">
-            <div className="mc-label mb-2">Tools</div>
+            <div className="mc-meta mb-2">Tools</div>
             {data.tools.length === 0 ? (
               <span className="text-xs text-text-3">none reported</span>
             ) : (
@@ -63,7 +64,7 @@ export function CapabilitiesPanel() {
           </div>
 
           <div className="mt-3">
-            <div className="mc-label mb-2">Disabled</div>
+            <div className="mc-meta mb-2">Disabled</div>
             {data.disabled.length === 0 ? (
               <span className="text-xs text-text-3">none reported</span>
             ) : (
@@ -76,7 +77,7 @@ export function CapabilitiesPanel() {
           </div>
 
           <div className="mt-4 border-t border-line pt-4">
-            <div className="mc-label mb-2">Limits</div>
+            <div className="mc-meta mb-2">Limits</div>
             <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
               {Object.entries(data.limits).map(([key, value]) => (
                 <PanelRow key={key} label={key.replace(/_/g, ' ')}>
@@ -87,7 +88,7 @@ export function CapabilitiesPanel() {
           </div>
         </>
       )}
-    </div>
+    </Panel>
     <ToolStatusPanel />
     </>
   )
@@ -106,12 +107,12 @@ export function ToolStatusPanel() {
   const data = status.data
 
   return (
-    <div className="mc-panel flex flex-col p-5">
+    <Panel as="div" variant="padded" className="flex flex-col">
       <div className="mb-4 flex items-center justify-between gap-3">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
           <Wrench size={14} className="text-text-3" /> Tool status
         </h3>
-        <span className="mc-label">GET /api/pilot/tool-status</span>
+        <span className="mc-meta">GET /api/pilot/tool-status</span>
       </div>
 
       {status.isLoading ? (
@@ -129,7 +130,7 @@ export function ToolStatusPanel() {
                 </Chip>
                 <Chip tone="muted">guard {entry.guard}</Chip>
               </div>
-              <div className="mc-value mt-1 text-[11px] text-text-3">{entry.reason}</div>
+              <div className="mc-value mt-1 mc-text-xs text-text-3">{entry.reason}</div>
               {entry.tools?.length ? (
                 <div className="mt-1.5 flex flex-wrap gap-1">
                   {entry.tools.map((tool) => (
@@ -143,7 +144,7 @@ export function ToolStatusPanel() {
           ))}
         </ul>
       )}
-    </div>
+    </Panel>
   )
 }
 
@@ -160,12 +161,12 @@ export function SpendingPanel() {
   const data = spending.data
 
   return (
-    <div className="mc-panel flex flex-col p-5">
+    <Panel as="div" variant="padded" className="flex flex-col">
       <div className="mb-4 flex items-center justify-between gap-3">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
           <Wallet size={14} className="text-text-3" /> Spending
         </h3>
-        <span className="mc-label">GET /api/pilot/spending</span>
+        <span className="mc-meta">GET /api/pilot/spending</span>
       </div>
 
       {spending.isLoading ? (
@@ -201,7 +202,7 @@ export function SpendingPanel() {
           </div>
         </>
       )}
-    </div>
+    </Panel>
   )
 }
 

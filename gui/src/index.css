@@ -65,6 +65,7 @@
 
     --mc-text-2xs: 10.5px;
     --mc-text-xs: 11px;
+    --mc-text-115: 11.5px;
     --mc-text-sm: 12px;
     --mc-text-base: 13px;
     --mc-text-md: 14px;
@@ -208,6 +209,7 @@
   /* Type-token utilities backed by the --mc-text-* scale (no arbitrary px). */
   .mc-text-2xs { font-size: var(--mc-text-2xs); }
   .mc-text-xs { font-size: var(--mc-text-xs); }
+  .mc-text-115 { font-size: var(--mc-text-115); }
   .mc-text-base { font-size: var(--mc-text-base); }
   .mc-text-15 { font-size: var(--mc-text-15); }
 

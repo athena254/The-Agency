@@ -15,7 +15,7 @@ import { currentCacheScope } from '../api/client'
 import { useTaskSettle } from '../api/useTaskSettle'
 import { scopeKey, useScope } from '../components/Butler/queries'
 import { useAuth } from '../stores/auth'
-import { EmptyState } from '../components/ui'
+import { EmptyState, Panel } from '../components/ui'
 import { useToast } from '../components/toast'
 import { stateTone } from '../components/tones'
 import { LockedPanel } from './Locked'
@@ -150,12 +150,12 @@ export function CodingPage() {
           />
         ) : (
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            <section className="mc-panel flex flex-col p-5">
+            <Panel variant="padded" className="flex flex-col">
               <div className="mb-4 flex items-center justify-between gap-3">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
                   <Code size={14} className="text-text-3" /> Coding task
                 </h3>
-                <span className="mc-label">literal-assignment-v1</span>
+                <span className="mc-meta">literal-assignment-v1</span>
               </div>
 
               <form
@@ -196,7 +196,7 @@ export function CodingPage() {
                     ))}
                   </select>
                   {threadList.length === 0 ? (
-                    <p className="mt-1 text-[11px] text-amber">
+                    <p className="mt-1 mc-text-xs text-amber">
                       No threads yet — create one on the Threads page.
                     </p>
                   ) : null}
@@ -214,7 +214,7 @@ export function CodingPage() {
                     maxLength={8000}
                     autoComplete="off"
                   />
-                  <p className="mt-1 text-[11px] text-text-3">
+                  <p className="mt-1 mc-text-xs text-text-3">
                     The planner must propose exactly one bounded edit to m.py (baseline x = 1).
                   </p>
                 </div>
@@ -243,14 +243,14 @@ export function CodingPage() {
                   {notice}
                 </div>
               ) : null}
-            </section>
+            </Panel>
 
-            <section className="mc-panel flex flex-col p-5" aria-live="polite">
+            <Panel variant="padded" className="flex flex-col" aria-live="polite">
               <div className="mb-4 flex items-center justify-between gap-3">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
                   <Code size={14} className="text-text-3" /> Receipt &amp; evidence
                 </h3>
-                <span className="mc-label">GET /api/pilot/coding-tasks/:id</span>
+                <span className="mc-meta">GET /api/pilot/coding-tasks/:id</span>
               </div>
 
               {!view ? (
@@ -283,15 +283,15 @@ export function CodingPage() {
 
                   {view.response ? (
                     <div className="mt-4 border-t border-line pt-4">
-                      <div className="mc-label mb-1">Committed response / diff</div>
-                      <pre className="whitespace-pre-wrap rounded-control border border-line bg-ink-1 px-3 py-2 text-[11.5px] text-text-1">
+                      <div className="mc-meta mb-1">Committed response / diff</div>
+                      <pre className="whitespace-pre-wrap rounded-control border border-line bg-ink-1 px-3 py-2 mc-text-115 text-text-1">
                         {view.response}
                       </pre>
                     </div>
                   ) : null}
                 </>
               )}
-            </section>
+            </Panel>
           </div>
         )}
       </PilotGate>
@@ -316,7 +316,7 @@ function ReceiptBody({ data }: { data: CodingReceiptView }) {
       {receipt ? (
         <>
           <div>
-            <div className="mc-label mb-2">Coding receipt</div>
+            <div className="mc-meta mb-2">Coding receipt</div>
             <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
               <PanelRow label="Objective">
                 <Chip tone={stateTone(receipt.objective_status)}>
@@ -345,7 +345,7 @@ function ReceiptBody({ data }: { data: CodingReceiptView }) {
           </div>
 
           <div>
-            <div className="mc-label mb-2">Binding</div>
+            <div className="mc-meta mb-2">Binding</div>
             <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
               <PanelRow label="Profile">{receipt.binding.profile_id}</PanelRow>
               <PanelRow label="Blueprint">
@@ -377,5 +377,5 @@ function ReceiptBody({ data }: { data: CodingReceiptView }) {
 }
 
 function Hash({ value }: { value: string | null }) {
-  return <span className="mc-value text-[11.5px] text-text-1">{value ?? '—'}</span>
+  return <span className="mc-value mc-text-115 text-text-1">{value ?? '—'}</span>
 }

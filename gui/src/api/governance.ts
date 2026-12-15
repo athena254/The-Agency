@@ -102,6 +102,21 @@ export interface BallotEnvelope {
 
 /* ------------------------------ requests -------------------------------- */
 
+/**
+ * Liveness probe for the same-origin /v1 surface (GET /v1/health). Returns
+ * false when the main API is not mounted on this origin (e.g. the prototype
+ * server serving the bundle without /v1) or is unreachable — callers render
+ * an honest unreachable state instead of grant/ballot UI that cannot work.
+ */
+export async function probeV1Health(): Promise<boolean> {
+  try {
+    const res = await fetch('/v1/health', { headers: { Accept: 'application/json' } })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
 /** Fetch open proposals. `grant` is the base64 X-Agency-Grant header value. */
 export function fetchProposals(grant: string): Promise<ProposalsResponse> {
   return govRequest<ProposalsResponse>('/v1/governance/proposals', {

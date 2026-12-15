@@ -7,7 +7,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 import { gotoMC } from './helpers.js'
 
-const ROUTES = ['/', '/agents', '/ide', '/settings']
+const ROUTES = ['/', '/agents', '/ide', '/settings', '/inventories']
 
 for (const route of ROUTES) {
   test(`axe: no critical violations on ${route}`, async ({ page }) => {
