@@ -1535,3 +1535,91 @@ working Agency key substituted for the Butler key in the test process only
 - **Empero `empero/otter-alpha`:** still `503 model_unavailable` on chat
   (third confirmation across ~1 hour; `/models` 200, key authenticated).
   Provider-side; Agency retry/failure handling remains correct.
+
+## UX-fix round + live battery — 2026-12-15 (LE-14)
+
+Owner-reported UI defects (Settings raw reason codes + dead "Open" links,
+IDE/Coding dead-end pages, cramped Threads) fixed via four specialist lanes
+(backend plain-English capability copy + LT-39 registry wiring + default
+coding fixture; Threads redesign; Ide/Coding honest states; Settings
+frontend), reviewed by Code Reviewer + Section 508 (blockers fixed
+pre-merge: git-less startup degradation, ACL scope, duplicate modal
+portals, focus management). Merged `17d70a8`…`477875b`, `7b9785a`,
+`71a3879`; bundle rebuilt `72bf2ee`; pilot restarted on new code.
+
+**Live battery after the UX round:** API/Butler/Pilot health all 200
+(v0.3.7); capabilities 17 available / 7 unavailable with **zero** snake_case
+messages (verified against the running pilot); targeted suites **313
+passed, 1 failed** (see LE-14a); Threads modal e2e spec passes desktop +
+mobile; live pilot→Butler turn ("Reply with exactly: OK") COMPLETED with
+exact `OK`; Butler roster 308 agents redacted to id/name/domain.
+
+**Remaining gaps noted by this round:**
+
+- **LE-14a (coding execution blocked by concurrent WIP):** live coding-task
+  submit against the running pilot FAILED with `error_code: disabled`
+  (receipt `not_completed`). The identical test passes in a clean worktree
+  and fails only in the main checkout, whose uncommitted other-session WIP
+  (`src/agency/llm/*`, `src/agency/config/settings.py`,
+  `src/agency/butler/service.py`, Codex provider) changes dispatch
+  resolution. Owner/next session: land or stash that WIP, then re-run
+  `test_coding_submit_publishes_receipt_and_diff` + a live submit. The
+  Coding page itself is fixed and reports this honestly.
+- **LE-14b (inventories connected but empty):** blueprints/prompts/workflows
+  now report available in the pilot (LT-39 wiring) but with 0 rows — the
+  pilot-local `factory.db`/`prompts.db`/`workflows.db` are freshly created
+  and do not share the API server's factory data. Pages show honest empty
+  states. Decide whether pilot should point at the API factory DB.
+- **LE-14c (by-design unavailable, now explained):** channels (no linked
+  channel), approvals (no authority service, D-gated), lattice/peers/
+  bridges (no grants), autonomy loop (no owner read), schedule feed (no
+  confirmed source). Plain-English `message`/`fix` now render for all;
+  closing any of these is owner config/authority work, not UI work.
+- **LE-14d (unpushed):** `main` is ~113 commits ahead of `origin/main`;
+  nothing from the UX/battery rounds is pushed.
+
+## Persona simulations (random people, random requests) — 2026-12-15 (LE-15)
+
+Six simulated personas (busy founder with typos, curious student, hurried
+developer, non-technical first-timer, researcher, bakery owner), each in
+its own freshly created pilot thread (all 6 creations HTTP 201 under
+concurrency), 12 turns total with deterministic answer checks embedded
+(17×6, capital of France, recall, code follow-up, email draft, science
+summary). Two runs: concurrent submission, then a sequential rerun.
+
+**What passed (concurrent run, before quota):**
+
+- BusyFounder T1 "whats 17*6?" → COMPLETED exact `102` (20.4s).
+- BusyFounder T2 capital of France → COMPLETED `Paris` with sources
+  (16.1s). Typos/fragments handled fine.
+
+**New gaps found:**
+
+- **LE-15a (concurrent turn admission conflicts):** submitting turns for
+  six different threads at the same time admitted exactly one; the other
+  five got HTTP 409 `Request conflicts with stored state` (`code:
+  conflict`) — and kept 409ing on immediate retry while the first turn
+  executed. No queueing or per-thread serialization is visible to the
+  submitter. Sequential single-user flow is unaffected (all LE-13/battery
+  turns ran sequentially). Fix direction: per-thread admission/queue
+  instead of a global conflict, or a documented retry-after contract the
+  UI surfaces.
+- **LE-15b (quota wall ends the session silently):** after ~13 successful
+  live turns across today's sessions, the free-tier provider quota was
+  exhausted: the founder's third turn hung ~240s then DENIED, and every
+  subsequent turn (sequential rerun, 10/10) returned DENIED
+  `error_code: quota` in ~4s. Local spending ledger reports
+  `enabled=false, limit=null`, so this is provider quota surfaced as task
+  denial, not a local cap. No in-product warning appears before the wall.
+- **LE-15c (denied turns render blank):** DENIED quota turns carry an empty
+  `response`; in Threads the user sees a failed/blank receipt with the
+  reason only in the raw `error_code`. Denials should carry a
+  plain-English reason in the transcript (cf. LE-8 receipts for failures).
+
+**Not measured (blocked by LE-15b):** student recall chain (LE-13a
+re-test), developer code + None-handling follow-up (LE-13b re-test),
+first-timer greeting→email draft, researcher summary, bakery ideas, and
+the founder recall turn. Rerun pattern (ready to reuse): create one
+thread per persona via `POST /api/pilot/threads`, submit via
+`POST /api/pilot/tasks`, poll `GET /api/pilot/tasks/{id}`, one turn in
+flight at a time per LE-15a, after provider quota resets.
