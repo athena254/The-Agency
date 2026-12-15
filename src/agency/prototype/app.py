@@ -16,6 +16,14 @@ surface than :mod:`agency.butler.server`:
 ``POST /api/chat``    ``{message, session_id?}`` -> ``{response}`` via the
                       isolated, tool-free, memory-free, non-mirrored Butler
                       path (``502``/``504``/``503`` on failure).
+``GET  /v1/governance/proposals[/{id}/decision]`` and
+``POST /v1/governance/ballot``
+                      Narrow proxy to the loopback main API
+                      (``AGENCY_API_V1_UPSTREAM``, default
+                      ``http://127.0.0.1:8000``); no other ``/v1`` path is
+                      proxied. The pilot owner guard applies exactly as on
+                      ``/api`` routes — a grant header alone never bypasses
+                      it — and a down upstream is an honest ``503``.
 
 Every ``/api`` request must carry a loopback ``Host``; ``POST /api/chat``
 additionally requires a non-foreign ``Origin``, the per-process CSRF header
@@ -34,6 +42,7 @@ inbound message, model output, or raw exception text.
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 import secrets
 from collections import OrderedDict, deque
@@ -43,11 +52,12 @@ from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
+import httpx
 import structlog
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -89,6 +99,8 @@ _FINGERPRINTED_ASSET_RE = re.compile(
 )
 CSRF_HEADER = "X-Prototype-CSRF"
 LOCAL_SENDER = "local:prototype"
+GOVERNANCE_PROXY_UPSTREAM_ENV = "AGENCY_API_V1_UPSTREAM"
+_DEFAULT_GOVERNANCE_PROXY_UPSTREAM = "http://127.0.0.1:8000"
 _DEFAULT_MAX_MESSAGE_LENGTH = 8000
 _LOOPBACK_HOSTNAMES = frozenset({"localhost"})
 
@@ -184,6 +196,83 @@ async def _guard_chat_request(request: Request) -> None:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail="Content-Type must be application/json.",
+        )
+
+
+async def _require_owner_for_governance_proxy(request: Request) -> None:
+    """Apply the pilot owner guard to the /v1 governance proxy.
+
+    The ``_local_only`` middleware owner-checks ``/api/*`` in pilot mode;
+    ``/v1/*`` is outside that predicate, so the proxy routes replicate the
+    same guard here. ``guard_owner_request`` authenticates the owner bearer
+    only — an ``X-Agency-Grant`` header alone never bypasses it. In
+    non-pilot mode the loopback-only middleware guard is the boundary,
+    exactly as for non-pilot ``/api`` routes.
+    """
+    if getattr(request.app.state, "pilot_configured", False):
+        await guard_owner_request(request, request.app.state.owner_authenticator, csrf_token=None)
+
+
+def _governance_proxy_upstream_base() -> str | None:
+    """Loopback upstream base for the governance proxy, else ``None``."""
+    raw = (
+        os.environ.get(GOVERNANCE_PROXY_UPSTREAM_ENV, "").strip()
+        or _DEFAULT_GOVERNANCE_PROXY_UPSTREAM
+    ).rstrip("/")
+    parts = urlsplit(raw)
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or _loopback_hostname(parts.hostname) is None
+    ):
+        return None
+    return raw
+
+
+async def _governance_proxy(request: Request) -> Response:
+    """Forward one allowlisted governance call to the loopback main API."""
+    await _require_owner_for_governance_proxy(request)
+    base = _governance_proxy_upstream_base()
+    if base is None:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": "Governance upstream unavailable."},
+        )
+    headers: dict[str, str] = {}
+    for name in ("authorization", "x-agency-grant"):
+        value = request.headers.get(name)
+        if value is not None:
+            headers[name] = value
+    body = await request.body()
+    if request.method == "POST":
+        content_type = request.headers.get("content-type")
+        if content_type is not None:
+            headers["content-type"] = content_type
+    transport = getattr(request.app.state, "governance_proxy_transport", None)
+    client_kwargs: dict[str, Any] = {"base_url": base, "timeout": httpx.Timeout(30.0)}
+    if transport is not None:
+        client_kwargs["transport"] = transport
+    try:
+        async with (
+            httpx.AsyncClient(**client_kwargs) as client,
+            client.stream(
+                request.method,
+                request.url.path,
+                headers=headers,
+                content=body or None,
+                params=dict(request.query_params),
+            ) as upstream,
+        ):
+            content = await upstream.aread()
+            return Response(
+                content=content,
+                status_code=upstream.status_code,
+                media_type=upstream.headers.get("content-type"),
+            )
+    except httpx.HTTPError:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": "Governance upstream unavailable."},
         )
 
 
@@ -463,6 +552,9 @@ def create_app(
     application.state.butler_started = False
     application.state.csrf_token = secrets.token_urlsafe(32)
     application.state.chat_history = _ChatSessionHistory()
+    # Optional httpx transport for the /v1 governance proxy (tests inject a
+    # MockTransport here); ``None`` uses the real loopback upstream client.
+    application.state.governance_proxy_transport = None
     # Compress text responses (the 669 KB Mission Control bundle was served
     # uncompressed). No streaming/SSE routes exist on this surface.
     application.add_middleware(GZipMiddleware, minimum_size=1024)
@@ -532,6 +624,8 @@ def create_app(
                     and not path.startswith("/api/pilot/")
                     and path != "/api/workspaces"
                     and not path.startswith("/api/workspaces/")
+                    and path != "/api/agent-intake/v1"
+                    and not path.startswith("/api/agent-intake/v1/")
                     and path != "/api/session"
                 ):
                     await guard_owner_request(
@@ -682,6 +776,21 @@ def create_app(
             output=text,
         )
         return ChatResponse(response=text, assessment=report)
+
+    # Narrow /v1 governance proxy: exactly these three routes exist on this
+    # surface; every other /v1 path 404s. See _governance_proxy.
+    @application.get("/v1/governance/proposals", include_in_schema=False)
+    async def governance_proposals(request: Request) -> Response:
+        return await _governance_proxy(request)
+
+    @application.get("/v1/governance/proposals/{proposal_id}/decision", include_in_schema=False)
+    async def governance_decision(request: Request, proposal_id: str) -> Response:
+        _ = proposal_id
+        return await _governance_proxy(request)
+
+    @application.post("/v1/governance/ballot", include_in_schema=False)
+    async def governance_ballot(request: Request) -> Response:
+        return await _governance_proxy(request)
 
     @application.get("/pilot", include_in_schema=False)
     async def owner_pilot_shell() -> FileResponse:

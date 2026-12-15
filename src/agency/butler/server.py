@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency import __version__
-from agency.api.auth import Principal, TokenRegistry
+from agency.api.auth import Principal, TokenRegistry, require_principal
 from agency.api.authority import (
     GRANT_HEADER,
     attach_fencing_commit,
@@ -142,6 +142,16 @@ class AgentResponse(BaseModel):
     capabilities: list[str] = Field(default_factory=list)
 
 
+class RedactedAgentResponse(BaseModel):
+    """Bearer-visible descriptor for ``GET /v1/agents`` (LE-12 Option B)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str
+    domain: str
+
+
 class HealthResponse(BaseModel):
     """Payload for ``GET /v1/health``."""
 
@@ -158,6 +168,24 @@ class HealthResponse(BaseModel):
 # --------------------------------------------------------------------------- #
 # Application factory
 # --------------------------------------------------------------------------- #
+
+
+async def _agents_authority(request: Request) -> str:
+    """Branch GET /v1/agents auth by credential kind (LE-12).
+
+    A presented ``X-Agency-Grant`` takes the unchanged peer path; anything
+    else takes the bearer path scoped to ``tasks:read``. Deliberately not
+    ``intake_dependency``: that helper routes by Authorization presence and
+    would let a bearer shadow a grant here.
+    """
+    if request.headers.get(GRANT_HEADER) is not None:
+        require_peer_authority(request)
+        request.state.auth_kind = "grant"
+        return "grant"
+    await require_principal(request, "tasks:read")
+    request.state.auth_kind = "bearer"
+    request.state.grant_id = None
+    return "bearer"
 
 
 def _get_service(request: Request) -> ButlerService:
@@ -272,9 +300,11 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
         # presenting a signed intake grant (X-Agency-Grant, verified by the
         # route dependency against the pinned grant ledger — gaps.md #18).
         # GET /v1/agents is a peer-scoped read (api.authority.READ_SCOPES):
-        # it passes only with a pinned grant ledger and a presented grant,
-        # and the route dependency verifies it. An owner bearer is
-        # deliberately NOT peer authority (LT-13), so it stays 503 here.
+        # it passes with a pinned grant ledger and a presented grant (route
+        # dependency verifies it), or — LE-12 LT-13 carve-out — with a
+        # configured token registry and a presented bearer, which the route
+        # dependency scopes to a redacted roster. An owner bearer is
+        # deliberately NOT peer authority and never sees the full shape.
         # Everything else fails closed.
         path = request.scope["path"]
         root = request.scope.get("root_path", "")
@@ -290,7 +320,15 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             getattr(application.state, "token_registry", None) is not None or has_grant_intake
         ):
             return await call_next(request)
-        if request.method == "GET" and path == "/v1/agents" and has_grant_intake:
+        has_bearer_auth = (
+            getattr(application.state, "token_registry", None) is not None
+            and request.headers.get("authorization") is not None
+        )
+        if (
+            request.method == "GET"
+            and path == "/v1/agents"
+            and (has_grant_intake or has_bearer_auth)
+        ):
             return await call_next(request)
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -364,22 +402,39 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
         )
 
     @application.get(
-        "/v1/agents", response_model=list[AgentResponse], tags=["butler"], summary="List agents"
+        "/v1/agents",
+        response_model=list[AgentResponse] | list[RedactedAgentResponse],
+        tags=["butler"],
+        summary="List agents",
     )
     async def list_agents(
         request: Request,
-        _peer: None = Depends(require_peer_authority),
-    ) -> list[AgentResponse]:
+        auth_kind: Annotated[str, Depends(_agents_authority)],
+    ) -> list[AgentResponse] | list[RedactedAgentResponse]:
+        """List agents (LE-12 / LT-13 carve-out).
+
+        A bearer (``tasks:read``) is not peer authority: it receives only
+        the redacted ``{id, name, domain}`` roster — from the same router
+        list ``GET /v1/health`` counts — and never ``trust_level`` or
+        ``capabilities``. A presented ``X-Agency-Grant`` keeps the existing
+        peer path and full shape unchanged.
+        """
         service = _get_service(request)
+        agents = service.router.list_agents()
+        if auth_kind == "grant":
+            return [
+                AgentResponse(
+                    id=agent.id,
+                    name=agent.name,
+                    domain=agent.domain,
+                    trust_level=str(agent.trust_level.value),
+                    capabilities=[c.name for c in agent.capabilities],
+                )
+                for agent in agents
+            ]
         return [
-            AgentResponse(
-                id=agent.id,
-                name=agent.name,
-                domain=agent.domain,
-                trust_level=str(agent.trust_level.value),
-                capabilities=[c.name for c in agent.capabilities],
-            )
-            for agent in service.router.list_agents()
+            RedactedAgentResponse(id=agent.id, name=agent.name, domain=agent.domain)
+            for agent in agents
         ]
 
     @application.get(
@@ -435,6 +490,7 @@ __all__ = [
     "HealthResponse",
     "MessageRequest",
     "MessageResponse",
+    "RedactedAgentResponse",
     "app",
     "create_app",
     "lifespan",

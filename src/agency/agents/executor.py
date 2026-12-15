@@ -75,6 +75,10 @@ class ExecutionResult(BaseModel):
     output: Any = None
     assessment: ExecutionAssessment | None = None
     error: str | None = None
+    # LE-11b structured failure facts (never parsed back out of ``error``):
+    # provider HTTP status only when the exception carried an int status.
+    error_class: str | None = None
+    error_status: int | None = None
     attempts: int = Field(default=1, ge=0)
     duration_s: float = Field(default=0.0, ge=0.0)
     model: str = Field(default="")
@@ -181,6 +185,8 @@ class AgentExecutor:
         started = time.perf_counter()
         attempts = 0
         last_error: str | None = None
+        last_error_class: str | None = None
+        last_error_status: int | None = None
         try:
             for attempt in range(max_retries + 1):
                 attempts = attempt + 1
@@ -224,14 +230,24 @@ class AgentExecutor:
                     raise
                 except TimeoutError as exc:
                     last_error = f"timed out after {timeout}s: {exc}"
+                    last_error_class, last_error_status = self._structured_error(exc)
                     self._log.warning("executor.timeout", task_id=tid, attempt=attempts)
                     if attempt >= max_retries:
                         self._set_status(tid, ExecutionStatus.TIMEOUT)
                         return self._result(
-                            tid, ExecutionStatus.TIMEOUT, None, last_error, attempts, started, ctx
+                            tid,
+                            ExecutionStatus.TIMEOUT,
+                            None,
+                            last_error,
+                            attempts,
+                            started,
+                            ctx,
+                            error_class=last_error_class,
+                            error_status=last_error_status,
                         )
                 except _NON_RETRYABLE as exc:
                     last_error = f"{type(exc).__name__}: {exc}"
+                    last_error_class, last_error_status = self._structured_error(exc)
                     # Never dump the exception body/traceback: a model failure can
                     # echo the private prompt. Class + attempt + task id suffice.
                     self._log.error(
@@ -242,10 +258,19 @@ class AgentExecutor:
                     )
                     self._set_status(tid, ExecutionStatus.FAILED)
                     return self._result(
-                        tid, ExecutionStatus.FAILED, None, last_error, attempts, started, ctx
+                        tid,
+                        ExecutionStatus.FAILED,
+                        None,
+                        last_error,
+                        attempts,
+                        started,
+                        ctx,
+                        error_class=last_error_class,
+                        error_status=last_error_status,
                     )
                 except Exception as exc:  # noqa: BLE001 — transient by definition here
                     last_error = f"{type(exc).__name__}: {exc}"
+                    last_error_class, last_error_status = self._structured_error(exc)
                     self._log.warning(
                         "executor.retry",
                         task_id=tid,
@@ -255,12 +280,28 @@ class AgentExecutor:
                     if attempt >= max_retries:
                         self._set_status(tid, ExecutionStatus.FAILED)
                         return self._result(
-                            tid, ExecutionStatus.FAILED, None, last_error, attempts, started, ctx
+                            tid,
+                            ExecutionStatus.FAILED,
+                            None,
+                            last_error,
+                            attempts,
+                            started,
+                            ctx,
+                            error_class=last_error_class,
+                            error_status=last_error_status,
                         )
                 await asyncio.sleep(backoff * (2**attempt))
             self._set_status(tid, ExecutionStatus.FAILED)
             return self._result(
-                tid, ExecutionStatus.FAILED, None, last_error, attempts, started, ctx
+                tid,
+                ExecutionStatus.FAILED,
+                None,
+                last_error,
+                attempts,
+                started,
+                ctx,
+                error_class=last_error_class,
+                error_status=last_error_status,
             )
         finally:
             with self._lock:
@@ -312,6 +353,12 @@ class AgentExecutor:
             self._statuses[task_id] = status
 
     @staticmethod
+    def _structured_error(exc: BaseException) -> tuple[str, int | None]:
+        """Class name + int HTTP status from ``exc.response`` (LE-11b)."""
+        status_code = getattr(getattr(exc, "response", None), "status_code", None)
+        return type(exc).__name__, status_code if type(status_code) is int else None
+
+    @staticmethod
     def _result(
         task_id: str,
         status: ExecutionStatus,
@@ -320,12 +367,17 @@ class AgentExecutor:
         attempts: int,
         started: float,
         ctx: ExecutionContext,
+        *,
+        error_class: str | None = None,
+        error_status: int | None = None,
     ) -> ExecutionResult:
         return ExecutionResult(
             task_id=task_id,
             status=status,
             output=output,
             error=error,
+            error_class=error_class,
+            error_status=error_status if type(error_status) is int else None,
             attempts=attempts,
             duration_s=max(0.0, time.perf_counter() - started),
             model=ctx.model,

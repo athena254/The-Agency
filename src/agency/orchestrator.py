@@ -2178,6 +2178,9 @@ class AgencyOrchestrator:
         # for the improvement hook; only completed entries feed dependents.
         outputs_by_id: dict[str, str] = {}
         audit_ok = True
+        # LE-11b: first classic-path failure's structured facts, by attribute.
+        first_error_class: str | None = None
+        first_error_status: int | None = None
 
         # Tool-capable agents run the tool-driver loop instead of a single
         # LLM call: the agent plans with tools (search/fetch/memory), acts,
@@ -2438,6 +2441,11 @@ class AgencyOrchestrator:
                 )
                 output = render_output(exec_result.output)
                 exec_status = exec_result.status.value
+                if exec_status != "completed" and first_error_class is None:
+                    raw_class = getattr(exec_result, "error_class", None)
+                    raw_status = getattr(exec_result, "error_status", None)
+                    first_error_class = raw_class if isinstance(raw_class, str) else None
+                    first_error_status = raw_status if type(raw_status) is int else None
             subtask_timings_ms.append(
                 int((datetime.now(UTC) - _sub_started).total_seconds() * 1000)
             )
@@ -2664,6 +2672,8 @@ class AgencyOrchestrator:
             output=final_output,
             assessment=report,
             error=sanitized_error,
+            error_class=first_error_class if final_status is not TaskStatus.COMPLETED else None,
+            error_status=first_error_status if final_status is not TaskStatus.COMPLETED else None,
             attempts=len(assessments),
             duration_s=0.0,
         )
@@ -2704,6 +2714,12 @@ class AgencyOrchestrator:
                 "verification": str(report.verification.value),
                 "risk": str(report.risk_status),
                 "error": sanitized_error,
+                "error_class": first_error_class
+                if final_status is not TaskStatus.COMPLETED
+                else None,
+                "error_status": first_error_status
+                if final_status is not TaskStatus.COMPLETED
+                else None,
                 "assessment": report.model_dump(mode="json"),
             },
             error=sanitized_error,
