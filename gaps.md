@@ -765,4 +765,89 @@ environment only and are not recorded here. Two runs, ~10 minutes apart.
   `orchestrator.py` assessment threading, `prototype/pilot_launcher.py`
   runtime-name fix) — the turn assessment suffix above came from that
   in-progress code. It was not committed or reviewed as part of this
-  qualification; verify separately before relying on it.
+  qualification; verify separately before relying on it. (It landed the same
+  day as `e205c62` by its author's session.)
+
+## Live multi-turn Butler matrix — 2026-12-15 (LE-7…LE-12)
+
+Twelve-turn live conversation against `agency.butler.server:app` (0.3.6)
+over HTTP `POST /v1/message`, sender `live-matrix-alice` (+ `live-matrix-bob`
+for isolation), provider `crowllm.com` / `nemotron-3.5-super-vl:free` wired
+into the Butler env for the test process only (the working Agency key
+substituted for the invalid Butler key, LE-6; `.env` untouched). Clean tree
+at `ef0f0f6` (the concurrent edits above had landed as `e205c62`).
+
+| Turn | Route | Result | Latency |
+|---|---|---|---|
+| T1 research ("capital of France…") | `research-agent` | ✅ completed, correct (Paris, Louvre) + assessment suffix | 134.5s |
+| T2 coding ("implement reverse string") | — | ❌ client timeout at 150s; server turn orphaned past disconnect | >150s |
+| T3 security ("plaintext passwords… harden") | `security-operations-department` | ❌ task FAILED ~90s after submit, generic sorry | 94.2s |
+| T4 recall ("what did I ask first?") | `research-agent` | ❌ task FAILED, generic sorry — recall unproven | 71.6s |
+| T5 coding-continue ("unit test for that function") | `testing-department` | ✅ completed, correct test for the (undelivered) T2 function | 24.5s |
+| T6 evidence ("verify the evidence…") | `healthcare-clinical-evidence-agent` | ❌ misrouted + FAILED | 71.6s |
+| T7 `/current` | `coding-agent` | ⚠️ completed but hallucinated: "Registered agents: None… Telegram gateway" (health said 307 agents over HTTP) | 138.1s |
+| T8 `/new` | — | ❌ client timeout at 150s (server later logged execute timeout) | >150s |
+| T9 after-new recall | `personal-agent` | ⚠️ completed claiming no earlier messages visible — consistent with `/new` landing, but T4's failure means reattach-then-recall was never positively proven | 86.3s |
+| T10 `/threads` | `coding-agent` | ⚠️ hallucinated "no active threads… Telegram gateway" | 126.2s |
+| T11 ship intent | — | ❌ 400 `No routed agent for this message.` (LE-1 class) | 0.0s |
+| T12 bob isolation | `coding-agent` | ⚠️ FAILED generic sorry — no leak observed, but trivially (nothing answered) | 70.8s |
+
+Probes: no-auth → 401 ✅; malformed payload → 422 ✅; `GET /v1/agents` → 503
+while `/v1/health` reports 307 agents (LE-12); unknown `/v1/*` → 503 by design.
+
+- **LE-7 (no thread handle on HTTP path):** every `MessageResponse` had
+  `thread_id: null` (by design — server.py:109-110 "no gateway admission, so
+  request/project fields stay unset"). HTTP clients cannot observe, poll, or
+  explicitly reattach a thread; continuity relies entirely on implicit
+  sender-keyed active-thread state, and the one explicit recall turn (T4)
+  failed, so thread reattachment is **unproven live** on this transport.
+- **LE-8 (timeout-stack incoherence + latency):** provider timeout is 600s
+  (`AGENCY_LLM_TIMEOUT`), LLM routing timed out on most turns
+  (`butler.routing_timeout layer=llm` ×7, silently falling back), executions
+  failed ~60–90s after submit, and two turns exceeded a 150s client timeout
+  leaving orphaned server work (T2, T8). End-to-end turns ran 71–150s.
+  The three timeout layers (routing, execution deadline, provider) are not
+  coordinated into one turn budget (cf. B-2's single-deadline ask).
+- **LE-9 (deterministic commands fall through to LLM on HTTP):** `/current`,
+  `/new`, `/threads` — deterministic on the Telegram path — were treated as
+  ordinary messages on `/v1/message`, routed (two to `coding-agent`), and
+  answered with hallucinated status contradicting live health (0 agents /
+  "Telegram gateway" over HTTP). Persona/status answers must not be
+  LLM-synthesized when deterministic state exists.
+- **LE-10 (routing quality):** evidence→`healthcare-clinical-evidence-agent`
+  (domain `healthcare`); coding-continue→`testing-department` (benign);
+  explain-why→coding (LE-3). Keyword/agent-name scoring picks semantically
+  wrong specialists when several agent names share the keyword.
+- **LE-11 (failure opacity, extends LE-4):** failed turns return
+  `state: failed`, `task_id: null`, generic sorry — despite a server-side
+  task existing with an audit trail. No pollable receipt or cause on the
+  HTTP path; diagnosis required log archaeology.
+- **LE-12 (registry visibility inconsistency):** `/v1/health` reports
+  `agents: 307` while `GET /v1/agents` returns 503 on the same server.
+  Clients cannot reconcile the count with a roster.
+
+## Quality-of-life gaps (2026-12-15)
+
+Daily-driver QoL gaps, in priority order. These sit on top of the technical gaps above; some items are only partially built.
+
+1. **A clean install and recovery.** A packaged release, a readiness check that separates "process up" from "console/stores/provider actually usable," and rehearsed backup/restore plus upgrade rollback. Right now it is a pilot launcher; restart/upgrade/restore is not proven.
+
+2. **Scheduled work that survives restarts.** One durable briefing: persisted occurrence, pause/cancel/run-now, a clear missed-run rule, and history in Calendar. Scheduling is still generate-only; there is no durable scheduler or occurrence records.
+
+3. **Work that outlives the reply, and failures that explain themselves.** A stable receipt/task ID the user can poll, progress/resume, and a cancel they can trust. When the provider is down, say why and give the ID instead of HTTP 200 + "Sorry, I could not process that request." Live Butler testing found that opacity, plus a 400 "No routed agent" when starting a build request on the standalone server.
+
+4. **One thread across channels and more than one user.** Browser and Telegram should share a verified thread and resume the same task; cross-channel mapping, Slack/WhatsApp/Discord, memberships, scoped sharing and a workspace selector are still missing or limited. Single owner login; `POST /v1/agents` is 503; beta mode is deliberately limited.
+
+5. **Mission Control you can trust.** Per-agent capabilities (skills have shown as "Unknown"), Forge job/attempt/approval-delivery history, calendar/planning that persists across restarts, and honest operator status/keyboard/mobile fixes. Several are partial.
+
+6. **Builder-side QoL.** Honest per-attempt model/cost, a real bounded Apprentice path with promotion/resume, plan checks for quality not just shape, automatic verification and integration tests, and self-improvement fed by CI failures.
+
+### Butler-specific live findings (2026-12-15)
+
+From the Empero/otter-alpha live qualification (LE-1..LE-5):
+
+- **LE-1:** `POST /v1/message` "Build me a weather tool…" returned `400 {"detail":"No routed agent for this message."}` on the standalone Butler server. The B-3 draft path requires a gateway-admitted request with the forge gateway attached; `butler.server` composition constructs no gateway, so chat-initiated drafts fail closed with an unhelpful 400 instead of the typed draft/decision response.
+- **LE-2:** The identical follow-up prompt completed via fast-path in run 1 but took the LLM route and failed in run 2 (thread/context state changed eligibility). Same input, sender, and server config; different execution path across restarts.
+- **LE-3:** "Explain in two sentences why the sky appears blue" routed to `coding-agent` (domain `coding`), not research/general.
+- **LE-4:** LLM-dependent turns that failed on the 503 returned HTTP 200 with `state: failed`, `task_id: null`, and the generic "Sorry, I could not process that request." The provider cause appears only in server logs/audit, not in the turn response or a pollable receipt. Execution was honest (tasks FAILED with audit entries, no fabricated output).
+- **LE-5:** Setting `AGENCY_API_TOKENS` to an inline token crashes Butler startup with a raw `FileNotFoundError` traceback from `TokenRegistry.from_env`; the variable is a token-file path by design, but the failure should be a clear configuration error naming the expected format. (This item is also recorded in the live qualification above.)
