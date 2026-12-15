@@ -1,5 +1,6 @@
 """Agency workflows (v1): versioned DAG registry and deterministic executor."""
 
+from agency.workflows.dispatch import WorkflowDispatcher
 from agency.workflows.executor import WorkflowExecutor, topological_order
 from agency.workflows.registry import (
     WorkflowDefinition,
@@ -10,6 +11,7 @@ from agency.workflows.registry import (
 
 __all__ = [
     "WorkflowDefinition",
+    "WorkflowDispatcher",
     "WorkflowExecutor",
     "WorkflowRegistry",
     "WorkflowRun",

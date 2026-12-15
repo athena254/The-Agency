@@ -44,6 +44,9 @@ class CapabilityType(str, Enum):
     PROMPT = "prompt"
     TOOL_ADAPTER = "tool_adapter"
     EVALUATION_SUITE = "evaluation_suite"
+    # Reserved, unimplemented in v1: The Agency has no agent-division/team
+    # construct. The resolver rejects AGENT_TEAM refs explicitly; keep this
+    # member so the rejection stays typed rather than a generic unknown type.
     AGENT_TEAM = "agent_team"
     KNOWLEDGE_PACK = "knowledge_pack"
 

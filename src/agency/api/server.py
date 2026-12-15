@@ -41,6 +41,7 @@ import asyncio
 import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 from typing import Annotated, Any
 
 import structlog
@@ -95,6 +96,8 @@ from agency.orchestrator import AgencyOrchestrator
 from agency.risk.engine.engine import RiskEngine
 from agency.risk.engine.models import RiskCategory, RiskModel
 from agency.skills.registry import SkillRegistry, SkillStatus
+from agency.workflows.dispatch import WorkflowDispatcher
+from agency.workflows.registry import WorkflowRegistry
 
 log = structlog.get_logger(__name__)
 
@@ -217,10 +220,45 @@ def _env_agent_request_domains() -> tuple[str, ...]:
     return tuple(dict.fromkeys(part.strip().casefold() for part in raw.split(",") if part.strip()))
 
 
+def _build_workflow_registry() -> WorkflowRegistry:
+    """Build the workflow registry from ``AGENCY_WORKFLOWS_DB`` (default
+    ``data/workflows.db``), following the other store env patterns above."""
+    db_path = _database_path("AGENCY_WORKFLOWS_DB", "data/workflows.db")
+    if db_path != ":memory:":
+        parent = Path(db_path).parent
+        if str(parent) and not parent.exists():
+            parent.mkdir(parents=True, exist_ok=True)
+    return WorkflowRegistry(db_path)
+
+
+def _workflow_published_callback(
+    registry: WorkflowRegistry,
+) -> Callable[[str, str], bool]:
+    """Existence-is-published callback for exact workflow pins (v1).
+
+    ``WorkflowRegistry`` is immutable — ``register`` is publication — so a
+    pinned ``(workflow_id, version)`` that exists is published; anything else
+    (unknown id/version, invalid pin) is not.
+    """
+
+    def is_published(workflow_id: str, version: str) -> bool:
+        try:
+            registry.get(workflow_id, version)
+        except Exception:  # noqa: BLE001 - unverifiable pins fail closed
+            return False
+        return True
+
+    return is_published
+
+
 def _build_requested_agent_service(
-    kernel_registry: Any, runtime_registry: Any
+    kernel_registry: Any,
+    runtime_registry: Any,
+    workflow_registry: WorkflowRegistry | None = None,
 ) -> RequestedAgentService:
     """Compose the requested-agent entrypoint service from the default stores."""
+    if workflow_registry is None:
+        workflow_registry = _build_workflow_registry()
     prompts = PromptRegistry(_database_path("AGENCY_PROMPTS_DB", "data/prompts.db"))
     skills = SkillRegistry(_database_path("AGENCY_SKILL_DB_PATH", "data/skills.db"))
     approver = governor_approver_from_env()
@@ -238,6 +276,7 @@ def _build_requested_agent_service(
         is_skill_published=lambda skill_id, version: (
             skills.get(skill_id, version).status is SkillStatus.PUBLISHED
         ),
+        is_workflow_published=_workflow_published_callback(workflow_registry),
     )
     attestation_store = AttestationStore(
         authorizer=lambda actor, permission: (
@@ -285,6 +324,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     skills_registry: SkillRegistry | None = None
     prompts_registry: PromptRegistry | None = None
     attestation_store: AttestationStore | None = None
+    workflow_registry: WorkflowRegistry | None = None
     primary: BaseException | None = None
     state_names = (
         "task_store",
@@ -307,6 +347,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         "fencing_commit",
         "capability_index",
         "attestation_store",
+        "workflow_registry",
         "agent_intake_finality_verifier",
     )
     for name in state_names:
@@ -377,6 +418,31 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         await orchestrator.start()
         # Dispatcher starts below, after fencing attach + §18b reconcile.
 
+        # Workflow registry (C-2): constructed in the lifespan so the
+        # requested-agent factory can pin registered workflow versions, and
+        # exposed as app.state.workflow_registry. Startup recovery marks
+        # crashed RUNNING recoverable runs INDETERMINATE (resume replays only
+        # replay-safe, not-yet-ok steps; see workflows.dispatch).
+        try:
+            workflow_registry = _build_workflow_registry()
+            application.state.workflow_registry = workflow_registry
+            try:
+                reconciled = WorkflowDispatcher(workflow_registry, {}).reconcile()
+                if reconciled:
+                    log.info("api.startup.workflows_reconciled", count=len(reconciled))
+            except BaseException as exc:  # noqa: BLE001 - startup must not crash
+                log.warning(
+                    "api.startup.workflow_reconcile_failed",
+                    error_type=type(exc).__name__,
+                )
+        except BaseException as exc:  # noqa: BLE001 - startup must not crash
+            workflow_registry = None
+            application.state.workflow_registry = None
+            log.warning(
+                "api.startup.workflow_registry_failed",
+                error_type=type(exc).__name__,
+            )
+
         kernel_registry = getattr(application.state, "agent_registry", None)
         if kernel_registry is None:
             kernel_registry = getattr(application.state, "kernel_registry", None)
@@ -430,7 +496,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             if domains:
                 try:
                     application.state.requested_agent_service = _build_requested_agent_service(
-                        kernel_registry, application.state.runtime_registry
+                        kernel_registry,
+                        application.state.runtime_registry,
+                        workflow_registry=workflow_registry,
                     )
                     attestation_store = getattr(
                         application.state.requested_agent_service, "_attestation_store", None
@@ -537,6 +605,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     prompts_registry.close()
 
             closers.append(close_capability_registries)
+            if workflow_registry is not None:
+                workflows_to_close = workflow_registry
+
+                async def close_workflow_registry() -> None:
+                    workflows_to_close.close()
+
+                closers.append(close_workflow_registry)
             if attestation_store is not None:
                 store_to_close = attestation_store
 
