@@ -145,10 +145,12 @@ function documentedStatus(row: SubsystemRow): CapabilityStatus {
 
 export function SettingsPage() {
   const scope = useScope()
-  const { ownerToken, setOwnerToken, setAuthNotice, workspaceId, setWorkspaceId } = useAuth()
+  const { ownerToken, tokenVerified, setTokenVerified, setOwnerToken, setAuthNotice, workspaceId, setWorkspaceId } = useAuth()
   const [draft, setDraft] = useState(ownerToken ?? '')
+  // Token presence alone is not verification (MC-P1a): start verified only
+  // when the shared auth state says a capabilities fetch already succeeded.
   const [verifyState, setVerifyState] = useState<'idle' | 'verifying' | 'verified' | 'rejected'>(
-    ownerToken ? 'verified' : 'idle',
+    ownerToken && tokenVerified ? 'verified' : 'idle',
   )
   const [visible, setVisible] = useState(false)
   const csrf = useCsrf()
@@ -295,6 +297,7 @@ export function SettingsPage() {
       return
     }
     const previousToken = ownerToken
+    const previousVerified = tokenVerified
     setAuthNotice(null)
     setVerifyState('verifying')
     // fetchCapabilities reads the in-memory bearer from the auth store, so the
@@ -303,6 +306,7 @@ export function SettingsPage() {
     setOwnerToken(candidate)
     try {
       await fetchCapabilities(csrf)
+      setTokenVerified(true)
       setVerifyState('verified')
       // Fresh unlock after a reload: return to the route the owner was on
       // (path only, kept in sessionStorage). Re-verifying an existing token
@@ -313,6 +317,8 @@ export function SettingsPage() {
       }
     } catch {
       setOwnerToken(previousToken)
+      // Restore-on-failure: the previous token keeps its verified state.
+      setTokenVerified(Boolean(previousToken) && previousVerified)
       setVerifyState('rejected')
     }
   }
@@ -455,6 +461,7 @@ export function SettingsPage() {
           {ownerToken ? (
             <button type="button" className="mc-btn mc-btn-danger flex-none" onClick={() => {
               setOwnerToken(null)
+              setTokenVerified(false)
               setDraft('')
               setAuthNotice(null)
               setVerifyState('idle')
@@ -472,7 +479,9 @@ export function SettingsPage() {
                 ? 'Verifying…'
                 : verifyState === 'rejected'
                   ? 'Token rejected'
-                  : 'No token set'}
+                  : ownerToken
+                    ? 'Token set — not verified yet'
+                    : 'No token set'}
           </span>
           <span className="mc-caption">Mode: {capabilities.data?.mode ?? 'not reported'}</span>
         </div>

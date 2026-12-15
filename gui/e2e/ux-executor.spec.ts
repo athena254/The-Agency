@@ -123,9 +123,22 @@ test('the requested recipient and the actual executor stay distinct labels', asy
   expect(handled, 'the "Handled by:" label must always resolve to someone').toMatch(
     /^Handled by:\s*\S/,
   )
-  expect(handled.replace(/^Handled by:\s*/, '').trim(), 'no placeholder executor').not.toMatch(
-    /^(unknown|recipient|n\/a)$/i,
+  // MC-P0 direct-turn honesty: in this direct thread the requested recipient
+  // is the chosen agent, while the actual executor is reported separately —
+  // an explicit unknown when the server sent no executor metadata, never
+  // the author (Owner) or the requested recipient presented as "actual".
+  expect(
+    requested.includes(agent.name) || requested.includes(agent.id),
+    'direct turn: "To:" names the requested agent',
+  ).toBe(true)
+  expect(handled, 'direct turn: author is never claimed as executor').not.toMatch(
+    /Handled by:\s*Owner\b/,
   )
+  if (/Unknown/.test(handled)) {
+    expect(handled, 'direct turn: unknown executor does not claim the recipient ran it').not.toContain(
+      agent.name,
+    )
+  }
   // Distinct labels, not a renamed "To:" line — the executor must never be
   // presented as if it were the chosen recipient.
   expect(handled).not.toBe(requested)

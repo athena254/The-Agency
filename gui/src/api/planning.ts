@@ -241,8 +241,9 @@ export const PLANNING_STATUSES = ['backlog', 'ready', 'in_progress', 'done']
 
 /**
  * Additive executor hints. An owner pilot may publish the agent that actually
- * executed a task separately from the thread creator; prefer that field when
- * a server supplies it and fall back to the creator only as a last resort.
+ * executed a task separately from the thread creator; use that field only
+ * when a server supplies it. The creator (`created_by`) is the requester,
+ * never the actual executor, so it is not a fallback (MC-P0).
  */
 type ExecutorFields = { executor_agent_id?: string | null; executed_by?: string | null }
 
@@ -262,7 +263,6 @@ export function executionGroup(
     observedExecutor?.executor_agent_id ??
     taskExecutor.executed_by ??
     observedExecutor?.executed_by ??
-    observed?.created_by ??
     null
   let group = 'other'
   if (task.cancel_requested && !terminal.includes(state)) group = 'stop'

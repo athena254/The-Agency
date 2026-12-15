@@ -146,7 +146,9 @@ interface ExecutorMessage extends ConversationMessage {
 
 /**
  * Who actually handled a message, kept distinct from the requested recipient.
- * With no executor metadata the honest fallback is the message's real author.
+ * With no executor metadata the honest fallback is an explicit unknown —
+ * never the author or the requested recipient presented as the actual
+ * executor (MC-P0).
  */
 export function executorLabel(
   message: ExecutorMessage,
@@ -159,7 +161,7 @@ export function executorLabel(
   }
   const kind = message.executor_kind?.trim()
   if (kind) return kind.charAt(0).toUpperCase() + kind.slice(1)
-  return authorOf(message, agents, participants).label
+  return 'Unknown — no executor reported'
 }
 
 export function handoffLabel(
