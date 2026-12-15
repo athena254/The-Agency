@@ -224,10 +224,12 @@ class MessageRouter:
         """Pick the best agent for ``message``.
 
         Selection order:
-        1. Highest keyword score among agents whose domain matches
-           :meth:`detect_domain` (or any keyword of their own domain).
-        2. An agent whose domain is ``general``.
-        3. The first registered agent.
+        1. The canonical ``<domain>-agent`` (else best name score) among
+           agents whose domain matches :meth:`detect_domain`.
+        2. A scored specialist whose name score is at least 2 or whose
+           domain is corroborated by the message keywords; a weak winner
+           falls back to the research/general agent.
+        3. An agent whose domain is ``general``, else the first registered.
 
         Raises :exc:`ValueError` if no agents are registered.
         """
@@ -239,10 +241,10 @@ class MessageRouter:
 
         domain = self.detect_domain(message)
         if domain is not None:
-            for agent in agents:
-                if agent.domain.strip().lower() == domain:
-                    self._log.info("router.routed", domain=domain, agent_id=agent.id)
-                    return agent
+            picked = pick_domain_agent(agents, domain, message)
+            if picked is not None:
+                self._log.info("router.routed", domain=domain, agent_id=picked.id)
+                return picked
         # No agent owns the detected domain (or none was detected): score each
         # agent by its own domain keywords plus name/id token overlap, so
         # dynamically-registered agents are reachable without a keyword table.
@@ -252,9 +254,22 @@ class MessageRouter:
             reverse=True,
         )
         best = scored[0]
-        if self._score(best.domain, message) + self._name_score(best, message) > 0:
-            self._log.info("router.routed", domain=best.domain, agent_id=best.id)
-            return best
+        best_name_score = self._name_score(best, message)
+        best_domain_score = self._score(best.domain, message)
+        best_score = best_domain_score + best_name_score
+        if best_score > 0:
+            corroborated = (
+                domain is not None and best.domain.strip().lower() == domain.lower()
+            ) or best_domain_score > 0
+            if best_name_score >= 2 or corroborated:
+                self._log.info("router.routed", domain=best.domain, agent_id=best.id)
+                return best
+            # Weak specialist winner (e.g. a name-score-1 tie): registration
+            # order must not decide. Fall back to the research/general agent.
+            fallback = pick_domain_agent(agents, "general", message)
+            if fallback is not None:
+                self._log.info("router.fallback_general", agent_id=fallback.id)
+                return fallback
 
         for agent in agents:
             if agent.domain.strip().lower() == "general":
@@ -288,4 +303,42 @@ class MessageRouter:
         return score
 
 
-__all__ = ["DOMAIN_KEYWORDS", "FORGE_DRAFT_DOMAIN", "FORGE_RELEASE_DOMAIN", "MessageRouter"]
+def pick_domain_agent(agents: list[Agent], domain: str, message: str = "") -> Agent | None:
+    """Pick the agent for ``domain`` deterministically, order-independent where it matters.
+
+    Preference: the canonical ``<domain>-agent`` id (the seeded identity),
+    else the best name score against ``message`` (ties keep roster order),
+    else the first candidate. The pseudo-domain ``"general"`` maps
+    explicitly to the seeded ``research-agent`` when present, else to a
+    ``general``-domain agent, else to the ``research`` domain.
+    """
+    wanted = domain.strip().lower()
+    if not wanted:
+        return None
+    if wanted == "general":
+        for agent in agents:
+            if agent.id.strip().lower() == "research-agent":
+                return agent
+        candidates = [a for a in agents if a.domain.strip().lower() == "general"]
+        canonical = "general-agent"
+        if not candidates:
+            candidates = [a for a in agents if a.domain.strip().lower() == "research"]
+            canonical = "research-agent"
+    else:
+        candidates = [a for a in agents if a.domain.strip().lower() == wanted]
+        canonical = f"{wanted}-agent"
+    if not candidates:
+        return None
+    for agent in candidates:
+        if agent.id.strip().lower() == canonical:
+            return agent
+    return max(candidates, key=lambda a: MessageRouter._name_score(a, message))
+
+
+__all__ = [
+    "DOMAIN_KEYWORDS",
+    "FORGE_DRAFT_DOMAIN",
+    "FORGE_RELEASE_DOMAIN",
+    "MessageRouter",
+    "pick_domain_agent",
+]
