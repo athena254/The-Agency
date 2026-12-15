@@ -72,9 +72,9 @@ class _Config(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     owner_id: str
     subject_id: str
-    provider: Literal["openai"]
+    provider: Literal["openai", "google"]
     model: str
-    base_url: str
+    base_url: str | None = None
     api_key: SecretStr | None = None
     max_tokens: int = 1024
     temperature: float = 0.2
@@ -559,16 +559,20 @@ def validate(
         else:
             _plain(repo.parent, directory=True)
         OwnerPrincipal(config.owner_id, "local", config.subject_id)
-        LLMDispatchSnapshot(
-            provider=config.provider,
-            model=config.model,
-            base_url=config.base_url,
-            api_key=config.api_key.get_secret_value() if config.api_key else "",
-            max_tokens=config.max_tokens,
-            temperature=config.temperature,
-            timeout=config.timeout,
-            reasoning_effort=config.reasoning_effort,
-        )
+        # The dispatch snapshot is the owner coding-dispatch contract and
+        # only admits openai/echo providers; other providers validate via
+        # the LLMConfig construction below.
+        if config.provider in ("openai", "echo"):
+            LLMDispatchSnapshot(
+                provider=config.provider,
+                model=config.model,
+                base_url=config.base_url or "",
+                api_key=config.api_key.get_secret_value() if config.api_key else "",
+                max_tokens=config.max_tokens,
+                temperature=config.temperature,
+                timeout=config.timeout,
+                reasoning_effort=config.reasoning_effort,
+            )
         provider = LLMConfig(
             provider=ProviderKind(config.provider),
             model=config.model,
