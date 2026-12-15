@@ -170,3 +170,23 @@ async def test_api_lifespan_fails_closed_when_capability_index_fails(
         assert app.state.capability_index is None
         assert app.state.task_manager is not None
     assert app.state.capability_index is None
+
+
+async def test_api_lifespan_constructs_workflow_registry(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    _isolated_lattice: Any,  # type: ignore[no-untyped-def]
+) -> None:
+    from agency.workflows.registry import WorkflowRegistry
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AGENCY_TASKS_DB", str(tmp_path / "tasks.db"))
+    monkeypatch.setenv("AGENCY_MEMORY_DB", ":memory:")
+    monkeypatch.setenv("AGENCY_WORKFLOWS_DB", str(tmp_path / "workflows.db"))
+    monkeypatch.delenv("AGENCY_AGENT_REQUEST_DOMAINS", raising=False)
+
+    app = server_module.create_app()
+    async with server_module.lifespan(app):
+        assert isinstance(app.state.workflow_registry, WorkflowRegistry)
+        assert app.state.workflow_registry.db_path == str(tmp_path / "workflows.db")
+    assert app.state.workflow_registry is None
