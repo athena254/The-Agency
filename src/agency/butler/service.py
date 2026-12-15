@@ -18,7 +18,7 @@ import inspect
 import os
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -33,7 +33,7 @@ from agency.agents.assessment import (
     render_output,
 )
 from agency.agents.executor import ExecutionStatus
-from agency.butler.commands import CommandError, ThreadCommands
+from agency.butler.commands import CommandError, CommandResult, ThreadCommands
 from agency.butler.config import ButlerConfig
 from agency.butler.context import ThreadContextEngine
 from agency.butler.decision import JevDecisionModel, RoutingDecision, TypeSafeJevClient
@@ -157,6 +157,10 @@ class ButlerTurn:
     agent: Agent | None = None
     task_id: str | None = None
     thread_id: str | None = None
+    # LE-7 turn receipt: caller-supplied request id from merged context,
+    # and the thread's workspace (project label) when threaded.
+    request_id: str | None = None
+    project_id: str | None = None
     # Stable state a transport can render/reconnect on: completed, running,
     # uncertain, failed. Set even when the reply deadline expires first.
     receipt_state: str = ""
@@ -598,6 +602,11 @@ class ButlerService:
         if thread_id is not None:
             # Authorize before routing, recalling, executing, or writing anything.
             self.thread_store.get_thread(sender, thread_id)
+        # LE-7 receipt id for every turn kind (command, routed, forge).
+        raw_request_id = merged.get("request_id")
+        request_id = (
+            raw_request_id if isinstance(raw_request_id, str) and raw_request_id.strip() else None
+        )
         started = datetime.now(UTC)
 
         # Deterministic conversation commands run before any routing. They are
@@ -613,9 +622,15 @@ class ButlerService:
         parsed = ThreadCommands.parse(text) if commands_enabled else None
         if parsed is not None:
             command, args = parsed
-            reply = await self._run_command(sender, command, args, started)
+            command_result = await self._run_command(sender, command, args, started)
+            command_thread_id = command_result.thread_id or thread_id
             return ButlerTurn(
-                text=reply, status="command", thread_id=thread_id, receipt_state="completed"
+                text=command_result.text,
+                status="command",
+                thread_id=command_thread_id,
+                receipt_state="completed",
+                request_id=request_id,
+                project_id=self._thread_project_id(sender, command_thread_id),
             )
 
         # Effective thread: an explicit authorized thread_id wins; otherwise a
@@ -631,9 +646,19 @@ class ButlerService:
         # request is decision-required (never drafts, never executes).
         forge_domain = self._router.detect_domain(text)
         if forge_domain == FORGE_RELEASE_DOMAIN:
-            return await self._forge_release_turn(sender, text, thread_id)
+            forge_turn = await self._forge_release_turn(sender, text, thread_id)
+            return replace(
+                forge_turn,
+                request_id=request_id,
+                project_id=self._thread_project_id(sender, forge_turn.thread_id),
+            )
         if forge_domain == FORGE_DRAFT_DOMAIN:
-            return await self._forge_draft_turn(sender, text, thread_id, merged, started)
+            forge_turn = await self._forge_draft_turn(sender, text, thread_id, merged, started)
+            return replace(
+                forge_turn,
+                request_id=request_id,
+                project_id=self._thread_project_id(sender, forge_turn.thread_id),
+            )
 
         engine = self.thread_context_engine if thread_id is not None else None
 
@@ -776,6 +801,8 @@ class ButlerService:
             task_id=task_id,
             thread_id=thread_id,
             receipt_state=receipt_state,
+            request_id=request_id,
+            project_id=self._thread_project_id(sender, thread_id),
         )
 
     async def cancel_task(self, task_id: str, *, principal: str) -> bool:
@@ -1173,14 +1200,29 @@ class ButlerService:
             forge_draft=draft,
         )
 
-    async def _run_command(self, sender: str, command: str, args: str, started: datetime) -> str:
+    def _thread_project_id(self, sender: str, thread_id: str | None) -> str | None:
+        """Project label for a receipt: the thread's workspace, owner-scoped.
+
+        Mirrors the gateway bridge (``gateway/bridge.py``): the label comes
+        from the stored thread, never from caller input. ``None`` when the
+        turn is unthreaded or the thread cannot be resolved for this sender.
+        """
+        if thread_id is None:
+            return None
+        try:
+            return self.thread_store.get_thread(sender, thread_id).workspace_id or None
+        except (KeyError, ValueError):
+            return None
+
+    async def _run_command(
+        self, sender: str, command: str, args: str, started: datetime
+    ) -> CommandResult:
         """Execute a parsed command; errors become user-visible replies."""
         outcome = "ok"
         try:
             command_result = self.commands.execute(sender, command, args)
-            reply = command_result.text
         except CommandError as exc:
-            reply = str(exc)
+            command_result = CommandResult(handled=False, text=str(exc))
             outcome = "error"
         command_code = command if command in {"new", "threads", "switch", "current"} else "unknown"
         await self._audit_append(
@@ -1193,7 +1235,7 @@ class ButlerService:
                 "duration_s": (datetime.now(UTC) - started).total_seconds(),
             },
         )
-        return reply
+        return command_result
 
     async def _maybe_summarize(self, owner: str, thread_id: str) -> None:
         """Compress older turns into the rolling summary (deterministic).

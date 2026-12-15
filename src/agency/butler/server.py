@@ -102,12 +102,14 @@ class MessageResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     response: str
-    agent_id: str
-    agent_name: str
-    domain: str
+    # Agent fields are null on deterministic command turns (no agent ran).
+    agent_id: str | None = None
+    agent_name: str | None = None
+    domain: str | None = None
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    # Structured turn receipt, preserved verbatim by channel adapters. This
-    # route has no gateway admission, so request/project fields stay unset.
+    # Structured turn receipt, preserved verbatim by channel adapters.
+    # request_id echoes the caller's context request_id; project_id is the
+    # thread's workspace when the turn is threaded.
     state: str | None = None
     receipt_state: str | None = None
     task_id: str | None = None
@@ -308,8 +310,21 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
         # One real turn produces the reply and the identity of the agent that
         # actually ran. No second route() call for response metadata: a
         # classifier may be nondeterministic, and the reported agent must be
-        # the executor's.
-        turn = await service.handle_message_turn(payload.message, sender, payload.context)
+        # the executor's. This route is authenticated-only (middleware +
+        # intake_dependency verified the principal and the sender is bound
+        # server-side), so deterministic thread commands are enabled here;
+        # other callers keep the service default (commands off).
+        try:
+            turn = await service.handle_message_turn(
+                payload.message, sender, payload.context, commands_enabled=True
+            )
+        except KeyError:
+            # Unknown/foreign context.thread_id: the service authorizes the
+            # thread before routing or writing, so nothing was appended.
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Thread not found.",
+            ) from None
         log.info(
             "butler.api.message",
             sender=sender,
@@ -317,20 +332,22 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             auth_kind=getattr(request.state, "auth_kind", "unknown"),
             grant_id=getattr(request.state, "grant_id", None),
         )
-        if turn.agent is None:  # commands are not admitted on this endpoint.
+        if turn.agent is None and turn.status != "command":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No routed agent for this message.",
             )
         return MessageResponse(
             response=turn.text,
-            agent_id=turn.agent.id,
-            agent_name=turn.agent.name,
-            domain=turn.agent.domain,
+            agent_id=turn.agent.id if turn.agent is not None else None,
+            agent_name=turn.agent.name if turn.agent is not None else None,
+            domain=turn.agent.domain if turn.agent is not None else None,
             state=turn.receipt_state or turn.status,
             receipt_state=turn.receipt_state or None,
             task_id=turn.task_id,
             thread_id=turn.thread_id,
+            project_id=getattr(turn, "project_id", None),
+            request_id=getattr(turn, "request_id", None),
         )
 
     @application.get(
