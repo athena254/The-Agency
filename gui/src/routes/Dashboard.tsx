@@ -8,7 +8,7 @@ import { fetchObserveOverview as fetchOverview } from '../api/observe'
 import { fetchPlanningItems, failureLabel, type OwnerCapabilities } from '../api/planning'
 import { scopeKey, useScope } from '../components/Butler/queries'
 import { useAuth } from '../stores/auth'
-import { Badge, EmptyState, ErrorBlock, LoadingBlock, Notice, PageHeader } from '../components/ui'
+import { Badge, EmptyState, ErrorBlock, LoadingBlock, Notice, PageHeader, Panel } from '../components/ui'
 import { formatAge, formatDateTime } from '../lib/format'
 import { CapabilitiesPanel, SpendingPanel } from './PilotOverview'
 
@@ -145,12 +145,13 @@ export function DashboardPage() {
     <div className="space-y-5">
       <PageHeader title="Mission control" detail="Owner workspace: connection, work needing a decision, and links into each surface." />
 
-      <section
-        className="mc-panel flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-4"
+      <Panel
+        variant="section"
+        className="flex flex-wrap items-center gap-x-6 gap-y-3"
         aria-label="Runtime status"
       >
         <div>
-          <div className="mc-label">Connection</div>
+          <div className="mc-meta">Connection</div>
           <div className="text-sm text-text-1" aria-live="polite">
             {!token
               ? 'Owner token required'
@@ -168,7 +169,7 @@ export function DashboardPage() {
           </div>
         </div>
         <div>
-          <div className="mc-label">Owner mode</div>
+          <div className="mc-meta">Owner mode</div>
           <div className="text-sm text-text-1">
             {tokenVerified
               ? `Connected · ${capabilities.data?.mode ?? 'mode not reported'}`
@@ -178,7 +179,7 @@ export function DashboardPage() {
           </div>
         </div>
         <div>
-          <div className="mc-label">Butler</div>
+          <div className="mc-meta">Butler</div>
           <div className="text-sm text-text-1">{health.data?.butler ?? 'not reported'}</div>
         </div>
         <div className="ml-auto flex items-center gap-2">
@@ -187,7 +188,7 @@ export function DashboardPage() {
           </button>
           {!token ? <Link className="mc-btn mc-btn-primary" to="/settings">Add owner token</Link> : null}
         </div>
-      </section>
+      </Panel>
 
       <section className="mc-panel" data-testid="needs-attention" aria-label="Needs attention">
         <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
@@ -232,7 +233,7 @@ export function DashboardPage() {
                   <Link className="mc-link text-xs" to={item.href}>{item.title}</Link>
                   <p className="mt-0.5 text-xs text-text-2">{item.reason}</p>
                 </div>
-                <time className="mc-value text-[11px] text-text-3" dateTime={item.at ?? undefined} title={item.at ? formatDateTime(item.at, true) : undefined}>
+                <time className="mc-value mc-text-xs text-text-3" dateTime={item.at ?? undefined} title={item.at ? formatDateTime(item.at, true) : undefined}>
                   {formatAge(item.at)}
                 </time>
               </li>
@@ -251,7 +252,7 @@ export function DashboardPage() {
         <div className="mc-panel overflow-hidden">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
             <h2 className="mc-card-title">Active tasks</h2>
-            <Link className="mc-label hover:text-signal" to="/tasks">view tasks</Link>
+            <Link className="mc-meta hover:text-signal" to="/tasks">view tasks</Link>
           </div>
           {tasks.error ? (
             <div className="p-4"><ErrorBlock detail={failureLabel(tasks.error)} onRetry={() => void tasks.refetch()} /></div>
@@ -269,14 +270,14 @@ export function DashboardPage() {
                 <li key={task.task_id} className="flex items-center gap-3 px-5 py-2.5">
                   <Badge tone="signal">{task.state}</Badge>
                   <Link className="mc-link min-w-0 flex-1 truncate text-xs" to={`/tasks?task=${encodeURIComponent(task.task_id)}`}>{task.request_id}</Link>
-                  <span className="mc-value text-[11px] text-text-3">{formatAge(task.updated_at)}</span>
+                  <span className="mc-value mc-text-xs text-text-3">{formatAge(task.updated_at)}</span>
                 </li>
               ))}
               {activePlanning.map((item) => (
                 <li key={item.id} className="flex items-center gap-3 px-5 py-2.5">
                   <Badge tone="muted">planning</Badge>
                   <Link className="mc-link min-w-0 flex-1 truncate text-xs" to={`/tasks?scope=planning&task=${encodeURIComponent(item.id)}`}>{item.title}</Link>
-                  <span className="mc-value text-[11px] text-text-3">{formatAge(item.updated_at)}</span>
+                  <span className="mc-value mc-text-xs text-text-3">{formatAge(item.updated_at)}</span>
                 </li>
               ))}
             </ul>
@@ -291,7 +292,7 @@ export function DashboardPage() {
         <div className="mc-panel overflow-hidden">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
             <h2 className="mc-card-title">Forge jobs</h2>
-            <Link className="mc-label hover:text-signal" to="/forge">view forge</Link>
+            <Link className="mc-meta hover:text-signal" to="/forge">view forge</Link>
           </div>
           {forge.error ? (
             <div className="p-4"><ErrorBlock detail={failureLabel(forge.error)} onRetry={() => void forge.refetch()} /></div>
@@ -307,7 +308,7 @@ export function DashboardPage() {
                 <li key={job.job_id} className="flex items-center gap-3 px-5 py-2.5">
                   <Badge tone="muted">{job.state}</Badge>
                   <Link className="mc-link min-w-0 flex-1 truncate text-xs" to={`/forge?job=${encodeURIComponent(job.job_id)}`}>{job.title}</Link>
-                  <span className="mc-value text-[11px] text-text-3">{formatAge(job.updated_at)}</span>
+                  <span className="mc-value mc-text-xs text-text-3">{formatAge(job.updated_at)}</span>
                 </li>
               ))}
             </ul>
@@ -324,7 +325,7 @@ export function DashboardPage() {
         <div className="mc-panel overflow-hidden">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
             <h2 className="mc-card-title">Recent threads</h2>
-            <Link className="mc-label hover:text-signal" to="/threads">view threads</Link>
+            <Link className="mc-meta hover:text-signal" to="/threads">view threads</Link>
           </div>
           {!token ? (
             <p className="px-5 py-4 text-xs text-text-3">Sign in to open your threads.</p>
@@ -340,7 +341,7 @@ export function DashboardPage() {
                 <li key={thread.id} className="flex items-center gap-3 px-5 py-2.5">
                   <span className="min-w-0 flex-1 truncate text-xs text-text-1">{thread.title}</span>
                   <Link className="mc-link text-xs" to={`/threads?thread=${encodeURIComponent(thread.id)}`}>Open</Link>
-                  <span className="mc-value text-[11px] text-text-3">{formatAge(thread.updated_at)}</span>
+                  <span className="mc-value mc-text-xs text-text-3">{formatAge(thread.updated_at)}</span>
                 </li>
               ))}
             </ul>
@@ -355,7 +356,7 @@ export function DashboardPage() {
         <div className="mc-panel overflow-hidden">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
             <h2 className="mc-card-title">Evidence</h2>
-            <Link className="mc-label hover:text-signal" to="/evidence">view evidence</Link>
+            <Link className="mc-meta hover:text-signal" to="/evidence">view evidence</Link>
           </div>
           {!overview.data?.evidence.available ? (
             <p className="px-5 py-4 text-xs text-amber">
@@ -373,7 +374,7 @@ export function DashboardPage() {
                 <li key={finding.id} className="flex items-center gap-3 px-5 py-2.5">
                   <span className="min-w-0 flex-1 truncate text-xs text-text-1">{finding.target}</span>
                   <Link className="mc-link text-xs" to="/evidence">Finding</Link>
-                  <span className="mc-value text-[11px] text-text-3">{formatAge(finding.timestamp)}</span>
+                  <span className="mc-value mc-text-xs text-text-3">{formatAge(finding.timestamp)}</span>
                 </li>
               ))}
             </ul>
@@ -387,7 +388,7 @@ export function DashboardPage() {
       </section>
 
       <details className="mc-panel p-5">
-        <summary className="mc-label cursor-pointer">Owner pilot diagnostics</summary>
+        <summary className="mc-meta cursor-pointer">Owner pilot diagnostics</summary>
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
           <CapabilitiesPanel />
           <SpendingPanel />

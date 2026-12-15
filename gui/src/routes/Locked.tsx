@@ -26,7 +26,7 @@ export function LockedPanel({
         {gates.map((gate) => (
           <span
             key={gate}
-            className="flex items-center gap-1.5 rounded-control border border-line bg-ink-1 px-2 py-1 font-mono text-[10.5px] text-text-2"
+            className="flex items-center gap-1.5 rounded-control border border-line bg-ink-1 px-2 py-1 font-mono mc-text-2xs text-text-2"
           >
             <Lock size={10} className="text-amber" aria-hidden="true" />
             {gate}

@@ -160,7 +160,7 @@ export function RunDetailPanel({
               </div>
             ) : null}
             <div className="mt-4 border-t border-line pt-3">
-              <div className="mc-label mb-2">Events ({events.length})</div>
+              <div className="mc-meta mb-2">Events ({events.length})</div>
               {events.length === 0 ? (
                 <EmptyState
                   title="No events yet"
@@ -171,11 +171,11 @@ export function RunDetailPanel({
                   {events.map((event, index) => (
                     <li key={event.id ?? event.sequence ?? index} className="py-2.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="mc-value text-[11px] text-text-3">
+                        <span className="mc-value mc-text-xs text-text-3">
                           #{event.sequence ?? index + 1}
                         </span>
                         {event.kind ? <Badge tone="muted">{event.kind}</Badge> : null}
-                        <span className="mc-value text-[11px] text-text-3">
+                        <span className="mc-value mc-text-xs text-text-3">
                           {formatDateTime(event.created_at ?? null, true)}
                         </span>
                       </div>

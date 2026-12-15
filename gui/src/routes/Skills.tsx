@@ -7,6 +7,7 @@ import {
   EmptyState,
   Notice,
   PageHeader as Header,
+  Panel,
   StateBadge,
 } from '../components/ui'
 import { useAuth } from '../stores/auth'
@@ -102,9 +103,9 @@ function SkillsBody({
   }
   if (!view?.available) {
     return (
-      <div className="mc-panel px-5 py-4">
+      <Panel as="div" variant="section">
         <p className="mc-caption">Registry unavailable: {view?.reason ?? 'not collected'}</p>
-      </div>
+      </Panel>
     )
   }
   if (view.skills.length === 0) {
@@ -130,19 +131,19 @@ function SkillsBody({
           <caption className="sr-only">Skill registry</caption>
           <thead>
             <tr className="border-b border-line">
-              <th scope="col" className="mc-label px-5 py-3 font-normal">
+              <th scope="col" className="mc-meta px-5 py-3 font-normal">
                 Skill
               </th>
-              <th scope="col" className="mc-label px-3 py-3 font-normal">
+              <th scope="col" className="mc-meta px-3 py-3 font-normal">
                 Version
               </th>
-              <th scope="col" className="mc-label px-3 py-3 font-normal">
+              <th scope="col" className="mc-meta px-3 py-3 font-normal">
                 Status
               </th>
-              <th scope="col" className="mc-label px-3 py-3 font-normal">
+              <th scope="col" className="mc-meta px-3 py-3 font-normal">
                 Provenance
               </th>
-              <th scope="col" className="mc-label px-5 py-3 font-normal">
+              <th scope="col" className="mc-meta px-5 py-3 font-normal">
                 Permissions
               </th>
             </tr>
@@ -154,26 +155,26 @@ function SkillsBody({
                   <div className="truncate text-sm text-text-1" title={skill.description}>
                     {skill.name}
                   </div>
-                  <div className="mc-value truncate text-[10.5px] text-text-3">
+                  <div className="mc-value truncate mc-text-2xs text-text-3">
                     {skill.skill_id}
                   </div>
                 </td>
                 <td className="px-3 py-3">
-                  <span className="mc-value text-[11px] text-text-2">{skill.version}</span>
+                  <span className="mc-value mc-text-xs text-text-2">{skill.version}</span>
                 </td>
                 <td className="px-3 py-3">
                   <StateBadge state={skill.status} />
                 </td>
                 <td className="px-3 py-3">
-                  <span className="mc-value text-[11px] text-text-3">{skill.provenance}</span>
+                  <span className="mc-value mc-text-xs text-text-3">{skill.provenance}</span>
                 </td>
                 <td className="px-5 py-3">
                   {skill.permissions.length > 0 ? (
-                    <span className="mc-value text-[11px] text-text-2">
+                    <span className="mc-value mc-text-xs text-text-2">
                       {skill.permissions.length} granted
                     </span>
                   ) : (
-                    <span className="mc-value text-[11px] text-text-3">none</span>
+                    <span className="mc-value mc-text-xs text-text-3">none</span>
                   )}
                 </td>
               </tr>

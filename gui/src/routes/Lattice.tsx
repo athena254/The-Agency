@@ -11,6 +11,7 @@ import {
   fetchProposals,
   GovError,
   parseEnvelope,
+  probeV1Health,
   submitBallot,
   type BallotVerdict,
   type GovernanceProposal,
@@ -18,7 +19,7 @@ import {
 } from '../api/governance'
 import { useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
-import { PageHeader as Header } from '../components/ui'
+import { Notice, PageHeader as Header, Panel } from '../components/ui'
 import { Chip, LoadingBlock, PanelRow, StateChip } from './PilotShared'
 
 /**
@@ -54,7 +55,7 @@ function decisionTone(decision: string): 'green' | 'red' | 'muted' | 'amber' {
 
 function CommandBlock({ children }: { children: ReactNode }) {
   return (
-    <pre className="mc-value mt-2 overflow-x-auto rounded-control border border-line bg-ink-1 px-3 py-2 text-[10.5px] leading-relaxed text-text-2">
+    <pre className="mc-value mt-2 overflow-x-auto rounded-control border border-line bg-ink-1 px-3 py-2 mc-text-2xs leading-relaxed text-text-2">
       {children}
     </pre>
   )
@@ -66,10 +67,10 @@ function GrantGate() {
   const [draft, setDraft] = useState('')
 
   return (
-    <section className="mc-panel px-5 py-4">
+    <Panel variant="section">
       <div className="flex items-center gap-2">
         <KeyRound size={14} className="text-text-3" />
-        <div className="mc-label">Owner read grant</div>
+        <div className="mc-meta">Owner read grant</div>
         <span className="ml-auto">
           {govGrant ? <Chip tone="green">grant set for session</Chip> : <Chip tone="amber">no grant</Chip>}
         </span>
@@ -127,7 +128,7 @@ function GrantGate() {
           </button>
         ) : null}
       </div>
-    </section>
+    </Panel>
   )
 }
 
@@ -135,9 +136,9 @@ function VoteRow({ vote }: { vote: GovernanceVote }) {
   return (
     <li className="px-1 py-2">
       <div className="flex items-center gap-2">
-        <span className="mc-value truncate text-[11px] text-text-2">{vote.voter_id}</span>
+        <span className="mc-value truncate mc-text-xs text-text-2">{vote.voter_id}</span>
         <Chip tone={decisionTone(vote.decision)}>{vote.decision}</Chip>
-        <span className="mc-value ml-auto flex-none text-[10.5px] text-text-3">
+        <span className="mc-value ml-auto flex-none mc-text-2xs text-text-3">
           weight {vote.weight}
         </span>
       </div>
@@ -150,9 +151,9 @@ function VoteRow({ vote }: { vote: GovernanceVote }) {
           ))}
         </ul>
       ) : (
-        <div className="mt-0.5 text-[10.5px] text-text-3">no evidence cited</div>
+        <div className="mt-0.5 mc-text-2xs text-text-3">no evidence cited</div>
       )}
-      <div className="mc-value mt-0.5 text-[10.5px] text-text-3">{vote.timestamp}</div>
+      <div className="mc-value mt-0.5 mc-text-2xs text-text-3">{vote.timestamp}</div>
     </li>
   )
 }
@@ -218,7 +219,7 @@ function BallotComposer({ proposal }: { proposal: GovernanceProposal }) {
         </div>
       </div>
 
-      <div className="mc-label mt-3">Payload to sign — run exactly this, with your key</div>
+      <div className="mc-meta mt-3">Payload to sign — run exactly this, with your key</div>
       <CommandBlock>
         {SIGN_HELPER} consensus-sign-ballot \{'\n'}
         {'  '}--genesis {GENESIS_DEFAULT} \{'\n'}
@@ -226,7 +227,7 @@ function BallotComposer({ proposal }: { proposal: GovernanceProposal }) {
         {'  '}--proposal-id {proposal.proposal_id} \{'\n'}
         {'  '}--decision {decision} --seq {seq} --json
       </CommandBlock>
-      <p className="mt-1 text-[10.5px] text-text-3">
+      <p className="mt-1 mc-text-2xs text-text-3">
         The envelope binds your peer identity, the proposal id, this decision and seq under the
         pinned membership epoch — change any of them and the backend rejects the ballot.
       </p>
@@ -322,10 +323,10 @@ function ProposalCard({ proposal }: { proposal: GovernanceProposal }) {
   return (
     <li className="mc-panel px-5 py-4">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="mc-value text-[11px] text-text-1">{proposal.proposal_id}</span>
+        <span className="mc-value mc-text-xs text-text-1">{proposal.proposal_id}</span>
         <Chip tone="signal">{proposal.proposal_type}</Chip>
         <StateChip state={proposal.status} />
-        <span className="mc-value ml-auto flex-none text-[10.5px] text-text-3">
+        <span className="mc-value ml-auto flex-none mc-text-2xs text-text-3">
           proposer {proposal.proposer_id}
         </span>
       </div>
@@ -348,7 +349,7 @@ function ProposalCard({ proposal }: { proposal: GovernanceProposal }) {
       ) : null}
       {proposal.votes.length > 0 ? (
         <div className="mt-3 border-t border-line pt-2">
-          <div className="mc-label mb-1">Recorded votes and cited evidence</div>
+          <div className="mc-meta mb-1">Recorded votes and cited evidence</div>
           <ul className="divide-y divide-line">
             {proposal.votes.map((vote) => (
               <VoteRow key={`${vote.voter_id}-${vote.timestamp}`} vote={vote} />
@@ -356,7 +357,7 @@ function ProposalCard({ proposal }: { proposal: GovernanceProposal }) {
           </ul>
         </div>
       ) : (
-        <div className="mt-3 text-[10.5px] text-text-3">
+        <div className="mt-3 mc-text-2xs text-text-3">
           No votes recorded on the lattice yet. Peer ballots verified by the authority appear in
           the verdict panel below once cast.
         </div>
@@ -399,7 +400,7 @@ function ProposalsPanel({ grant }: { grant: string }) {
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-semibold text-text-1">Open proposals</h3>
         <div className="flex items-center gap-2">
-          <span className="mc-label">GET /v1/governance/proposals</span>
+          <span className="mc-meta">GET /v1/governance/proposals</span>
           {proposalsQuery.data ? (
             <Chip tone="green">{proposalsQuery.data.proposals.length} open</Chip>
           ) : null}
@@ -434,7 +435,7 @@ function ProposalsPanel({ grant }: { grant: string }) {
               ? proposalsQuery.error.detail
               : String(proposalsQuery.error)}
           </p>
-          <p className="mt-2 text-[10.5px] text-text-3">
+          <p className="mt-2 mc-text-2xs text-text-3">
             Re-mint the grant with <span className="mc-value">consensus-sign-grant</span> using the
             genesis the server runs with, then paste it above.
           </p>
@@ -458,6 +459,15 @@ function ProposalsPanel({ grant }: { grant: string }) {
 
 export function LatticePage() {
   const govGrant = useAuth((s) => s.govGrant)
+  // Probe before any grant/ballot UI: /v1 lives on the main API (:8000), not
+  // on every origin that serves this bundle. When it is not mounted here the
+  // honest state is "unreachable", not a grant form that can only fail.
+  const v1 = useQuery({
+    queryKey: ['gov-v1-health'],
+    queryFn: probeV1Health,
+    retry: false,
+    staleTime: 30_000,
+  })
 
   return (
     <div className="space-y-4">
@@ -466,7 +476,7 @@ export function LatticePage() {
         detail="Governance: open proposals, affected parties, evidence, and real human ballots."
       />
 
-      <div className="mc-panel flex items-start gap-3 px-5 py-4">
+      <Panel as="div" variant="section" className="flex items-start gap-3">
         <ShieldCheck size={15} className="mt-0.5 flex-none text-green" />
         <div className="min-w-0 text-xs leading-relaxed text-text-3">
           <span className="text-text-1">Real ballots only.</span> This panel is a transport and a
@@ -475,10 +485,36 @@ export function LatticePage() {
           It never signs, never defaults a decision, and holds no key material — every ballot is
           explicit human attestation (decision D-06).
         </div>
-      </div>
+      </Panel>
 
-      <GrantGate />
-      {govGrant ? <ProposalsPanel grant={govGrant} /> : null}
+      {v1.isPending ? (
+        <div className="mc-panel" aria-live="polite">
+          <LoadingBlock label="Checking whether the main API is reachable…" />
+        </div>
+      ) : v1.data ? (
+        <>
+          <GrantGate />
+          {govGrant ? <ProposalsPanel grant={govGrant} /> : null}
+        </>
+      ) : (
+        <Panel as="div" variant="section" role="status">
+          <Notice tone="warning">
+            Main API not reachable from this origin — start the main API with{' '}
+            <span className="mc-value">agency start</span> on :8000, or open this page through
+            the dev proxy (vite forwards <span className="mc-value">/v1</span> to :8000). The
+            governance API is not mounted on this origin, so the grant and ballot panels stay
+            hidden until it is.
+          </Notice>
+          <button
+            type="button"
+            className="mc-btn mt-3"
+            onClick={() => void v1.refetch()}
+            disabled={v1.isFetching}
+          >
+            {v1.isFetching ? 'Checking…' : 'Check again'}
+          </button>
+        </Panel>
+      )}
     </div>
   )
 }

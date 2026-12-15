@@ -791,6 +791,17 @@ test('Lattice keeps governance authority distinct from the owner bearer', async 
   await expect(page.getByText(/real ballots only|explicit human attestation/i).first()).toBeVisible()
   await expect(page.getByText(OWNER_TOKEN)).toHaveCount(0)
 
+  // When /v1 is not mounted on this origin (the e2e fixture serves the
+  // bundle without the main API), the page must say so honestly and hide the
+  // grant/ballot UI instead of offering a grant form that can only fail.
+  const health = await page.request.get('/v1/health')
+  if (!health.ok()) {
+    await expect(page.getByText(/Main API not reachable from this origin/)).toBeVisible()
+    await expect(page.getByLabel(/Signed X-Agency-Grant header value/i)).toHaveCount(0)
+    await expect(page.locator('#main-content')).not.toContainText(OWNER_TOKEN)
+    return
+  }
+
   // The owner bearer never unlocks governance: reads need a separately minted
   // signed grant, and a malformed one must yield an explicit refused read.
   await expect(page.getByText('Owner read grant')).toBeVisible()

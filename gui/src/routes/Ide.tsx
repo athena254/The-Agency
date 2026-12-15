@@ -55,9 +55,10 @@ export function IdePage() {
   // While capabilities are still resolving after unlock, stay unavailable
   // rather than briefly looking sendable on a pilot-configured server.
   const locked = !token
+  const pilotMode = capabilities.data?.mode === 'single_owner_pilot'
   const chatUnavailable =
     locked ||
-    capabilities.data?.mode === 'single_owner_pilot' ||
+    pilotMode ||
     Boolean(token && csrf && capabilities.isPending)
   const queryClient = useQueryClient()
   const endRef = useRef<HTMLDivElement | null>(null)
@@ -127,9 +128,9 @@ export function IdePage() {
         <div className="flex items-center justify-between border-b border-line px-5 py-3">
           <div>
             <h2 className="text-sm font-semibold text-text-1">Isolated chat</h2>
-            <div className="mc-label mt-0.5">model-only · no tools · no memory store</div>
+            <div className="mc-meta mt-0.5">model-only · no tools · no memory store</div>
           </div>
-          <span className="mc-value text-[11px] text-text-3">in-session context</span>
+          <span className="mc-value mc-text-xs text-text-3">in-session context</span>
         </div>
 
         {locked ? (
@@ -142,7 +143,7 @@ export function IdePage() {
               to unlock this composer. The token stays in memory for this session only.
             </Notice>
           </div>
-        ) : chatUnavailable ? (
+        ) : chatUnavailable && !pilotMode ? (
           <div className="border-b border-line px-5 py-3">
             <Notice tone="warning">
               Chat is unavailable in this configuration: the owner-pilot runtime disables the
@@ -151,6 +152,19 @@ export function IdePage() {
           </div>
         ) : null}
 
+        {pilotMode ? (
+          <div className="flex flex-1 flex-col items-start justify-center gap-3 px-5 py-6">
+            <Notice tone="warning">
+              This is the legacy isolated chat page. Pilot mode turns it off, so there is
+              nothing to send here. Threads is the chat surface in pilot mode — that is where
+              you talk to the Butler.
+            </Notice>
+            <Link className="mc-btn mc-btn-primary" to="/threads">
+              Go to Threads
+            </Link>
+          </div>
+        ) : (
+          <>
         <div
           className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
           role="log"
@@ -177,7 +191,7 @@ export function IdePage() {
                     }`}
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="mc-label mb-1">{m.role === 'user' ? 'you' : 'Butler'}</div>
+                    <div className="mc-meta mb-1">{m.role === 'user' ? 'you' : 'Butler'}</div>
                     {m.pending ? (
                       <div className="flex items-center gap-2 text-sm text-text-3">
                         <span className="mc-status-dot bg-signal animate-pulse" />
@@ -235,12 +249,14 @@ export function IdePage() {
             </button>
           </div>
         </div>
+          </>
+        )}
       </section>
 
       {/* Context column */}
       <aside className="mc-panel w-full flex-none overflow-y-auto p-5 lg:w-80">
         <h2 className="text-sm font-semibold text-text-1">Last assessment</h2>
-        <div className="mc-label mt-0.5">honest status, not verification</div>
+        <div className="mc-meta mt-0.5">honest status, not verification</div>
         <dl className="mt-4 space-y-3">
           <Row label="Execution">
             <ToneText

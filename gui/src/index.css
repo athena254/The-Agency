@@ -21,7 +21,7 @@
 
   --color-text-1: #e8eef6;
   --color-text-2: #a5b2c2;
-  --color-text-3: #86929f; /* ≥4.5:1 on ink-1/ink-2 — WCAG AA for small text */
+  --color-text-3: #95a3b1; /* ≥4.5:1 on ink-0…ink-4 (5.32:1 worst, ink-4) — WCAG AA small text */
 
   /* Signal — the single accent. Teal reads as "live system", not marketing. */
   --color-signal: #4fd1c5;
@@ -30,8 +30,12 @@
 
   --color-amber: #f0a848;
   --color-green: #4cc38a;
-  --color-red: #e5645f;
-  --color-purple: #9d8cff;
+  /* Red/purple lightened from #e5645f/#9d8cff: their badge tints (10% over
+     ink-2/ink-3 panels) measured 4.64/4.19 and 5.41/4.86 — the red pair
+     failed AA at badge size on raised panels. #f0857f/#ada1ff pass ≥4.5:1
+     on every ink surface, tint included (see contrast measurements). */
+  --color-red: #f0857f;
+  --color-purple: #ada1ff;
 
   --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", "Cascadia Mono", Consolas, monospace;
@@ -61,6 +65,7 @@
 
     --mc-text-2xs: 10.5px;
     --mc-text-xs: 11px;
+    --mc-text-115: 11.5px;
     --mc-text-sm: 12px;
     --mc-text-base: 13px;
     --mc-text-md: 14px;
@@ -204,6 +209,7 @@
   /* Type-token utilities backed by the --mc-text-* scale (no arbitrary px). */
   .mc-text-2xs { font-size: var(--mc-text-2xs); }
   .mc-text-xs { font-size: var(--mc-text-xs); }
+  .mc-text-115 { font-size: var(--mc-text-115); }
   .mc-text-base { font-size: var(--mc-text-base); }
   .mc-text-15 { font-size: var(--mc-text-15); }
 

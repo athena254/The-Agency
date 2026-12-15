@@ -36,6 +36,7 @@ import {
 import { useCsrf } from '../api/pilot'
 import { scopeKey, useScope } from '../components/Butler/queries'
 import { useAuth } from '../stores/auth'
+import { Panel } from '../components/ui'
 import { Chip, LoadingBlock, PanelRow, PilotErrorNote, PilotGate, StateChip } from './PilotShared'
 import { stateTone, type Tone } from '../components/tones'
 
@@ -104,7 +105,7 @@ function LimitSelect({
 }) {
   return (
     <label className="flex items-center gap-1.5">
-      <span className="mc-label">limit</span>
+      <span className="mc-meta">limit</span>
       <select
         className="mc-input w-auto py-1"
         aria-label={label}
@@ -137,14 +138,14 @@ function Section({
   children: ReactNode
 }) {
   return (
-    <section className="mc-panel flex flex-col p-5">
+    <Panel variant="padded" className="flex flex-col">
       <div className="mb-4 flex items-center justify-between gap-3">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
           <Icon size={14} className="text-text-3" /> {title}
         </h3>
         <div className="flex items-center gap-2">
           {action}
-          <span className="mc-label">{endpoint}</span>
+          <span className="mc-meta">{endpoint}</span>
           {state.kind === 'ready' ? <Chip tone="green">available</Chip> : null}
           {state.kind === 'loading' ? <Chip tone="muted">loading</Chip> : null}
           {state.kind === 'error' ? <Chip tone="red">error</Chip> : null}
@@ -164,7 +165,7 @@ function Section({
       ) : (
         children
       )}
-    </section>
+    </Panel>
   )
 }
 
@@ -201,7 +202,7 @@ function OwnerBody({ view }: { view: OwnerView }) {
       </dl>
       {view.threads.length > 0 ? (
         <div className="mt-4 border-t border-line pt-3">
-          <div className="mc-label mb-2">Threads</div>
+          <div className="mc-meta mb-2">Threads</div>
           <ul className="space-y-1">
             {view.threads.map((thread) => (
               <li key={thread.id} className="flex items-center gap-2 text-xs">
@@ -222,7 +223,7 @@ function AgentsBody({ view }: { view: AgentsView }) {
   }
   return (
     <>
-      <div className="mc-value mb-2 text-[11px] text-text-3">
+      <div className="mc-value mb-2 mc-text-xs text-text-3">
         {view.total} agents · {view.revoked} revoked
       </div>
       <ul className="divide-y divide-line">
@@ -234,7 +235,7 @@ function AgentsBody({ view }: { view: AgentsView }) {
                 <span className="truncate text-sm text-text-1">{agent.name}</span>
                 {agent.revoked ? <Chip tone="red">revoked</Chip> : null}
               </div>
-              <div className="mc-value mt-0.5 text-[11px] text-text-3">
+              <div className="mc-value mt-0.5 mc-text-xs text-text-3">
                 {agent.domain} · {agent.trust_level} ·{' '}
                 {agent.runtime_status ?? 'no runtime record'}
               </div>
@@ -249,11 +250,11 @@ function AgentsBody({ view }: { view: AgentsView }) {
               ) : null}
             </div>
             <div className="flex-none text-right">
-              <div className="mc-value text-[11px] text-text-3">
+              <div className="mc-value mc-text-xs text-text-3">
                 failures {agent.consecutive_failures}
               </div>
               {agent.current_task_id ? (
-                <div className="mc-value text-[10.5px] text-text-3">
+                <div className="mc-value mc-text-2xs text-text-3">
                   {agent.current_task_id}
                 </div>
               ) : null}
@@ -276,7 +277,7 @@ function TasksBody({ view }: { view: TasksView }) {
           <FolderKanban size={14} className="flex-none text-text-3" />
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm text-text-1">{task.title}</div>
-            <div className="mc-value text-[11px] text-text-3">
+            <div className="mc-value mc-text-xs text-text-3">
               {task.task_id} · {task.created_by} · {task.message_count} messages
             </div>
           </div>
@@ -297,9 +298,9 @@ function MemoriesBody({ view }: { view: MemoryView }) {
       {view.items.map((item) => (
         <li key={item.id} className="px-1 py-2.5">
           <div className="flex items-center gap-2">
-            <span className="mc-value text-[11px] text-text-3">{item.agent_id}</span>
+            <span className="mc-value mc-text-xs text-text-3">{item.agent_id}</span>
             <Chip tone="signal">{item.tier}</Chip>
-            <span className="mc-value text-[11px] text-text-3">
+            <span className="mc-value mc-text-xs text-text-3">
               importance {item.importance.toFixed(2)}
             </span>
           </div>
@@ -327,7 +328,7 @@ function EvidenceBody({ view }: { view: RiskView }) {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <Chip tone="muted">{view.method}</Chip>
         <Chip tone="amber">heuristic only</Chip>
-        <span className="mc-value text-[11px] text-text-3">
+        <span className="mc-value mc-text-xs text-text-3">
           {view.total} findings · {view.assessed} assessed · max impact{' '}
           {view.max_score === null ? '—' : view.max_score.toFixed(3)}
         </span>
@@ -355,14 +356,14 @@ function EvidenceBody({ view }: { view: RiskView }) {
                 <Chip tone="muted">
                   {finding.strongest_level ?? 'LEVEL_0_HYPOTHESIS'}
                 </Chip>
-                <span className="mc-value ml-auto flex-none text-[11px] text-text-3">
+                <span className="mc-value ml-auto flex-none mc-text-xs text-text-3">
                   {finding.risk_category} · exposure {finding.risk_exposure.toFixed(2)}
                 </span>
               </div>
               <div className="mt-1 text-xs leading-relaxed text-text-2">
                 {finding.evidence}
               </div>
-              <div className="mc-value mt-1 text-[10.5px] text-text-3">
+              <div className="mc-value mt-1 mc-text-2xs text-text-3">
                 {finding.verification_status} · {finding.evidence_count} evidence ·
                 confidence {finding.confidence.toFixed(2)}
               </div>
@@ -387,7 +388,7 @@ function AuditBody({ view }: { view: AuditView }) {
             <div className="truncate text-sm text-text-1">
               {entry.action ?? 'unclassified'}
             </div>
-            <div className="mc-value text-[11px] text-text-3">
+            <div className="mc-value mc-text-xs text-text-3">
               {entry.agent ?? '—'} · {entry.target ?? '—'} · {entry.timestamp ?? '—'}
             </div>
           </div>
@@ -430,7 +431,7 @@ function SkillsBody({ view }: { view: SkillsView }) {
             <div className="mt-1 text-xs leading-relaxed text-text-2">
               {skill.description}
             </div>
-            <div className="mc-value mt-1 text-[10.5px] text-text-3">
+            <div className="mc-value mt-1 mc-text-2xs text-text-3">
               {skill.skill_id} · {skill.provenance}
               {skill.permissions.length > 0 ? ` · ${skill.permissions.join(', ')}` : ''}
             </div>
@@ -554,7 +555,7 @@ export function ObservabilityPage() {
         </button>
       </div>
 
-      <div className="mc-panel flex items-start gap-3 px-5 py-4">
+      <Panel as="div" variant="section" className="flex items-start gap-3">
         <AlertTriangle size={15} className="mt-0.5 flex-none text-amber" />
         <div className="min-w-0 text-xs leading-relaxed text-text-3">
           <span className="text-text-1">Read-only local snapshot.</span> Peer authority is
@@ -568,7 +569,7 @@ export function ObservabilityPage() {
           <Chip tone="muted">peer authority unavailable</Chip>
           <Chip tone="muted">write_controls false</Chip>
         </div>
-      </div>
+      </Panel>
 
       <PilotGate>
         {overview.isLoading ? (
@@ -659,7 +660,7 @@ export function ObservabilityPage() {
               </Section>
             </div>
             <div className="space-y-4">
-              <div className="mc-label">
+              <div className="mc-meta">
                 Direct endpoint views · read-only · no write controls
               </div>
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -761,7 +762,7 @@ export function ObservabilityPage() {
                 </Section>
               </div>
             </div>
-            <div className="mc-label text-right" role="status">
+            <div className="mc-meta text-right" role="status">
               collected {data.collected_at} · read-only · no write controls
             </div>
           </div>
