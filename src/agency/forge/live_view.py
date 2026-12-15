@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -21,6 +22,10 @@ from agency.forge.human_gates import required_human_gates
 MAX_DETAIL_CHARS = 200
 MAX_GATES = 16
 _UNKNOWN = "UNKNOWN"
+# FM-1 settling: a DISPATCHED job whose heartbeat is older than this is
+# shown as SETTLING. Mirrors orchestration.DEFAULT_LEASE_TTL_S; the value is
+# duplicated (no orchestration import here, by design) and injectable.
+DEFAULT_HEARTBEAT_TTL_S = 90.0
 
 _STUCK_BASE = {
     "UNCERTAIN": "uncertain_outcome_unresolved",
@@ -43,6 +48,9 @@ class JobView(BaseModel):
 
     job_id: str = Field(min_length=1)
     state: str = Field(min_length=1)
+    # Derived display label (FM-1): SETTLING for DISPATCHED + stale
+    # heartbeat, otherwise mirrors ``state``. Never a stored JobState.
+    display_state: str = ""
     phases: tuple[PhaseView, ...] = ()
     total_s: float = Field(ge=0)
     cost_usd: float | None = Field(default=None, ge=0)
@@ -100,7 +108,32 @@ def _stuck_reason(record: object, state: str) -> str:
     return base
 
 
-def view_job(record: object) -> JobView:
+def _heartbeat_age_s(record: object, now: datetime | None) -> float | None:
+    """Age of the record's heartbeat, or None if missing/invalid/future."""
+    raw = _read(record, "heartbeat_at", "")
+    parsed: datetime | None = raw if isinstance(raw, datetime) else None
+    if parsed is None and isinstance(raw, str) and raw.strip():
+        try:
+            parsed = datetime.fromisoformat(raw.strip())
+        except ValueError:
+            parsed = None
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    age = (current - parsed).total_seconds()
+    return age if age >= 0 else None
+
+
+def view_job(
+    record: object,
+    *,
+    now: datetime | None = None,
+    heartbeat_ttl_s: float = DEFAULT_HEARTBEAT_TTL_S,
+) -> JobView:
     """Build one read-only view; the record is never modified."""
     job_id = _as_text(_read(record, "job_id", "")) or "unknown"
     state = _as_text(_read(record, "state", "")).upper() or _UNKNOWN
@@ -145,34 +178,63 @@ def view_job(record: object) -> JobView:
         paths = tuple(path for path in raw_paths if isinstance(path, str))
     required = required_human_gates(paths)[:MAX_GATES]
 
+    # FM-1 derived settling label: DISPATCHED with a heartbeat older than
+    # the TTL is settling (started checks may still complete), shown as its
+    # own display label while the stored state stays DISPATCHED.
+    display_state = state
+    stuck_reason = _stuck_reason(record, state)
+    if state == "DISPATCHED":
+        ttl = (
+            heartbeat_ttl_s if heartbeat_ttl_s and heartbeat_ttl_s > 0 else DEFAULT_HEARTBEAT_TTL_S
+        )
+        age = _heartbeat_age_s(record, now)
+        if age is not None and age > ttl:
+            display_state = "SETTLING"
+            caveats.append("settling_heartbeat_age_exceeds_ttl")
+            if not stuck_reason:
+                stuck_reason = "settling: heartbeat age exceeds TTL"[:MAX_DETAIL_CHARS]
+
     return JobView(
         job_id=job_id,
         state=state,
+        display_state=display_state,
         phases=tuple(phases),
         total_s=total_s,
         cost_usd=round(cost_usd, 6) if cost_usd is not None else None,
         gate=gate,
         required_gates=required,
-        stuck_reason=_stuck_reason(record, state),
+        stuck_reason=stuck_reason,
         caveats=tuple(caveats),
     )
 
 
-def build_jobs_view(records: Iterable[object]) -> JobsView:
+def build_jobs_view(
+    records: Iterable[object],
+    *,
+    now: datetime | None = None,
+    heartbeat_ttl_s: float = DEFAULT_HEARTBEAT_TTL_S,
+) -> JobsView:
     """Build a frozen snapshot over injected records without mutating them."""
-    return JobsView(jobs=tuple(view_job(record) for record in records))
+    return JobsView(
+        jobs=tuple(view_job(record, now=now, heartbeat_ttl_s=heartbeat_ttl_s) for record in records)
+    )
 
 
-def render_jobs_view(records: Iterable[object]) -> str:
+def render_jobs_view(
+    records: Iterable[object],
+    *,
+    now: datetime | None = None,
+    heartbeat_ttl_s: float = DEFAULT_HEARTBEAT_TTL_S,
+) -> str:
     """Render the snapshot as human-readable text (for CLI wiring)."""
-    collection = build_jobs_view(records)
+    collection = build_jobs_view(records, now=now, heartbeat_ttl_s=heartbeat_ttl_s)
     lines = [f"Jobs: {len(collection.jobs)}"]
     for job in collection.jobs:
         cost = f"${job.cost_usd:.4f}" if job.cost_usd is not None else "n/a"
         gates = ",".join(job.required_gates) or "-"
         stuck = job.stuck_reason or "-"
         lines.append(
-            f"  {job.job_id}  {job.state:<14} phases={len(job.phases)} "
+            f"  {job.job_id}  {(job.display_state or job.state):<14} phases={len(job.phases)} "
             f"total={job.total_s:.3f}s cost={cost} gate={job.gate or '-'} "
             f"gates={gates} stuck={stuck}"
         )
@@ -183,6 +245,7 @@ def render_jobs_view(records: Iterable[object]) -> str:
 
 
 __all__ = [
+    "DEFAULT_HEARTBEAT_TTL_S",
     "JobView",
     "JobsView",
     "PhaseView",

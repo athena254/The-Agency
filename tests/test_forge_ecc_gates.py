@@ -105,6 +105,26 @@ def test_timeout_is_uncertain_not_success() -> None:
     assert any("inspection" in c for c in report.caveats)
 
 
+def test_slow_gate_is_joined_before_return_and_late_pass_discarded() -> None:
+    # FM-1 settling: a gate that finishes after the timeout verdict is
+    # decided must be joined (settled) before the report returns, and its
+    # late PASS can never overwrite the UNCERTAIN verdict.
+    settled = threading.Event()
+
+    def slow() -> object:
+        threading.Event().wait(0.3)
+        settled.set()
+        return "PASS"
+
+    report = run_parallel_gates({"slow": slow, "fast": _pass}, timeout_s=0.05, review=_pass)
+
+    assert settled.is_set()  # joined before return, not detached after it
+    slow_result = next(r for r in report.results if r.name == "slow")
+    assert slow_result.gate == "UNCERTAIN"
+    assert report.gate == "FAIL"
+    assert "slow" not in report.outcomes
+
+
 def test_raised_gate_exception_is_uncertain() -> None:
     def broken() -> object:
         msg = "secret-value-must-not-leak"

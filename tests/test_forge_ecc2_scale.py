@@ -16,6 +16,7 @@ import copy
 import socket
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import Any
 
@@ -216,6 +217,7 @@ class _Job:
     changed_paths: tuple[str, ...] = ()
     failure_detail: str = ""
     cost_usd: float = 0.0
+    heartbeat_at: str = ""
 
 
 def test_view_reads_state_phases_cost_gates_and_does_not_mutate_record() -> None:
@@ -309,3 +311,36 @@ def test_render_jobs_view_handles_empty_input() -> None:
 
     assert collection.jobs == ()
     assert "Jobs: 0" in text
+
+
+def test_dispatched_stale_heartbeat_shows_settling_label() -> None:
+    # FM-1: DISPATCHED + heartbeat age over TTL is derived SETTLING display
+    # (no new JobState; the stored state stays DISPATCHED).
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    stale = _Job(
+        job_id="s",
+        state="DISPATCHED",
+        heartbeat_at=(now - timedelta(seconds=3600)).isoformat(),
+    )
+    view = view_job(stale, now=now, heartbeat_ttl_s=90.0)
+
+    assert view.state == "DISPATCHED"
+    assert view.display_state == "SETTLING"
+    assert "settling" in view.stuck_reason.lower()
+    assert "SETTLING" in render_jobs_view([stale], now=now, heartbeat_ttl_s=90.0)
+
+
+def test_dispatched_fresh_or_missing_heartbeat_is_not_settling() -> None:
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    fresh = _Job(
+        job_id="f",
+        state="DISPATCHED",
+        heartbeat_at=(now - timedelta(seconds=10)).isoformat(),
+    )
+    missing = _Job(job_id="m", state="DISPATCHED")
+
+    fresh_view = view_job(fresh, now=now, heartbeat_ttl_s=90.0)
+    missing_view = view_job(missing, now=now, heartbeat_ttl_s=90.0)
+
+    assert fresh_view.display_state == "DISPATCHED"
+    assert missing_view.display_state == "DISPATCHED"
