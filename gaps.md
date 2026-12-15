@@ -1350,3 +1350,28 @@ The UI renders those receipts read-only — correct by design.
 merge-time: any UI merge without `npm run build` + committing
 `static/mission-control/` silently serves the old UI. Needs a CI freshness
 check (build + `git diff --exit-code` on the bundle).
+
+**Revamp lanes (2026-12-15, stacked on `ecc/mc-frontend` c4c3e05, unmerged):**
+four specialist lanes implemented the inventory backlog — `ecc/ui-match`
+(approval/delivery envelope unwrap + unavailable reasons, token gates,
+inventories page, forge submit fields, run-detail panel, window labels/polls,
+capabilities truthfulness backend+frontend, dead-export cleanup);
+`ecc/ui-design` (shared `useModalDialog` primitive adopted by Sidebar/
+ConfirmDialog/ThreadVisibility/StartCollaboration/Settings-secret/Tasks
+drawers, shared Tabs/ToggleGroup primitives, Field error association,
+route-change focus + `document.title`, token discipline: 40px controls,
+type-token steps, Panel variants, heading map, labelled scroll-region tables
+with sticky first columns, always-mounted toast live regions, reduced-motion
+spin stop; impeccable detector 0 HIGH; arbitrary text sizes 74→50, remainder
+in untouched pages); `ecc/ui-channels` (human sign-in/out UI, cookie-correct
+workspace client + decoupled queries, members admin, shares list, resources
+browser, channel thread messages + relay composer + ChannelNotice rendering,
+honest in-memory-store copy); `ecc/ui-a11y-specs` (acceptance specs: tabs APG,
+dialog traps, route focus/title, field errors, MC-4 token-switch proof —
+5 fail on base as the revamp contract, MC-4 passes). Merge order when ready:
+`ecc/mc-frontend` → ui-match/ui-design/ui-channels/ui-a11y-specs (expect
+`Forge.tsx`/`Settings.tsx`/`Memories.tsx` overlaps ui-match×ui-design) →
+rebuild + commit the static bundle in the same integration (never merge UI
+source without it). Known pre-existing failure carried on all lanes: axe
+`color-contrast` on `/` at all viewports (baseline-verified) — token contrast
+tuning remains open.
