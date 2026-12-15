@@ -27,6 +27,8 @@ export interface PendingSubmission {
   taskId?: string
   serverState?: string
   error?: string
+  /** Submission was rejected with HTTP 409; the draft text is preserved. */
+  conflict?: boolean
 }
 
 export interface DirectTarget {

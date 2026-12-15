@@ -365,3 +365,136 @@ test('new conversation opens as one modal dialog, focuses its heading, and Escap
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(newButton).toBeFocused()
 })
+
+test('a 409 conflict preserves the draft and Retry resubmits the same text', async ({ page }) => {
+  const title = `E2E conflict ${uniqueId()}`
+  await createThreadViaApi(page, title)
+  await signIn(page)
+  await page.locator(T.launcher).click()
+  await selectThreadInButler(page, title)
+
+  const bodyText = `conflict send ${uniqueId()}`
+  await page.locator(T.window).locator(T.composer).fill(bodyText)
+  let attempts = 0
+  let firstBody: string | null = null
+  await page.route('**/api/pilot/tasks', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    attempts += 1
+    if (attempts === 1) {
+      firstBody = route.request().postData()
+      return route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'conflict' }),
+      })
+    }
+    return route.continue()
+  })
+
+  await page.locator(T.window).locator(T.send).click()
+  await expect(
+    page.locator(T.window).getByText('Another message was still being processed. Try again in a moment.'),
+  ).toBeVisible()
+  // The draft survives the conflict; only a successful send clears it.
+  await expect(page.locator(T.window).locator(T.composer)).toHaveValue(bodyText)
+
+  const second = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/pilot/tasks') && response.request().method() === 'POST',
+  )
+  await page.locator(T.window).getByRole('button', { name: 'Retry', exact: true }).click()
+  const accepted = await second
+  expect([200, 202]).toContain(accepted.status())
+  expect(accepted.request().postData()).toBe(firstBody)
+})
+
+test('DENIED turns render plain-English notices, never the raw error code', async ({ page }) => {
+  const title = `E2E denied ${uniqueId()}`
+  const threadId = await createThreadViaApi(page, title)
+  await signIn(page)
+
+  const taskView = (taskId: string, response: string | null, errorCode: string) => ({
+    request_id: `req-${taskId}`,
+    task_id: taskId,
+    thread_id: threadId,
+    state: 'DENIED',
+    replayed: false,
+    cancel_requested: false,
+    response,
+    assessment: null,
+    error_code: errorCode,
+    uncertain: false,
+    usage: { model_attempts: 0, tool_attempts: 0 },
+    created_at: '2026-12-15T00:00:00Z',
+    updated_at: '2026-12-15T00:00:00Z',
+  })
+  const tasksById: Record<string, ReturnType<typeof taskView>> = {
+    // No backend plain-English response: the humanized quota fallback shows.
+    'denied-task-quota': taskView('denied-task-quota', '', 'quota'),
+    // Backend plain-English response present: it wins over the generic fallback.
+    'denied-task-custom': taskView(
+      'denied-task-custom',
+      'The provider is unavailable right now.',
+      'provider_error',
+    ),
+  }
+  await page.route('**/api/pilot/threads/*/messages*', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    return route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        next_cursor: null,
+        messages: [
+          {
+            id: 'denied-owner-1',
+            thread_id: threadId,
+            role: 'user',
+            content: 'a question that was denied',
+            author_kind: 'owner',
+            created_at: '2026-12-15T00:00:00Z',
+          },
+          {
+            id: 'denied-assistant-quota',
+            thread_id: threadId,
+            role: 'assistant',
+            content: '',
+            author_kind: 'butler',
+            task_id: 'denied-task-quota',
+            created_at: '2026-12-15T00:00:01Z',
+          },
+          {
+            id: 'denied-assistant-custom',
+            thread_id: threadId,
+            role: 'assistant',
+            content: '',
+            author_kind: 'butler',
+            task_id: 'denied-task-custom',
+            created_at: '2026-12-15T00:00:02Z',
+          },
+        ],
+      }),
+    })
+  })
+  await page.route('**/api/pilot/tasks/*', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const taskId = decodeURIComponent(route.request().url().split('/tasks/').at(-1) ?? '')
+    const view = tasksById[taskId]
+    if (!view) return route.continue()
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(view) })
+  })
+
+  await page.locator(T.launcher).click()
+  await selectThreadInButler(page, title)
+  const window = page.locator(T.window)
+  const notices = window.locator('[data-testid="turn-failure-notice"]')
+  await expect(notices).toHaveCount(2)
+  await expect(
+    window.getByText(
+      "The model provider's quota is exhausted — wait for it to reset or switch provider, then send again.",
+    ),
+  ).toBeVisible()
+  await expect(window.getByText('The provider is unavailable right now.')).toBeVisible()
+  // Raw codes are title/aria material only, never primary visible text.
+  await expect(window.getByText('quota', { exact: true })).toHaveCount(0)
+  await expect(window.getByText('provider_error', { exact: true })).toHaveCount(0)
+})
