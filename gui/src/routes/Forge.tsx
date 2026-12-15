@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { RefreshCw, Search } from 'lucide-react'
@@ -40,7 +40,16 @@ import {
   LoadingBlock,
   Notice,
   PageHeader,
+  Panel,
   Row,
+  TabPanel,
+  Tabs,
+  ToggleGroup,
+  FieldError,
+  fieldErrorProps,
+  focusFirstInvalid,
+  parseFieldErrors,
+  type FieldErrors,
 } from '../components/ui'
 import { formatDateTime } from '../lib/format'
 
@@ -171,15 +180,15 @@ function JobRow({
 }) {
   return (
     <tr className="hover:bg-ink-1">
-      <td className="px-4 py-2.5">
-        <button type="button" className="mc-link text-left text-xs" onClick={() => onSelect(job.job_id)}>
+      <td className="mc-sticky-col px-4 py-2.5">
+        <button type="button" className="mc-btn text-left" onClick={() => onSelect(job.job_id)}>
           {job.title || job.job_id.slice(0, 8)}
         </button>
-        <div className="mc-value text-[10.5px] text-text-3">{job.job_id.slice(0, 12)}</div>
+        <div className="mc-value mc-text-2xs text-text-3">{job.job_id.slice(0, 12)}</div>
       </td>
       <td className="px-3 py-2.5 text-xs text-text-2">{stageName ?? 'Stage unavailable'}</td>
       <td className="px-3 py-2.5 text-xs text-text-2">{dash(job.worker ?? job.trace?.worker ?? job.role)}</td>
-      <td className="px-3 py-2.5 mc-value text-[11px] text-text-3">{formatDateTime(job.updated_at, true)}</td>
+      <td className="px-3 py-2.5 mc-value mc-text-xs text-text-3">{formatDateTime(job.updated_at, true)}</td>
       <td className="px-4 py-2.5">
         <Badge tone={job.state === 'UNCERTAIN' || job.state === 'BLOCKED' ? 'amber' : job.state === 'FAILED' ? 'red' : 'muted'}>
           {stateLabel(job.state)}
@@ -394,6 +403,29 @@ export function ForgePage() {
     })
   }
 
+  // Per-field reasons from the submit failure payload (backend field names
+  // mapped to form ids); the ErrorBlock summary below stays as backup.
+  const intakeFormRef = useRef<HTMLFormElement>(null)
+  const submitFieldErrors: FieldErrors = useMemo(() => {
+    if (!submit.error) return {}
+    const parsed = parseFieldErrors(submit.error)
+    const aliases: Record<string, string> = {
+      task: 'work-goal',
+      goal: 'work-goal',
+      title: 'work-title',
+      acceptance: 'work-acceptance',
+      request_id: 'work-request',
+    }
+    const mapped: FieldErrors = {}
+    for (const [field, message] of Object.entries(parsed)) mapped[aliases[field] ?? field] = message
+    return mapped
+  }, [submit.error])
+  useEffect(() => {
+    if (submit.error && Object.keys(submitFieldErrors).length) {
+      window.requestAnimationFrame(() => focusFirstInvalid(intakeFormRef.current))
+    }
+  }, [submit.error, submitFieldErrors])
+
   const selectJob = (id: string) => {
     const next = new URLSearchParams(params)
     next.set('job', id)
@@ -571,7 +603,7 @@ export function ForgePage() {
       </div>
       <ol className="flex flex-wrap items-center gap-2" aria-label="Forge flow">
         {STAGES.map((stage, index) => (
-          <li key={stage} className="mc-label flex items-center gap-2">
+          <li key={stage} className="mc-meta flex items-center gap-2">
             {index > 0 ? <span aria-hidden="true">→</span> : null}
             {stage}
           </li>
@@ -600,20 +632,9 @@ export function ForgePage() {
 
       <section className="mc-panel overflow-hidden" data-testid="forge-queue" aria-label="Forge jobs">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
-          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Forge job groups">
-            {TABS.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.key}
-                className={`mc-btn${tab === item.key ? ' mc-btn-primary' : ''}`}
-                onClick={() => setTab(item.key)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+          {/* Job groups only switch which dataset the table shows — no
+              labelled panels — so this is a pressed toggle group, not tabs. */}
+          <ToggleGroup ariaLabel="Forge job groups" items={TABS} value={tab} onChange={setTab} />
           <form
             className="ml-auto flex items-center gap-2"
             onSubmit={(event) => {
@@ -647,27 +668,27 @@ export function ForgePage() {
               </p>
             ) : null}
             {tab === 'history' ? (
-              <p className="border-b border-line px-4 py-2 mc-label">
+              <p className="border-b border-line px-4 py-2 mc-meta">
                 {showRecent ? 'Recent jobs' : history.isPending ? 'Loading paginated history…' : 'History'}
               </p>
             ) : null}
-            <div className="mc-table-wrap">
+            <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Forge jobs table">
               <table className="w-full text-left">
                 <caption className="sr-only">Forge jobs in {TABS.find((t) => t.key === tab)?.label}</caption>
                 <thead>
                   <tr className="border-b border-line">
-                    <th scope="col" className="mc-label px-4 py-2 font-normal">Job</th>
-                    <th scope="col" className="mc-label px-3 py-2 font-normal">Current stage</th>
-                    <th scope="col" className="mc-label px-3 py-2 font-normal">Worker</th>
-                    <th scope="col" className="mc-label px-3 py-2 font-normal">Updated</th>
-                    <th scope="col" className="mc-label px-4 py-2 font-normal">State</th>
+                    <th scope="col" className="mc-meta mc-sticky-col px-4 py-2 font-normal">Job</th>
+                    <th scope="col" className="mc-meta px-3 py-2 font-normal">Current stage</th>
+                    <th scope="col" className="mc-meta px-3 py-2 font-normal">Worker</th>
+                    <th scope="col" className="mc-meta px-3 py-2 font-normal">Updated</th>
+                    <th scope="col" className="mc-meta px-4 py-2 font-normal">State</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
                   {groups.length ? groups.map((group) => (
                     <Fragment key={group.label}>
                       <tr className="border-b border-line bg-ink-1">
-                        <th scope="colgroup" colSpan={5} className="mc-label px-4 py-1.5 font-normal text-text-2">
+                        <th scope="row" colSpan={5} className="mc-meta px-4 py-1.5 font-normal text-text-2">
                           {group.label} · {group.jobs.length}
                         </th>
                       </tr>
@@ -707,7 +728,7 @@ export function ForgePage() {
       </section>
 
       {selectedId ? (
-        <section className="mc-panel p-5" aria-label="Selected Forge job">
+        <Panel variant="padded" aria-label="Selected Forge job">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h3 className="mc-card-title">Selected job · {selectedId.slice(0, 12)}</h3>
             <button type="button" className="mc-btn" onClick={() => {
@@ -730,21 +751,16 @@ export function ForgePage() {
                 State: {stateLabel(job.state)} · stage:{' '}
                 {stageEvents.length ? stageEvents[stageEvents.length - 1].name : `Stage unavailable (known state ${job.state})`}
               </p>
-              <div className="mt-3 flex flex-wrap gap-1" role="tablist" aria-label="Job detail sections">
-                {JOB_TABS.map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={jobTab === item.key}
-                    className={`mc-btn${jobTab === item.key ? ' mc-btn-primary' : ''}`}
-                    onClick={() => selectJobTab(item.key)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <div className="mt-4" role="tabpanel">
+              <Tabs
+                items={JOB_TABS}
+                value={jobTab}
+                onChange={selectJobTab}
+                idPrefix="forge-job"
+                ariaLabel="Job detail sections"
+                controlsId="forge-job-panel"
+                className="mt-3"
+              />
+              <TabPanel id="forge-job-panel" labelledBy={`forge-job-tab-${jobTab}`} className="mt-4">
                 {jobTab === 'work_order' ? (
                   <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
                     <Row label="Goal" value={job.task || '—'} stacked />
@@ -772,7 +788,7 @@ export function ForgePage() {
                               <span className="mc-caption">Outcome not reported</span>
                             )}
                           </div>
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mc-value text-[11px] text-text-3">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mc-value mc-text-xs text-text-3">
                             <span>Candidate SHA: {dash(attempt.candidate_sha)}</span>
                             {attempt.worktree_ref ? <span>Worktree ref: {attempt.worktree_ref}</span> : null}
                             <span>{dash(attempt.at)}</span>
@@ -793,22 +809,22 @@ export function ForgePage() {
                 {jobTab === 'gates' ? (
                   <>
                     {checkRows.length ? (
-                      <div className="mc-table-wrap">
+                      <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Forge verification checks table">
                         <table className="w-full text-left">
                           <caption className="sr-only">Verification check rows for this job</caption>
                           <thead>
                             <tr className="border-b border-line">
-                              <th scope="col" className="mc-label px-2 py-2 font-normal">Check</th>
-                              <th scope="col" className="mc-label px-2 py-2 font-normal">Result</th>
-                              <th scope="col" className="mc-label px-2 py-2 font-normal">Candidate SHA</th>
-                              <th scope="col" className="mc-label px-2 py-2 font-normal">Time</th>
-                              <th scope="col" className="mc-label px-2 py-2 font-normal">Evidence</th>
+                              <th scope="col" className="mc-meta mc-sticky-col px-2 py-2 font-normal">Check</th>
+                              <th scope="col" className="mc-meta px-2 py-2 font-normal">Result</th>
+                              <th scope="col" className="mc-meta px-2 py-2 font-normal">Candidate SHA</th>
+                              <th scope="col" className="mc-meta px-2 py-2 font-normal">Time</th>
+                              <th scope="col" className="mc-meta px-2 py-2 font-normal">Evidence</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-line">
                             {checkRows.map((check, index) => (
                               <tr key={`${check.name}-${index}`}>
-                                <td className="px-2 py-2 text-xs text-text-1">{check.name}</td>
+                                <td className="mc-sticky-col px-2 py-2 text-xs text-text-1">{check.name}</td>
                                 <td className="px-2 py-2 text-xs">
                                   {check.explicitly_not_run ? (
                                     <Badge tone="muted">Not run</Badge>
@@ -818,8 +834,8 @@ export function ForgePage() {
                                     <span className="mc-caption">Result not reported</span>
                                   )}
                                 </td>
-                                <td className="px-2 py-2 mc-value text-[11px] text-text-2">{dash(check.candidate_sha)}</td>
-                                <td className="px-2 py-2 mc-value text-[11px] text-text-3">{dash(check.at)}</td>
+                                <td className="px-2 py-2 mc-value mc-text-xs text-text-2">{dash(check.candidate_sha)}</td>
+                                <td className="px-2 py-2 mc-value mc-text-xs text-text-3">{dash(check.at)}</td>
                                 <td className="px-2 py-2">
                                   {check.evidence_id ? (
                                     <EvidenceLink id={check.evidence_id} jobId={selectedId} />
@@ -862,7 +878,7 @@ export function ForgePage() {
                       authority route; this console does not expose a sanctioned approval or delivery action.
                     </p>
                     <div className="mc-panel p-3" data-testid="forge-approval">
-                      <div className="mc-label mb-1">Human review</div>
+                      <div className="mc-meta mb-1">Human review</div>
                       {approval?.available === false ? (
                         <Notice tone="warning">Approval unavailable — {approvalReason}</Notice>
                       ) : null}
@@ -884,7 +900,7 @@ export function ForgePage() {
                       )}
                     </div>
                     <div className="mc-panel p-3" data-testid="forge-delivery">
-                      <div className="mc-label mb-1">Delivery</div>
+                      <div className="mc-meta mb-1">Delivery</div>
                       {delivery?.available === false ? (
                         <Notice tone="warning">Delivery unavailable — {deliveryReason}</Notice>
                       ) : null}
@@ -910,13 +926,13 @@ export function ForgePage() {
                     </div>
                   </div>
                 ) : null}
-              </div>
+              </TabPanel>
             </>
           )}
-        </section>
+        </Panel>
       ) : null}
 
-      <section id="forge-intake" className="mc-panel p-5" aria-label="New work order">
+      <Panel id="forge-intake" variant="padded" aria-label="New work order">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div>
             <h3 className="mc-card-title">New work order</h3>
@@ -941,22 +957,26 @@ export function ForgePage() {
             </Notice>
           </div>
         ) : null}
-        <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
+        <form ref={intakeFormRef} className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
           <div>
             <label htmlFor="work-request" className="mc-label mb-1 block">Request ID</label>
-            <input id="work-request" className="mc-input" value={requestId} disabled={locked} onChange={(e) => setRequestId(e.target.value)} />
+            <input id="work-request" className="mc-input" value={requestId} disabled={locked} {...fieldErrorProps('work-request-error', submitFieldErrors['work-request'])} onChange={(e) => setRequestId(e.target.value)} />
+            <FieldError id="work-request-error" message={submitFieldErrors['work-request']} />
           </div>
           <div>
             <label htmlFor="work-title" className="mc-label mb-1 block">Title</label>
-            <input id="work-title" className="mc-input" value={effectiveTitle} disabled={locked} onChange={(e) => setTitle(e.target.value)} />
+            <input id="work-title" className="mc-input" value={effectiveTitle} disabled={locked} {...fieldErrorProps('work-title-error', submitFieldErrors['work-title'])} onChange={(e) => setTitle(e.target.value)} />
+            <FieldError id="work-title-error" message={submitFieldErrors['work-title']} />
           </div>
           <div className="sm:col-span-2">
             <label htmlFor="work-goal" className="mc-label mb-1 block">Task</label>
-            <textarea id="work-goal" aria-label="Task" className="mc-textarea" value={effectiveGoal} disabled={locked} onChange={(e) => setGoal(e.target.value)} placeholder="Describe the bounded change" />
+            <textarea id="work-goal" aria-label="Task" className="mc-textarea" value={effectiveGoal} disabled={locked} {...fieldErrorProps('work-goal-error', submitFieldErrors['work-goal'])} onChange={(e) => setGoal(e.target.value)} placeholder="Describe the bounded change" />
+            <FieldError id="work-goal-error" message={submitFieldErrors['work-goal']} />
           </div>
           <div className="sm:col-span-2">
             <label htmlFor="work-acceptance" className="mc-label mb-1 block">Acceptance criteria (one per line)</label>
-            <textarea id="work-acceptance" className="mc-textarea" value={acceptance} disabled={locked} onChange={(e) => setAcceptance(e.target.value)} />
+            <textarea id="work-acceptance" className="mc-textarea" value={acceptance} disabled={locked} {...fieldErrorProps('work-acceptance-error', submitFieldErrors['work-acceptance'])} onChange={(e) => setAcceptance(e.target.value)} />
+            <FieldError id="work-acceptance-error" message={submitFieldErrors['work-acceptance']} />
           </div>
           <div className="sm:col-span-2">
             <label htmlFor="work-test-paths" className="mc-label mb-1 block">Test paths (one per line)</label>
@@ -1001,22 +1021,22 @@ export function ForgePage() {
         {submitError ? <div className="mt-3"><ErrorBlock detail={submitError} /></div> : null}
         {submit.error ? <div className="mt-3"><ErrorBlock detail={failureLabel(submit.error)} /></div> : null}
         <details className="mt-4 border-t border-line pt-3">
-          <summary className="mc-label cursor-pointer">Metrics and API diagnostics</summary>
+          <summary className="mc-meta cursor-pointer">Metrics and API diagnostics</summary>
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-control border border-line bg-ink-1 px-3 py-2">
-              <div className="mc-label">Total jobs</div>
+              <div className="mc-meta">Total jobs</div>
               <div className="mc-value mt-1 text-sm text-text-1">{metrics.data?.metrics.total_jobs ?? '—'}</div>
             </div>
             <div className="rounded-control border border-line bg-ink-1 px-3 py-2">
-              <div className="mc-label">Passed gates</div>
+              <div className="mc-meta">Passed gates</div>
               <div className="mc-value mt-1 text-sm text-text-1">{metrics.data?.metrics.passed ?? '—'}</div>
             </div>
             <div className="rounded-control border border-line bg-ink-1 px-3 py-2">
-              <div className="mc-label">Blocked</div>
+              <div className="mc-meta">Blocked</div>
               <div className="mc-value mt-1 text-sm text-text-1">{metrics.data?.metrics.blocked ?? '—'}</div>
             </div>
             <div className="rounded-control border border-line bg-ink-1 px-3 py-2">
-              <div className="mc-label">Verdict mix</div>
+              <div className="mc-meta">Verdict mix</div>
               <div className="mc-value mt-1 text-xs text-text-1">
                 {Object.entries(metrics.data?.metrics.verdict_mix ?? {}).map(([k, v]) => `${k}:${v}`).join(', ') || '—'}
               </div>
@@ -1024,7 +1044,7 @@ export function ForgePage() {
           </div>
           <p className="mc-caption mt-2">Caveats: {[...(status.data?.caveats ?? []), ...(metrics.data?.caveats ?? [])].join(', ') || 'none reported'}</p>
         </details>
-      </section>
+      </Panel>
 
       <ConfirmDialog
         open={confirmDispatch}

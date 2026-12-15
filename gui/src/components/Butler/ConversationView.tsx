@@ -16,6 +16,7 @@ import { participantsOf, visibleKind } from './labels'
 import { Transcript } from './Transcript'
 import { Composer } from './Composer'
 import { ThreadVisibility } from './ThreadVisibility'
+import { Badge } from '../ui'
 
 export function ConversationView({
   thread,
@@ -82,7 +83,7 @@ export function ConversationView({
     >
       <div className="flex flex-wrap items-baseline gap-2 border-b border-line px-3 py-2">
         <h2 className="mc-card-title min-w-0 flex-1 truncate">{thread.title}</h2>
-        <span className="mc-badge">{visibleKind(thread)}</span>
+        <Badge>{visibleKind(thread)}</Badge>
         {participants.length ? (
           <span className="mc-caption truncate">{participants.map((p) => p.name).join(', ')}</span>
         ) : null}

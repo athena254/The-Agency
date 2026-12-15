@@ -1,8 +1,9 @@
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, Lock } from 'lucide-react'
+import { Lock } from 'lucide-react'
 import { isPilotAuthFailure, pilotErrorMessage } from '../api/pilot'
+import { Notice } from '../components/ui'
 import { useAuth } from '../stores/auth'
 
 /*
@@ -31,19 +32,7 @@ export function PilotErrorNote({ error }: { error: unknown }) {
   }, [failed, error, setAuthNotice, setOwnerToken])
 
   if (!error) return null
-  return (
-    <div
-      role="alert"
-      className={`flex items-start gap-2 rounded-control border px-3 py-2 text-xs ${
-        failed
-          ? 'border-red/30 bg-red/10 text-red'
-          : 'border-amber/30 bg-amber/10 text-amber'
-      }`}
-    >
-      <AlertTriangle size={13} className="mt-0.5 flex-none" />
-      <span>{pilotErrorMessage(error)}</span>
-    </div>
-  )
+  return <Notice tone={failed ? 'danger' : 'warning'}>{pilotErrorMessage(error)}</Notice>
 }
 
 /**
@@ -59,9 +48,8 @@ export function PilotGate({ children }: { children: ReactNode }) {
       <div className="mc-panel px-5 py-4" role="status">
         <p className="sr-only">This module is locked; no data is shown.</p>
         {notice ? (
-          <div className="mb-3 flex items-start gap-2 rounded-control border border-red/30 bg-red/10 px-3 py-2 text-xs text-red">
-            <AlertTriangle size={13} className="mt-0.5 flex-none" />
-            <span>{notice}</span>
+          <div className="mb-3">
+            <Notice tone="danger">{notice}</Notice>
           </div>
         ) : null}
         <div className="flex items-center gap-3">

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Bot, RefreshCw } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -28,6 +28,9 @@ import {
   LoadingBlock,
   Notice,
   PageHeader,
+  TabPanel,
+  Tabs,
+  ToggleGroup,
   type Tone,
 } from '../components/ui'
 import { formatAge, formatDateTime } from '../lib/format'
@@ -352,19 +355,7 @@ export function AgentsPage() {
     next.set('section', key)
     setParams(next)
   }
-  const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const current = DETAIL_TABS.findIndex((item) => item.key === tab)
-    let next = current
-    if (event.key === 'ArrowRight') next = (current + 1) % DETAIL_TABS.length
-    else if (event.key === 'ArrowLeft') next = (current - 1 + DETAIL_TABS.length) % DETAIL_TABS.length
-    else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = DETAIL_TABS.length - 1
-    else return
-    event.preventDefault()
-    const target = DETAIL_TABS[next]
-    setTab(target.key)
-    window.requestAnimationFrame(() => document.getElementById(`agent-tab-${target.key}`)?.focus())
-  }
+  // Roving-tabindex keyboard handling now lives in the shared Tabs primitive.
   const refresh = () => {
     void roster.refetch()
     if (token) void observe.refetch()
@@ -417,20 +408,13 @@ export function AgentsPage() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-          <div className="flex flex-wrap gap-1" role="group" aria-label="Agent filters">
-            {FILTERS.map((item) => (
-              <button
-                key={item}
-                type="button"
-                className={`mc-btn${filter === item ? ' mc-btn-primary' : ''}`}
-                aria-pressed={filter === item}
-                onClick={() => setFilter(item)}
-              >
-                {item}
-              </button>
-            ))}
-          </div>
-          <span className="mc-value ml-auto text-xs text-text-3" aria-live="polite">
+          <ToggleGroup
+            ariaLabel="Agent filters"
+            items={FILTERS.map((item) => ({ key: item, label: item }))}
+            value={filter}
+            onChange={setFilter}
+          />
+          <span className="mc-value ml-auto text-xs text-text-3">
             {visible.length} of {rows.length}
           </span>
           <button
@@ -470,12 +454,12 @@ export function AgentsPage() {
               <caption className="sr-only">Agent directory with lifecycle and activity</caption>
               <thead>
                 <tr className="border-b border-line">
-                  <th scope="col" className="mc-label px-4 py-2.5 font-normal">Agent</th>
-                  <th scope="col" className="mc-label px-3 py-2.5 font-normal">Lifecycle</th>
-                  <th scope="col" className="mc-label px-3 py-2.5 font-normal">Activity</th>
-                  <th scope="col" className="mc-label px-3 py-2.5 font-normal">Trust</th>
-                  <th scope="col" className="mc-label px-3 py-2.5 font-normal">Last heartbeat</th>
-                  <th scope="col" className="mc-label px-4 py-2.5 font-normal">ID</th>
+                  <th scope="col" className="mc-meta px-4 py-2.5 font-normal">Agent</th>
+                  <th scope="col" className="mc-meta px-3 py-2.5 font-normal">Lifecycle</th>
+                  <th scope="col" className="mc-meta px-3 py-2.5 font-normal">Activity</th>
+                  <th scope="col" className="mc-meta px-3 py-2.5 font-normal">Trust</th>
+                  <th scope="col" className="mc-meta px-3 py-2.5 font-normal">Last heartbeat</th>
+                  <th scope="col" className="mc-meta px-4 py-2.5 font-normal">ID</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -494,7 +478,7 @@ export function AgentsPage() {
                       >
                         <Bot size={14} className="flex-none text-text-3" aria-hidden="true" />
                         <span className="truncate">{row.name}</span>
-                        <span className="mc-value hidden text-[10.5px] text-text-3 sm:inline">
+                        <span className="mc-value hidden mc-text-2xs text-text-3 sm:inline">
                           {row.domain}
                         </span>
                       </button>
@@ -511,16 +495,16 @@ export function AgentsPage() {
                         {row.stale ? <Badge tone="amber">stale snapshot</Badge> : null}
                       </div>
                     </td>
-                    <td className="mc-value px-3 py-2.5 text-[11px] text-text-2">{row.trust}</td>
+                    <td className="mc-value px-3 py-2.5 mc-text-xs text-text-2">{row.trust}</td>
                     <td className="px-3 py-2.5">
                       <span
-                        className="mc-value text-[11px] text-text-3"
+                        className="mc-value mc-text-xs text-text-3"
                         title={row.lastHeartbeat ? formatDateTime(row.lastHeartbeat, true) : undefined}
                       >
                         {formatAge(row.lastHeartbeat)}
                       </span>
                     </td>
-                    <td className="mc-value px-4 py-2.5 text-[11px] text-text-3">{row.id}</td>
+                    <td className="mc-value px-4 py-2.5 mc-text-xs text-text-3">{row.id}</td>
                   </tr>
                 ))}
               </tbody>
@@ -537,7 +521,7 @@ export function AgentsPage() {
               <h3 className="mc-section-title">{selected.name}</h3>
               <p className="mc-caption mt-1">{selected.id} · {selected.domain}</p>
             </div>
-            <button type="button" className="mc-btn min-h-11" onClick={close}>Close details</button>
+            <button type="button" className="mc-btn" onClick={close}>Close details</button>
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2">
@@ -553,16 +537,17 @@ export function AgentsPage() {
           </dl>
 
           <div className="mt-4 border-t border-line pt-3">
-            <div className="flex flex-wrap gap-1" role="tablist" aria-label="Agent detail tabs" onKeyDown={onTabKeyDown}>
-              {DETAIL_TABS.map((item) => (
-                <button key={item.key} id={`agent-tab-${item.key}`} type="button" role="tab" aria-selected={tab === item.key} aria-controls="agent-detail-panel" tabIndex={tab === item.key ? 0 : -1} className={`mc-btn min-h-11${tab === item.key ? ' mc-btn-primary' : ''}`} onClick={() => setTab(item.key)}>
-                  {item.label}
-                </button>
-              ))}
-            </div>
+            <Tabs
+              items={DETAIL_TABS}
+              value={tab}
+              onChange={setTab}
+              idPrefix="agent"
+              ariaLabel="Agent detail tabs"
+              controlsId="agent-detail-panel"
+            />
           </div>
 
-          <div id="agent-detail-panel" role="tabpanel" aria-labelledby={`agent-tab-${tab}`} tabIndex={0} className="mt-4">
+          <TabPanel id="agent-detail-panel" labelledBy={`agent-tab-${tab}`} className="mt-4">
             {tab === 'overview' ? (
               <OverviewTab row={selected} workspaceLabel={workspaceLabel} versionLabel={versionLabel} />
             ) : tab === 'activity' ? (
@@ -570,11 +555,11 @@ export function AgentsPage() {
             ) : (
               <AgentCapabilitiesPanel agentId={selected.id} agentName={selected.name} token={token} sectionKey={sectionKey} payload={agentCaps.data} pending={agentCaps.isPending} error={agentCaps.error} onRetry={() => void agentCaps.refetch()} onSection={setSection} onDraft={() => startDirectMessage(selected.id, selected.name)} />
             )}
-          </div>
+          </TabPanel>
 
           <div className="mt-4 border-t border-line pt-4">
             {directChatEnabled && selected.canMessage === true ? (
-              <button type="button" className="mc-btn mc-btn-primary min-h-11" data-testid="agent-message" onClick={() => startDirectMessage(selected.id, selected.name)}>
+              <button type="button" className="mc-btn mc-btn-primary" data-testid="agent-message" onClick={() => startDirectMessage(selected.id, selected.name)}>
                 Message {selected.name}
               </button>
             ) : (
@@ -624,8 +609,8 @@ function ActivityTab({ row }: { row: Row }) {
       {row.stale ? <Notice tone="warning">Heartbeat snapshot is stale.</Notice> : null}
       <Conversations links={row.links} />
       <div className="flex flex-wrap gap-2 border-t border-line pt-3">
-        <Link className="mc-btn min-h-11" to="/tasks">Open tasks</Link>
-        <Link className="mc-btn min-h-11" to="/threads">Collaboration history</Link>
+        <Link className="mc-btn" to="/tasks">Open tasks</Link>
+        <Link className="mc-btn" to="/threads">Collaboration history</Link>
       </div>
     </div>
   )
@@ -666,7 +651,7 @@ function AgentCapabilitiesPanel({ agentId, agentName, token, sectionKey, payload
                 const available = readCapabilitySection(payload, item.key).available
                 return (
                   <li key={item.key}>
-                    <button type="button" className={`mc-btn min-h-11 w-full justify-start${active ? ' mc-btn-primary' : ''}`} aria-current={active ? 'true' : undefined} onClick={() => onSection(item.key)}>
+                    <button type="button" className={`mc-btn w-full justify-start${active ? ' mc-btn-primary' : ''}`} aria-current={active ? 'true' : undefined} onClick={() => onSection(item.key)}>
                       {item.label}{available ? null : <span className="sr-only"> (unavailable)</span>}
                     </button>
                   </li>
@@ -676,7 +661,7 @@ function AgentCapabilitiesPanel({ agentId, agentName, token, sectionKey, payload
           </nav>
           <div className="min-w-0">
             <label className="sr-only" htmlFor="agent-capability-section-picker">Capability section</label>
-            <select id="agent-capability-section-picker" className="mc-select min-h-11 md:hidden" value={sectionKey} onChange={(event) => onSection(event.target.value as AgentCapabilitySectionKey)}>
+            <select id="agent-capability-section-picker" className="mc-select md:hidden" value={sectionKey} onChange={(event) => onSection(event.target.value as AgentCapabilitySectionKey)}>
               {AGENT_CAPABILITY_SECTIONS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
             </select>
             <CapabilitySectionBody definition={definition} section={readCapabilitySection(payload, sectionKey)} agentId={agentId} onDraft={onDraft} />
@@ -710,10 +695,10 @@ function CapabilitySectionBody({ definition, section, agentId, onDraft }: {
               <caption className="sr-only">{definition.label} effective settings</caption>
               <thead>
                 <tr className="border-b border-line">
-                  <th scope="col" className="mc-label px-3 py-2 font-normal">Setting</th>
-                  <th scope="col" className="mc-label px-3 py-2 font-normal">Effective value</th>
-                  <th scope="col" className="mc-label px-3 py-2 font-normal">Source</th>
-                  <th scope="col" className="mc-label px-3 py-2 font-normal">Action</th>
+                  <th scope="col" className="mc-meta px-3 py-2 font-normal">Setting</th>
+                  <th scope="col" className="mc-meta px-3 py-2 font-normal">Effective value</th>
+                  <th scope="col" className="mc-meta px-3 py-2 font-normal">Source</th>
+                  <th scope="col" className="mc-meta px-3 py-2 font-normal">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -727,7 +712,7 @@ function CapabilitySectionBody({ definition, section, agentId, onDraft }: {
         </>
       )}
       <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
-        {links.map((link) => <Link key={link.to} className="mc-link inline-flex min-h-11 items-center" to={link.to}>{link.label}</Link>)}
+        {links.map((link) => <Link key={link.to} className="mc-link inline-flex items-center" to={link.to}>{link.label}</Link>)}
       </div>
     </article>
   )
@@ -763,9 +748,9 @@ function CapabilityRow({ row, viewSourceHref, onDraft }: {
         {!value ? (
           <span className="mc-caption">Unknown</span>
         ) : action === 'View source' ? (
-          <Link className="mc-link inline-flex min-h-11 items-center" to={viewSourceHref}>View source</Link>
+          <Link className="mc-link inline-flex items-center" to={viewSourceHref}>View source</Link>
         ) : action ? (
-          <button type="button" className="mc-link inline-flex min-h-11 items-center text-left" onClick={onDraft} aria-label={`${action} — draft in Butler; nothing is sent until you send`}>
+          <button type="button" className="mc-btn" onClick={onDraft} aria-label={`${action} — draft in Butler; nothing is sent until you send`}>
             {action}
           </button>
         ) : rawAction ? (

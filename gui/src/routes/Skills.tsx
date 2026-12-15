@@ -45,7 +45,7 @@ export function SkillsPage() {
       </Notice>
 
       <div className="flex items-center justify-end gap-2">
-        <span className="mc-value text-xs text-text-3" aria-live="polite">
+        <span className="mc-value text-xs text-text-3">
           {skills.data?.available ? `${skills.data.total} skills` : ''}
           {skills.data?.truncated ? ' · list truncated' : ''}
         </span>

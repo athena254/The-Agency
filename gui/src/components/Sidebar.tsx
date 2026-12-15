@@ -24,6 +24,7 @@ import {
 import { NavLink } from 'react-router-dom'
 import { api, isAuthRequired, type HealthResponse } from '../api/client'
 import { useAuth } from '../stores/auth'
+import { useModalDialog } from './ui'
 import { WorkspaceSelector } from './Butler/WorkspaceSelector'
 import { scopeKey, useScope } from './Butler/queries'
 
@@ -74,7 +75,7 @@ function NavGroups({ onNavigate }: { onNavigate?: () => void }) {
     <>
       {NAV_GROUPS.map((group) => (
         <div key={group.label} className="mb-4">
-          <div className="mc-label px-2 pb-1.5">{group.label}</div>
+          <div className="mc-meta px-2 pb-1.5">{group.label}</div>
           <ul className="space-y-0.5">
             {group.items.map((item) => (
               <li key={item.to}>
@@ -96,7 +97,7 @@ function NavGroups({ onNavigate }: { onNavigate?: () => void }) {
                   {item.locked ? (
                     <span className="inline-flex items-center gap-1 text-amber">
                       <Lock size={10} aria-hidden="true" />
-                      <span className="mc-label text-amber">{item.gate ?? 'Locked'}</span>
+                      <span className="mc-meta text-amber">{item.gate ?? 'Locked'}</span>
                     </span>
                   ) : null}
                 </NavLink>
@@ -150,10 +151,10 @@ function SidebarContent({
           <Crosshair size={16} className="text-signal-strong" aria-hidden="true" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-semibold tracking-tight text-text-1">
+          <div className="truncate mc-text-base font-semibold tracking-tight text-text-1">
             Mission Control
           </div>
-          <div className="mc-label">Agency Console</div>
+          <div className="mc-meta">Agency Console</div>
         </div>
         {onClose ? (
           <button
@@ -171,21 +172,18 @@ function SidebarContent({
         <NavGroups onNavigate={onNavigate} />
       </nav>
 
-      <div className="border-t border-line px-4 py-3" aria-live="polite">
-        <div className="mc-label">Runtime</div>
+      <div className="border-t border-line px-4 py-3">
+        <div className="mc-meta">Runtime</div>
         <div className="mt-1 flex items-center gap-2 text-xs text-text-2">
           <span className={`mc-status-dot flex-none ${runtime.tone}`} aria-hidden="true" />
           <span className="sr-only">{runtime.label}</span>
           Local prototype
         </div>
-        <div className="mc-value mt-0.5 text-[10.5px] text-text-3">{runtime.text}</div>
+        <div className="mc-value mt-0.5 mc-text-2xs text-text-3">{runtime.text}</div>
       </div>
     </>
   )
 }
-
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const drawerRef = useRef<HTMLElement>(null)
@@ -195,53 +193,10 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     onCloseRef.current = onClose
   }, [onClose])
 
-  useEffect(() => {
-    if (!open) return
-    // Focus management follows the ConfirmDialog pattern: capture the
-    // trigger, move focus into the drawer, trap Tab, inert the background,
-    // and restore focus to the trigger on cleanup (Escape or navigation).
-    const trigger = document.activeElement as HTMLElement | null
-    const drawer = drawerRef.current
-    drawer
-      ?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
-      ?.focus()
-    const inerted: HTMLElement[] = []
-    if (drawer) {
-      for (const sibling of drawer.parentElement?.children ?? []) {
-        if (sibling === drawer || !(sibling instanceof HTMLElement)) continue
-        // The scrim stays clickable so pointer users can dismiss the drawer.
-        if (sibling.classList.contains('mc-overlay')) continue
-        sibling.inert = true
-        inerted.push(sibling)
-      }
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onCloseRef.current()
-        return
-      }
-      if (event.key !== 'Tab' || !drawer) return
-      const focusable = [...drawer.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter(
-        (node) => node.getClientRects().length > 0,
-      )
-      if (focusable.length === 0) return
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      for (const node of inerted) node.inert = false
-      trigger?.focus()
-    }
-  }, [open])
+  // Shared modal discipline: first focusable (Close) takes focus, Tab is
+  // trapped, the shell behind the drawer is inert, Escape closes, and
+  // focus returns to the Open navigation trigger on cleanup.
+  useModalDialog(drawerRef, { active: open, onEscape: () => onCloseRef.current() })
 
   return (
     <>
@@ -296,10 +251,10 @@ export function Topbar({
         <Menu size={16} aria-hidden="true" />
       </button>
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-[15px] font-semibold tracking-tight text-text-1">
+        <h1 className="truncate mc-text-15 font-semibold tracking-tight text-text-1">
           {title}
         </h1>
-        {subtitle ? <div className="mc-label mt-0.5 truncate">{subtitle}</div> : null}
+        {subtitle ? <div className="mc-meta mt-0.5 truncate">{subtitle}</div> : null}
       </div>
       <div className="flex flex-none items-center gap-2">
         <WorkspaceSelector />
@@ -307,7 +262,7 @@ export function Topbar({
           className={`mc-status-dot ${tokenVerified ? 'bg-green' : 'bg-amber'}`}
           aria-hidden="true"
         />
-        <span className="mc-label hidden sm:inline">
+        <span className="mc-meta hidden sm:inline">
           {tokenVerified
             ? 'Owner token · verified'
             : token

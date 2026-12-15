@@ -1,6 +1,6 @@
 /* Who can see a thread, and an explicit confirm step before changing it. */
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ShieldCheck } from 'lucide-react'
 import {
@@ -15,6 +15,7 @@ import { isPilotAuthFailure, pilotErrorMessage, useCsrf } from '../../api/pilot'
 import { PilotError, useAuth } from '../../stores/auth'
 import { useButler } from '../../stores/butler'
 import { scopeKey, useScope, useWorkspaceContext } from './queries'
+import { Badge, useModalDialog } from '../ui'
 import { sharedIds, viewerDescription, visibilityLabel } from './labels'
 
 type Target = 'private' | 'workspace' | 'members'
@@ -42,6 +43,7 @@ export function ThreadVisibility({ thread }: { thread: ConversationThread }) {
   const requestId = useRef(newRequestId())
   const firstChoice = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
 
   const canShare = canShareThread(contextQuery.data)
   const current = visibilityLabel(thread)
@@ -50,19 +52,18 @@ export function ThreadVisibility({ thread }: { thread: ConversationThread }) {
     (id) => context?.members.find((member) => member.id === id)?.name ?? id,
   )
 
-  useEffect(() => {
-    if (!open) return
-    firstChoice.current?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
+  // Shared modal discipline: seed focus on the first visibility choice,
+  // trap Tab, inert the background, Escape (capture phase, so the outer
+  // Butler sheet does not also close) cancels unless busy, and focus
+  // returns to the Change visibility trigger on close.
+  useModalDialog(dialogRef, {
+    active: open,
+    initialFocusRef: firstChoice,
+    onEscape: () => {
       if (busy) return
       setOpen(false)
-      trigger.current?.focus()
-    }
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [open, busy])
+    },
+  })
 
   const openDialog = () => {
     setTarget(targetOf(thread.visibility))
@@ -117,7 +118,7 @@ export function ThreadVisibility({ thread }: { thread: ConversationThread }) {
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-line bg-ink-2 px-3 py-1.5" data-testid="thread-visibility-control">
       <span className="mc-label">Visibility</span>
-      <span className="mc-badge">{current}</span>
+      <Badge>{current}</Badge>
       <span className="mc-caption min-w-0 flex-1 truncate" title={sharedNames.join(', ')}>
         {viewerDescription(thread, context)}
       </span>
@@ -137,16 +138,18 @@ export function ThreadVisibility({ thread }: { thread: ConversationThread }) {
         <div className="fixed inset-0 z-[var(--mc-z-overlay)] flex items-center justify-center p-4">
           <div className="mc-overlay" onClick={() => !busy && setOpen(false)} aria-hidden="true" />
           <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="thread-visibility-title"
+            aria-describedby="thread-visibility-effect"
             data-testid="thread-visibility-dialog"
             className="mc-panel-raised relative z-50 w-full max-w-md space-y-3 p-4 shadow-[var(--mc-shadow-overlay)]"
           >
             <h3 id="thread-visibility-title" className="mc-card-title">
               Change thread visibility
             </h3>
-            <p className="mc-body">Who can see: {viewerDescription(thread, context)}.</p>
+            <p className="mc-body" id="thread-visibility-effect">Who can see: {viewerDescription(thread, context)}.</p>
             <fieldset>
               <legend className="mc-label">New visibility</legend>
               {([

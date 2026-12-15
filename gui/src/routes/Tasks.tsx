@@ -38,7 +38,7 @@ import {
 import { useAuth, pilotRequest } from '../stores/auth'
 import { scopeKey, useRuns, useScope } from '../components/Butler/queries'
 import { useToast } from '../components/toast'
-import { Badge, ConfirmDialog, EmptyState, ErrorBlock, LoadingBlock, Notice } from '../components/ui'
+import { Badge, ConfirmDialog, EmptyState, ErrorBlock, FieldError, LoadingBlock, Notice, ToggleGroup, fieldErrorProps, focusFirstInvalid, parseFieldErrors, useModalDialog, type FieldErrors } from '../components/ui'
 import { RunDetailPanel } from '../components/RunDetailPanel'
 import { formatDateTime } from '../lib/format'
 import { PilotGate } from './PilotShared'
@@ -131,6 +131,8 @@ export function TasksPage() {
   const [draftReviewed, setDraftReviewed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [planFieldErrors, setPlanFieldErrors] = useState<FieldErrors>({})
+  const [reasonFieldError, setReasonFieldError] = useState<string | null>(null)
   const [cancelTarget, setCancelTarget] = useState<BoardCard | null>(null)
   const [pendingMove, setPendingMove] = useState<{ id: string; status: string; label: string } | null>(null)
   const [moveError, setMoveError] = useState<string | null>(null)
@@ -146,6 +148,10 @@ export function TasksPage() {
   const boardRef = useRef<HTMLDivElement>(null)
   const scrollPosition = useRef(0)
   const cardRefs = useRef(new Map<string, HTMLButtonElement>())
+  const taskDetailRef = useRef<HTMLElement>(null)
+  const incomingDetailRef = useRef<HTMLElement>(null)
+  const taskHeadingRef = useRef<HTMLHeadingElement>(null)
+  const incomingHeadingRef = useRef<HTMLHeadingElement>(null)
 
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params)
@@ -362,9 +368,15 @@ export function TasksPage() {
   }
 
   const createPlan = async () => {
-    if (!planTitle.trim()) return
+    if (!planTitle.trim()) {
+      setPlanFieldErrors({ title: 'A title is required to save a planning item.' })
+      setFormError('A title is required to save a planning item.')
+      window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('plan-form')))
+      return
+    }
     setBusy(true)
     setFormError(null)
+    setPlanFieldErrors({})
     try {
       await createPlanningItem(csrf, {
         request_id: crypto.randomUUID(),
@@ -384,6 +396,11 @@ export function TasksPage() {
     } catch (error) {
       handleAuthFailure(error)
       setFormError(failureLabel(error))
+      const parsed = parseFieldErrors(error)
+      if (parsed.title) {
+        setPlanFieldErrors({ title: parsed.title })
+        window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('plan-form')))
+      }
     } finally {
       setBusy(false)
     }
@@ -443,8 +460,33 @@ export function TasksPage() {
     setParam('request', null)
     setDecisionDraft(null)
     setDecisionError(null)
+    setReasonFieldError(null)
     setStaleDecision(null)
   }
+
+  // Drawer focus discipline (non-modal side/full-screen drawers): focus
+  // lands on the heading, Escape closes, and focus returns to the invoking
+  // card / Review button captured by the shared hook. The page behind a
+  // desktop side drawer stays usable, so no inert background or Tab trap.
+  // A nested modal (e.g. cancel ConfirmDialog) owns Escape while open.
+  const drawerEscape = (close: () => void) => () => {
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+    close()
+  }
+  useModalDialog(taskDetailRef, {
+    active: Boolean(selected),
+    initialFocusRef: taskHeadingRef,
+    inertBackground: false,
+    trapTab: false,
+    onEscape: drawerEscape(closeDetail),
+  })
+  useModalDialog(incomingDetailRef, {
+    active: Boolean(selectedIncoming),
+    initialFocusRef: incomingHeadingRef,
+    inertBackground: false,
+    trapTab: false,
+    onEscape: drawerEscape(closeIncoming),
+  })
 
   const applyDecision = async (
     target: { id: string; version: number },
@@ -452,8 +494,14 @@ export function TasksPage() {
     reason: string,
   ) => {
     if (busy) return
+    if (decision !== 'accept' && !reason.trim()) {
+      setReasonFieldError('A reason is required for this decision.')
+      window.requestAnimationFrame(() => document.getElementById('incoming-reason')?.focus())
+      return
+    }
     setBusy(true)
     setDecisionError(null)
+    setReasonFieldError(null)
     try {
       const result = await decideIncoming(csrf, target.id, {
         version: target.version,
@@ -478,6 +526,12 @@ export function TasksPage() {
     } catch (error) {
       handleAuthFailure(error)
       setDecisionError(failureLabel(error))
+      const parsed = parseFieldErrors(error)
+      const reasonMessage = parsed.reason
+      if (reasonMessage) {
+        setReasonFieldError(reasonMessage)
+        window.requestAnimationFrame(() => document.getElementById('incoming-reason')?.focus())
+      }
     } finally {
       setBusy(false)
     }
@@ -540,43 +594,34 @@ export function TasksPage() {
        </div>
 
        <div className="flex flex-wrap items-center gap-2">
-         <div className="flex gap-1" role="group" aria-label="Task scope">
-          {(['execution', 'planning', 'incoming'] as Scope[]).map((item) => (
-            <button
-              key={item}
-              type="button"
-              data-testid={item === 'incoming' ? 'incoming-tab' : undefined}
-              className={`mc-btn${scope === item ? ' mc-btn-primary' : ''}`}
-              aria-pressed={scope === item}
-              onClick={() => {
-                const next = new URLSearchParams(params)
-                if (item === 'execution') next.delete('scope')
-                else next.set('scope', item)
-                if (item === 'incoming') {
-                  next.delete('task')
-                  setNewMode(null)
-                  setMoveError(null)
-                } else next.delete('request')
-                setParams(next)
-              }}
-            >
-              {item === 'execution' ? 'Execution' : item === 'planning' ? 'Planning' : 'Incoming'}
-            </button>
-          ))}
-        </div>
-        {scope === 'incoming' ? null : <div className="flex gap-1" role="group" aria-label="Task layout">
-          {(['board', 'list'] as Layout[]).map((item) => (
-            <button
-              key={item}
-              type="button"
-              className={`mc-btn${layout === item ? ' mc-btn-primary' : ''}`}
-              aria-pressed={layout === item}
-              onClick={() => setParam('view', item === (mobileDefault ? 'list' : 'board') ? null : item)}
-            >
-              {item === 'board' ? 'Board' : 'List'}
-            </button>
-          ))}
-        </div>}
+         <ToggleGroup
+          ariaLabel="Task scope"
+          items={[
+            { key: 'execution', label: 'Execution' },
+            { key: 'planning', label: 'Planning' },
+            { key: 'incoming', label: 'Incoming', testId: 'incoming-tab' },
+          ]}
+          value={scope}
+          onChange={(item) => {
+            const next = new URLSearchParams(params)
+            if (item === 'execution') next.delete('scope')
+            else next.set('scope', item)
+            if (item === 'incoming') {
+              next.delete('task')
+              setNewMode(null)
+              setMoveError(null)
+            } else next.delete('request')
+            setParams(next)
+          }}
+        />
+        {scope === 'incoming' ? null : (
+          <ToggleGroup
+            ariaLabel="Task layout"
+            items={[{ key: 'board', label: 'Board' }, { key: 'list', label: 'List' }]}
+            value={layout}
+            onChange={(item) => setParam('view', item === (mobileDefault ? 'list' : 'board') ? null : item)}
+          />
+        )}
         <button
           type="button"
           className="mc-icon-btn"
@@ -664,10 +709,11 @@ export function TasksPage() {
             </button>
           </div>
           {newMode === 'plan' ? (
-            <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void createPlan() }}>
+            <form id="plan-form" className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void createPlan() }}>
               <div className="sm:col-span-2">
                 <label htmlFor="plan-title" className="mc-label mb-1 block">Title</label>
-                <input id="plan-title" className="mc-input" value={planTitle} onChange={(e) => setPlanTitle(e.target.value)} />
+                <input id="plan-title" className="mc-input" value={planTitle} {...fieldErrorProps('plan-title-error', planFieldErrors.title)} onChange={(e) => { setPlanTitle(e.target.value); setPlanFieldErrors({}) }} />
+                <FieldError id="plan-title-error" message={planFieldErrors.title} />
               </div>
               <div className="sm:col-span-2">
                 <label htmlFor="plan-description" className="mc-label mb-1 block">Description</label>
@@ -709,7 +755,7 @@ export function TasksPage() {
                 </button>
               ) : (
                 <div className="mc-panel-raised p-3">
-                  <div className="mc-label mb-1">Reviewable draft</div>
+                  <div className="mc-meta mb-1">Reviewable draft</div>
                   <p className="whitespace-pre-wrap text-xs text-text-1">{draftMessage}</p>
                   <div className="mt-3 flex gap-2">
                     <button type="button" className="mc-btn mc-btn-primary" disabled={busy} onClick={() => void sendDraft()}>
@@ -768,20 +814,20 @@ export function TasksPage() {
               }
             />
           ) : (
-            <div className="mc-panel mc-table-wrap">
+            <div className="mc-panel mc-table-wrap" tabIndex={0} role="region" aria-label="Incoming requests table">
               <table data-testid="incoming-table" className="w-full text-left">
                 <caption className="sr-only">Incoming work requests awaiting review</caption>
                 <thead>
                   <tr className="border-b border-line">
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Requested by</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Source</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Task class</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Goal</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Proposed destination</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Scope</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Submitted</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal">Decision</th>
-                    <th scope="col" className="mc-label px-2 py-2 font-normal"><span className="sr-only">Review</span></th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Requested by</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Source</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Task class</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Goal</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Proposed destination</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Scope</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Submitted</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal">Decision</th>
+                    <th scope="col" className="mc-meta px-2 py-2 font-normal"><span className="sr-only">Review</span></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -810,7 +856,7 @@ export function TasksPage() {
                       <td className="px-2 py-2">
                         <button
                           type="button"
-                          className="mc-btn min-h-11"
+                          className="mc-btn"
                           aria-label={`Review incoming request ${item.id}`}
                           onClick={() => {
                             setParam('task', null)
@@ -873,7 +919,7 @@ export function TasksPage() {
             <section key={group.key} className="mc-panel overflow-hidden" aria-label={group.label}>
               <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
                 <h3 className="mc-card-title">{group.label}</h3>
-                <span className="mc-label">
+                <span className="mc-meta">
                   {scope === 'execution'
                     ? `Loaded window (up to 100) `
                     : limited
@@ -920,7 +966,7 @@ export function TasksPage() {
                           {card.stopRequested ? <Badge tone="amber">Stop requested</Badge> : null}
                         </div>
                         {card.reason || card.outcome ? (
-                          <p className="mt-1 text-[11px] text-amber">
+                          <p className="mt-1 mc-text-xs text-amber">
                             {card.reason ?? card.outcome}
                           </p>
                         ) : null}
@@ -964,6 +1010,7 @@ export function TasksPage() {
 
       {selected ? (
         <aside
+          ref={taskDetailRef}
           data-testid="task-detail"
           aria-label={`Details for ${selected.title}`}
           className="fixed inset-0 z-40 overflow-y-auto bg-ink-1 p-5 md:inset-y-0 md:left-auto md:right-0 md:w-[min(480px,50vw)] md:border-l md:border-line md:p-4"
@@ -971,7 +1018,7 @@ export function TasksPage() {
           <div className="mc-panel p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="mc-section-title break-words">{selected.title}</h3>
+                <h3 ref={taskHeadingRef} tabIndex={-1} className="mc-section-title break-words">{selected.title}</h3>
                 <p className="mc-caption mt-1">{selected.id} · {selected.type}</p>
               </div>
               <button type="button" className="mc-btn" onClick={closeDetail}>Close details</button>
@@ -1021,14 +1068,14 @@ export function TasksPage() {
             </dl>
 
             <div className="mt-4 border-t border-line pt-4">
-              <div className="mc-label mb-1">{selected.source === 'planning' ? 'Owner notes' : 'Execution output'}</div>
+              <div className="mc-meta mb-1">{selected.source === 'planning' ? 'Owner notes' : 'Execution output'}</div>
               <div className="whitespace-pre-wrap rounded-control border border-line bg-ink-1 px-3 py-2 text-xs text-text-1">
                 {selected.excerpt ?? 'No notes or output reported.'}
               </div>
             </div>
 
             <div className="mt-4 border-t border-line pt-4">
-              <div className="mc-label mb-1">Timeline</div>
+              <div className="mc-meta mb-1">Timeline</div>
               <p className="mc-caption">
                 {planningById.get(selected.id)?.timeline?.length
                   ? planningById.get(selected.id)?.timeline?.map((event) => `${event.at} ${event.summary}`).join(' · ')
@@ -1037,7 +1084,7 @@ export function TasksPage() {
             </div>
 
             <div className="mt-4 border-t border-line pt-4">
-              <div className="mc-label mb-1">Verification (separate from execution)</div>
+              <div className="mc-meta mb-1">Verification (separate from execution)</div>
               {selected.source === 'execution' ? (
                 verification.isPending ? (
                   <LoadingBlock label="Loading verification…" />
@@ -1061,7 +1108,7 @@ export function TasksPage() {
             </div>
 
             <div className="mt-4 border-t border-line pt-4">
-              <div className="mc-label mb-2">Links</div>
+              <div className="mc-meta mb-2">Links</div>
               <ul className="flex flex-wrap gap-3 text-xs">
                 {selected.threadId ? <li><Link className="mc-link" to={`/threads?thread=${encodeURIComponent(selected.threadId)}`}>Thread</Link></li> : null}
                 {selected.threadId && runsAvailable ? <li><Link className="mc-link" to={`/threads?thread=${encodeURIComponent(selected.threadId)}`}>Runs</Link></li> : null}
@@ -1087,7 +1134,7 @@ export function TasksPage() {
 
             {selected.source === 'execution' && runsAvailable && selected.threadId ? (
               <div className="mt-4 border-t border-line pt-4">
-                <div className="mc-label mb-1">Collaboration runs (scoped to this thread)</div>
+                <div className="mc-meta mb-1">Collaboration runs (scoped to this thread)</div>
                 {selectedRuns.isPending ? (
                   <LoadingBlock label="Loading run summaries…" />
                 ) : selectedRuns.error ? (
@@ -1143,6 +1190,7 @@ export function TasksPage() {
 
       {selectedIncoming ? (
         <aside
+          ref={incomingDetailRef}
           data-testid="incoming-detail"
           aria-label={`Incoming request ${selectedIncoming.id}`}
           className="fixed inset-0 z-40 overflow-y-auto bg-ink-1 p-5 md:inset-y-0 md:left-auto md:right-0 md:w-[min(480px,50vw)] md:border-l md:border-line md:p-4"
@@ -1150,12 +1198,12 @@ export function TasksPage() {
           <div className="mc-panel p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="mc-section-title break-words">{selectedIncoming.goal ?? 'Incoming request'}</h3>
+                <h3 ref={incomingHeadingRef} tabIndex={-1} className="mc-section-title break-words">{selectedIncoming.goal ?? 'Incoming request'}</h3>
                 <p className="mc-caption mt-1">
                   {selectedIncoming.id} · {selectedIncoming.work_type ?? 'Task class not reported'}
                 </p>
               </div>
-              <button type="button" className="mc-btn min-h-11" onClick={closeIncoming}>Close details</button>
+              <button type="button" className="mc-btn" onClick={closeIncoming}>Close details</button>
             </div>
 
             <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
@@ -1176,14 +1224,14 @@ export function TasksPage() {
             </dl>
 
             <div className="mt-4 border-t border-line pt-4">
-              <div className="mc-label mb-1">Goal</div>
+              <div className="mc-meta mb-1">Goal</div>
               <p className="whitespace-pre-wrap text-xs text-text-1">{selectedIncoming.goal ?? 'No goal reported.'}</p>
-              <div className="mc-label mb-1 mt-3">Scope</div>
+              <div className="mc-meta mb-1 mt-3">Scope</div>
               <p className="whitespace-pre-wrap text-xs text-text-1">{selectedIncoming.scope ?? 'No scope reported.'}</p>
             </div>
 
             <div className="mt-4 border-t border-line pt-4">
-              <div className="mc-label mb-2">Primary linked work</div>
+              <div className="mc-meta mb-2">Primary linked work</div>
               {primaryDestination(selectedIncoming) ? (
                 <ul className="flex flex-wrap gap-3 text-xs">
                   <li>
@@ -1206,7 +1254,7 @@ export function TasksPage() {
 
             {!selectedIncoming.decision ? (
               <div className="mt-4 border-t border-line pt-4">
-                <div className="mc-label mb-2">Decision</div>
+                <div className="mc-meta mb-2">Decision</div>
                 {canDecideIncoming ? (
                   decisionDraft ? (
                     <div className="mc-panel-raised p-3">
@@ -1217,12 +1265,17 @@ export function TasksPage() {
                         id="incoming-reason"
                         className="mc-textarea"
                         value={decisionReason}
-                        onChange={(event) => setDecisionReason(event.target.value)}
+                        {...fieldErrorProps('incoming-reason-error', reasonFieldError)}
+                        onChange={(event) => {
+                          setDecisionReason(event.target.value)
+                          setReasonFieldError(null)
+                        }}
                       />
+                      <FieldError id="incoming-reason-error" message={reasonFieldError} />
                       <div className="mt-2 flex flex-wrap gap-2">
                         <button
                           type="button"
-                          className="mc-btn mc-btn-primary min-h-11"
+                          className="mc-btn mc-btn-primary"
                           disabled={
                             busy ||
                             (decisionDraft.decision !== 'accept' && !decisionReason.trim())
@@ -1237,7 +1290,7 @@ export function TasksPage() {
                         >
                           {busy ? 'Recording…' : `Confirm ${decisionDraft.decision.replace(/_/g, ' ')}`}
                         </button>
-                        <button type="button" className="mc-btn min-h-11" onClick={() => setDecisionDraft(null)}>
+                        <button type="button" className="mc-btn" onClick={() => setDecisionDraft(null)}>
                           Cancel
                         </button>
                       </div>
@@ -1246,21 +1299,21 @@ export function TasksPage() {
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        className="mc-btn mc-btn-primary min-h-11"
+                        className="mc-btn mc-btn-primary"
                         onClick={() => { setDecisionDraft({ item: selectedIncoming, decision: 'accept' }); setDecisionReason('') }}
                       >
                         Accept
                       </button>
                       <button
                         type="button"
-                        className="mc-btn min-h-11"
+                        className="mc-btn"
                         onClick={() => { setDecisionDraft({ item: selectedIncoming, decision: 'request_clarification' }); setDecisionReason('') }}
                       >
                         Request clarification
                       </button>
                       <button
                         type="button"
-                        className="mc-btn min-h-11"
+                        className="mc-btn"
                         onClick={() => { setDecisionDraft({ item: selectedIncoming, decision: 'decline' }); setDecisionReason('') }}
                       >
                         Decline
@@ -1278,11 +1331,11 @@ export function TasksPage() {
                 <Notice tone="warning">
                   409 — this request changed on the server. Review the refreshed version and reapply; no decision was sent twice.
                   {staleDecision.item?.decision ? null : staleDecision.item ? (
-                    <button type="button" className="mc-btn ml-2 min-h-11" disabled={busy} onClick={() => void reapplyDecision()}>
+                    <button type="button" className="mc-btn ml-2" disabled={busy} onClick={() => void reapplyDecision()}>
                       Reapply decision
                     </button>
                   ) : (
-                    <button type="button" className="mc-btn ml-2 min-h-11" onClick={() => void incoming.refetch()}>
+                    <button type="button" className="mc-btn ml-2" onClick={() => void incoming.refetch()}>
                       Refresh request
                     </button>
                   )}

@@ -64,7 +64,7 @@ export function EvidencePage() {
       </Notice>
 
       <div className="flex items-center justify-end gap-2">
-        <span className="mc-value text-xs text-text-3" aria-live="polite">
+        <span className="mc-value text-xs text-text-3">
           {view?.available
             ? `${view.total} findings · ${view.assessed} assessed · max impact ${
                 view.max_score === null ? '—' : view.max_score.toFixed(3)

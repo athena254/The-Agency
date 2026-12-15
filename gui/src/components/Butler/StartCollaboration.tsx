@@ -1,6 +1,6 @@
 /* Bounded multi-agent run request for group threads (server-backed only). */
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { AlertTriangle, Users } from 'lucide-react'
 import {
   availabilityReason,
@@ -10,6 +10,7 @@ import {
 } from '../../api/conversation'
 import { useCsrf } from '../../api/pilot'
 import { useAuth } from '../../stores/auth'
+import { useModalDialog } from '../ui'
 
 export function StartCollaboration({
   threadId,
@@ -28,19 +29,15 @@ export function StartCollaboration({
   const [error, setError] = useState<string | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const goalInput = useRef<HTMLInputElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (!open) return
-    goalInput.current?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false)
-        trigger.current?.focus()
-      }
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [open])
+  // Shared modal discipline: seed focus on the goal field, trap Tab, inert
+  // the background, Escape cancels, focus returns to the trigger.
+  useModalDialog(dialogRef, {
+    active: open,
+    initialFocusRef: goalInput,
+    onEscape: () => setOpen(false),
+  })
 
   const start = async () => {
     if (!goal.trim() || ids.length < 2 || busy) return
@@ -82,12 +79,13 @@ export function StartCollaboration({
         <div className="fixed inset-0 z-[var(--mc-z-overlay)] flex items-center justify-center p-4">
           <div className="mc-overlay" onClick={() => !busy && setOpen(false)} aria-hidden="true" />
           <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
-            aria-label="Start collaboration"
+            aria-labelledby="start-collaboration-title"
             className="mc-panel-raised relative z-50 w-full max-w-md space-y-3 p-4 shadow-[var(--mc-shadow-overlay)]"
           >
-            <h3 className="mc-card-title">Start collaboration</h3>
+            <h3 id="start-collaboration-title" className="mc-card-title">Start collaboration</h3>
             <div>
               <label className="mc-label mb-1 block" htmlFor={`collab-goal-${threadId}`}>
                 Goal

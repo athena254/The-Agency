@@ -58,7 +58,7 @@ function RunStrip({ threadId, poll }: { threadId: string; poll: boolean }) {
         {activeRun(run) && !run.stop_requested && token && csrf ? (
           <button
             type="button"
-            className="mc-btn ml-auto min-h-11"
+            className="mc-btn ml-auto"
             disabled={stop.isPending}
             aria-busy={stop.isPending}
             onClick={() => stop.mutate()}

@@ -28,7 +28,14 @@ import {
   LoadingBlock,
   Notice,
   PageHeader as Header,
+  Panel,
   Row,
+  ToggleGroup,
+  FieldError,
+  fieldErrorProps,
+  focusFirstInvalid,
+  parseFieldErrors,
+  type FieldErrors,
   type Tone,
 } from '../components/ui'
 import { formatAge, formatDateTime } from '../lib/format'
@@ -160,6 +167,7 @@ export function MemoriesPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const [proposal, setProposal] = useState(EMPTY_PROPOSAL)
   const [proposalError, setProposalError] = useState<string | null>(null)
+  const [proposalFieldErrors, setProposalFieldErrors] = useState<FieldErrors>({})
   const [bundle, setBundle] = useState<ExportBundle | null>(null)
 
   const active = TABS.find((entry) => entry.id === tab) ?? TABS[0]
@@ -217,8 +225,26 @@ export function MemoriesPage() {
       setNotice(`Proposal saved: ${result.record_id}`)
       setProposal(EMPTY_PROPOSAL)
       setProposalError(null)
+      setProposalFieldErrors({})
     },
-    onError: (error) => setProposalError(memoryReason(error)),
+    onError: (error) => {
+      setProposalError(memoryReason(error))
+      const parsed = parseFieldErrors(error)
+      const aliases: Record<string, string> = {
+        title: 'title',
+        body_md: 'body_md',
+        kind: 'kind',
+        target_scope: 'target_scope',
+        source_refs: 'refs',
+        refs: 'refs',
+      }
+      const mapped: FieldErrors = {}
+      for (const [field, message] of Object.entries(parsed)) mapped[aliases[field] ?? field] = message
+      if (Object.keys(mapped).length) {
+        setProposalFieldErrors(mapped)
+        window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('memory-proposal-form')))
+      }
+    },
   })
 
   interface CorrectionInput {
@@ -305,19 +331,33 @@ export function MemoriesPage() {
     setSubmitted(term.trim())
   }
 
+  const clearProposalField = (key: string) =>
+    setProposalFieldErrors((prev) => {
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+
   function submitProposal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const local: FieldErrors = {}
+    if (!proposal.title.trim()) local.title = 'A title is required.'
+    if (!proposal.body_md.trim()) local.body_md = 'A body is required.'
     const refs = parseRefs(proposal.refs)
-    if (refs === null) {
-      setProposalError('Source refs must be kind:id, separated by commas.')
+    if (refs === null) local.refs = 'Source refs must be kind:id, separated by commas.'
+    if (Object.keys(local).length) {
+      setProposalFieldErrors(local)
+      setProposalError(Object.values(local)[0])
+      window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('memory-proposal-form')))
       return
     }
+    setProposalFieldErrors({})
     propose.mutate({
       request_id: newRequestId('propose'),
       kind: proposal.kind,
       title: proposal.title.trim(),
       body_md: proposal.body_md,
-      source_refs: refs,
+      source_refs: refs!,
       target_scope: proposal.target_scope,
     })
   }
@@ -331,6 +371,7 @@ export function MemoriesPage() {
       refs: `source:${record.record_id}`,
     })
     setProposalError(null)
+    setProposalFieldErrors({})
     document.getElementById('memory-proposal-title')?.focus()
   }
 
@@ -338,6 +379,7 @@ export function MemoriesPage() {
   const canRevise = Boolean(record?.available_actions.includes('revise'))
   const canWithdraw = Boolean(record?.available_actions.includes('withdraw'))
   const syncError = revise.error ?? withdraw.error
+  const correctionFieldErrors: FieldErrors = revise.error ? parseFieldErrors(revise.error) : {}
   const countLabel = listing.data
     ? `${items.length}${listing.hasNextPage ? '+' : ''} ${items.length === 1 ? 'record' : 'records'}`
     : '—'
@@ -351,7 +393,7 @@ export function MemoriesPage() {
 
       <PilotGate>
         {health.data ? (
-          <div className="mc-caption flex flex-wrap gap-x-5 gap-y-1" aria-live="polite">
+          <div className="mc-caption flex flex-wrap gap-x-5 gap-y-1">
             <span>
               Store: <span className="mc-value">{health.data.db ? 'ready' : 'unavailable'}</span>
             </span>
@@ -366,25 +408,18 @@ export function MemoriesPage() {
           <Notice tone="warning">Memory store unavailable: {memoryReason(health.error)}</Notice>
         ) : null}
 
-        <section className="mc-panel px-5 py-4" aria-label="Memory filters">
-          <div role="tablist" aria-label="Memory filters" className="flex flex-wrap gap-1.5">
-            {TABS.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === entry.id}
-                aria-controls="memory-results"
-                className={`mc-btn min-h-11 ${tab === entry.id ? 'mc-btn-primary' : ''}`}
-                onClick={() => {
-                  setTab(entry.id)
-                  setNotice(null)
-                }}
-              >
-                {entry.label}
-              </button>
-            ))}
-          </div>
+        <Panel variant="section" aria-label="Memory filters">
+          {/* Categories only switch the record dataset (the results region
+              is not a tabpanel), so this is a pressed toggle group. */}
+          <ToggleGroup
+            ariaLabel="Memory filters"
+            items={TABS.map((entry) => ({ key: entry.id, label: entry.label }))}
+            value={tab}
+            onChange={(id) => {
+              setTab(id)
+              setNotice(null)
+            }}
+          />
           <form onSubmit={submitSearch} className="mt-4 flex flex-wrap items-center gap-2">
             <label htmlFor="memory-query" className="sr-only">
               Search memory
@@ -392,7 +427,7 @@ export function MemoriesPage() {
             <input
               id="memory-query"
               data-testid="memory-search"
-              className="mc-input min-h-11 flex-1"
+              className="mc-input flex-1"
               placeholder={
                 tab === 'search' ? 'Search by exact ID (BRIDGE-314) or keyword' : 'Select Search to run a query'
               }
@@ -404,7 +439,7 @@ export function MemoriesPage() {
             />
             <button
               type="submit"
-              className="mc-btn mc-btn-primary min-h-11 flex-none"
+              className="mc-btn mc-btn-primary flex-none"
               disabled={tab !== 'search' || !term.trim() || listing.isFetching}
             >
               Search
@@ -417,7 +452,7 @@ export function MemoriesPage() {
                 : `${active.label} from the current authorized page of a broad lexical sweep. Use Search for exact IDs.`}
             </p>
           ) : null}
-        </section>
+        </Panel>
 
         {notice ? <Notice tone="success">{notice}</Notice> : null}
         {syncError ? (
@@ -428,14 +463,14 @@ export function MemoriesPage() {
           <section id="memory-results" className="mc-panel overflow-hidden" aria-label="Memory records">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
               <div className="flex items-center gap-3">
-                <span className="mc-label">Records</span>
-                <span className="mc-value text-xs text-text-3" aria-live="polite" data-testid="memory-count">
+                <span className="mc-meta">Records</span>
+                <span className="mc-value text-xs text-text-3" data-testid="memory-count">
                   {countLabel}
                 </span>
               </div>
               <button
                 type="button"
-                className="mc-icon-btn h-11 w-11"
+                className="mc-icon-btn"
                 onClick={() => void listing.refetch()}
                 disabled={!enabled || listing.isFetching}
                 aria-label="Refresh memory records"
@@ -477,12 +512,12 @@ export function MemoriesPage() {
                       <caption className="sr-only">Memory records in the current scope</caption>
                       <thead>
                         <tr className="border-b border-line">
-                          <th scope="col" className="mc-label px-3 py-2 font-normal">Type</th>
-                          <th scope="col" className="mc-label px-3 py-2 font-normal">Record</th>
-                          <th scope="col" className="mc-label px-3 py-2 font-normal">Source</th>
-                          <th scope="col" className="mc-label px-3 py-2 font-normal">Scope</th>
-                          <th scope="col" className="mc-label px-3 py-2 font-normal">Updated</th>
-                          <th scope="col" className="mc-label px-3 py-2 font-normal">Markdown</th>
+                          <th scope="col" className="mc-meta px-3 py-2 font-normal">Type</th>
+                          <th scope="col" className="mc-meta px-3 py-2 font-normal">Record</th>
+                          <th scope="col" className="mc-meta px-3 py-2 font-normal">Source</th>
+                          <th scope="col" className="mc-meta px-3 py-2 font-normal">Scope</th>
+                          <th scope="col" className="mc-meta px-3 py-2 font-normal">Updated</th>
+                          <th scope="col" className="mc-meta px-3 py-2 font-normal">Markdown</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-line">
@@ -495,29 +530,29 @@ export function MemoriesPage() {
                               <button
                                 type="button"
                                 aria-pressed={selectedId === item.record_id}
-                                className={`min-h-11 w-full rounded-control px-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-signal)] ${
+                                className={`w-full rounded-control px-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-signal)] ${
                                   selectedId === item.record_id ? 'bg-signal-dim' : ''
                                 }`}
                                 onClick={() => openRecord(item.record_id)}
                               >
-                                <span className="block truncate text-[13px] text-text-1">{item.title}</span>
-                                <span className="block truncate text-[11px] text-text-3">{item.snippet}</span>
+                                <span className="block truncate mc-text-base text-text-1">{item.title}</span>
+                                <span className="block truncate mc-text-xs text-text-3">{item.snippet}</span>
                               </button>
                             </td>
                             <td className="px-3 py-1.5">
                               <span
-                                className="mc-value block max-w-40 truncate text-[11px] text-text-2"
+                                className="mc-value block max-w-40 truncate mc-text-xs text-text-2"
                                 title={item.source_refs.map((ref) => `${ref.kind}:${ref.id}`).join(', ')}
                               >
                                 {sourceLabel(item.source_refs)}
                               </span>
                             </td>
                             <td className="px-3 py-1.5">
-                              <span className="mc-value text-[11px] text-text-2">{item.scope_label}</span>
+                              <span className="mc-value mc-text-xs text-text-2">{item.scope_label}</span>
                             </td>
                             <td className="px-3 py-1.5">
                               <span
-                                className="mc-value text-[11px] text-text-3"
+                                className="mc-value mc-text-xs text-text-3"
                                 title={formatDateTime(item.updated_at, true)}
                               >
                                 {formatAge(item.updated_at)}
@@ -555,7 +590,7 @@ export function MemoriesPage() {
             )}
           </section>
 
-          <section data-testid="memory-detail" className="mc-panel px-5 py-4" aria-label="Record detail">
+          <Panel data-testid="memory-detail" variant="section" aria-label="Record detail">
             <h3 className="mc-card-title">Record detail</h3>
             {!selectedId ? (
               <div className="mt-3">
@@ -589,7 +624,7 @@ export function MemoriesPage() {
                   <Row label="Freshness" value={record.freshness} />
                 </dl>
                 <div className="mt-3">
-                  <div className="mc-label mb-1">Body</div>
+                  <div className="mc-meta mb-1">Body</div>
                   <div className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-control border border-line bg-ink-0 p-3 text-xs text-text-2">
                     {record.body_md}
                   </div>
@@ -597,13 +632,13 @@ export function MemoriesPage() {
 
                 {showSources ? (
                   <div className="mt-3">
-                    <div className="mc-label mb-1">Sources (rechecked at read time)</div>
+                    <div className="mc-meta mb-1">Sources (rechecked at read time)</div>
                     {record.source_refs.length === 0 ? (
                       <p className="mc-caption">No source references were recorded.</p>
                     ) : (
                       <ul className="space-y-1">
                         {record.source_refs.map((ref) => (
-                          <li key={`${ref.kind}:${ref.id}`} className="mc-value text-[11px] text-text-2">
+                          <li key={`${ref.kind}:${ref.id}`} className="mc-value mc-text-xs text-text-2">
                             {ref.kind}: {ref.id}
                           </li>
                         ))}
@@ -614,26 +649,32 @@ export function MemoriesPage() {
 
                 {correction ? (
                   <div className="mt-4 space-y-2 rounded-control border border-line p-3">
-                    <label className="block">
+                    <label className="block" htmlFor="correction-title">
                       <span className="mc-label mb-1 block">Corrected title</span>
                       <input
-                        className="mc-input min-h-11"
+                        id="correction-title"
+                        className="mc-input"
                         value={correction.title}
+                        {...fieldErrorProps('correction-title-error', correctionFieldErrors.title)}
                         onChange={(event) => setCorrection({ ...correction, title: event.target.value })}
                       />
+                      <FieldError id="correction-title-error" message={correctionFieldErrors.title} />
                     </label>
-                    <label className="block">
+                    <label className="block" htmlFor="correction-body">
                       <span className="mc-label mb-1 block">Corrected body</span>
                       <textarea
-                        className="mc-textarea min-h-11"
+                        id="correction-body"
+                        className="mc-textarea"
                         value={correction.body_md}
+                        {...fieldErrorProps('correction-body-error', correctionFieldErrors.body_md)}
                         onChange={(event) => setCorrection({ ...correction, body_md: event.target.value })}
                       />
+                      <FieldError id="correction-body-error" message={correctionFieldErrors.body_md} />
                     </label>
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        className="mc-btn min-h-11"
+                        className="mc-btn"
                         disabled={revise.isPending || !correction.title.trim() || !correction.body_md.trim()}
                         onClick={() =>
                           revise.mutate({
@@ -646,7 +687,7 @@ export function MemoriesPage() {
                       >
                         Save correction
                       </button>
-                      <button type="button" className="mc-btn min-h-11" onClick={() => setCorrection(null)}>
+                      <button type="button" className="mc-btn" onClick={() => setCorrection(null)}>
                         Cancel
                       </button>
                     </div>
@@ -659,7 +700,7 @@ export function MemoriesPage() {
                     <div className="mt-2 flex flex-wrap gap-2">
                       <button
                         type="button"
-                        className="mc-btn mc-btn-danger min-h-11"
+                        className="mc-btn mc-btn-danger"
                         disabled={withdraw.isPending}
                         onClick={() =>
                           withdraw.mutate({ recordId: record.record_id, expected_revision: record.revision })
@@ -667,7 +708,7 @@ export function MemoriesPage() {
                       >
                         {withdraw.isPending ? 'Withdrawing…' : 'Confirm forget'}
                       </button>
-                      <button type="button" className="mc-btn min-h-11" onClick={() => setForgetting(false)}>
+                      <button type="button" className="mc-btn" onClick={() => setForgetting(false)}>
                         Cancel
                       </button>
                     </div>
@@ -677,7 +718,7 @@ export function MemoriesPage() {
                 <div className="mt-4 flex flex-wrap gap-2">
                   <button
                     type="button"
-                    className="mc-btn min-h-11"
+                    className="mc-btn"
                     aria-expanded={showSources}
                     onClick={() => setShowSources((value) => !value)}
                   >
@@ -686,7 +727,7 @@ export function MemoriesPage() {
                   {canRevise ? (
                     <button
                       type="button"
-                      className="mc-btn min-h-11"
+                      className="mc-btn"
                       onClick={() => setCorrection({ title: record.title, body_md: record.body_md })}
                     >
                       Correct
@@ -694,20 +735,20 @@ export function MemoriesPage() {
                   ) : null}
                   <button
                     type="button"
-                    className="mc-btn min-h-11"
+                    className="mc-btn"
                     onClick={() => pinAsDecision(record)}
                     aria-label="Pin this record as a decision proposal"
                   >
                     Pin as decision
                   </button>
                   {canWithdraw ? (
-                    <button type="button" className="mc-btn min-h-11" onClick={() => setForgetting(true)}>
+                    <button type="button" className="mc-btn" onClick={() => setForgetting(true)}>
                       Forget
                     </button>
                   ) : null}
                   <button
                     type="button"
-                    className="mc-btn mc-btn-primary min-h-11"
+                    className="mc-btn mc-btn-primary"
                     onClick={() => void download(record)}
                   >
                     <Download size={13} aria-hidden="true" /> Download
@@ -717,21 +758,23 @@ export function MemoriesPage() {
                 {downloadError ? <div className="mt-3"><Notice tone="warning">{downloadError}</Notice></div> : null}
               </div>
             )}
-          </section>
+          </Panel>
         </div>
 
-        <section data-testid="memory-proposal" className="mc-panel px-5 py-4" aria-label="New memory proposal">
+        <Panel data-testid="memory-proposal" variant="section" aria-label="New memory proposal">
           <h3 className="mc-card-title">New proposal</h3>
           <p className="mc-caption mt-1">
             Proposals are saved as unapproved records. Publishing needs a separate authorized review.
           </p>
-          <form onSubmit={submitProposal} className="mt-3 grid gap-3 sm:grid-cols-2">
-            <label className="block">
+          <form id="memory-proposal-form" onSubmit={submitProposal} className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="block" htmlFor="memory-proposal-kind">
               <span className="mc-label mb-1 block">Kind</span>
               <select
-                className="mc-select min-h-11"
+                id="memory-proposal-kind"
+                className="mc-select"
                 value={proposal.kind}
-                onChange={(event) => setProposal({ ...proposal, kind: event.target.value as MemoryKind })}
+                {...fieldErrorProps('memory-proposal-kind-error', proposalFieldErrors.kind)}
+                onChange={(event) => { setProposal({ ...proposal, kind: event.target.value as MemoryKind }); clearProposalField('kind') }}
               >
                 {MEMORY_KINDS.map((kind) => (
                   <option key={kind} value={kind}>
@@ -739,45 +782,55 @@ export function MemoriesPage() {
                   </option>
                 ))}
               </select>
+              <FieldError id="memory-proposal-kind-error" message={proposalFieldErrors.kind} />
             </label>
-            <label className="block">
+            <label className="block" htmlFor="memory-proposal-scope">
               <span className="mc-label mb-1 block">Target scope</span>
               <select
-                className="mc-select min-h-11"
+                id="memory-proposal-scope"
+                className="mc-select"
                 value={proposal.target_scope}
-                onChange={(event) => setProposal({ ...proposal, target_scope: event.target.value })}
+                {...fieldErrorProps('memory-proposal-scope-error', proposalFieldErrors.target_scope)}
+                onChange={(event) => { setProposal({ ...proposal, target_scope: event.target.value }); clearProposalField('target_scope') }}
               >
                 <option value="private">private</option>
                 <option value="workspace">workspace</option>
               </select>
+              <FieldError id="memory-proposal-scope-error" message={proposalFieldErrors.target_scope} />
             </label>
-            <label className="block sm:col-span-2">
+            <label className="block sm:col-span-2" htmlFor="memory-proposal-title">
               <span className="mc-label mb-1 block">Title</span>
               <input
                 id="memory-proposal-title"
-                className="mc-input min-h-11"
+                className="mc-input"
                 value={proposal.title}
-                onChange={(event) => setProposal({ ...proposal, title: event.target.value })}
-                required
+                {...fieldErrorProps('memory-proposal-title-error', proposalFieldErrors.title)}
+                onChange={(event) => { setProposal({ ...proposal, title: event.target.value }); clearProposalField('title') }}
               />
+              <FieldError id="memory-proposal-title-error" message={proposalFieldErrors.title} />
             </label>
-            <label className="block sm:col-span-2">
+            <label className="block sm:col-span-2" htmlFor="memory-proposal-body">
               <span className="mc-label mb-1 block">Body (Markdown)</span>
               <textarea
-                className="mc-textarea min-h-11"
+                id="memory-proposal-body"
+                className="mc-textarea"
                 value={proposal.body_md}
-                onChange={(event) => setProposal({ ...proposal, body_md: event.target.value })}
-                required
+                {...fieldErrorProps('memory-proposal-body-error', proposalFieldErrors.body_md)}
+                onChange={(event) => { setProposal({ ...proposal, body_md: event.target.value }); clearProposalField('body_md') }}
               />
+              <FieldError id="memory-proposal-body-error" message={proposalFieldErrors.body_md} />
             </label>
-            <label className="block sm:col-span-2">
+            <label className="block sm:col-span-2" htmlFor="memory-proposal-refs">
               <span className="mc-label mb-1 block">Source refs — kind:id, comma separated</span>
               <input
-                className="mc-input min-h-11"
+                id="memory-proposal-refs"
+                className="mc-input"
                 placeholder="task:BRIDGE-314"
                 value={proposal.refs}
-                onChange={(event) => setProposal({ ...proposal, refs: event.target.value })}
+                {...fieldErrorProps('memory-proposal-refs-error', proposalFieldErrors.refs)}
+                onChange={(event) => { setProposal({ ...proposal, refs: event.target.value }); clearProposalField('refs') }}
               />
+              <FieldError id="memory-proposal-refs-error" message={proposalFieldErrors.refs} />
             </label>
             <div className="flex flex-wrap items-center justify-end gap-2 sm:col-span-2">
               {propose.error ? (
@@ -790,14 +843,14 @@ export function MemoriesPage() {
                   {proposalError}
                 </span>
               ) : null}
-              <button type="submit" className="mc-btn mc-btn-primary min-h-11" disabled={propose.isPending}>
+              <button type="submit" className="mc-btn mc-btn-primary" disabled={propose.isPending}>
                 {propose.isPending ? 'Saving…' : 'Propose'}
               </button>
             </div>
           </form>
-        </section>
+        </Panel>
 
-        <section className="mc-panel px-5 py-4" aria-label="Export preview">
+        <Panel variant="section" aria-label="Export preview">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="mc-card-title">Export preview</h3>
@@ -807,7 +860,7 @@ export function MemoriesPage() {
             </div>
             <button
               type="button"
-              className="mc-btn mc-btn-primary min-h-11"
+              className="mc-btn mc-btn-primary"
               disabled={exportPreview.isPending}
               onClick={() => exportPreview.mutate()}
             >
@@ -830,7 +883,7 @@ export function MemoriesPage() {
               ) : (
                 <ul className="mt-2 space-y-1">
                   {bundle.manifest.items.map((item) => (
-                    <li key={item.id} className="mc-value text-[11px] text-text-2">
+                    <li key={item.id} className="mc-value mc-text-xs text-text-2">
                       {item.kind} · rev {item.revision} · {item.title} · {item.id}
                     </li>
                   ))}
@@ -838,7 +891,7 @@ export function MemoriesPage() {
               )}
             </div>
           ) : null}
-        </section>
+        </Panel>
       </PilotGate>
     </div>
   )
