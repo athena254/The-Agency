@@ -24,7 +24,9 @@ from agency.forge.orchestration import (
     BlacksmithStatus,
     ForgeJob,
     derive_intake_scope,
+    make_blacksmith_ops,
 )
+from agency.forge.promotion_ledger import PromotionLedger
 from agency.forge.repository_map_jobs import store_paths
 from agency.forge.repository_map_store import RepositoryMapStore
 from agency.prototype.pilot import _boundary
@@ -106,7 +108,17 @@ def _safe_status(status: BlacksmithStatus) -> dict[str, Any]:
 
 
 class ForgeGateway:
-    def __init__(self, db: Path, repo: Path, *, ops: BlacksmithOps | None = None) -> None:
+    def __init__(
+        self,
+        db: Path,
+        repo: Path,
+        *,
+        ops: BlacksmithOps | None = None,
+        promotion_ledger: PromotionLedger | None = None,
+        apprentice_identity: str | None = None,
+        apprentice_rung: str | None = None,
+        ledger_path: str | Path | None = None,
+    ) -> None:
         self._lock = threading.RLock()
         self._dispatch_lock = threading.Lock()
         self._dispatch_running = False
@@ -115,7 +127,17 @@ class ForgeGateway:
         self._db = db
         self._repo = str(repo)
         self._closed = False
-        self._ops = ops if ops is not None else BlacksmithOps(str(db))
+        self._ops = (
+            ops
+            if ops is not None
+            else make_blacksmith_ops(
+                str(db),
+                promotion_ledger=promotion_ledger,
+                apprentice_identity=apprentice_identity,
+                apprentice_rung=apprentice_rung,
+                ledger_path=ledger_path,
+            )
+        )
         self._observe_claims(self._ops)
         self._reports = ExternalAgentStore(db)
         self._map_store: RepositoryMapStore | None = None

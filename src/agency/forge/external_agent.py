@@ -49,7 +49,12 @@ from agency.core.sqlite_store import open_store
 from agency.forge.apprentice_policy import APPRENTICE_ROLE, enforce_apprentice_policy
 from agency.forge.critic_providers import CriticUnavailableError, build_live_critics
 from agency.forge.diff_budget import DiffBudgetReport, FileChange, check_diff_budget
-from agency.forge.env_config import discover_env_file, load_env_file
+from agency.forge.env_config import (
+    discover_env_file,
+    load_env_file,
+    parse_env_file,
+    scrubbed_child_env,
+)
 from agency.forge.gold_set import GoldSet
 from agency.forge.holdout import run_holdout
 from agency.forge.human_gates import required_human_gates
@@ -327,9 +332,18 @@ def _is_batch_shim(exe: str) -> bool:
 
 
 def _spawn(
-    cmd_list: list[str], cwd: str, stdout: IO[bytes], stderr: IO[bytes]
+    cmd_list: list[str],
+    cwd: str,
+    stdout: IO[bytes],
+    stderr: IO[bytes],
+    *,
+    env: dict[str, str] | None = None,
 ) -> subprocess.Popen[str]:
-    """Start the agent in its own session/process group for tree kills."""
+    """Start the agent in its own session/process group for tree kills.
+
+    When *env* is given it is passed explicitly to the child; the parent
+    ``os.environ`` is never handed to a worker unsanitized by the caller.
+    """
     kwargs: dict[str, Any] = {
         "cwd": cwd,
         "stdout": stdout,
@@ -338,6 +352,8 @@ def _spawn(
         "encoding": "utf-8",
         "errors": "replace",
     }
+    if env is not None:
+        kwargs["env"] = env
     if _is_windows():
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
@@ -376,18 +392,24 @@ def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
         pass
 
 
-def _run_agent(cmd_list: list[str], cwd: str, timeout_s: int) -> tuple[int | None, str, str]:
+def _run_agent(
+    cmd_list: list[str],
+    cwd: str,
+    timeout_s: int,
+    *,
+    env: dict[str, str] | None = None,
+) -> tuple[int | None, str, str]:
     """Run the agent with an explicit timeout and process-tree cleanup."""
     # Files avoid pipe readers waiting forever for inherited handles in descendants.
     with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
         try:
-            proc = _spawn(cmd_list, cwd, stdout_file, stderr_file)
+            proc = _spawn(cmd_list, cwd, stdout_file, stderr_file, env=env)
         except (OSError, ValueError) as exc:
             if not _is_batch_shim(cmd_list[0]):
                 return 127, "", f"failed to launch agent: {exc}"
             fallback = ["cmd", "/c", "call", cmd_list[0], *cmd_list[1:]]
             try:
-                proc = _spawn(fallback, cwd, stdout_file, stderr_file)
+                proc = _spawn(fallback, cwd, stdout_file, stderr_file, env=env)
             except (OSError, ValueError) as fallback_exc:
                 return 127, "", f"failed to launch agent: {fallback_exc}"
 
@@ -648,7 +670,21 @@ def run_external_agent(
     # is read, and explicit environment variables win (overwrite=False). Keys
     # are used for their side effect only — neither keys nor values are logged
     # or echoed into evidence.
+    #
+    # FGA-5A: the child agent gets a scrubbed copy (repo .env parsed without
+    # touching the parent, denylisted release creds removed, provider-auth
+    # allowlist kept). Loading into the parent is transient for the review
+    # gates only: the snapshot is restored on every exit path below, so the
+    # parent ``os.environ`` is unchanged after this call.
     env_path = discover_env_file(real_repo)
+    parent_env_snapshot = dict(os.environ)
+    parsed_repo_env = parse_env_file(env_path) if env_path is not None else {}
+    child_env = scrubbed_child_env(os.environ, parsed_repo_env)
+
+    def _restore_parent_env() -> None:
+        os.environ.clear()
+        os.environ.update(parent_env_snapshot)
+
     env_keys_loaded = load_env_file(env_path) if env_path is not None else ()
     review_config_source = (
         env_path.name if env_path is not None and env_keys_loaded else "environment"
@@ -691,6 +727,7 @@ def run_external_agent(
         base_commit = base_proc.stdout.strip() if base_proc.returncode == 0 else ""
     except WorktreeError as exc:
         _prune_worktrees(real_repo)
+        _restore_parent_env()
         raise ValueError(f"failed to create worktree: {exc}") from exc
 
     worktree_path = Path(info.worktree_path)
@@ -705,7 +742,9 @@ def run_external_agent(
         except WorktreeError as exc:
             raise ValueError(f"cannot snapshot repository state: {exc}") from exc
         pre_repo_state = _tracked_changes(real_repo)
-        exit_code, stdout, stderr = _run_agent(cmd_list, str(worktree_path), timeout_s)
+        exit_code, stdout, stderr = _run_agent(
+            cmd_list, str(worktree_path), timeout_s, env=child_env
+        )
         violations = isolation_violations(real_repo, before_snapshot)
         changed = _changed_paths(worktree_path, base_commit)
         plan_report = (
@@ -1106,6 +1145,7 @@ def run_external_agent(
         )
         return report
     finally:
+        _restore_parent_env()
         if cleanup and _remove_worktree_quiet(real_repo, worktree_path) and not branch_preexisted:
             _delete_branch_quiet(real_repo, str(info.branch))
 

@@ -158,11 +158,11 @@ def test_cmd_shim_fallback_when_direct_launch_fails(tmp_path, monkeypatch):
     real_spawn = ea._spawn
     calls: list[list[str]] = []
 
-    def flaky_spawn(cmd_list, cwd, stdout, stderr):
+    def flaky_spawn(cmd_list, cwd, stdout, stderr, env=None):
         calls.append(list(cmd_list))
         if len(calls) == 1:
             raise OSError("simulated WinError 193")
-        return real_spawn(cmd_list, cwd, stdout, stderr)
+        return real_spawn(cmd_list, cwd, stdout, stderr, env=env)
 
     monkeypatch.setattr(ea, "_spawn", flaky_spawn)
 
@@ -188,7 +188,7 @@ def test_timeout_reap_is_bounded_and_retains_partial_output(monkeypatch, tmp_pat
     killed = []
     proc = StuckProcess()
 
-    def spawn(_command, _cwd, stdout, stderr):
+    def spawn(_command, _cwd, stdout, stderr, env=None):
         stdout.write(b"partial stdout")
         stderr.write(b"partial stderr")
         return proc

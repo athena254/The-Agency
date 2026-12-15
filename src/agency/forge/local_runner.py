@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from agency.forge.external_agent import ExternalAgentReport, run_external_agent
 from agency.forge.metrics import compute_metrics
-from agency.forge.orchestration import BlacksmithOps
+from agency.forge.orchestration import make_blacksmith_ops
 
 CAVEAT = "local_deterministic_jobs"
 
@@ -73,7 +73,7 @@ def seed_local_metrics(
     if not 1 <= jobs <= MAX_JOBS:
         raise ValueError(f"jobs must be in [1, {MAX_JOBS}], got {jobs}")
     root = str(Path(repo).resolve())
-    ops = BlacksmithOps(db, runner=run_local_patch_agent, max_retries=0)
+    ops = make_blacksmith_ops(db, runner=run_local_patch_agent, max_retries=0)
     try:
         for index in range(jobs):
             ops.submit(
