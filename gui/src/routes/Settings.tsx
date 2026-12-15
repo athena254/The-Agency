@@ -32,11 +32,16 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorBlock,
+  FieldError,
   LoadingBlock,
   Notice,
   PageHeader,
   Row,
+  fieldErrorProps,
+  focusFirstInvalid,
+  parseFieldErrors,
   useModalDialog,
+  type FieldErrors,
 } from '../components/ui'
 
 /*
@@ -168,6 +173,14 @@ export function SettingsPage() {
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [tokenError, setTokenError] = useState<string | null>(null)
+  const [connectionFieldErrors, setConnectionFieldErrors] = useState<FieldErrors>({})
+  const clearConnectionField = (key: string) =>
+    setConnectionFieldErrors((prev) => {
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
   const [actionError, setActionError] = useState<string | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<AgentConnection | null>(null)
   const dismissRef = useRef<HTMLButtonElement>(null)
@@ -316,11 +329,17 @@ export function SettingsPage() {
         const destination = takeMcRoute()
         if (destination) navigate(destination)
       }
-    } catch {
+    } catch (error) {
       setOwnerToken(previousToken)
       // Restore-on-failure: the previous token keeps its verified state.
       setTokenVerified(Boolean(previousToken) && previousVerified)
       setVerifyState('rejected')
+      const parsed = parseFieldErrors(error)
+      setTokenError(
+        parsed.token ?? parsed.bearer ?? parsed.owner_token ??
+          'Token rejected — check the pasted value and try again.',
+      )
+      window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('owner-token-form')))
     }
   }
 
@@ -339,14 +358,19 @@ export function SettingsPage() {
     try {
       if (!connectionWorkspace.trim()) {
         setFormError('An allowed workspace is required to provision a connection.')
+        setConnectionFieldErrors({ 'connection-workspace': 'An allowed workspace is required to provision a connection.' })
+        window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('connection-form')))
         return
       }
       const allowed = taskClasses.split(',').map((entry) => entry.trim()).filter(Boolean)
       const known = ['research', 'marketing', 'coding', 'software_build']
       if (!allowed.length || allowed.some((value) => !known.includes(value))) {
         setFormError('Enter allowed task classes from: research, marketing, coding, software_build.')
+        setConnectionFieldErrors({ 'connection-classes': 'Enter allowed task classes from: research, marketing, coding, software_build.' })
+        window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('connection-form')))
         return
       }
+      setConnectionFieldErrors({})
       const result = await createAgentConnection(csrf, {
         display_name: instanceName.trim(),
         connector_type: connectorType.trim(),
@@ -362,6 +386,24 @@ export function SettingsPage() {
       void connections.refetch()
     } catch (error) {
       setFormError(failureLabel(error))
+      const parsed = parseFieldErrors(error)
+      const mapped: FieldErrors = {}
+      const aliases: Record<string, string> = {
+        display_name: 'connection-name',
+        instance_name: 'connection-name',
+        connector_type: 'connection-type',
+        workspace_id: 'connection-workspace',
+        allowed_workspace: 'connection-workspace',
+        allowed_work_types: 'connection-classes',
+        allowed_task_classes: 'connection-classes',
+      }
+      for (const [field, message] of Object.entries(parsed)) {
+        mapped[aliases[field] ?? field] = message
+      }
+      if (Object.keys(mapped).length) {
+        setConnectionFieldErrors(mapped)
+        window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('connection-form')))
+      }
     } finally {
       setBusy(false)
     }
@@ -434,7 +476,7 @@ export function SettingsPage() {
           The bearer authorizes the owner-pilot surface. It is held in memory for this session only —
           never written to disk, logs or the repository.
         </p>
-        <form className="flex items-center gap-2" onSubmit={(event) => void verifyToken(event)}>
+        <form id="owner-token-form" className="flex items-start gap-2" onSubmit={(event) => void verifyToken(event)}>
           <div className="relative flex-1">
             <label htmlFor="mc-owner-token" className="sr-only">Owner pilot bearer token</label>
             <input
@@ -442,11 +484,16 @@ export function SettingsPage() {
               className="mc-input min-h-11 pr-14"
               type={visible ? 'text' : 'password'}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              {...fieldErrorProps('mc-owner-token-error', tokenError)}
+              onChange={(e) => {
+                setDraft(e.target.value)
+                setTokenError(null)
+              }}
               placeholder="paste owner token"
               autoComplete="off"
               spellCheck={false}
             />
+            <FieldError id="mc-owner-token-error" message={tokenError} />
             <button
               type="button"
               className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-control text-text-3 hover:text-text-1"
@@ -609,22 +656,26 @@ export function SettingsPage() {
         </div>
 
         {connectionsOpen && can('create_agent_connection') ? (
-          <form className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={(event) => void createConnection(event)}>
+          <form id="connection-form" className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={(event) => void createConnection(event)}>
             <div>
               <label htmlFor="connection-name" className="mc-label mb-1 block">Instance name</label>
-              <input id="connection-name" className="mc-input min-h-11" value={instanceName} onChange={(event) => setInstanceName(event.target.value)} />
+              <input id="connection-name" className="mc-input min-h-11" value={instanceName} {...fieldErrorProps('connection-name-error', connectionFieldErrors['connection-name'])} onChange={(event) => { setInstanceName(event.target.value); clearConnectionField('connection-name') }} />
+              <FieldError id="connection-name-error" message={connectionFieldErrors['connection-name']} />
             </div>
             <div>
               <label htmlFor="connection-type" className="mc-label mb-1 block">Connector type</label>
-              <input id="connection-type" className="mc-input min-h-11" value={connectorType} onChange={(event) => setConnectorType(event.target.value)} />
+              <input id="connection-type" className="mc-input min-h-11" value={connectorType} {...fieldErrorProps('connection-type-error', connectionFieldErrors['connection-type'])} onChange={(event) => { setConnectorType(event.target.value); clearConnectionField('connection-type') }} />
+              <FieldError id="connection-type-error" message={connectionFieldErrors['connection-type']} />
             </div>
             <div>
               <label htmlFor="connection-workspace" className="mc-label mb-1 block">Allowed workspace</label>
-              <input id="connection-workspace" className="mc-input min-h-11" value={connectionWorkspace} onChange={(event) => setConnectionWorkspaceDraft(event.target.value)} />
+              <input id="connection-workspace" className="mc-input min-h-11" value={connectionWorkspace} {...fieldErrorProps('connection-workspace-error', connectionFieldErrors['connection-workspace'])} onChange={(event) => { setConnectionWorkspaceDraft(event.target.value); clearConnectionField('connection-workspace') }} />
+              <FieldError id="connection-workspace-error" message={connectionFieldErrors['connection-workspace']} />
             </div>
             <div>
               <label htmlFor="connection-classes" className="mc-label mb-1 block">Allowed task classes (comma separated)</label>
-              <input id="connection-classes" className="mc-input min-h-11" value={taskClasses} onChange={(event) => setTaskClasses(event.target.value)} />
+              <input id="connection-classes" className="mc-input min-h-11" value={taskClasses} {...fieldErrorProps('connection-classes-error', connectionFieldErrors['connection-classes'])} onChange={(event) => { setTaskClasses(event.target.value); clearConnectionField('connection-classes') }} />
+              <FieldError id="connection-classes-error" message={connectionFieldErrors['connection-classes']} />
             </div>
             <div className="flex flex-wrap gap-2 sm:col-span-2">
               <button type="submit" className="mc-btn mc-btn-primary min-h-11" disabled={busy || !instanceName.trim() || !connectorType.trim()}>

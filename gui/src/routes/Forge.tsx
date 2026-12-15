@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { RefreshCw, Search } from 'lucide-react'
@@ -44,6 +44,11 @@ import {
   TabPanel,
   Tabs,
   ToggleGroup,
+  FieldError,
+  fieldErrorProps,
+  focusFirstInvalid,
+  parseFieldErrors,
+  type FieldErrors,
 } from '../components/ui'
 import { formatDateTime } from '../lib/format'
 
@@ -364,6 +369,29 @@ export function ForgePage() {
       acceptance: acceptance.split('\n').map((line) => line.trim()).filter(Boolean),
     })
   }
+
+  // Per-field reasons from the submit failure payload (backend field names
+  // mapped to form ids); the ErrorBlock summary below stays as backup.
+  const intakeFormRef = useRef<HTMLFormElement>(null)
+  const submitFieldErrors: FieldErrors = useMemo(() => {
+    if (!submit.error) return {}
+    const parsed = parseFieldErrors(submit.error)
+    const aliases: Record<string, string> = {
+      task: 'work-goal',
+      goal: 'work-goal',
+      title: 'work-title',
+      acceptance: 'work-acceptance',
+      request_id: 'work-request',
+    }
+    const mapped: FieldErrors = {}
+    for (const [field, message] of Object.entries(parsed)) mapped[aliases[field] ?? field] = message
+    return mapped
+  }, [submit.error])
+  useEffect(() => {
+    if (submit.error && Object.keys(submitFieldErrors).length) {
+      window.requestAnimationFrame(() => focusFirstInvalid(intakeFormRef.current))
+    }
+  }, [submit.error, submitFieldErrors])
 
   const selectJob = (id: string) => {
     const next = new URLSearchParams(params)
@@ -870,22 +898,26 @@ export function ForgePage() {
             </Notice>
           </div>
         ) : null}
-        <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
+        <form ref={intakeFormRef} className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
           <div>
             <label htmlFor="work-request" className="mc-label mb-1 block">Request ID</label>
-            <input id="work-request" className="mc-input" value={requestId} disabled={locked} onChange={(e) => setRequestId(e.target.value)} />
+            <input id="work-request" className="mc-input" value={requestId} disabled={locked} {...fieldErrorProps('work-request-error', submitFieldErrors['work-request'])} onChange={(e) => setRequestId(e.target.value)} />
+            <FieldError id="work-request-error" message={submitFieldErrors['work-request']} />
           </div>
           <div>
             <label htmlFor="work-title" className="mc-label mb-1 block">Title</label>
-            <input id="work-title" className="mc-input" value={effectiveTitle} disabled={locked} onChange={(e) => setTitle(e.target.value)} />
+            <input id="work-title" className="mc-input" value={effectiveTitle} disabled={locked} {...fieldErrorProps('work-title-error', submitFieldErrors['work-title'])} onChange={(e) => setTitle(e.target.value)} />
+            <FieldError id="work-title-error" message={submitFieldErrors['work-title']} />
           </div>
           <div className="sm:col-span-2">
             <label htmlFor="work-goal" className="mc-label mb-1 block">Task</label>
-            <textarea id="work-goal" aria-label="Task" className="mc-textarea" value={effectiveGoal} disabled={locked} onChange={(e) => setGoal(e.target.value)} placeholder="Describe the bounded change" />
+            <textarea id="work-goal" aria-label="Task" className="mc-textarea" value={effectiveGoal} disabled={locked} {...fieldErrorProps('work-goal-error', submitFieldErrors['work-goal'])} onChange={(e) => setGoal(e.target.value)} placeholder="Describe the bounded change" />
+            <FieldError id="work-goal-error" message={submitFieldErrors['work-goal']} />
           </div>
           <div className="sm:col-span-2">
             <label htmlFor="work-acceptance" className="mc-label mb-1 block">Acceptance criteria (one per line)</label>
-            <textarea id="work-acceptance" className="mc-textarea" value={acceptance} disabled={locked} onChange={(e) => setAcceptance(e.target.value)} />
+            <textarea id="work-acceptance" className="mc-textarea" value={acceptance} disabled={locked} {...fieldErrorProps('work-acceptance-error', submitFieldErrors['work-acceptance'])} onChange={(e) => setAcceptance(e.target.value)} />
+            <FieldError id="work-acceptance-error" message={submitFieldErrors['work-acceptance']} />
           </div>
           <div className="sm:col-span-2">
             <button type="submit" className="mc-btn mc-btn-primary" disabled={locked || !effectiveTitle.trim() || !effectiveGoal.trim() || submit.isPending}>

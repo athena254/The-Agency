@@ -325,6 +325,19 @@
     border-radius: var(--radius-control);
   }
 
+  .mc-field-error {
+    margin-top: 4px;
+    font-size: var(--mc-text-sm);
+    line-height: 1.45;
+    color: var(--mc-danger);
+  }
+
+  .mc-input[aria-invalid='true'],
+  .mc-select[aria-invalid='true'],
+  .mc-textarea[aria-invalid='true'] {
+    border-color: var(--mc-danger);
+  }
+
   .mc-textarea {
     min-height: 72px;
     resize: vertical;

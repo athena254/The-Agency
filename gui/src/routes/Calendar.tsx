@@ -25,7 +25,7 @@ import {
 import { useCsrf } from '../api/pilot'
 import { useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
-import { Badge, ConfirmDialog, EmptyState, ErrorBlock, Notice, PageHeader, Row, ToggleGroup } from '../components/ui'
+import { Badge, ConfirmDialog, EmptyState, ErrorBlock, FieldError, Notice, PageHeader, Row, ToggleGroup, fieldErrorProps, focusFirstInvalid, parseFieldErrors, type FieldErrors } from '../components/ui'
 import { formatDateTime } from '../lib/format'
 
 /*
@@ -82,6 +82,7 @@ export function CalendarPage() {
   const [formVersion, setFormVersion] = useState<number | null>(null)
   const [requestId, setRequestId] = useState<string>(() => crypto.randomUUID())
   const [formError, setFormError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [timeChoice, setTimeChoice] = useState<TimeChoiceError | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<CalendarEntry | null>(null)
   const [busy, setBusy] = useState(false)
@@ -138,6 +139,20 @@ export function CalendarPage() {
 
   const locked = !token
 
+  const clearField = (key: string) =>
+    setFieldErrors((prev) => {
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  // Per-field error plus the role=alert summary backup, then focus the
+  // first invalid field once the error text has rendered.
+  const failFields = (message: string, errors: FieldErrors) => {
+    setFormError(message)
+    setFieldErrors(errors)
+    window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('calendar-event-form')))
+  }
+
   const openNew = (day: string) => {
     if (locked) return
     setForm({
@@ -154,6 +169,7 @@ export function CalendarPage() {
     setEditingId(null)
     setFormVersion(null)
     setFormError(null)
+    setFieldErrors({})
     setTimeChoice(null)
     setRequestId(crypto.randomUUID())
   }
@@ -176,6 +192,7 @@ export function CalendarPage() {
     setFormVersion(entry.version ?? 0)
     setSelectedEntry(null)
     setFormError(null)
+    setFieldErrors({})
     setTimeChoice(null)
   }
 
@@ -197,7 +214,10 @@ export function CalendarPage() {
       const related = relatedResource(current)
       const isAllDay = current.allDay
       if (isAllDay && (!isDateKey(current.eventDate) || !isDateKey(current.endDate) || current.endDate <= current.eventDate)) {
-        setFormError('Enter a valid start date and an exclusive end date after it.')
+        failFields('Enter a valid start date and an exclusive end date after it.', {
+          eventDate: 'Enter a valid start date.',
+          endDate: 'Enter an exclusive end date after the start date.',
+        })
         return
       }
       if (isAllDay) {
@@ -256,6 +276,23 @@ export function CalendarPage() {
         setFormError(null)
       } else {
         setFormError(failureLabel(error))
+        const parsed = parseFieldErrors(error)
+        const aliases: Record<string, string> = {
+          title: 'title',
+          date: 'eventDate',
+          event_date: 'eventDate',
+          end_date: 'endDate',
+          time_zone: 'zone',
+          zone: 'zone',
+          start: 'startTime',
+          end: 'endTime',
+        }
+        const mapped: FieldErrors = {}
+        for (const [field, message] of Object.entries(parsed)) mapped[aliases[field] ?? field] = message
+        if (Object.keys(mapped).length) {
+          setFieldErrors(mapped)
+          window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('calendar-event-form')))
+        }
       }
     } finally {
       setBusy(false)
@@ -265,17 +302,19 @@ export function CalendarPage() {
   const submitForm = () => {
     if (!form || locked) return
     if (!form.title.trim()) {
-      setFormError('A title is required.')
+      failFields('A title is required.', { title: 'A title is required.' })
       return
     }
     setFormError(null)
+    setFieldErrors({})
     setTimeChoice(null)
     if (form.allDay) {
       void commitEvent(form, requestId)
       return
     }
     if (!isValidIanaZone(form.zone)) {
-      setFormError(`Enter a valid IANA time zone; “${form.zone}” is not recognized.`)
+      const message = `Enter a valid IANA time zone; “${form.zone}” is not recognized.`
+      failFields(message, { zone: message })
       return
     }
     const endDay = form.endDate || form.eventDate
@@ -283,7 +322,9 @@ export function CalendarPage() {
       isNonexistentLocal(localParts(form.eventDate, form.startTime), form.zone) ||
       isNonexistentLocal(localParts(endDay, form.endTime), form.zone)
     ) {
-      setFormError('That local time does not exist in the selected zone on this date.')
+      failFields('That local time does not exist in the selected zone on this date.', {
+        startTime: 'That local time does not exist in the selected zone on this date.',
+      })
       return
     }
     void commitEvent(form, requestId)
@@ -512,6 +553,7 @@ export function CalendarPage() {
 
       {form ? (
         <section
+          id="calendar-event-form"
           className="mc-panel p-5"
           role="dialog"
           aria-modal="false"
@@ -524,7 +566,8 @@ export function CalendarPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <label htmlFor="event-title" className="mc-label mb-1 block">Title</label>
-              <input id="event-title" aria-label="Title" className="mc-input" value={form.title} disabled={locked} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+              <input id="event-title" aria-label="Title" className="mc-input" value={form.title} disabled={locked} {...fieldErrorProps('event-title-error', fieldErrors.title)} onChange={(e) => { setForm({ ...form, title: e.target.value }); clearField('title') }} />
+              <FieldError id="event-title-error" message={fieldErrors.title} />
             </div>
             <div className="sm:col-span-2">
               <label className="flex items-center gap-2 text-xs text-text-2">
@@ -534,25 +577,30 @@ export function CalendarPage() {
             </div>
             <div>
               <label htmlFor="event-start-date" className="mc-label mb-1 block">Start date</label>
-              <input id="event-start-date" type="date" className="mc-input" value={form.eventDate} disabled={locked} onChange={(e) => setForm({ ...form, eventDate: e.target.value })} />
+              <input id="event-start-date" type="date" className="mc-input" value={form.eventDate} disabled={locked} {...fieldErrorProps('event-start-date-error', fieldErrors.eventDate)} onChange={(e) => { setForm({ ...form, eventDate: e.target.value }); clearField('eventDate') }} />
+              <FieldError id="event-start-date-error" message={fieldErrors.eventDate} />
             </div>
             <div>
               <label htmlFor="event-end-date" className="mc-label mb-1 block">End date (exclusive)</label>
-              <input id="event-end-date" type="date" className="mc-input" value={form.endDate} disabled={locked} onChange={(e) => setForm({ ...form, endDate: e.target.value })} />
+              <input id="event-end-date" type="date" className="mc-input" value={form.endDate} disabled={locked} {...fieldErrorProps('event-end-date-error', fieldErrors.endDate)} onChange={(e) => { setForm({ ...form, endDate: e.target.value }); clearField('endDate') }} />
+              <FieldError id="event-end-date-error" message={fieldErrors.endDate} />
             </div>
             {!form.allDay ? (
               <>
                 <div>
                   <label htmlFor="event-start-time" className="mc-label mb-1 block">Start time</label>
-                  <input id="event-start-time" type="time" className="mc-input" value={form.startTime} disabled={locked} onChange={(e) => setForm({ ...form, startTime: e.target.value })} />
+                  <input id="event-start-time" type="time" className="mc-input" value={form.startTime} disabled={locked} {...fieldErrorProps('event-start-time-error', fieldErrors.startTime)} onChange={(e) => { setForm({ ...form, startTime: e.target.value }); clearField('startTime') }} />
+                  <FieldError id="event-start-time-error" message={fieldErrors.startTime} />
                 </div>
                 <div>
                   <label htmlFor="event-end-time" className="mc-label mb-1 block">End time</label>
-                  <input id="event-end-time" type="time" className="mc-input" value={form.endTime} disabled={locked} onChange={(e) => setForm({ ...form, endTime: e.target.value })} />
+                  <input id="event-end-time" type="time" className="mc-input" value={form.endTime} disabled={locked} {...fieldErrorProps('event-end-time-error', fieldErrors.endTime)} onChange={(e) => { setForm({ ...form, endTime: e.target.value }); clearField('endTime') }} />
+                  <FieldError id="event-end-time-error" message={fieldErrors.endTime} />
                 </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="event-zone" className="mc-label mb-1 block">IANA time zone for entry</label>
-                  <input id="event-zone" className="mc-input" value={form.zone} disabled={locked} onChange={(e) => setForm({ ...form, zone: e.target.value })} />
+                  <input id="event-zone" className="mc-input" value={form.zone} disabled={locked} {...fieldErrorProps('event-zone-error', fieldErrors.zone)} onChange={(e) => { setForm({ ...form, zone: e.target.value }); clearField('zone') }} />
+                  <FieldError id="event-zone-error" message={fieldErrors.zone} />
                 </div>
               </>
             ) : null}

@@ -30,6 +30,11 @@ import {
   PageHeader as Header,
   Row,
   ToggleGroup,
+  FieldError,
+  fieldErrorProps,
+  focusFirstInvalid,
+  parseFieldErrors,
+  type FieldErrors,
   type Tone,
 } from '../components/ui'
 import { formatAge, formatDateTime } from '../lib/format'
@@ -161,6 +166,7 @@ export function MemoriesPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const [proposal, setProposal] = useState(EMPTY_PROPOSAL)
   const [proposalError, setProposalError] = useState<string | null>(null)
+  const [proposalFieldErrors, setProposalFieldErrors] = useState<FieldErrors>({})
   const [bundle, setBundle] = useState<ExportBundle | null>(null)
 
   const active = TABS.find((entry) => entry.id === tab) ?? TABS[0]
@@ -209,8 +215,26 @@ export function MemoriesPage() {
       setNotice(`Proposal saved: ${result.record_id}`)
       setProposal(EMPTY_PROPOSAL)
       setProposalError(null)
+      setProposalFieldErrors({})
     },
-    onError: (error) => setProposalError(memoryReason(error)),
+    onError: (error) => {
+      setProposalError(memoryReason(error))
+      const parsed = parseFieldErrors(error)
+      const aliases: Record<string, string> = {
+        title: 'title',
+        body_md: 'body_md',
+        kind: 'kind',
+        target_scope: 'target_scope',
+        source_refs: 'refs',
+        refs: 'refs',
+      }
+      const mapped: FieldErrors = {}
+      for (const [field, message] of Object.entries(parsed)) mapped[aliases[field] ?? field] = message
+      if (Object.keys(mapped).length) {
+        setProposalFieldErrors(mapped)
+        window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('memory-proposal-form')))
+      }
+    },
   })
 
   interface CorrectionInput {
@@ -297,19 +321,33 @@ export function MemoriesPage() {
     setSubmitted(term.trim())
   }
 
+  const clearProposalField = (key: string) =>
+    setProposalFieldErrors((prev) => {
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+
   function submitProposal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const local: FieldErrors = {}
+    if (!proposal.title.trim()) local.title = 'A title is required.'
+    if (!proposal.body_md.trim()) local.body_md = 'A body is required.'
     const refs = parseRefs(proposal.refs)
-    if (refs === null) {
-      setProposalError('Source refs must be kind:id, separated by commas.')
+    if (refs === null) local.refs = 'Source refs must be kind:id, separated by commas.'
+    if (Object.keys(local).length) {
+      setProposalFieldErrors(local)
+      setProposalError(Object.values(local)[0])
+      window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('memory-proposal-form')))
       return
     }
+    setProposalFieldErrors({})
     propose.mutate({
       request_id: newRequestId('propose'),
       kind: proposal.kind,
       title: proposal.title.trim(),
       body_md: proposal.body_md,
-      source_refs: refs,
+      source_refs: refs!,
       target_scope: proposal.target_scope,
     })
   }
@@ -323,6 +361,7 @@ export function MemoriesPage() {
       refs: `source:${record.record_id}`,
     })
     setProposalError(null)
+    setProposalFieldErrors({})
     document.getElementById('memory-proposal-title')?.focus()
   }
 
@@ -330,6 +369,7 @@ export function MemoriesPage() {
   const canRevise = Boolean(record?.available_actions.includes('revise'))
   const canWithdraw = Boolean(record?.available_actions.includes('withdraw'))
   const syncError = revise.error ?? withdraw.error
+  const correctionFieldErrors: FieldErrors = revise.error ? parseFieldErrors(revise.error) : {}
   const countLabel = listing.data
     ? `${items.length}${listing.data.next_cursor ? '+' : ''} ${items.length === 1 ? 'record' : 'records'}`
     : '—'
@@ -587,21 +627,27 @@ export function MemoriesPage() {
 
                 {correction ? (
                   <div className="mt-4 space-y-2 rounded-control border border-line p-3">
-                    <label className="block">
+                    <label className="block" htmlFor="correction-title">
                       <span className="mc-label mb-1 block">Corrected title</span>
                       <input
+                        id="correction-title"
                         className="mc-input min-h-11"
                         value={correction.title}
+                        {...fieldErrorProps('correction-title-error', correctionFieldErrors.title)}
                         onChange={(event) => setCorrection({ ...correction, title: event.target.value })}
                       />
+                      <FieldError id="correction-title-error" message={correctionFieldErrors.title} />
                     </label>
-                    <label className="block">
+                    <label className="block" htmlFor="correction-body">
                       <span className="mc-label mb-1 block">Corrected body</span>
                       <textarea
+                        id="correction-body"
                         className="mc-textarea min-h-11"
                         value={correction.body_md}
+                        {...fieldErrorProps('correction-body-error', correctionFieldErrors.body_md)}
                         onChange={(event) => setCorrection({ ...correction, body_md: event.target.value })}
                       />
+                      <FieldError id="correction-body-error" message={correctionFieldErrors.body_md} />
                     </label>
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -698,13 +744,15 @@ export function MemoriesPage() {
           <p className="mc-caption mt-1">
             Proposals are saved as unapproved records. Publishing needs a separate authorized review.
           </p>
-          <form onSubmit={submitProposal} className="mt-3 grid gap-3 sm:grid-cols-2">
-            <label className="block">
+          <form id="memory-proposal-form" onSubmit={submitProposal} className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="block" htmlFor="memory-proposal-kind">
               <span className="mc-label mb-1 block">Kind</span>
               <select
+                id="memory-proposal-kind"
                 className="mc-select min-h-11"
                 value={proposal.kind}
-                onChange={(event) => setProposal({ ...proposal, kind: event.target.value as MemoryKind })}
+                {...fieldErrorProps('memory-proposal-kind-error', proposalFieldErrors.kind)}
+                onChange={(event) => { setProposal({ ...proposal, kind: event.target.value as MemoryKind }); clearProposalField('kind') }}
               >
                 {MEMORY_KINDS.map((kind) => (
                   <option key={kind} value={kind}>
@@ -712,45 +760,55 @@ export function MemoriesPage() {
                   </option>
                 ))}
               </select>
+              <FieldError id="memory-proposal-kind-error" message={proposalFieldErrors.kind} />
             </label>
-            <label className="block">
+            <label className="block" htmlFor="memory-proposal-scope">
               <span className="mc-label mb-1 block">Target scope</span>
               <select
+                id="memory-proposal-scope"
                 className="mc-select min-h-11"
                 value={proposal.target_scope}
-                onChange={(event) => setProposal({ ...proposal, target_scope: event.target.value })}
+                {...fieldErrorProps('memory-proposal-scope-error', proposalFieldErrors.target_scope)}
+                onChange={(event) => { setProposal({ ...proposal, target_scope: event.target.value }); clearProposalField('target_scope') }}
               >
                 <option value="private">private</option>
                 <option value="workspace">workspace</option>
               </select>
+              <FieldError id="memory-proposal-scope-error" message={proposalFieldErrors.target_scope} />
             </label>
-            <label className="block sm:col-span-2">
+            <label className="block sm:col-span-2" htmlFor="memory-proposal-title">
               <span className="mc-label mb-1 block">Title</span>
               <input
                 id="memory-proposal-title"
                 className="mc-input min-h-11"
                 value={proposal.title}
-                onChange={(event) => setProposal({ ...proposal, title: event.target.value })}
-                required
+                {...fieldErrorProps('memory-proposal-title-error', proposalFieldErrors.title)}
+                onChange={(event) => { setProposal({ ...proposal, title: event.target.value }); clearProposalField('title') }}
               />
+              <FieldError id="memory-proposal-title-error" message={proposalFieldErrors.title} />
             </label>
-            <label className="block sm:col-span-2">
+            <label className="block sm:col-span-2" htmlFor="memory-proposal-body">
               <span className="mc-label mb-1 block">Body (Markdown)</span>
               <textarea
+                id="memory-proposal-body"
                 className="mc-textarea min-h-11"
                 value={proposal.body_md}
-                onChange={(event) => setProposal({ ...proposal, body_md: event.target.value })}
-                required
+                {...fieldErrorProps('memory-proposal-body-error', proposalFieldErrors.body_md)}
+                onChange={(event) => { setProposal({ ...proposal, body_md: event.target.value }); clearProposalField('body_md') }}
               />
+              <FieldError id="memory-proposal-body-error" message={proposalFieldErrors.body_md} />
             </label>
-            <label className="block sm:col-span-2">
+            <label className="block sm:col-span-2" htmlFor="memory-proposal-refs">
               <span className="mc-label mb-1 block">Source refs — kind:id, comma separated</span>
               <input
+                id="memory-proposal-refs"
                 className="mc-input min-h-11"
                 placeholder="task:BRIDGE-314"
                 value={proposal.refs}
-                onChange={(event) => setProposal({ ...proposal, refs: event.target.value })}
+                {...fieldErrorProps('memory-proposal-refs-error', proposalFieldErrors.refs)}
+                onChange={(event) => { setProposal({ ...proposal, refs: event.target.value }); clearProposalField('refs') }}
               />
+              <FieldError id="memory-proposal-refs-error" message={proposalFieldErrors.refs} />
             </label>
             <div className="flex flex-wrap items-center justify-end gap-2 sm:col-span-2">
               {propose.error ? (

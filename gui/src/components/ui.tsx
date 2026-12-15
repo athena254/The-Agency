@@ -298,6 +298,103 @@ export function ToggleGroup<K extends string>({
 }
 
 /* ------------------------------------------------------------------ */
+/* Field errors                                                        */
+/* ------------------------------------------------------------------ */
+
+export type FieldErrors = Record<string, string>
+
+function fieldMessage(value: unknown): string | null {
+  if (typeof value === 'string' && value.trim()) return value
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    for (const key of ['message', 'msg', 'reason', 'error']) {
+      if (typeof record[key] === 'string' && record[key].trim()) return record[key]
+    }
+  }
+  return null
+}
+
+/**
+ * Extract per-field reasons from a backend failure payload when one is
+ * present: a `{field, reason}` pair, a field→message map under
+ * field_errors/errors/fields/details, or FastAPI-style
+ * `[{loc: [..., field], msg}]` rows. Accepts a PilotError (its JSON body),
+ * a parsed object, or a JSON string. Returns {} when the payload carries
+ * only a generic message — callers keep the role=alert summary as backup
+ * and add local required-field errors themselves.
+ */
+export function parseFieldErrors(error: unknown): FieldErrors {
+  const out: FieldErrors = {}
+  let payload: unknown = error
+  const body = (error as { body?: unknown })?.body
+  if (typeof body === 'string' && body.trim().startsWith('{')) {
+    try {
+      payload = JSON.parse(body)
+    } catch {
+      payload = error
+    }
+  } else if (typeof error === 'string' && error.trim().startsWith('{')) {
+    try {
+      payload = JSON.parse(error)
+    } catch {
+      payload = error
+    }
+  }
+  if (!payload || typeof payload !== 'object') return out
+  const record = payload as Record<string, unknown>
+  const addMap = (value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return
+    for (const [field, message] of Object.entries(value as Record<string, unknown>)) {
+      const text = fieldMessage(message)
+      if (text && !(field in out)) out[field] = text
+    }
+  }
+  const addRows = (value: unknown) => {
+    if (!Array.isArray(value)) return
+    for (const row of value as Record<string, unknown>[]) {
+      if (!row || typeof row !== 'object') continue
+      const loc = Array.isArray(row.loc) ? row.loc : null
+      const field =
+        (typeof row.field === 'string' && row.field) ||
+        (loc ? String(loc[loc.length - 1]) : null)
+      const text = fieldMessage(row)
+      if (field && text && !(field in out)) out[field] = text
+    }
+  }
+  for (const key of ['field_errors', 'errors', 'fields', 'details', 'detail', 'validation_errors']) {
+    addMap(record[key])
+    addRows(record[key])
+  }
+  if (typeof record.field === 'string') {
+    const text = fieldMessage(record)
+    if (text) out[record.field] = text
+  }
+  return out
+}
+
+/** aria-invalid + aria-describedby wiring for a field with an error id. */
+export function fieldErrorProps(errorId: string, message?: string | null) {
+  return message
+    ? { 'aria-invalid': true as const, 'aria-describedby': errorId }
+    : { 'aria-invalid': undefined, 'aria-describedby': undefined }
+}
+
+/** Per-field error text; the form-level role=alert summary stays as backup. */
+export function FieldError({ id, message }: { id: string; message?: string | null }) {
+  if (!message) return null
+  return (
+    <p id={id} className="mc-field-error">
+      {message}
+    </p>
+  )
+}
+
+/** Move focus to the first invalid field inside a form container. */
+export function focusFirstInvalid(container: HTMLElement | null) {
+  container?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+}
+
+/* ------------------------------------------------------------------ */
 /* Shared modal / drawer discipline                                    */
 /* ------------------------------------------------------------------ */
 

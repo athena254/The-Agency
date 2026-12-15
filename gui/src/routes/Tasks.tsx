@@ -38,7 +38,7 @@ import {
 import { useAuth, pilotRequest } from '../stores/auth'
 import { scopeKey, useRuns, useScope } from '../components/Butler/queries'
 import { useToast } from '../components/toast'
-import { Badge, ConfirmDialog, EmptyState, ErrorBlock, LoadingBlock, Notice, ToggleGroup, useModalDialog } from '../components/ui'
+import { Badge, ConfirmDialog, EmptyState, ErrorBlock, FieldError, LoadingBlock, Notice, ToggleGroup, fieldErrorProps, focusFirstInvalid, parseFieldErrors, useModalDialog, type FieldErrors } from '../components/ui'
 import { formatDateTime } from '../lib/format'
 import { PilotGate } from './PilotShared'
 
@@ -130,6 +130,8 @@ export function TasksPage() {
   const [draftReviewed, setDraftReviewed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [planFieldErrors, setPlanFieldErrors] = useState<FieldErrors>({})
+  const [reasonFieldError, setReasonFieldError] = useState<string | null>(null)
   const [cancelTarget, setCancelTarget] = useState<BoardCard | null>(null)
   const [pendingMove, setPendingMove] = useState<{ id: string; status: string; label: string } | null>(null)
   const [moveError, setMoveError] = useState<string | null>(null)
@@ -362,9 +364,15 @@ export function TasksPage() {
   }
 
   const createPlan = async () => {
-    if (!planTitle.trim()) return
+    if (!planTitle.trim()) {
+      setPlanFieldErrors({ title: 'A title is required to save a planning item.' })
+      setFormError('A title is required to save a planning item.')
+      window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('plan-form')))
+      return
+    }
     setBusy(true)
     setFormError(null)
+    setPlanFieldErrors({})
     try {
       await createPlanningItem(csrf, {
         request_id: crypto.randomUUID(),
@@ -384,6 +392,11 @@ export function TasksPage() {
     } catch (error) {
       handleAuthFailure(error)
       setFormError(failureLabel(error))
+      const parsed = parseFieldErrors(error)
+      if (parsed.title) {
+        setPlanFieldErrors({ title: parsed.title })
+        window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('plan-form')))
+      }
     } finally {
       setBusy(false)
     }
@@ -443,6 +456,7 @@ export function TasksPage() {
     setParam('request', null)
     setDecisionDraft(null)
     setDecisionError(null)
+    setReasonFieldError(null)
     setStaleDecision(null)
   }
 
@@ -476,8 +490,14 @@ export function TasksPage() {
     reason: string,
   ) => {
     if (busy) return
+    if (decision !== 'accept' && !reason.trim()) {
+      setReasonFieldError('A reason is required for this decision.')
+      window.requestAnimationFrame(() => document.getElementById('incoming-reason')?.focus())
+      return
+    }
     setBusy(true)
     setDecisionError(null)
+    setReasonFieldError(null)
     try {
       const result = await decideIncoming(csrf, target.id, {
         version: target.version,
@@ -502,6 +522,12 @@ export function TasksPage() {
     } catch (error) {
       handleAuthFailure(error)
       setDecisionError(failureLabel(error))
+      const parsed = parseFieldErrors(error)
+      const reasonMessage = parsed.reason
+      if (reasonMessage) {
+        setReasonFieldError(reasonMessage)
+        window.requestAnimationFrame(() => document.getElementById('incoming-reason')?.focus())
+      }
     } finally {
       setBusy(false)
     }
@@ -679,10 +705,11 @@ export function TasksPage() {
             </button>
           </div>
           {newMode === 'plan' ? (
-            <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void createPlan() }}>
+            <form id="plan-form" className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void createPlan() }}>
               <div className="sm:col-span-2">
                 <label htmlFor="plan-title" className="mc-label mb-1 block">Title</label>
-                <input id="plan-title" className="mc-input" value={planTitle} onChange={(e) => setPlanTitle(e.target.value)} />
+                <input id="plan-title" className="mc-input" value={planTitle} {...fieldErrorProps('plan-title-error', planFieldErrors.title)} onChange={(e) => { setPlanTitle(e.target.value); setPlanFieldErrors({}) }} />
+                <FieldError id="plan-title-error" message={planFieldErrors.title} />
               </div>
               <div className="sm:col-span-2">
                 <label htmlFor="plan-description" className="mc-label mb-1 block">Description</label>
@@ -1220,8 +1247,13 @@ export function TasksPage() {
                         id="incoming-reason"
                         className="mc-textarea"
                         value={decisionReason}
-                        onChange={(event) => setDecisionReason(event.target.value)}
+                        {...fieldErrorProps('incoming-reason-error', reasonFieldError)}
+                        onChange={(event) => {
+                          setDecisionReason(event.target.value)
+                          setReasonFieldError(null)
+                        }}
                       />
+                      <FieldError id="incoming-reason-error" message={reasonFieldError} />
                       <div className="mt-2 flex flex-wrap gap-2">
                         <button
                           type="button"
