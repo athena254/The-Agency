@@ -36,7 +36,7 @@ from agency.agents.assessment import (
 )
 from agency.agents.executor import ExecutionStatus
 from agency.butler.commands import CommandError, CommandResult, ThreadCommands
-from agency.butler.config import ButlerConfig
+from agency.butler.config import ButlerConfig, resolve_butler_llm_config
 from agency.butler.context import ThreadContextEngine
 from agency.butler.decision import JevDecisionModel, RoutingDecision, TypeSafeJevClient
 from agency.butler.documents import DocumentError, load_base
@@ -431,6 +431,7 @@ class ButlerService:
             self._lattice = self._orchestrator._lattice
             await self._ensure_default_agents()
             self.sync_manifest_agents()
+            await self._startup_llm_check()
         except BaseException:
             try:
                 await self.stop()
@@ -471,6 +472,114 @@ class ButlerService:
         if error is not None:
             raise error
         self._log.info("butler.stopped")
+
+    async def _startup_llm_check(self) -> None:
+        """Probe the resolved Butler LLM once at startup (Wave 4 item 3).
+
+        Mode from ``BUTLER_LLM_STARTUP_CHECK``: ``fail`` | ``warn`` (default)
+        | ``off``. A 401/403 in fail mode aborts startup naming the source
+        var + provider (never key material); in warn mode it boots loudly.
+        5xx/timeout/connect failures warn in every mode. Echo/none skip.
+        """
+        mode = os.environ.get("BUTLER_LLM_STARTUP_CHECK", "warn").strip().lower() or "warn"
+        if mode not in ("fail", "warn", "off"):
+            self._log.warning(
+                "butler.llm_startup_check_invalid_mode", mode=mode, effective_mode="warn"
+            )
+            mode = "warn"
+        if mode == "off" or not self._config.llm_enabled:
+            return
+        resolved = resolve_butler_llm_config(self._config)
+        provider = resolved.provider
+        if provider in ("", "none", "disabled", "off", "echo"):
+            return
+        http_providers = {"openai", "anthropic", "custom", "openrouter", "google", "gemini"}
+        if provider not in http_providers and not resolved.base_url:
+            self._log.debug("butler.llm_startup_check_skipped", provider=provider)
+            return
+        self._log.info(
+            "butler.llm_resolved",
+            provider=provider,
+            model=resolved.model,
+            source_var_name=resolved.source_var_name,
+        )
+        if not resolved.api_key:
+            message = (
+                "butler LLM startup check failed: no API key resolved "
+                f"(source var {resolved.source_var_name!r}) for provider {provider!r}"
+            )
+            if mode == "fail":
+                raise RuntimeError(message)
+            self._log.warning(
+                "butler.llm_startup_check",
+                provider=provider,
+                model=resolved.model,
+                source_var_name=resolved.source_var_name,
+                status="missing_key",
+            )
+            return
+        try:
+            import httpx
+        except ImportError:
+            self._log.warning("butler.llm_startup_check", provider=provider, status="no_httpx")
+            return
+        url = resolved.base_url or "https://api.openai.com/v1/chat/completions"
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                response = await client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {resolved.api_key}"},
+                    json={
+                        "model": resolved.model or "gpt-4o-mini",
+                        "messages": [{"role": "user", "content": "hi"}],
+                        "max_tokens": 1,
+                        "temperature": 0,
+                    },
+                )
+        except Exception as exc:  # noqa: BLE001 — probe transport failures warn only.
+            self._log.warning(
+                "butler.llm_startup_check",
+                provider=provider,
+                model=resolved.model,
+                source_var_name=resolved.source_var_name,
+                status="probe_error",
+                error_type=type(exc).__name__,
+            )
+            return
+        status_code = int(getattr(response, "status_code", 0) or 0)
+        if 200 <= status_code < 300:
+            self._log.info(
+                "butler.llm_startup_check",
+                provider=provider,
+                model=resolved.model,
+                source_var_name=resolved.source_var_name,
+                status="ok",
+            )
+            return
+        if status_code in (401, 403):
+            if mode == "fail":
+                raise RuntimeError(
+                    "butler LLM startup check failed: provider "
+                    f"{provider!r} rejected the key from source var "
+                    f"{resolved.source_var_name!r} (HTTP {status_code}); "
+                    "fix that credential — no silent fallback is attempted"
+                )
+            self._log.warning(
+                "butler.llm_startup_check",
+                provider=provider,
+                model=resolved.model,
+                source_var_name=resolved.source_var_name,
+                status=status_code,
+            )
+            return
+        # 5xx and anything else: warn only, in every mode.
+        self._log.warning(
+            "butler.llm_startup_check",
+            provider=provider,
+            model=resolved.model,
+            source_var_name=resolved.source_var_name,
+            status=status_code or "probe_error",
+        )
 
     async def _ensure_started(self) -> None:
         if not self._started:
@@ -1835,15 +1944,25 @@ class ButlerService:
         """
         self._reject_unmetered_model_dispatch(context)
         _ = context
-        api_key = os.environ.get(self._config.api_key_env_var, "")
+        # Unified resolver (shared with the server routing adapter): the
+        # pointer target wins even when wrong — no silent fallback.
+        resolved = resolve_butler_llm_config(self._config)
+        self._log.info(
+            "butler.llm_resolved",
+            provider=resolved.provider,
+            model=resolved.model,
+            source_var_name=resolved.source_var_name,
+        )
+        api_key = resolved.api_key or ""
         if not api_key:
-            raise RuntimeError(f"API key env var {self._config.api_key_env_var!r} is not set.")
+            source = resolved.source_var_name or self._config.api_key_env_var
+            raise RuntimeError(f"API key env var {source!r} is not set.")
         try:
             import httpx
         except ImportError as exc:
             raise RuntimeError("httpx is required for HTTP LLM routing.") from exc
-        model = self._config.llm_model or "gpt-4o-mini"
-        url = self._config.llm_base_url.strip() or "https://api.openai.com/v1/chat/completions"
+        model = resolved.model or "gpt-4o-mini"
+        url = resolved.base_url or "https://api.openai.com/v1/chat/completions"
         # Routing-adapter provider clamp (LE-8): the HTTP routing call
         # never outlives the routing slice. Executor provider timeouts
         # are a separate follow-up (LE-11b) and stay untouched here.
