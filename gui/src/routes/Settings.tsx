@@ -9,6 +9,8 @@ import { fetchObserveRuntime } from '../api/observe'
 import {
   capabilityState,
   failureLabel,
+  humanizeCode,
+  humanizeReasonCode,
   type CapabilityStatus,
   type OwnerCapabilities,
   type SubsystemAvailability,
@@ -71,6 +73,8 @@ interface SubsystemRow {
   label: string
   keys: string[]
   documented: string
+  documentedStatus: CapabilityStatus
+  linkLabel: string
   href?: string
   external?: boolean
 }
@@ -79,90 +83,108 @@ const SUBSYSTEMS: SubsystemRow[] = [
   {
     label: 'Butler and channels',
     keys: ['butler', 'channels', 'direct_chat', 'group_chat', 'collaboration_runs'],
-    documented: 'Available — Butler reads are reported by the runtime; direct chat, group chat and collaboration runs require additive capability keys that are not reported yet.',
+    documented: 'Butler chat is available. Direct chat, group chat, and team runs may not be reported by this server yet; use Threads in the meantime.',
+    documentedStatus: 'Available',
+    linkLabel: 'Open Threads',
     href: '/threads',
   },
   {
     label: 'Agents and blueprints',
     keys: ['agents', 'blueprints'],
-    documented: 'Read only — the owner observe surface exposes registered agents; blueprint inventory has no owner read contract.',
+    documented: 'Registered agents can be viewed here. Blueprints cannot be viewed yet — check Agents for the current list.',
+    documentedStatus: 'Read only',
+    linkLabel: 'View agents',
     href: '/agents',
   },
   {
     label: 'Prompts',
     keys: ['prompts', 'prompt_library'],
-    documented: 'Unavailable — no owner-scoped prompt inventory read is published.',
+    documented: 'Prompts cannot be viewed here yet. Check Skills for related guidance, or check back after this server is updated.',
+    documentedStatus: 'Unavailable',
+    linkLabel: 'View skills',
     href: '/skills',
   },
   {
     label: 'Tools and skills',
     keys: ['tools', 'skills'],
-    documented: 'Read only — tool guards and the skill registry are observable; mutation stays outside the browser.',
+    documented: 'Tools and skills can be viewed here, but changes are not made from the browser.',
+    documentedStatus: 'Read only',
+    linkLabel: 'View skills',
     href: '/skills',
   },
   {
     label: 'Workflows',
     keys: ['workflows', 'automation'],
-    documented: 'Unavailable — no owner-scoped workflow inventory read is published.',
+    documented: 'Workflows cannot be viewed here yet. Check Observability for running activity, or check back after an update.',
+    documentedStatus: 'Unavailable',
+    linkLabel: 'View observability',
     href: '/observability',
   },
   {
     label: 'Tasks and autonomy loop',
     keys: ['tasks', 'autonomy'],
-    documented: 'Read only for execution; planning writes are owner-scoped and do not start execution.',
+    documented: 'You can view tasks and add planning items. Adding a planning item does not start it running.',
+    documentedStatus: 'Read only',
+    linkLabel: 'View tasks',
     href: '/tasks',
   },
   {
     label: 'Memory',
     keys: ['memory'],
-    documented: 'Read only — the owner observe surface exposes loaded memories; writes require peer authority.',
+    documented: 'Memories can be viewed here. Changes happen outside the browser.',
+    documentedStatus: 'Read only',
+    linkLabel: 'View memories',
     href: '/memories',
   },
   {
     label: 'Evidence and audit',
     keys: ['evidence', 'audit'],
-    documented: 'Read only — findings and the immutable audit log are observer surfaces.',
+    documented: 'Evidence and the audit log can be viewed here.',
+    documentedStatus: 'Read only',
+    linkLabel: 'View evidence',
     href: '/evidence',
   },
   {
     label: 'Forge and approvals',
     keys: ['forge', 'approvals'],
-    documented: 'Forge intake and job reads are owner-scoped; approval and ship require a sanctioned authority service that is not connected.',
+    documented: 'Forge jobs can be viewed, but approvals and shipping are not connected in the browser yet. Use the Forge page to check job status.',
+    documentedStatus: 'Unavailable',
+    linkLabel: 'Open Forge',
     href: '/forge',
   },
   {
     label: 'Forge scheduler (CLI)',
     keys: ['forge_scheduler'],
-    documented: 'CLI only — durable schedule occurrences come from the repository scheduler; no browser write path exists.',
+    documented: 'Schedules are run from the command line, not the browser. See the repository guidance for how to run them.',
+    documentedStatus: 'CLI only',
+    linkLabel: 'Repository guidance',
     external: true,
   },
   {
     label: 'Lattice and peers',
     keys: ['lattice', 'peers'],
-    documented: 'Requires authority — proposals are readable with a signed grant; signed ballot submission stays a separate flow.',
+    documented: 'Lattice proposals can be viewed when you have the right permission. Voting still happens in a separate flow.',
+    documentedStatus: 'Requires authority',
+    linkLabel: 'View Lattice',
     href: '/lattice',
   },
   {
     label: 'Bridges',
     keys: ['bridges'],
-    documented: 'Unavailable — no owner-scoped bridge health or write contract is published.',
+    documented: 'Bridge health cannot be viewed here yet. Check Observability for connected services and errors.',
+    documentedStatus: 'Unavailable',
+    linkLabel: 'View observability',
     href: '/observability',
   },
   {
     label: 'Provider and usage',
     keys: ['provider', 'usage'],
-    documented: 'Read only — provider readiness and metered usage are reported; no secret values are displayed.',
+    documented: 'Provider readiness and usage can be viewed here. Secret values are never shown.',
+    documentedStatus: 'Read only',
+    linkLabel: 'View observability',
     href: '/observability',
   },
 ]
-
-function documentedStatus(row: SubsystemRow): CapabilityStatus {
-  if (row.documented.startsWith('Available')) return 'Available'
-  if (row.documented.startsWith('Read only')) return 'Read only'
-  if (row.documented.startsWith('Requires authority')) return 'Requires authority'
-  if (row.documented.startsWith('CLI only')) return 'CLI only'
-  return 'Unavailable'
-}
 
 export function SettingsPage() {
   const scope = useScope()
@@ -285,11 +307,28 @@ export function SettingsPage() {
     enabled: Boolean(ownerToken && csrf),
   })
 
-  const statusFor = (row: SubsystemRow) => {
+  const sentence = (text: string) => {
+    const trimmed = text.trim()
+    if (!trimmed) return trimmed
+    const capitalized = trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
+    return /[.!?]$/.test(capitalized) ? capitalized : `${capitalized}.`
+  }
+
+  const statusFor = (
+    row: SubsystemRow,
+  ): {
+    status: CapabilityStatus
+    reason: string
+    fix?: string | null
+    missingNote?: string
+    rawReason?: string | null
+  } => {
     // Evaluate every reported key for the row: the row is available only when
-    // all reported keys are available, and unavailable keys are listed. The
-    // documented text/status is used only when the server reports no entry
-    // for any of the row's keys (never to mask a reported false).
+    // all reported keys are available. The documented text/status is used
+    // only when the server reports no entry for any of the row's keys
+    // (never to mask a reported false). Visible reason text is the server
+    // `message` when present, else the humanized reason code; the raw code
+    // is kept only for the cell's title attribute.
     const caps = capabilities.data as
       | (OwnerCapabilities & Record<string, unknown>)
       | undefined
@@ -301,7 +340,7 @@ export function SettingsPage() {
       (key) => key in map || (caps !== undefined && key in caps),
     )
     if (reported.length === 0) {
-      return { status: documentedStatus(row), reason: row.documented }
+      return { status: row.documentedStatus, reason: sentence(row.documented) }
     }
     const states = reported.map((key) => ({
       key,
@@ -313,46 +352,94 @@ export function SettingsPage() {
         row.documented,
       ),
     }))
-    const unavailable = states.filter((entry) => entry.state.status === 'Unavailable')
     const missing = row.keys.filter((key) => !reported.includes(key))
-    const missingNote = missing.length ? ` Not reported: ${missing.join(', ')}.` : ''
+    const missingNote = missing.length
+      ? `Not reported by this server: ${missing.map((key) => humanizeCode(key)).join(', ')}.`
+      : undefined
+    const pick = (entries: typeof states) =>
+      entries.find((entry) => entry.state.message) ?? entries[0]
+    const primaryOf = (entry: (typeof states)[number]) =>
+      sentence(
+        entry.state.message ??
+          humanizeReasonCode(entry.state.rawReason ?? entry.state.reason),
+      )
+    const fixOf = (entries: typeof states) =>
+      entries.find((entry) => entry.state.fix)?.state.fix ?? null
+    const rawOf = (entries: typeof states) =>
+      entries
+        .map((entry) => entry.state.rawReason)
+        .filter((value): value is string => Boolean(value))
+        .join('; ') || null
+    const unavailable = states.filter((entry) => entry.state.status === 'Unavailable')
     if (unavailable.length > 0) {
-      const reasons = unavailable
-        .map((entry) => `${entry.key}: ${entry.state.reason}`)
-        .join(' ')
       return {
         status: 'Unavailable' as CapabilityStatus,
-        reason: `Unavailable keys: ${unavailable.map((entry) => entry.key).join(', ')}. ${reasons}${missingNote}`,
+        reason: primaryOf(pick(unavailable)),
+        fix: fixOf(unavailable),
+        missingNote,
+        rawReason: rawOf(unavailable),
       }
     }
-    const readOnly = states.find((entry) => entry.state.status === 'Read only')
-    if (readOnly) {
+    const readOnly = states.filter((entry) => entry.state.status === 'Read only')
+    if (readOnly.length > 0) {
       return {
         status: 'Read only' as CapabilityStatus,
-        reason: `${readOnly.state.reason}${missingNote}`,
+        reason: primaryOf(pick(readOnly)),
+        fix: fixOf(readOnly),
+        missingNote,
+        rawReason: rawOf(readOnly),
       }
     }
-    const authority = states.find(
+    const authority = states.filter(
       (entry) =>
         entry.state.status === 'Requires authority' || entry.state.status === 'CLI only',
     )
-    if (authority) {
-      return { status: authority.state.status, reason: `${authority.state.reason}${missingNote}` }
+    if (authority.length > 0) {
+      const entry = pick(authority)
+      return {
+        status: entry.state.status,
+        reason: primaryOf(entry),
+        fix: fixOf(authority),
+        missingNote,
+        rawReason: rawOf(authority),
+      }
     }
+    const withMessage = states.find((entry) => entry.state.message)
     return {
       status: 'Available' as CapabilityStatus,
-      reason: `All reported keys available: ${reported.join(', ')}.${missingNote}`,
+      reason: withMessage
+        ? primaryOf(withMessage)
+        : 'Working — all reported parts available.',
+      fix: fixOf(states),
+      missingNote,
+      rawReason: rawOf(states),
     }
   }
 
   const chatKeys = ['direct_chat', 'group_chat', 'collaboration_runs'] as const
   const chatStates = chatKeys.map((key) => ({
     key,
+    label: humanizeCode(key).replace(/^./, (first) => first.toUpperCase()),
     state: capabilityState(
       capabilities.data?.[key] as boolean | SubsystemAvailability | undefined,
-      'Additive key not reported; default unavailable during rollout.',
+      "Chat isn't reported by this server yet.",
     ),
   }))
+
+  const subsystemRows = SUBSYSTEMS.map((row) => ({ row, result: statusFor(row) }))
+  const countFor = (status: CapabilityStatus) =>
+    subsystemRows.filter(({ result }) => result.status === status).length
+  const summaryChips = (
+    [
+      { status: 'Available', label: 'working', tone: 'green', dot: '●' },
+      { status: 'Read only', label: 'read-only', tone: 'signal', dot: '◐' },
+      { status: 'Requires authority', label: 'requires authority', tone: 'amber', dot: '●' },
+      { status: 'CLI only', label: 'CLI only', tone: 'amber', dot: '●' },
+      { status: 'Unavailable', label: 'unavailable', tone: 'muted', dot: '●' },
+    ] as const
+  )
+    .map((chip) => ({ ...chip, count: countFor(chip.status) }))
+    .filter((chip) => chip.count > 0)
 
   const can = (action: string) => {
     if (!ownerToken) return false
@@ -1310,6 +1397,15 @@ export function SettingsPage() {
           <h3 className="mc-section-title">Capabilities</h3>
           <p className="mc-caption">Browser visibility never implies browser write permission.</p>
         </div>
+        {summaryChips.length > 0 ? (
+          <div className="mb-3 flex flex-wrap gap-2">
+            {summaryChips.map((chip) => (
+              <Badge key={chip.label} tone={chip.tone}>
+                {chip.dot} {chip.count} {chip.label}
+              </Badge>
+            ))}
+          </div>
+        ) : null}
         <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Capability availability table">
           <table className="w-full text-left">
             <caption className="sr-only">Subsystem capability availability with reasons</caption>
@@ -1322,8 +1418,7 @@ export function SettingsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-line" data-testid="capabilities-table">
-              {SUBSYSTEMS.map((row) => {
-                const result = statusFor(row)
+              {subsystemRows.map(({ row, result }) => {
                 return (
                   <tr key={row.label}>
                     <td className="px-2 py-2 text-xs text-text-1">{row.label}</td>
@@ -1337,14 +1432,18 @@ export function SettingsPage() {
                         {result.status}
                       </Badge>
                     </td>
-                    <td className="px-2 py-2 text-xs text-text-2">{result.reason}</td>
+                    <td className="px-2 py-2 text-xs text-text-2" title={result.rawReason ?? undefined}>
+                      {result.reason}
+                      {result.fix ? <span className="text-text-2"> {sentence(result.fix)}</span> : null}
+                      {result.missingNote ? <span className="text-text-2"> {result.missingNote}</span> : null}
+                    </td>
                     <td className="px-2 py-2 text-xs">
                       {row.external ? (
-                        <a className="mc-link" href={REPO_GUIDANCE}>Repository guidance</a>
+                        <a className="mc-link" href={REPO_GUIDANCE} aria-label={`${row.linkLabel} for ${row.label}`}>{row.linkLabel}</a>
                       ) : row.href ? (
-                        <Link className="mc-link" to={row.href}>Open</Link>
+                        <Link className="mc-link" to={row.href} aria-label={`${row.linkLabel} for ${row.label}`}>{row.linkLabel}</Link>
                       ) : (
-                        <span className="mc-caption">Explanation in reason</span>
+                        <span className="mc-caption text-text-3" aria-hidden="true">—</span>
                       )}
                     </td>
                   </tr>
@@ -1359,7 +1458,7 @@ export function SettingsPage() {
             <ul className="flex flex-wrap gap-3">
               {chatStates.map((item) => (
                 <li key={item.key} className="text-xs text-text-2">
-                  {item.key}: <Badge tone={item.state.status === 'Available' ? 'green' : 'muted'}>{item.state.status}</Badge>
+                  <span title={item.key}>{item.label}</span>: <Badge tone={item.state.status === 'Available' ? 'green' : 'muted'}>{item.state.status}</Badge>
                 </li>
               ))}
             </ul>
