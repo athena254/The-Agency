@@ -68,7 +68,7 @@ export function EvidencePage() {
           {view?.available
             ? `${view.total} findings · ${view.assessed} assessed · max impact ${
                 view.max_score === null ? '—' : view.max_score.toFixed(3)
-              }`
+              } · window up to ${view.limit || 100} findings`
             : ''}
         </span>
         <button

@@ -238,6 +238,7 @@ export function ForgePage() {
     queryKey: scopeKey(scope, 'pilot-forge-metrics'),
     queryFn: () => fetchForgeMetrics(csrf),
     enabled: Boolean(token && csrf),
+    refetchInterval: 30_000,
   })
   const capability = useQuery({
     queryKey: scopeKey(scope, 'pilot-capabilities'),

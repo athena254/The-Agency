@@ -874,7 +874,12 @@ export function TasksPage() {
               <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
                 <h3 className="mc-card-title">{group.label}</h3>
                 <span className="mc-label">
-                  {limited ? 'Loaded' : ''} {group.items.length}
+                  {scope === 'execution'
+                    ? `Loaded window (up to 100) `
+                    : limited
+                      ? 'Loaded '
+                      : ''}
+                  {group.items.length}
                 </span>
               </div>
               {group.items.length === 0 ? (

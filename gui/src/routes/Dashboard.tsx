@@ -54,6 +54,7 @@ export function DashboardPage() {
     queryKey: scopeKey(scope, 'planning-items'),
     queryFn: () => fetchPlanningItems(csrf, { limit: 50 }),
     enabled: Boolean(token && csrf),
+    refetchInterval: 15_000,
   })
   const forge = useQuery({
     queryKey: scopeKey(scope, 'pilot-forge-status'),
@@ -344,6 +345,11 @@ export function DashboardPage() {
               ))}
             </ul>
           )}
+          {overview.data?.owner.available ? (
+            <p className="border-t border-line px-5 py-2 mc-caption">
+              Showing the first {threads.length} threads from the overview window (up to 50).
+            </p>
+          ) : null}
         </div>
 
         <div className="mc-panel overflow-hidden">
@@ -372,6 +378,11 @@ export function DashboardPage() {
               ))}
             </ul>
           )}
+          {overview.data?.evidence.available ? (
+            <p className="border-t border-line px-5 py-2 mc-caption">
+              Showing the first {findings.length} findings from the overview window (up to 50).
+            </p>
+          ) : null}
         </div>
       </section>
 

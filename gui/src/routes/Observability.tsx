@@ -16,6 +16,7 @@ import {
 import { useState, type ReactNode } from 'react'
 import {
   fetchObserveAudit,
+  fetchObserveMemories,
   fetchObserveOverview,
   fetchObserveOwner,
   fetchObserveRuntime,
@@ -467,6 +468,7 @@ export function ObservabilityPage() {
   const enabled = Boolean(token)
   const [taskLimit, setTaskLimit] = useState(50)
   const [auditLimit, setAuditLimit] = useState(50)
+  const [memoryLimit, setMemoryLimit] = useState(100)
 
   const directTasks = useQuery({
     queryKey: scopeKey(scope, 'observe-tasks-direct', String(taskLimit)),
@@ -476,6 +478,11 @@ export function ObservabilityPage() {
   const directAudit = useQuery({
     queryKey: scopeKey(scope, 'observe-audit-direct', String(auditLimit)),
     queryFn: () => fetchObserveAudit(csrf, auditLimit),
+    enabled,
+  })
+  const directMemories = useQuery({
+    queryKey: scopeKey(scope, 'observe-memories-direct', String(memoryLimit)),
+    queryFn: () => fetchObserveMemories(csrf, memoryLimit),
     enabled,
   })
   const directOwner = useQuery({
@@ -516,6 +523,7 @@ export function ObservabilityPage() {
     void tools.refetch()
     void directTasks.refetch()
     void directAudit.refetch()
+    void directMemories.refetch()
     void directOwner.refetch()
     void directRuntime.refetch()
   }
@@ -573,6 +581,9 @@ export function ObservabilityPage() {
           </div>
         ) : !data ? null : (
           <div className="space-y-4">
+            <p className="mc-caption" role="status">
+              Overview window: each section below shows up to 50 rows (limit 50).
+            </p>
             <Section
               title="Evidence & risk"
               icon={ShieldCheck}
@@ -695,6 +706,28 @@ export function ObservabilityPage() {
                   }
                 >
                   {directAudit.data ? <AuditBody view={directAudit.data} /> : null}
+                </Section>
+                <Section
+                  title="Memories (direct)"
+                  icon={Brain}
+                  endpoint="GET /api/pilot/observe/memories"
+                  state={queryState(directMemories)}
+                  action={
+                    <>
+                      <LimitSelect
+                        label="Memories limit"
+                        value={memoryLimit}
+                        onChange={setMemoryLimit}
+                      />
+                      <RefreshButton
+                        label="Refresh memories endpoint"
+                        busy={directMemories.isFetching}
+                        onClick={() => void directMemories.refetch()}
+                      />
+                    </>
+                  }
+                >
+                  {directMemories.data ? <MemoriesBody view={directMemories.data} /> : null}
                 </Section>
                 <Section
                   title="Owner (direct)"
