@@ -60,32 +60,8 @@ export interface ThreadView {
   updated_at: string
 }
 
-export interface MessageView {
-  id: string
-  thread_id: string
-  role: 'user' | 'assistant' | 'system' | string
-  content: string
-  created_at: string
-}
-
-export interface RequestReceipt {
-  request_id: string
-  state: string
-  replayed: boolean
-  resource_id: string | null
-}
-
-export interface CreateThreadResponse {
-  request: RequestReceipt
-  thread: ThreadView
-}
-
 export interface ThreadListResponse {
   threads: ThreadView[]
-}
-
-export interface MessageListResponse {
-  messages: MessageView[]
 }
 
 export interface TaskListResponse {
@@ -148,12 +124,6 @@ export interface VerificationView {
   reason: string
 }
 
-export interface CalculatorTaskInput {
-  request_id: string
-  thread_id: string
-  expression: string
-}
-
 /**
  * Fetch the loopback CSRF token once per session, shared through React
  * Query so a mount tree issues a single /api/session request instead of
@@ -193,22 +163,6 @@ export function fetchThreads(csrf: string | null): Promise<ThreadListResponse> {
   return pilotRequest<ThreadListResponse>('/api/pilot/threads', { csrf })
 }
 
-export function createThread(
-  csrf: string | null,
-  request_id: string,
-  title: string,
-): Promise<CreateThreadResponse> {
-  return pilotRequest<CreateThreadResponse>('/api/pilot/threads', {
-    method: 'POST',
-    body: { request_id, title },
-    csrf,
-  })
-}
-
-export function fetchMessages(csrf: string | null, threadId: string): Promise<MessageListResponse> {
-  return pilotRequest<MessageListResponse>(`/api/pilot/threads/${threadId}/messages`, { csrf })
-}
-
 export function fetchTasks(csrf: string | null, limit = 50): Promise<TaskListResponse> {
   return pilotRequest<TaskListResponse>(`/api/pilot/tasks?limit=${limit}`, { csrf })
 }
@@ -231,17 +185,6 @@ export function fetchVerification(csrf: string | null, taskId: string): Promise<
 
 export function fetchTask(csrf: string | null, taskId: string, signal?: AbortSignal): Promise<OwnerTaskView> {
   return pilotRequest<OwnerTaskView>(`/api/pilot/tasks/${encodeURIComponent(taskId)}`, { csrf, signal })
-}
-
-export function submitCalculatorTask(
-  csrf: string | null,
-  input: CalculatorTaskInput,
-): Promise<OwnerTaskView> {
-  return pilotRequest<OwnerTaskView>('/api/pilot/calculator-tasks', {
-    method: 'POST',
-    body: input,
-    csrf,
-  })
 }
 
 export interface CodingBinding {
@@ -321,6 +264,8 @@ export function fetchCodingReceipt(csrf: string | null, taskId: string): Promise
 export interface ForgeJob {
   job_id: string
   title: string
+  /** Top-level lease owner reported by status/history projections, when present. */
+  worker?: string | null
   task: string
   repo: string
   acceptance: string[]
@@ -388,6 +333,10 @@ export interface ForgeJobInput {
   language?: string
   acceptance?: string[]
   test_paths?: string[]
+  /** Omit (or null) to let the server derive the scope. */
+  scope?: 'docs' | 'code' | null
+  /** Server authorization flag only; the approving owner is derived server-side. */
+  authorize_code?: boolean
 }
 
 export function fetchForgeStatus(csrf: string | null): Promise<ForgeStatusResponse> {

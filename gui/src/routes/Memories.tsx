@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type FormEvent } from 'react'
 import { Download, RefreshCw } from 'lucide-react'
 import { pilotErrorMessage, useCsrf } from '../api/pilot'
@@ -171,14 +171,21 @@ export function MemoriesPage() {
     void client.invalidateQueries({ queryKey: ['mc', scope.session] })
   }
 
-  const listing = useQuery<SearchResult>({
+  const listing = useInfiniteQuery<SearchResult>({
     queryKey: scopeKey(scope, 'memory-search', `${active.id}:${submitted}:${active.kind ?? ''}`),
-    queryFn: ({ signal }) =>
+    queryFn: ({ signal, pageParam }) =>
       searchMemory(
         signedInCsrf,
-        { query: tab === 'search' ? submitted : BROWSE_QUERY, kind: active.kind, limit: 100 },
+        {
+          query: tab === 'search' ? submitted : BROWSE_QUERY,
+          kind: active.kind,
+          limit: 100,
+          cursor: typeof pageParam === 'string' && pageParam ? pageParam : undefined,
+        },
         signal,
       ),
+    initialPageParam: '',
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     enabled,
     refetchOnWindowFocus: false,
   })
@@ -193,11 +200,13 @@ export function MemoriesPage() {
   const detail = useQuery<MemoryRecord>({
     queryKey: scopeKey(scope, 'memory-record', selectedId),
     queryFn: ({ signal }) => getMemoryRecord(signedInCsrf, selectedId as string, signal),
-    enabled: Boolean(csrf && selectedId),
+    enabled: Boolean(token && csrf && selectedId),
+    refetchInterval: (query) =>
+      query.state.data?.markdown_status === 'pending' ? 3_000 : false,
   })
 
   const items = useMemo(() => {
-    const rows = listing.data?.items ?? []
+    const rows = (listing.data?.pages ?? []).flatMap((page) => page.items)
     return tab === 'proposals' ? rows.filter((row) => row.lifecycle === 'proposed') : rows
   }, [listing.data, tab])
 
@@ -330,7 +339,7 @@ export function MemoriesPage() {
   const canWithdraw = Boolean(record?.available_actions.includes('withdraw'))
   const syncError = revise.error ?? withdraw.error
   const countLabel = listing.data
-    ? `${items.length}${listing.data.next_cursor ? '+' : ''} ${items.length === 1 ? 'record' : 'records'}`
+    ? `${items.length}${listing.hasNextPage ? '+' : ''} ${items.length === 1 ? 'record' : 'records'}`
     : '—'
 
   return (
@@ -450,7 +459,7 @@ export function MemoriesPage() {
               />
             ) : (
               <>
-                {listing.data?.retrieval_status === 'degraded' ? (
+                {listing.data?.pages[0]?.retrieval_status === 'degraded' ? (
                   <div className="p-3">
                     <Notice tone="warning">
                       Search index degraded; these are best-effort results from the authorized store.
@@ -525,11 +534,23 @@ export function MemoriesPage() {
                     </table>
                   </div>
                 )}
-                {listing.data?.next_cursor ? (
-                  <p className="mc-caption border-t border-line px-5 py-2">
-                    More records exist in this scope. Refine the search to narrow them.
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2">
+                  <p className="mc-caption">
+                    Loaded window — up to 100 records per page.
+                    {listing.hasNextPage ? ' More records exist in this scope.' : ''}
                   </p>
-                ) : null}
+                  {listing.hasNextPage ? (
+                    <button
+                      type="button"
+                      className="mc-btn min-h-11"
+                      disabled={listing.isFetchingNextPage}
+                      aria-busy={listing.isFetchingNextPage}
+                      onClick={() => void listing.fetchNextPage()}
+                    >
+                      {listing.isFetchingNextPage ? 'Loading…' : 'Load more records'}
+                    </button>
+                  ) : null}
+                </div>
               </>
             )}
           </section>

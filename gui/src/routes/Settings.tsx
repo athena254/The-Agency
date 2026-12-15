@@ -9,7 +9,6 @@ import { fetchObserveRuntime } from '../api/observe'
 import {
   capabilityState,
   failureLabel,
-  subsystemState,
   type CapabilityStatus,
   type OwnerCapabilities,
   type SubsystemAvailability,
@@ -224,11 +223,63 @@ export function SettingsPage() {
   })
 
   const statusFor = (row: SubsystemRow) => {
-    const server = subsystemState(capabilities.data, row.keys, row.documented)
-    if (server.status === 'Unavailable' && server.reason === row.documented) {
+    // Evaluate every reported key for the row: the row is available only when
+    // all reported keys are available, and unavailable keys are listed. The
+    // documented text/status is used only when the server reports no entry
+    // for any of the row's keys (never to mask a reported false).
+    const caps = capabilities.data as
+      | (OwnerCapabilities & Record<string, unknown>)
+      | undefined
+    const map = { ...(caps?.subsystems ?? {}), ...(caps?.availability ?? {}) } as Record<
+      string,
+      boolean | SubsystemAvailability
+    >
+    const reported = row.keys.filter(
+      (key) => key in map || (caps !== undefined && key in caps),
+    )
+    if (reported.length === 0) {
       return { status: documentedStatus(row), reason: row.documented }
     }
-    return server
+    const states = reported.map((key) => ({
+      key,
+      state: capabilityState(
+        (key in map ? map[key] : caps?.[key]) as
+          | boolean
+          | SubsystemAvailability
+          | undefined,
+        row.documented,
+      ),
+    }))
+    const unavailable = states.filter((entry) => entry.state.status === 'Unavailable')
+    const missing = row.keys.filter((key) => !reported.includes(key))
+    const missingNote = missing.length ? ` Not reported: ${missing.join(', ')}.` : ''
+    if (unavailable.length > 0) {
+      const reasons = unavailable
+        .map((entry) => `${entry.key}: ${entry.state.reason}`)
+        .join(' ')
+      return {
+        status: 'Unavailable' as CapabilityStatus,
+        reason: `Unavailable keys: ${unavailable.map((entry) => entry.key).join(', ')}. ${reasons}${missingNote}`,
+      }
+    }
+    const readOnly = states.find((entry) => entry.state.status === 'Read only')
+    if (readOnly) {
+      return {
+        status: 'Read only' as CapabilityStatus,
+        reason: `${readOnly.state.reason}${missingNote}`,
+      }
+    }
+    const authority = states.find(
+      (entry) =>
+        entry.state.status === 'Requires authority' || entry.state.status === 'CLI only',
+    )
+    if (authority) {
+      return { status: authority.state.status, reason: `${authority.state.reason}${missingNote}` }
+    }
+    return {
+      status: 'Available' as CapabilityStatus,
+      reason: `All reported keys available: ${reported.join(', ')}.${missingNote}`,
+    }
   }
 
   const chatKeys = ['direct_chat', 'group_chat', 'collaboration_runs'] as const

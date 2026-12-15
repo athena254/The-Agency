@@ -13,6 +13,7 @@ import { useCsrf } from '../../api/pilot'
 import { useAuth } from '../../stores/auth'
 import { formatDateTime } from '../../lib/format'
 import { EmptyState } from '../ui'
+import { RunDetailPanel } from '../RunDetailPanel'
 import { authorOf, executorLabel, handoffLabel } from './labels'
 import { activeRun, cancelRun, scopeKey, useRuns, useScope } from './queries'
 
@@ -24,6 +25,7 @@ function RunStrip({ threadId, poll }: { threadId: string; poll: boolean }) {
   const runs = useRuns(csrf, token, threadId, poll)
   const [acknowledged, setAcknowledged] = useState<string | null>(null)
   const [stopError, setStopError] = useState<string | null>(null)
+  const [showRun, setShowRun] = useState(false)
   const run = runs.data?.runs.find(activeRun) ?? runs.data?.runs.at(-1) ?? null
   const stop = useMutation({
     mutationFn: () => cancelRun(csrf, threadId, run!.id, crypto.randomUUID()),
@@ -45,15 +47,14 @@ function RunStrip({ threadId, poll }: { threadId: string; poll: boolean }) {
         {typeof run.completed_turns === 'number' ? (
           <span className="mc-caption">turns {run.completed_turns}</span>
         ) : null}
-        <a
+        <button
+          type="button"
           className="mc-link text-[11px]"
-          href={`/api/pilot/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(run.id)}`}
-          target="_blank"
-          rel="noreferrer"
-          title="Server run detail record"
+          onClick={() => setShowRun(true)}
+          title="Open run detail in this console"
         >
           View run
-        </a>
+        </button>
         {activeRun(run) && !run.stop_requested && token && csrf ? (
           <button
             type="button"
@@ -71,6 +72,14 @@ function RunStrip({ threadId, poll }: { threadId: string; poll: boolean }) {
       ) : null}
       {stopError ? (
         <p className="mc-caption mt-1 text-amber" role="alert">Stop could not be confirmed: {stopError}</p>
+      ) : null}
+      {showRun ? (
+        <RunDetailPanel
+          threadId={threadId}
+          runId={run.id}
+          csrf={csrf}
+          onClose={() => setShowRun(false)}
+        />
       ) : null}
     </div>
   )

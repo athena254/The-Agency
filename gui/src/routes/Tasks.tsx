@@ -39,6 +39,7 @@ import { useAuth, pilotRequest } from '../stores/auth'
 import { scopeKey, useRuns, useScope } from '../components/Butler/queries'
 import { useToast } from '../components/toast'
 import { Badge, ConfirmDialog, EmptyState, ErrorBlock, LoadingBlock, Notice } from '../components/ui'
+import { RunDetailPanel } from '../components/RunDetailPanel'
 import { formatDateTime } from '../lib/format'
 import { PilotGate } from './PilotShared'
 
@@ -140,6 +141,7 @@ export function TasksPage() {
   const [decisionReason, setDecisionReason] = useState('')
   const [decisionError, setDecisionError] = useState<string | null>(null)
   const [staleDecision, setStaleDecision] = useState<StaleDecision | null>(null)
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
 
   const boardRef = useRef<HTMLDivElement>(null)
   const scrollPosition = useRef(0)
@@ -304,9 +306,11 @@ export function TasksPage() {
 
   const selectCard = (card: BoardCard) => {
     scrollPosition.current = boardRef.current?.scrollTop ?? 0
+    setSelectedRunId(null)
     setParam('task', card.id)
   }
   const closeDetail = () => {
+    setSelectedRunId(null)
     setParam('task', null)
     const id = selectedId
     window.requestAnimationFrame(() => {
@@ -870,7 +874,12 @@ export function TasksPage() {
               <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
                 <h3 className="mc-card-title">{group.label}</h3>
                 <span className="mc-label">
-                  {limited ? 'Loaded' : ''} {group.items.length}
+                  {scope === 'execution'
+                    ? `Loaded window (up to 100) `
+                    : limited
+                      ? 'Loaded '
+                      : ''}
+                  {group.items.length}
                 </span>
               </div>
               {group.items.length === 0 ? (
@@ -1090,14 +1099,14 @@ export function TasksPage() {
                   <ul className="flex flex-wrap gap-3 text-xs">
                     {(selectedRuns.data?.runs ?? []).map((run) => (
                       <li key={run.id}>
-                        <a
+                        <button
+                          type="button"
                           className="mc-link"
-                          href={`/api/pilot/threads/${encodeURIComponent(selected.threadId ?? '')}/runs/${encodeURIComponent(run.id)}`}
-                          target="_blank"
-                          rel="noreferrer"
+                          onClick={() => setSelectedRunId(run.id)}
+                          title="Open run detail in this console"
                         >
                           Run {run.id.slice(0, 12)} · {run.state}
-                        </a>
+                        </button>
                       </li>
                     ))}
                   </ul>
@@ -1118,6 +1127,15 @@ export function TasksPage() {
                 </button>
                 <p className="mc-caption mt-1">Requests cancellation explicitly; authoritative state changes only when the server settles it.</p>
               </div>
+            ) : null}
+
+            {selectedRunId && selected.threadId ? (
+              <RunDetailPanel
+                threadId={selected.threadId}
+                runId={selectedRunId}
+                csrf={csrf}
+                onClose={() => setSelectedRunId(null)}
+              />
             ) : null}
           </div>
         </aside>

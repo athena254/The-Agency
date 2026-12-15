@@ -59,6 +59,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: 'System',
     items: [
       { to: '/skills', label: 'Skills', icon: Sparkles },
+      { to: '/inventories', label: 'Inventories', icon: Layers },
       { to: '/memories', label: 'Memories', icon: Brain },
       { to: '/evidence', label: 'Evidence', icon: ScrollText },
       { to: '/lattice', label: 'Lattice', icon: Layers },
