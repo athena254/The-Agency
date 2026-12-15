@@ -182,7 +182,10 @@ def _scopes() -> Any:
 
 def _subsystem_map(request: Request, pilot: OwnerPilotService) -> dict[str, dict[str, Any]]:
     def entry(available: bool, reason: str) -> dict[str, Any]:
-        return {"available": available, "reason": reason}
+        from agency.prototype.capability_copy import copy_for
+
+        message, fix = copy_for(reason, available=available)
+        return {"available": available, "reason": reason, "message": message, "fix": fix}
 
     from agency.prototype.inventories_api import (
         inventory_state,
@@ -268,9 +271,14 @@ async def capabilities(request: Request) -> JSONResponse:
 
     channels = channel_state(request.app)
     base.update(channels)
+    # Keep the plain-English channel copy only on the subsystem entry.
+    base.pop("message", None)
+    base.pop("fix", None)
     base["subsystems"]["channels"] = {
         "available": channels["available"],
         "reason": channels["reason"],
+        "message": channels["message"],
+        "fix": channels["fix"],
     }
     base.update(capability_state(request.app))
     return JSONResponse(content=base)

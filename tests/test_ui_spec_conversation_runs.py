@@ -189,13 +189,24 @@ async def test_capabilities_additive_and_subsystem_map(harness: Harness) -> None
     assert body["collaboration_runs"] is True
     subsystems = body["subsystems"]
     assert "collaboration" in subsystems and "approvals" in subsystems
-    assert all(
-        set(value) == {"available", "reason"}
-        and isinstance(value["available"], bool)
-        and isinstance(value["reason"], str)
-        for value in subsystems.values()
-    )
+    # Convention: every entry carries message + fix; fix is None exactly when
+    # the subsystem is available, and plain-English text otherwise.
+    for value in subsystems.values():
+        assert set(value) == {"available", "reason", "message", "fix"}
+        assert isinstance(value["available"], bool)
+        assert isinstance(value["reason"], str)
+        assert isinstance(value["message"], str) and value["message"]
+        assert "_" not in value["message"] and value["reason"] not in value["message"]
+        if value["fix"] is not None:
+            assert isinstance(value["fix"], str) and value["fix"]
+            assert "_" not in value["fix"] and value["reason"] not in value["fix"]
+        assert (value["fix"] is None) is value["available"]
     assert subsystems["approvals"]["available"] is False
+    assert "approval" in subsystems["approvals"]["message"].lower()
+    assert subsystems["approvals"]["fix"]
+    assert "channel" in subsystems["channels"]["message"].lower()
+    assert subsystems["channels"]["available"] is False
+    assert subsystems["channels"]["fix"]
     assert "approvals_v2" not in subsystems
 
 

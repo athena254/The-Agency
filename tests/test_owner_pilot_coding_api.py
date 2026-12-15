@@ -256,6 +256,7 @@ def test_validate_accepts_configured_coding_repo(private_dir: Path) -> None:
     token_file(private_dir)
     settings = launcher.validate(config, private_dir, check=True)
     assert settings.config.coding is not None
+    assert settings.coding_synthesized is False
     assert settings.config.coding.repo == str(repo)
     assert settings.config.coding.job_timeout_s == 30.0
 
@@ -334,9 +335,41 @@ async def test_serve_wires_native_coding_executor(private_dir: Path, monkeypatch
     assert seen["workspace"]
 
 
-async def test_serve_without_coding_config_passes_no_executor(
-    private_dir: Path, monkeypatch
-) -> None:
+def test_validate_synthesizes_default_coding_config_when_absent(private_dir: Path) -> None:
+    from agency.prototype import pilot_launcher as launcher
+
+    config = config_file(private_dir)
+    token_file(private_dir)
+    settings = launcher.validate(config, private_dir, check=True)
+    assert settings.config.coding is not None
+    assert settings.coding_synthesized is True
+    assert settings.config.coding.repo == str(private_dir / "coding-fixture")
+    assert settings.config.coding.job_timeout_s == 60.0
+    # The read-only check path must not provision the fixture repo.
+    assert not (private_dir / "coding-fixture").exists()
+
+
+def test_validate_tolerates_broken_synthesized_fixture_repo(private_dir: Path) -> None:
+    """H1: a pre-existing broken synthesized fixture must not block startup;
+    serve() degrades it (explicit sections keep failing validate)."""
+    from agency.prototype import pilot_launcher as launcher
+
+    config = config_file(private_dir)
+    token_file(private_dir)
+    (private_dir / "coding-fixture").mkdir()
+    settings = launcher.validate(config, private_dir, check=True)
+    assert settings.coding_synthesized is True
+
+
+def test_default_coding_config_helper_uses_model_timeout(private_dir: Path) -> None:
+    from agency.prototype import pilot_launcher as launcher
+
+    default = launcher._default_coding_config(private_dir)
+    assert default.repo == str(private_dir / "coding-fixture")
+    assert default.job_timeout_s == launcher._CodingConfig.model_fields["job_timeout_s"].default
+
+
+async def test_serve_defaults_coding_executor_when_absent(private_dir: Path, monkeypatch) -> None:
     import uvicorn
 
     from agency.prototype import pilot_launcher as launcher
@@ -354,7 +387,220 @@ async def test_serve_without_coding_config_passes_no_executor(
 
     monkeypatch.setattr(uvicorn, "Server", Server)
     await launcher.serve(settings)
+    assert seen["coding"] is not None
+    repo = private_dir / "coding-fixture"
+    assert (repo / "m.py").read_bytes() == b"x = 1\n"
+    assert (repo / ".git").is_dir()
+
+
+async def test_serve_wires_inventory_registries(private_dir: Path, monkeypatch) -> None:
+    """LT-39: the pilot build wires prompt/workflow registries and the factory."""
+    import uvicorn
+
+    from agency.prototype import pilot_launcher as launcher
+    from agency.prototype.inventories_api import inventory_state
+
+    config = config_file(private_dir)
+    settings = launcher.validate(config, private_dir)
+    seen: dict[str, object] = {}
+
+    class Server:
+        def __init__(self, config: uvicorn.Config) -> None:
+            self.app = config.app
+
+        async def serve(self) -> None:
+            app = self.app
+            seen["factory"] = getattr(app.state, "factory", None)
+            seen["prompt_registry"] = getattr(app.state, "prompt_registry", None)
+            seen["workflow_registry"] = getattr(app.state, "workflow_registry", None)
+            for kind in ("blueprints", "prompts", "workflows"):
+                seen[kind] = inventory_state(app, kind)
+
+    monkeypatch.setattr(uvicorn, "Server", Server)
+    await launcher.serve(settings)
+    assert seen["factory"] is not None
+    assert seen["prompt_registry"] is not None
+    assert seen["workflow_registry"] is not None
+    for kind in ("blueprints", "prompts", "workflows"):
+        entry = seen[kind]
+        assert entry["available"] is True, entry
+        assert entry["fix"] is None
+        assert "_" not in entry["message"]
+    # Launcher-owned registries are closed on shutdown.
+    assert seen["factory"]._conn is None  # type: ignore[attr-defined]
+    assert seen["prompt_registry"]._conn is None  # type: ignore[attr-defined]
+
+
+async def test_serve_synthesized_coding_degrades_when_repo_setup_fails(
+    private_dir: Path, monkeypatch
+) -> None:
+    """H1: git-less host must not block pilot startup for the default fixture."""
+    import uvicorn
+
+    from agency.prototype import pilot_launcher as launcher
+
+    config = config_file(private_dir)
+    settings = launcher.validate(config, private_dir)
+    assert settings.coding_synthesized is True
+
+    def _no_git(repo: Path) -> None:
+        raise launcher.LauncherError("invalid_configuration")
+
+    monkeypatch.setattr(launcher, "_ensure_coding_repo", _no_git)
+    seen: dict[str, object] = {}
+
+    class Server:
+        def __init__(self, config: uvicorn.Config) -> None:
+            self.app = config.app
+
+        async def serve(self) -> None:
+            seen["coding"] = getattr(self.app.state.pilot, "_coding", None)
+
+    monkeypatch.setattr(uvicorn, "Server", Server)
+    await launcher.serve(settings)
     assert seen["coding"] is None
+
+
+async def test_serve_explicit_coding_still_fails_closed_when_repo_setup_fails(
+    private_dir: Path, monkeypatch
+) -> None:
+    """H1: an explicit coding section stays fail-closed (never silently dropped)."""
+    import uvicorn
+
+    from agency.prototype import pilot_launcher as launcher
+
+    repo = private_dir.parent / f"explicit-literal-{private_dir.name}"
+    config = config_file(private_dir, coding={"repo": str(repo)})
+    settings = launcher.validate(config, private_dir)
+    assert settings.coding_synthesized is False
+
+    def _no_git(path: Path) -> None:
+        raise launcher.LauncherError("invalid_configuration")
+
+    monkeypatch.setattr(launcher, "_ensure_coding_repo", _no_git)
+
+    class Server:
+        def __init__(self, config: uvicorn.Config) -> None:
+            self.app = config.app
+
+        async def serve(self) -> None:
+            raise AssertionError("serve must not reach the server")
+
+    monkeypatch.setattr(uvicorn, "Server", Server)
+    with pytest.raises(launcher.LauncherError):
+        await launcher.serve(settings)
+
+
+async def test_serve_inventory_wiring_degrades_when_prompt_registry_fails(
+    private_dir: Path, monkeypatch
+) -> None:
+    """H4: a broken registry constructor must not crash pilot startup."""
+    import uvicorn
+
+    from agency.factory.prompts import PromptRegistry
+    from agency.prototype import pilot_launcher as launcher
+    from agency.prototype.inventories_api import inventory_state
+
+    def _broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("synthetic prompt registry failure")
+
+    monkeypatch.setattr(PromptRegistry, "__init__", _broken)
+    config = config_file(private_dir)
+    settings = launcher.validate(config, private_dir)
+    seen: dict[str, object] = {}
+
+    class Server:
+        def __init__(self, config: uvicorn.Config) -> None:
+            self.app = config.app
+
+        async def serve(self) -> None:
+            app = self.app
+            for kind in ("blueprints", "prompts", "workflows"):
+                seen[kind] = inventory_state(app, kind)
+
+    monkeypatch.setattr(uvicorn, "Server", Server)
+    await launcher.serve(settings)
+    assert seen["prompts"]["available"] is False  # type: ignore[index]
+    assert seen["prompts"]["reason"] == "prompts_registry_unavailable"  # type: ignore[index]
+    assert seen["blueprints"]["available"] is True  # type: ignore[index]
+    assert seen["workflows"]["available"] is True  # type: ignore[index]
+
+
+async def test_wire_inventory_registries_import_failure_is_not_fatal(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """H4/M1: a broken import degrades one inventory; wired stores get closed."""
+    import sys
+    from contextlib import AsyncExitStack
+    from types import SimpleNamespace
+
+    from agency.prototype import pilot_launcher as launcher
+
+    closed: list[str] = []
+
+    class _Fake:
+        def __init__(self, name: str) -> None:
+            self._name = name
+
+        def close(self) -> None:
+            closed.append(self._name)
+
+    factory, prompts = _Fake("factory"), _Fake("prompts")
+    butler = SimpleNamespace(_factory=factory, _prompt_registry=prompts)
+    orchestrator = SimpleNamespace(_factory=None, _config={}, _workflow_registry=None)
+    app = SimpleNamespace(state=SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "agency.workflows.registry", None)
+    stack = AsyncExitStack()
+    launcher._wire_inventory_registries(app, butler, orchestrator, tmp_path, stack)
+    assert app.state.factory is factory
+    assert app.state.prompt_registry is prompts
+    assert getattr(app.state, "workflow_registry", None) is None
+    await stack.aclose()
+    # M1: reused stores are closed by the launcher stack too.
+    assert sorted(closed) == ["factory", "prompts"]
+
+
+async def test_restart_validate_after_serve_with_fixture_dirs(
+    private_dir: Path, monkeypatch
+) -> None:
+    """H2/M3: restart validate passes with serve-created stores; the evidence
+    dir (unlike fixture/worktrees) must pass ACL verification."""
+    import shutil
+
+    import uvicorn
+
+    from agency.prototype import pilot_launcher as launcher
+
+    config = config_file(private_dir)
+    token_file(private_dir)
+    settings = launcher.validate(config, private_dir)
+
+    class Server:
+        def __init__(self, config: uvicorn.Config) -> None:
+            self.app = config.app
+
+        async def serve(self) -> None:
+            pass
+
+    monkeypatch.setattr(uvicorn, "Server", Server)
+    await launcher.serve(settings)
+    assert (private_dir / "factory.db").is_file()
+    assert (private_dir / "prompts.db").is_file()
+    assert (private_dir / "workflows.db").is_file()
+    assert (private_dir / "coding-fixture" / "m.py").is_file()
+
+    worktrees = private_dir / "coding-fixture-worktrees"
+    worktrees.mkdir(exist_ok=True)
+    evidence = private_dir / "coding-fixture-evidence"
+    evidence.mkdir(exist_ok=True)
+    protect(evidence)
+    # Restart-shaped validation passes with the full post-serve tree present.
+    launcher.validate(config, private_dir, check=True)
+    # H2: an unprotected evidence dir is NOT skipped and must fail closed.
+    shutil.rmtree(evidence)
+    evidence.mkdir()
+    with pytest.raises(launcher.LauncherError):
+        launcher.validate(config, private_dir, check=True)
 
 
 async def test_serve_provisions_missing_coding_repo(private_dir: Path, monkeypatch) -> None:

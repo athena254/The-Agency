@@ -170,24 +170,39 @@ def _read(app: Any, kind: Kind) -> tuple[list[dict[str, str]] | None, str]:
 
 def inventory_state(app: Any, kind: Kind) -> dict[str, Any]:
     """Discovery entry backed by the same read used by the inventory route."""
+    from agency.prototype.capability_copy import copy_for
+
     rows, reason = _read(app, kind)
-    return {"available": rows is not None, "reason": reason}
+    available = rows is not None
+    message, fix = copy_for(reason, available=available)
+    return {"available": available, "reason": reason, "message": message, "fix": fix}
 
 
 def schedule_feed_state(app: Any) -> dict[str, Any]:
     """Availability of the optional confirmed-schedule feed, separate from CRUD."""
+    from agency.prototype.capability_copy import copy_for
+
     provider = getattr(app.state, "scheduler_occurrences", None)
     if callable(provider):
-        return {"available": True, "reason": "durable_confirmed_occurrences"}
-    return {"available": False, "reason": "no_durable_confirmed_occurrence_source"}
+        reason = "durable_confirmed_occurrences"
+        message, fix = copy_for(reason, available=True)
+        return {"available": True, "reason": reason, "message": message, "fix": fix}
+    reason = "no_durable_confirmed_occurrence_source"
+    message, fix = copy_for(reason, available=False)
+    return {"available": False, "reason": reason, "message": message, "fix": fix}
 
 
 def _project(app: Any, kind: Kind) -> dict[str, Any]:
+    from agency.prototype.capability_copy import copy_for
+
     rows, reason = _read(app, kind)
     available = rows is not None
+    message, fix = copy_for(reason, available=available)
     return {
         "available": available,
         "reason": reason,
+        "message": message,
+        "fix": fix,
         "version": SCHEMA_VERSION,
         "state": "read_only" if available else "unavailable",
         "provenance": _SOURCES[kind] if available else "none",

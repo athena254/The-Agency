@@ -526,10 +526,15 @@ async def test_no_secrets_in_responses_or_store_repr(harness: Harness) -> None:
 
 def test_channel_state_is_additive_without_replacing_capabilities(harness: Harness) -> None:
     state = channel_state(harness.app)
-    assert set(state) == {"available", "channels", "verified_bindings", "reason"}
+    assert set(state) == {"available", "channels", "verified_bindings", "reason", "message", "fix"}
+    assert state["message"] and "_" not in state["message"]
+    assert state["reason"] not in state["message"]
+    assert (state["fix"] is None) is state["available"]
     assert set(state["channels"]) == {"browser", "telegram"}
     for channel in state["channels"].values():
-        assert set(channel) == {"channel", "available", "verified", "reason"}
+        assert set(channel) == {"channel", "available", "verified", "reason", "message", "fix"}
+        assert channel["message"] and "_" not in channel["message"]
+        assert (channel["fix"] is None) is channel["available"]
     capabilities: dict[str, Any] = {
         "direct_chat": True,
         "group_chat": True,
@@ -542,6 +547,11 @@ def test_channel_state_is_additive_without_replacing_capabilities(harness: Harne
     capabilities["subsystems"]["channels"] = {
         "available": channels["available"],
         "reason": channels["reason"],
+        "message": channels["message"],
+        "fix": channels["fix"],
     }
     assert capabilities["direct_chat"] is True and capabilities["group_chat"] is True
-    assert capabilities["subsystems"]["channels"]["reason"] == "no_verified_channel_owner_mapping"
+    entry = capabilities["subsystems"]["channels"]
+    assert entry["reason"] == "no_verified_channel_owner_mapping"
+    assert "channel" in entry["message"].lower() and "_" not in entry["message"]
+    assert entry["fix"]

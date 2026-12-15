@@ -253,6 +253,8 @@ def test_capabilities_agents_unavailable_when_registry_empty() -> None:
     assert _subsystem_agents(IdentityRegistry()) == {
         "available": False,
         "reason": "no_registry",
+        "message": "No agent roster is available yet.",
+        "fix": "Restart the pilot so its agent roster is set up, then refresh this page.",
     }
 
 
@@ -261,7 +263,12 @@ def test_capabilities_agents_available_when_registry_seeded() -> None:
 
     registry = IdentityRegistry()
     registry.register(Agent(id="a-1", name="A", domain="research"))
-    assert _subsystem_agents(registry) == {"available": True, "reason": "identity_registry"}
+    assert _subsystem_agents(registry) == {
+        "available": True,
+        "reason": "identity_registry",
+        "message": "Your agent roster is available.",
+        "fix": None,
+    }
 
 
 # --------------------------------------------------------------------------- #

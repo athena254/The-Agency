@@ -32,7 +32,17 @@ BOB_SECRET = "synthetic-bob-secret"
 CAROL_SECRET = "synthetic-carol-secret"
 PROMPT_SECRET = "SYNTHETIC_PROMPT_BODY_SECRET_4f2a"
 KINDS = ("blueprints", "prompts", "workflows")
-INVENTORY_KEYS = {"available", "reason", "version", "state", "provenance", "rows"}
+# Additive plain-English copy (message/fix) documented alongside the original keys.
+INVENTORY_KEYS = {
+    "available",
+    "reason",
+    "version",
+    "state",
+    "provenance",
+    "rows",
+    "message",
+    "fix",
+}
 ROW_KEYS = {"id", "version", "state", "provenance"}
 
 
@@ -148,27 +158,30 @@ async def test_discovery_matches_authorized_reads_when_configured(api: Harness) 
     assert caps.status_code == 200, caps.text
     body = caps.json()
     subsystems = _subsystems(body)
-    assert all(set(value) == {"available", "reason"} for value in subsystems.values())
-    assert subsystems["planning"] == {"available": True, "reason": "owner_planning_read"}
-    assert subsystems["calendar"] == {
-        "available": True,
-        "reason": "owner_calendar_read",
-    }
+    assert all(
+        set(value) == {"available", "reason", "message", "fix"}
+        and "_" not in value["message"]
+        and value["reason"] not in value["message"]
+        and (value["fix"] is None) is value["available"]
+        for value in subsystems.values()
+    )
+    assert subsystems["planning"]["available"] is True
+    assert subsystems["planning"]["reason"] == "owner_planning_read"
+    assert subsystems["calendar"]["available"] is True
+    assert subsystems["calendar"]["reason"] == "owner_calendar_read"
     assert "no_authoritative_schedule" not in str(subsystems)
-    assert subsystems["schedule_feed"] == {
-        "available": True,
-        "reason": "durable_confirmed_occurrences",
-    }
+    assert subsystems["schedule_feed"]["available"] is True
+    assert subsystems["schedule_feed"]["reason"] == "durable_confirmed_occurrences"
     assert body["collaboration_runs"] is True
     assert subsystems["collaboration_runs"]["available"] is True
     for kind in KINDS:
         read = await api.client.get(f"/api/pilot/inventories/{kind}")
         assert read.status_code == 200, read.text
         assert read.json()["available"] is True
-        assert subsystems[kind] == {
-            "available": read.json()["available"],
-            "reason": read.json()["reason"],
-        }
+        assert subsystems[kind]["available"] == read.json()["available"]
+        assert subsystems[kind]["reason"] == read.json()["reason"]
+        assert subsystems[kind]["message"]
+        assert subsystems[kind]["fix"] is None
 
 
 async def test_discovery_disabled_matches_absent_reads(concrete: Any) -> None:
@@ -194,18 +207,15 @@ async def test_discovery_disabled_matches_absent_reads(concrete: Any) -> None:
         caps = await client.get("/api/pilot/capabilities")
         assert caps.status_code == 200, caps.text
         subsystems = _subsystems(caps.json())
-        assert subsystems["planning"] == {
-            "available": False,
-            "reason": "owner_planning_read_unavailable",
-        }
-        assert subsystems["calendar"] == {
-            "available": False,
-            "reason": "owner_calendar_read_unavailable",
-        }
-        assert subsystems["schedule_feed"] == {
-            "available": False,
-            "reason": "no_durable_confirmed_occurrence_source",
-        }
+        for name, reason in (
+            ("planning", "owner_planning_read_unavailable"),
+            ("calendar", "owner_calendar_read_unavailable"),
+            ("schedule_feed", "no_durable_confirmed_occurrence_source"),
+        ):
+            assert subsystems[name]["available"] is False
+            assert subsystems[name]["reason"] == reason
+            assert subsystems[name]["message"] and "_" not in subsystems[name]["message"]
+            assert subsystems[name]["fix"] and "_" not in subsystems[name]["fix"]
         for kind in KINDS:
             assert subsystems[kind]["available"] is False
             assert subsystems[kind]["reason"] == f"{kind}_route_unmounted"
@@ -224,6 +234,8 @@ async def test_inventories_are_read_only_secret_free_and_versioned(api: Harness)
         body = response.json()
         assert set(body) == INVENTORY_KEYS
         assert body["available"] is True
+        assert body["message"] and "_" not in body["message"]
+        assert body["fix"] is None
         assert body["reason"] == f"owner_{kind}_read_only"
         assert body["version"] == "1"
         assert body["state"] == "read_only"
@@ -274,11 +286,16 @@ async def test_inventories_honestly_unavailable_without_registries(concrete: Any
             assert body["available"] is False
             assert body["reason"] == f"{kind}_registry_unavailable"
             assert body["state"] == "unavailable" and body["provenance"] == "none"
+            assert body["message"] and "_" not in body["message"]
+            assert body["fix"] and "_" not in body["fix"]
             assert body["rows"] == []
-            assert caps["subsystems"][kind] == {
-                "available": False,
-                "reason": body["reason"],
-            }
+            entry = caps["subsystems"][kind]
+            assert entry["available"] is False
+            assert entry["reason"] == body["reason"]
+            assert set(entry) == {"available", "reason", "message", "fix"}
+            assert entry["message"] and body["reason"] not in entry["message"]
+            assert "_" not in entry["message"]
+            assert entry["fix"] and body["reason"] not in entry["fix"]
 
 
 async def _new_thread(client: AsyncClient, request_id: str, title: str, **extra: Any) -> Response:

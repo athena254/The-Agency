@@ -289,14 +289,29 @@ async def test_all_sections_populated_with_safe_values(api: Any, tmp_path: Path)
         "available": False,
         "reason": "workspace_mode_unavailable_using_owner_scope",
     }
-    assert body[CAPABILITY_KEY] == {
-        "available": True,
-        "reason": "owner_scoped_read_only_projection",
-    }
+    # Additive plain-English copy: message always present in the view;
+    # fix is excluded (None) while available via response_model_exclude_none.
+    capability_entry = body[CAPABILITY_KEY]
+    assert capability_entry["available"] is True
+    assert capability_entry["reason"] == "owner_scoped_read_only_projection"
+    assert capability_entry["message"] and "_" not in capability_entry["message"]
+    assert "fix" not in capability_entry
     assert set(body["sections"]) == SECTIONS
     for section in body["sections"].values():
         assert section["available"] is True and section["rows"]
-        assert {"available", "rows"} <= set(section) <= {"available", "reason", "rows"}
+        assert section["message"] and "_" not in section["message"]
+        assert "fix" not in section
+        assert (
+            {"available", "rows", "message"}
+            <= set(section)
+            <= {
+                "available",
+                "reason",
+                "rows",
+                "message",
+                "fix",
+            }
+        )
     for row in all_rows(body):
         assert set(row) <= {"label", "value", "source", "available_action", "unavailable_reason"}
         assert row["source"] in SOURCES
@@ -352,6 +367,9 @@ async def test_all_sections_unavailable_when_inventories_are_absent(
         assert section["available"] is False
         assert section["rows"] == []
         assert isinstance(section["reason"], str) and section["reason"]
+        assert section["message"] and "_" not in section["message"]
+        assert section["reason"] not in section["message"]
+        assert section["fix"] and "_" not in section["fix"]
         reasons[name] = section["reason"]
     assert reasons == {
         "personalization": "no_personalization_inventory",
@@ -474,15 +492,19 @@ async def test_capability_state_is_additive(api: Any) -> None:
     _client, _c, app = api
     state = capability_state(app)
     assert set(state) == {CAPABILITY_KEY}
-    assert state[CAPABILITY_KEY] == {
-        "available": True,
-        "reason": "owner_scoped_read_only_projection",
-    }
+    entry = state[CAPABILITY_KEY]
+    assert entry["available"] is True
+    assert entry["reason"] == "owner_scoped_read_only_projection"
+    assert entry["message"] and "_" not in entry["message"]
+    assert entry["fix"] is None
     merged = {"tools": {"available": True, "reason": "owner_tool_policy"}, **state}
     assert set(merged) == {"tools", CAPABILITY_KEY}
-    assert capability_state(FastAPI()) == {
-        CAPABILITY_KEY: {"available": False, "reason": "agent_capabilities_route_unmounted"}
-    }
+    unmounted = capability_state(FastAPI())[CAPABILITY_KEY]
+    assert unmounted["available"] is False
+    assert unmounted["reason"] == "agent_capabilities_route_unmounted"
+    assert unmounted["message"] and "_" not in unmounted["message"]
+    assert unmounted["reason"] not in unmounted["message"]
+    assert unmounted["fix"] and "_" not in unmounted["fix"]
 
 
 def _publish_skill(orch: Any, skill_id: str, version: str, implementation: str) -> str:

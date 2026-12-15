@@ -17,6 +17,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency.admission.models import OwnerPrincipal, PilotError
+from agency.prototype.capability_copy import copy_for
 from agency.prototype.owner_guard import guard_owner_request
 
 CAPABILITY_KEY = "agent_capabilities"
@@ -74,6 +75,8 @@ class CapabilityRow(_Wire):
 class SectionView(_Wire):
     available: bool
     reason: str | None = None
+    message: str = ""
+    fix: str | None = None
     rows: list[CapabilityRow]
 
 
@@ -92,6 +95,8 @@ class SectionsView(_Wire):
 class CapabilityState(_Wire):
     available: bool
     reason: str
+    message: str = ""
+    fix: str | None = None
 
 
 class WorkspaceScope(_Wire):
@@ -200,9 +205,16 @@ def _row(
 
 
 def _section(available: bool, reason: str | None, rows: list[CapabilityRow]) -> dict[str, Any]:
+    effective_reason = None if available else (reason or "unavailable")
+    if available:
+        message, fix = "This section is available.", None
+    else:
+        message, fix = copy_for(effective_reason, available=False)
     return {
         "available": available,
-        "reason": None if available else (reason or "unavailable"),
+        "reason": effective_reason,
+        "message": message,
+        "fix": fix,
         "rows": rows[:MAX_ROWS],
     }
 
@@ -880,7 +892,15 @@ def capability_state(app: Any = None) -> dict[str, dict[str, Any]]:
         if not any(path.startswith(ROUTE_PREFIX) for path in paths):
             available = False
             reason = "agent_capabilities_route_unmounted"
-    return {CAPABILITY_KEY: {"available": available, "reason": reason}}
+    message, fix = copy_for(reason, available=available)
+    return {
+        CAPABILITY_KEY: {
+            "available": available,
+            "reason": reason,
+            "message": message,
+            "fix": fix,
+        }
+    }
 
 
 def _project(ctx: _Ctx, app: Any) -> AgentCapabilitiesView:
