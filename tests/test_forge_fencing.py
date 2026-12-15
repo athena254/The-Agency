@@ -550,6 +550,29 @@ def test_derive_intake_scope_genuine_docs_stays_docs() -> None:
     assert derive_intake_scope("Changelog", "update the changelog") == "docs"
 
 
+def test_derive_intake_scope_paraphrase_corpus() -> None:
+    # Corpus pinned to ACTUAL derive outcomes (verified against
+    # derive_intake_scope). The given paraphrases classify "code" via the
+    # risky-route / auth-keyword signals. The "docs" pins below are known
+    # misses — FGA-3 residual (LOW): sign-in/session/password paraphrases
+    # without an auth*/login/endpoint keyword still derive "docs". This
+    # test pins current behavior only; derivation logic is not changed in
+    # this lane. When a miss is fixed, flip its pin to "code".
+    assert derive_intake_scope("OAuth sign-in", "author an OAuth sign-in sequence") == "code"
+    assert derive_intake_scope("", "create the OAuth sign-in sequence") == "code"
+    assert derive_intake_scope("", "write the OAuth sign-in sequence") == "code"
+    assert derive_intake_scope("", "implement OAuth authentication") == "code"
+    assert derive_intake_scope("", "develop a token endpoint") == "code"
+    assert derive_intake_scope("", "login flow") == "code"
+    # Known-miss paraphrases (FGA-3 residual, LOW) — current outcome: docs.
+    assert derive_intake_scope("", "build a sign-in form") == "docs"
+    assert derive_intake_scope("", "add sign-in sequence") == "docs"
+    assert derive_intake_scope("", "implement session handling") == "docs"
+    assert derive_intake_scope("", "add password reset") == "docs"
+    assert derive_intake_scope("", "develop user sign-in") == "docs"
+    assert derive_intake_scope("", "sign-in flow for users") == "docs"
+
+
 def test_contract_digest_is_bound_to_work_order_and_evidence(tmp_path: Path) -> None:
     orders: list[str] = []
     report = _report()
