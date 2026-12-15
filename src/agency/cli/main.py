@@ -1146,7 +1146,7 @@ def forge_self_improve(
     output_json: bool = typer.Option(False, "--json", help="Emit proof/caveats as JSON."),
 ) -> None:
     """Detect failed Forge gates, draft issues and queue jobs (never dispatch)."""
-    from agency.forge.orchestration import BlacksmithOps
+    from agency.forge.orchestration import BlacksmithOps, make_blacksmith_ops
     from agency.forge.self_improve import (
         bridge_issue_to_job,
         detect_problems,
@@ -1187,7 +1187,7 @@ def forge_self_improve(
                 job_state = ""
                 if published.published:
                     if ops is None:
-                        ops = BlacksmithOps(db)
+                        ops = make_blacksmith_ops(db)
                     try:
                         job = bridge_issue_to_job(
                             ops,
@@ -1418,7 +1418,7 @@ def forge_submit(
     language: str = typer.Option("", "--language", help="Worker language hint."),
 ) -> None:
     """Submit one bounded job to the Blacksmith queue (QUEUED, not dispatched)."""
-    from agency.forge.orchestration import BlacksmithOps, derive_intake_scope
+    from agency.forge.orchestration import derive_intake_scope, make_blacksmith_ops
     from agency.forge.routing import resolve_route, route_job
 
     # Validate before routing: the old code fed "trivial"/"risky" through the
@@ -1453,7 +1453,7 @@ def forge_submit(
         chosen = route_job(title, task) if key == "auto" else resolve_route(key, task)
         effective_role = role or chosen.role
         effective_model = chosen.model
-    ops = BlacksmithOps(db)
+    ops = make_blacksmith_ops(db)
     try:
         job = ops.submit(
             title,
@@ -1497,13 +1497,13 @@ def forge_dispatch(
 ) -> None:
     """Dispatch one queued job through the Blacksmith. No auto-merge or release."""
     from agency.forge.env_config import load_env_file
-    from agency.forge.orchestration import BlacksmithOps
+    from agency.forge.orchestration import make_blacksmith_ops
 
     if env_file:
         loaded = load_env_file(env_file)
         console.print(f"Loaded {len(loaded)} env keys (values hidden).")
 
-    ops = BlacksmithOps(
+    ops = make_blacksmith_ops(
         db,
         command=tuple(shlex.split(command)) if command and command.strip() else None,
         worktree_root=worktree_root or None,
@@ -1543,13 +1543,13 @@ def forge_run(
     """Run a bounded number of Blacksmith dispatchers in parallel."""
     from agency.forge.concurrency import run_queue
     from agency.forge.env_config import load_env_file
-    from agency.forge.orchestration import BlacksmithOps
+    from agency.forge.orchestration import BlacksmithOps, make_blacksmith_ops
 
     if env_file:
         console.print(f"Loaded {len(load_env_file(env_file))} env keys (values hidden).")
 
     def factory() -> BlacksmithOps:
-        return BlacksmithOps(
+        return make_blacksmith_ops(
             db,
             command=tuple(shlex.split(command)) if command and command.strip() else None,
             worktree_root=worktree_root or None,
@@ -2233,16 +2233,22 @@ def forge_promote_cmd(
     approver: str = typer.Option(..., "--approver", help="Named human approver; never self."),
     ledger: str = typer.Option("promotions.jsonl", "--ledger", help="Append-only ledger path."),
     note: str = typer.Option("", "--note", help="Bounded promotion note."),
+    rung: str = typer.Option("A1", "--rung", help="Promotion rung: A1, A2 or A3."),
+    blueprint: str = typer.Option("", "--blueprint", help="Bounded blueprint reference."),
 ) -> None:
     """Record a human promotion for an apprentice; never auto-promote."""
     from agency.forge.promotion_ledger import PromotionError, PromotionLedger
 
     try:
-        record = PromotionLedger(ledger).record_promotion(apprentice, approver=approver, note=note)
+        record = PromotionLedger(ledger).record_promotion(
+            apprentice, approver=approver, note=note, rung=rung, blueprint=blueprint
+        )
     except PromotionError as exc:
         _fail(f"promotion refused: {exc}")
         return
-    console.print(f"promoted {record.apprentice} by {record.approver} at {record.at}")
+    console.print(
+        f"promoted {record.apprentice} rung={record.rung} by {record.approver} at {record.at}"
+    )
 
 
 @forge_app.command("metrics")

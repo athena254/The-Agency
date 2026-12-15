@@ -756,10 +756,10 @@ class ForgeMcpServer:
         }
 
     def _t_forge_submit_job(self, args: dict[str, Any]) -> dict[str, Any]:
-        from agency.forge.orchestration import BlacksmithOps
+        from agency.forge.orchestration import make_blacksmith_ops
 
         db = str(args["db"])
-        ops = BlacksmithOps(db)
+        ops = make_blacksmith_ops(db)
         try:
             job = ops.submit(
                 str(args["title"]),
@@ -842,10 +842,10 @@ class ForgeMcpServer:
 
     def _t_forge_approval_decide(self, args: dict[str, Any]) -> dict[str, Any]:
         from agency.forge.approvals import ApprovalError, decide
-        from agency.forge.orchestration import BlacksmithOps
+        from agency.forge.orchestration import make_blacksmith_ops
 
         db = str(args.get("db") or "")
-        ops = BlacksmithOps(db) if db else BlacksmithOps(":memory:")
+        ops = make_blacksmith_ops(db) if db else make_blacksmith_ops(":memory:")
         try:
             record = decide(
                 ops,

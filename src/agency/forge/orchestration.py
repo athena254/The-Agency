@@ -16,7 +16,7 @@ import os
 import re
 import shutil
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from enum import Enum
@@ -43,7 +43,7 @@ from agency.forge.evidence import EvidenceReport, EvidenceStore
 from agency.forge.external_agent import ExternalAgentReport, _failure_detail
 from agency.forge.merge_queue import MergeQueueReport, MergeQueueStore, evaluate_merge
 from agency.forge.observability import JobTrace, make_trace
-from agency.forge.promotion_ledger import PromotionLedger
+from agency.forge.promotion_ledger import PromotionLedger, normalize_rung
 from agency.forge.repository_map_config import load_config
 from agency.forge.repository_map_jobs import (
     FORGE_WORKSPACE_ID,
@@ -226,6 +226,10 @@ class ForgeJob(BaseModel):
     # promotion evidence. Defaults keep legacy job documents loadable.
     job_class: str = Field(default="", max_length=32)
     promotion_evidence: PromotionEvidence | None = None
+    # Per-job apprentice identity stamped by the wire layer at submit when
+    # the ops identity is configured; "" keeps legacy job documents loadable.
+    # The dispatch gate prefers this over the ops-level identity.
+    apprentice_identity: str = Field(default="", max_length=128)
     apprentice_scaffold: bool = False
     route: str = Field(default="standard", max_length=32)
     feature: str = Field(default="", max_length=64)
@@ -458,6 +462,7 @@ class BlacksmithOps:
         checkpoints: CheckpointStore | None = None,
         promotion_ledger: PromotionLedger | None = None,
         apprentice_identity: str = "",
+        apprentice_rung: str = "A1",
     ) -> None:
         if max_retries < 0 or max_retries > 5:
             raise ValueError("max_retries must be in [0, 5].")
@@ -467,6 +472,9 @@ class BlacksmithOps:
             raise ValueError("lease_ttl_s must be in [1, 3600].")
         if runner_kind not in (RUNNER_EXTERNAL, RUNNER_INTERNAL):
             raise ValueError(f"runner_kind must be {RUNNER_EXTERNAL!r} or {RUNNER_INTERNAL!r}.")
+        normalized_rung = normalize_rung(apprentice_rung)
+        if normalized_rung is None:
+            raise ValueError(f"apprentice_rung must be A1, A2 or A3, got {apprentice_rung!r}.")
         self._runner_kind = runner_kind
         # Striker runner: injected in tests, real external agent in production.
         from agency.forge.external_agent import run_external_agent
@@ -497,6 +505,7 @@ class BlacksmithOps:
             self._worker_available = _preflight
         self._promotion_ledger = promotion_ledger
         self._apprentice_identity = apprentice_identity
+        self._apprentice_rung = normalized_rung
         self._db_path = Path(db_path)
         self._conn = open_store(self._db_path, _SCHEMA)
         # Independent controllers share the file: wait for the write lock
@@ -670,6 +679,7 @@ class BlacksmithOps:
         contract_sha256: str = "",
         job_class: str = "",
         promotion_evidence: PromotionEvidence | None = None,
+        apprentice_identity: str | None = None,
         apprentice_scaffold: bool = False,
     ) -> ForgeJob:
         if not isinstance(repo, str) or not Path(repo).is_absolute():
@@ -724,6 +734,11 @@ class BlacksmithOps:
             role=normalized_role,
             job_class=resolved_class[:32],
             promotion_evidence=promotion_evidence,
+            apprentice_identity=(
+                str(apprentice_identity).strip()[:128]
+                if apprentice_identity is not None
+                else self._apprentice_identity.strip()[:128]
+            ),
             apprentice_scaffold=apprentice_scaffold,
             route=str(route or "standard").strip()[:32],
             feature=str(feature or "").strip()[:64],
@@ -766,6 +781,7 @@ class BlacksmithOps:
         scope: Literal["docs", "code"] | None = None,
         acceptance_ids: tuple[str, ...] | list[str] = (),
         contract_sha256: str = "",
+        apprentice_identity: str | None = None,
         apprentice_scaffold: bool = False,
     ) -> tuple[ForgeJob, bool]:
         """Insert a job and its request key in one transaction.
@@ -835,6 +851,11 @@ class BlacksmithOps:
                 role="apprentice" if apprentice_scaffold else "striker",
                 route="trivial" if apprentice_scaffold else "standard",
                 job_class="trivial" if apprentice_scaffold else "",
+                apprentice_identity=(
+                    str(apprentice_identity).strip()[:128]
+                    if apprentice_identity is not None
+                    else self._apprentice_identity.strip()[:128]
+                ),
                 apprentice_scaffold=apprentice_scaffold,
             )
             self._conn.execute(
@@ -1095,20 +1116,14 @@ class BlacksmithOps:
     def _validate_assignment(self, job: ForgeJob) -> Any:
         """Assignment-policy decision for a job (pure; safe pre- or post-claim)."""
         available, worker_reason = self._worker_available(job)
-        # FA-5 promotion-gated work: an internal Apprentice standard/code
-        # assignment that claims a promoted rung (sufficient evidence, or a
-        # ledger configured on this ops) must be recorded as promoted in
-        # the ledger. Docs/trivial/striker work is never ledger-gated.
+        # FA-5 gate flip: apprentice+standard+code is ALWAYS promotion-gated
+        # (fail-closed when identity is missing or the ledger is absent).
+        # The per-job identity stamped at submit wins over the ops identity.
+        # Docs/trivial/striker work is never ledger-gated.
         promotion_required = bool(
-            job.role == "apprentice"
-            and job.job_class == "standard"
-            and job.scope == "code"
-            and (
-                self._promotion_ledger is not None
-                or self._apprentice_identity
-                or (job.promotion_evidence is not None and job.promotion_evidence.is_sufficient())
-            )
+            job.role == "apprentice" and job.job_class == "standard" and job.scope == "code"
         )
+        effective_identity = job.apprentice_identity or self._apprentice_identity
         return validate_forge_assignment(
             role=job.role,
             runner_kind=(
@@ -1123,7 +1138,7 @@ class BlacksmithOps:
             tool_budget=job.tool_budget,
             promotion_required=promotion_required,
             promotion_ledger=self._promotion_ledger,
-            apprentice_identity=self._apprentice_identity,
+            apprentice_identity=effective_identity,
             promotion_rung=required_promotion_rung(job_class=job.job_class, scope=job.scope),
         )
 
@@ -1827,6 +1842,51 @@ class BlacksmithOps:
             store.close()
 
 
+def make_blacksmith_ops(
+    db: str | Path = "forge_jobs.db",
+    *,
+    runner: Callable[..., ExternalAgentReport] | None = None,
+    command: tuple[str, ...] | list[str] | None = None,
+    model: str = "",
+    ledger_path: str | Path | None = None,
+    promotion_ledger: PromotionLedger | None = None,
+    apprentice_identity: str | None = None,
+    apprentice_rung: str | None = None,
+    env: Mapping[str, str] | None = None,
+    **kwargs: Any,
+) -> BlacksmithOps:
+    """Build production ``BlacksmithOps`` wired to the promotion ledger.
+
+    Reads ``AGENCY_PROMOTION_LEDGER`` (default ``promotions.jsonl``),
+    ``AGENCY_APPRENTICE_IDENTITY`` and ``AGENCY_APPRENTICE_RUNG`` (default
+    A1) from *env* (defaults to ``os.environ``); explicit arguments win.
+    Every dispatch-capable construction site (CLI submit/dispatch/run,
+    MCP submit/decide, prototype gateway, local runner) goes through here
+    so the dispatch gate is never silently opt-in in production.
+    """
+    environ: Mapping[str, str] = os.environ if env is None else env
+    ledger = promotion_ledger
+    if ledger is None:
+        resolved_path = ledger_path or environ.get("AGENCY_PROMOTION_LEDGER") or "promotions.jsonl"
+        ledger = PromotionLedger(resolved_path)
+    identity = (
+        apprentice_identity
+        if apprentice_identity is not None
+        else environ.get("AGENCY_APPRENTICE_IDENTITY", "")
+    )
+    rung = apprentice_rung or environ.get("AGENCY_APPRENTICE_RUNG") or "A1"
+    return BlacksmithOps(
+        db,
+        runner=runner,
+        command=command,
+        model=model,
+        promotion_ledger=ledger,
+        apprentice_identity=identity,
+        apprentice_rung=rung,
+        **kwargs,
+    )
+
+
 def gate_breakdown(report: ExternalAgentReport) -> str:
     """Render the gate verdicts a FAIL detail must never lose.
 
@@ -1874,5 +1934,7 @@ __all__ = [
     "gate_breakdown",
     "heartbeat_age_s",
     "lease_state",
+    "make_blacksmith_ops",
+    "required_promotion_rung",
     "trace_from_report",
 ]
