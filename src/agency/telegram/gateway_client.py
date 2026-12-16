@@ -1,0 +1,196 @@
+"""Authenticated HTTP client of the existing Butler gateway (127.0.0.1:8001).
+
+The Telegram handler must never start a second in-process Butler/orchestrator
+or call workers directly (plan 2026-12-16 §1C.1): every message, agent list
+and health read goes through the running Butler service. This client mirrors
+the repo's existing bearer patterns — ``AGENCY_API_TOKEN`` direct token
+(``agency.cli.main._headers``), else the ``AGENCY_API_TOKENS`` JSON token file
+(``agency.api.auth``) selecting the first entry whose effective scopes include
+``chat:send`` (``scripts/live_probe_runbook`` pattern) — and the
+``BUTLER_SERVER_URL`` base-URL env (``agency.butler.cli``). Tokens and message
+bodies are never logged; failures raise :class:`ButlerGatewayUnavailable`
+carrying only a status code / error class.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import httpx
+import structlog
+
+from agency.api.auth import ROLE_SCOPES
+
+logger = structlog.get_logger(__name__)
+
+DEFAULT_BASE_URL = "http://127.0.0.1:8001"
+_DEFAULT_TIMEOUT = 120.0
+
+
+class ButlerGatewayUnavailable(RuntimeError):
+    """The Butler gateway is unreachable, unauthenticated, or erroring."""
+
+
+def _resolve_base_url(base_url: str | None) -> str:
+    return (base_url or os.environ.get("BUTLER_SERVER_URL", "") or DEFAULT_BASE_URL).rstrip("/")
+
+
+def _token_from_tokens_file(path: str) -> str:
+    """First ``chat:send``-capable token from an ``AGENCY_API_TOKENS`` file, else ''."""
+    try:
+        entries = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(entries, list):
+        return ""
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        scopes = ROLE_SCOPES.get(entry.get("role"), frozenset())
+        custom = entry.get("scopes")
+        if isinstance(custom, list):
+            scopes = scopes & frozenset(s for s in custom if isinstance(s, str))
+        token = entry.get("token")
+        if "chat:send" in scopes and isinstance(token, str) and token:
+            return token
+    return ""
+
+
+def resolve_gateway_token(explicit: str | None = None) -> str:
+    """Resolve the bearer token without ever logging it."""
+    if explicit:
+        return explicit
+    direct = os.environ.get("AGENCY_API_TOKEN", "").strip()
+    if direct:
+        return direct
+    tokens_path = os.environ.get("AGENCY_API_TOKENS", "").strip()
+    if tokens_path:
+        return _token_from_tokens_file(tokens_path)
+    return ""
+
+
+class ButlerGatewayClient:
+    """Async Butler HTTP client with the handler's duck-typed gateway surface."""
+
+    def __init__(
+        self,
+        base_url: str | None = None,
+        token: str | None = None,
+        *,
+        timeout: float = _DEFAULT_TIMEOUT,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._base_url = _resolve_base_url(base_url)
+        self._token = resolve_gateway_token(token)
+        self._timeout = timeout
+        self._transport = transport
+        self._client: httpx.AsyncClient | None = None
+
+    def _headers(self) -> dict[str, str]:
+        self._token = self._token or resolve_gateway_token()
+        if not self._token:
+            raise ButlerGatewayUnavailable("butler gateway token not configured")
+        return {"Authorization": f"Bearer {self._token}"}
+
+    async def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                base_url=self._base_url,
+                timeout=self._timeout,
+                transport=self._transport,
+            )
+        return self._client
+
+    async def close(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    # Lifecycle no-ops so compositions that start/stop a backend keep working.
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        await self.close()
+
+    async def _request_json(self, method: str, path: str, **kw: Any) -> Any:
+        headers = self._headers()
+        client = await self._get_client()
+        try:
+            response = await client.request(method, path, headers=headers, **kw)
+        except httpx.HTTPError as exc:
+            logger.warning("telegram_gateway_unavailable", error_type=type(exc).__name__)
+            raise ButlerGatewayUnavailable("butler gateway unavailable") from None
+        if response.status_code < 200 or response.status_code >= 300:
+            logger.warning("telegram_gateway_unavailable", status=response.status_code)
+            raise ButlerGatewayUnavailable(f"butler gateway returned HTTP {response.status_code}")
+        try:
+            return response.json()
+        except ValueError:
+            logger.warning("telegram_gateway_unavailable", error_type="invalid_json")
+            raise ButlerGatewayUnavailable("butler gateway returned invalid JSON") from None
+
+    async def handle_message(
+        self,
+        message: str,
+        sender: str,
+        context: dict[str, Any],
+        *,
+        commands_enabled: bool = False,
+    ) -> str:
+        """POST /v1/message; the server binds sender to the verified caller.
+
+        ``commands_enabled`` is accepted for handler-interface compatibility;
+        the authenticated Butler route enables deterministic commands
+        server-side, so the flag is never trusted from this client.
+        """
+        _ = commands_enabled
+        payload = {
+            "message": message,
+            "sender": sender,
+            "context": {k: v for k, v in dict(context).items() if k != "token"},
+        }
+        data = await self._request_json("POST", "/v1/message", json=payload)
+        if not isinstance(data, dict) or not isinstance(data.get("response"), str):
+            raise ButlerGatewayUnavailable("butler gateway returned a malformed reply")
+        return str(data["response"])
+
+    async def list_agents(self) -> list[Any]:
+        data = await self._request_json("GET", "/v1/agents")
+        if not isinstance(data, list):
+            raise ButlerGatewayUnavailable("butler gateway returned a malformed agent list")
+        return data
+
+    async def health_check(self) -> dict[str, Any]:
+        # /v1/health is public on the Butler app, but send the bearer anyway
+        # when configured so a future scoped variant keeps working.
+        try:
+            headers = self._headers()
+        except ButlerGatewayUnavailable:
+            headers = {}
+        client = await self._get_client()
+        try:
+            response = await client.get("/v1/health", headers=headers)
+        except httpx.HTTPError as exc:
+            logger.warning("telegram_gateway_unavailable", error_type=type(exc).__name__)
+            raise ButlerGatewayUnavailable("butler gateway unavailable") from None
+        if response.status_code < 200 or response.status_code >= 300:
+            raise ButlerGatewayUnavailable(f"butler gateway returned HTTP {response.status_code}")
+        try:
+            data = response.json()
+        except ValueError:
+            raise ButlerGatewayUnavailable("butler gateway returned invalid JSON") from None
+        if not isinstance(data, dict):
+            raise ButlerGatewayUnavailable("butler gateway returned malformed health")
+        return data
+
+
+__all__ = [
+    "DEFAULT_BASE_URL",
+    "ButlerGatewayClient",
+    "ButlerGatewayUnavailable",
+    "resolve_gateway_token",
+]

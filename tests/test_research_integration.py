@@ -7,7 +7,6 @@ no network access is needed.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -131,29 +130,24 @@ class TestResearchTelegramCommand:
     @pytest.mark.asyncio
     async def test_research_no_butler(self, handler):
         response = await handler._handle_research("rust news", "user")
-        assert "Butler not running" in response
+        assert "gateway unavailable" in response.lower()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("status", ["failed", "timeout", "cancelled"])
-    async def test_research_failure_is_not_announced_as_complete(self, handler, status):
-        from agency.agents.executor import ExecutionStatus
+    async def test_research_gateway_failure_is_not_announced_as_complete(self, handler):
+        # Plan §1C.1: research runs only through the gateway; a gateway
+        # failure is explicit unavailable and leaks no upstream detail.
+        from agency.telegram.gateway_client import ButlerGatewayUnavailable
 
-        orchestrator = SimpleNamespace(
-            list_agents=AsyncMock(
-                return_value=[SimpleNamespace(id="research-1", domain="research")]
-            ),
-            submit_task=AsyncMock(return_value=SimpleNamespace(task_id="task-1")),
-            execute_task=AsyncMock(
-                return_value=SimpleNamespace(
-                    status=ExecutionStatus(status), output="private upstream error and key"
-                )
-            ),
+        gateway = AsyncMock()
+        gateway.handle_message.side_effect = ButlerGatewayUnavailable(
+            "private upstream error and key"
         )
-        handler._butler = SimpleNamespace(orchestrator=orchestrator)
+        handler._butler = gateway
         response = await handler._handle_research("rust news", "telegram:101")
         assert "Research complete" not in response
+        assert "Research execution finished" not in response
         assert "private upstream error" not in response
-        assert "could not" in response.lower() or "timed out" in response.lower()
+        assert "gateway unavailable" in response.lower()
         await handler.close()
 
 

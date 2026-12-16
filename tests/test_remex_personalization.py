@@ -81,8 +81,11 @@ async def test_private_chat_passes_personal_identity_to_butler(tmp_path: Path) -
     await handler.handle_update(_message(202, "hello"))
     assert butler.handle_message.await_args.args[2]["assistant_name"] == "Remex"
     assert handler._adapter.send_message.await_args.args[1] == "A real reply"
-    await handler.handle_update(_message(101, "hello", chat_type="group"))
-    assert butler.handle_message.await_args.args[2]["assistant_name"] == "Remex"
+    # Group chats are rejected pre-parse (plan §1C.2): no gateway call at all.
+    calls_before = butler.handle_message.await_count
+    result = await handler.handle_update(_message(101, "hello", chat_type="group"))
+    assert result["status"] == "rejected"
+    assert butler.handle_message.await_count == calls_before
     await handler.close()
 
 
@@ -134,22 +137,19 @@ async def test_process_message_private_path_uses_owners_name(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
-async def test_research_command_uses_owners_name_in_tool_prompt_context(tmp_path: Path) -> None:
+async def test_research_command_uses_owners_name_in_gateway_context(tmp_path: Path) -> None:
+    # Plan §1C.1: /research goes through the Butler gateway message surface;
+    # the owner's display name travels in the gateway context, never via a
+    # direct orchestrator task submission.
     store = ProfileStore(str(tmp_path / "profiles.db"))
     store.set_name(101, "Atlas")
-    orchestrator = AsyncMock()
-    orchestrator.list_agents.return_value = [
-        SimpleNamespace(id="research-agent", domain="research")
-    ]
-    orchestrator.submit_task.return_value = SimpleNamespace(task_id="test-task")
-    orchestrator.execute_task.return_value = SimpleNamespace(
-        status="completed", output="source result"
-    )
-    butler = SimpleNamespace(orchestrator=orchestrator)
-    handler = TelegramHandler(TelegramConfig(bot_token="test"), butler=butler, profile_store=store)
+    gateway = AsyncMock()
+    gateway.handle_message.return_value = "source result"
+    handler = TelegramHandler(TelegramConfig(bot_token="test"), butler=gateway, profile_store=store)
     handler._adapter.send_message = AsyncMock()
     await handler.handle_update(_message(101, "/research planets"))
-    assert orchestrator.execute_task.await_args.kwargs["context"]["assistant_name"] == "Atlas"
+    assert "planets" in gateway.handle_message.await_args.args[0]
+    assert gateway.handle_message.await_args.args[2]["assistant_name"] == "Atlas"
     await handler.close()
 
 

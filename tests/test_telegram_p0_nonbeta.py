@@ -114,11 +114,15 @@ async def test_nonbeta_unauthorized_group_user_silently_dropped() -> None:
 
 
 @pytest.mark.asyncio
-async def test_nonbeta_authorized_group_user_passes_with_group_scope() -> None:
+async def test_nonbeta_authorized_group_user_rejected_pre_parse() -> None:
+    # Plan §1C.2 supersedes the old group-scope pass-through: group chats are
+    # rejected before any parsing/profile/gateway work, even for bound users.
     handler, butler = _handler()
-    result = await handler.handle_update(_update(101, "hello", chat_id=555, chat_type="group"))
-    assert result["status"] == "ok"
-    assert butler.handle_message.await_args.args[1] == "telegram:chat:555:user:101"
+    result = await handler.handle_update(_update(101, "hello", chat_id=-555, chat_type="group"))
+    assert result["status"] == "rejected"
+    assert result["reason"] == "private chat required"
+    butler.handle_message.assert_not_awaited()
+    handler._adapter.send_message.assert_not_awaited()  # type: ignore[attr-defined]
     await handler.close()
 
 

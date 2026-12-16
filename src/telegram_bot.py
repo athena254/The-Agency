@@ -21,14 +21,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from agency.agents.demo.agent import DemoAgent
-from agency.butler.config import ButlerConfig
-from agency.butler.service import ButlerService
-from agency.orchestrator import AgencyOrchestrator
 from agency.telegram.budget_store import BetaBudgetStore
 from agency.telegram.config import TelegramConfig
+from agency.telegram.gateway_client import ButlerGatewayClient
 from agency.telegram.handler import TelegramHandler
 from agency.telegram.profile_store import ProfileStore
+from agency.workflows.recovery import RecoverableLock
 
 logger = structlog.get_logger(__name__)
 
@@ -112,6 +110,7 @@ class TelegramBot:
         config: TelegramConfig | None = None,
         poll_db_path: str | None = None,
         beta_budget_db_path: str | None = None,
+        gateway_client: ButlerGatewayClient | None = None,
     ) -> None:
         self._config = (
             config
@@ -134,12 +133,13 @@ class TelegramBot:
         # The token is never persisted in the ledger; its digest separates bot
         # namespaces if a ledger path is accidentally shared.
         self._budget_bot_id = hashlib.sha256(token.encode()).hexdigest()
-        self._orchestrator = AgencyOrchestrator()
-        self._demo = DemoAgent()
-        self._butler = ButlerService(config=ButlerConfig(), orchestrator=self._orchestrator)
+        # Plan §1C.1: the bot is a client of the already-running Butler
+        # gateway (127.0.0.1:8001) — it never starts a second in-process
+        # Butler/orchestrator and has no local execution fallback.
+        self._gateway_client = gateway_client or ButlerGatewayClient()
         self._handler = TelegramHandler(
             self._config,
-            butler=self._butler,
+            butler=self._gateway_client,
             budget=self._budget,
             bot_id=self._budget_bot_id,
             polling_marker=self._polling_marker,
@@ -170,6 +170,10 @@ class TelegramBot:
                 "beta mode requires a nonempty TELEGRAM_POLL_DB_PATH "
                 "(explicit user-managed absolute path preferred)"
             )
+        # Single-instance lock for the durable poller (acquired in start()).
+        self._poll_lock: RecoverableLock | None = (
+            RecoverableLock(resolved) if resolved and resolved != ":memory:" else None
+        )
         if resolved:
             self._poll_db_path = resolved
             self._open_poll_db()
@@ -197,6 +201,14 @@ class TelegramBot:
                     f"CREATE TABLE IF NOT EXISTS {_POLL_STATE_TABLE}"
                     "(key TEXT PRIMARY KEY, next_offset INTEGER NOT NULL)"
                 )
+                # Durable idempotency claims keyed (bot_id, update_id): an
+                # update is claimed (committed) before the handler/gateway
+                # executes it, so a crash/redelivery can never re-execute.
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS telegram_processed_updates"
+                    "(bot_id TEXT NOT NULL, update_id INTEGER NOT NULL,"
+                    " PRIMARY KEY (bot_id, update_id))"
+                )
                 conn.commit()
                 row = conn.execute(
                     f"SELECT next_offset FROM {_POLL_STATE_TABLE} WHERE key = ?",
@@ -211,6 +223,38 @@ class TelegramBot:
         except Exception as exc:
             self._poll_conn = None
             raise RuntimeError("telegram poll state unavailable; refusing start") from exc
+
+    def _acquire_poll_lock(self) -> bool:
+        """Take the single-instance poller lock; False when another poller holds it."""
+        if self._poll_lock is None:
+            return True
+        return self._poll_lock.acquire()
+
+    def _release_poll_lock(self) -> None:
+        if self._poll_lock is not None:
+            self._poll_lock.release()
+
+    def _claim_update(self, update_id: int) -> bool:
+        """Durably claim ``(bot_id, update_id)`` before execution.
+
+        Returns True when this poller newly claimed the update, False when
+        it was already claimed (replay: caller must not re-execute). With no
+        poll DB open (hermetic dev construction) there is no durable store,
+        so every update claims — in-memory ``_seen``/offset still dedupe.
+        Raises on persist failure (fail-closed: caller backs off).
+        """
+        if self._poll_conn is None:
+            return True
+        try:
+            cursor = self._poll_conn.execute(
+                "INSERT OR IGNORE INTO telegram_processed_updates(bot_id, update_id) VALUES (?, ?)",
+                (self._budget_bot_id, update_id),
+            )
+            self._poll_conn.commit()
+        except sqlite3.Error as exc:
+            logger.error("telegram_poll_claim_failed")
+            raise RuntimeError("telegram poll claim failed") from exc
+        return cursor.rowcount == 1
 
     def _persist_offset(self, next_offset: int) -> None:
         """Persist next_offset durably when a poll DB is open; raise on failure.
@@ -304,12 +348,14 @@ class TelegramBot:
     async def start(self) -> None:
         """Start the bot."""
         logger.info("telegram_bot_starting")
+        if not self._acquire_poll_lock():
+            raise RuntimeError(
+                "another telegram poller already holds this poll database; refusing to start"
+            )
         if self._config.beta_mode:
             if self._budget is None:
                 raise RuntimeError("beta budget unavailable")
             await self._budget.initialize()
-        await self._orchestrator.start()
-        await self._butler.start()
         self._running = True
 
         # Register the command menu so Telegram's autocomplete matches
@@ -319,7 +365,8 @@ class TelegramBot:
             await self._handler._adapter.set_my_commands(commands)
             logger.info("telegram_commands_registered", count=len(commands))
         except Exception as exc:  # noqa: BLE001 — menu is cosmetic, never fatal
-            logger.warning("telegram_commands_register_failed", error=str(exc))
+            # Error class only: transport exceptions can embed the token URL.
+            logger.warning("telegram_commands_register_failed", error_type=type(exc).__name__)
 
         if self._config.webhook_url:
             await self._handler._adapter.set_webhook(
@@ -345,8 +392,8 @@ class TelegramBot:
         await self._handler.close()
         if self._budget is not None:
             await self._budget.close()
-        await self._butler.stop()
-        await self._orchestrator.stop()
+        await self._gateway_client.close()
+        self._release_poll_lock()
         logger.info("telegram_bot_stopped")
 
     def _backoff_delay(self) -> float:
@@ -433,6 +480,44 @@ class TelegramBot:
                     await asyncio.sleep(delay)
                     return "transient"
                 continue
+            if not self._config.beta_mode:
+                # Durable idempotency (§1C.3): claim (bot_id, update_id)
+                # committed BEFORE execution/cursor advance. A replay after
+                # crash/restart (or corrupt-offset regression) hits this
+                # claim and is confirmed past without re-executing. Beta
+                # already claims durably in its budget ledger reserve.
+                try:
+                    claimed = self._claim_update(update_id)
+                except Exception as exc:  # noqa: BLE001 — durable commit failed.
+                    self._consecutive_failures += 1
+                    delay = self._backoff_delay()
+                    logger.warning(
+                        "telegram_poll_persist_retry",
+                        error_type=type(exc).__name__,
+                        backoff=delay,
+                        attempt=self._consecutive_failures,
+                        update_id=update_id,
+                    )
+                    await asyncio.sleep(delay)
+                    return "transient"
+                if not claimed:
+                    logger.info("telegram_poll_duplicate_skipped", update_id=update_id)
+                    try:
+                        self._confirm_offset(update_id)
+                    except Exception as exc:  # noqa: BLE001 — durable commit failed.
+                        self._consecutive_failures += 1
+                        delay = self._backoff_delay()
+                        logger.warning(
+                            "telegram_poll_persist_retry",
+                            error_type=type(exc).__name__,
+                            backoff=delay,
+                            attempt=self._consecutive_failures,
+                            update_id=update_id,
+                        )
+                        await asyncio.sleep(delay)
+                        return "transient"
+                    self._remember_seen(update_id)
+                    continue
             try:
                 if self._config.beta_mode:
                     result = await self._handler._handle_polled_update(
@@ -527,7 +612,8 @@ class TelegramBot:
             except Exception as e:  # noqa: BLE001 — keep polling after a failed update.
                 self._consecutive_failures += 1
                 delay = self._backoff_delay()
-                logger.error("telegram_poll_error", error=str(e))
+                # Error class only: transport exceptions can embed token URLs.
+                logger.error("telegram_poll_error", error_type=type(e).__name__)
                 await asyncio.sleep(delay)
                 continue
             if outcome == "conflict":
@@ -544,6 +630,13 @@ async def main() -> None:
         sys.exit(1)
 
     webhook_url = os.environ.get("TELEGRAM_WEBHOOK_URL")
+    # Durable poller by default on the direct entry point too (the canonical
+    # launcher sets the same default); bare library construction in tests
+    # stays in-memory and hermetic.
+    os.environ.setdefault(
+        "TELEGRAM_POLL_DB_PATH",
+        str(Path(__file__).resolve().parent.parent / "data" / "telegram_poll.db"),
+    )
 
     try:
         bot = TelegramBot(token=token, webhook_url=webhook_url)

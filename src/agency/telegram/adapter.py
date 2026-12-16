@@ -150,9 +150,9 @@ class TelegramAdapter:
                 resp = await client.post("/sendMessage", json=payload)
                 if effective_parse_mode and not plain_retry and _is_parse_entities_failure(resp):
                     plain_retry = True
+                    # Never log chat ids: they are recipient identifiers.
                     self._log.warning(
                         "telegram_send_parse_entities_fallback",
-                        chat_id=str(chat_id),
                         chunk_length=len(chunk),
                     )
                     continue
