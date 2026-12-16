@@ -35,6 +35,7 @@ ENV_FILE_NAME: str = ".env"
 SUPPORTED_PROVIDERS: frozenset[str] = frozenset(
     {
         "openai",
+        "codex",
         "anthropic",
         "google",
         "gemini",
@@ -51,8 +52,8 @@ SUPPORTED_PROVIDERS: frozenset[str] = frozenset(
     }
 )
 
-#: Providers that can operate without an API key (local runtimes).
-KEYLESS_PROVIDERS: frozenset[str] = frozenset({"ollama"})
+#: Providers that can operate without an API key.
+KEYLESS_PROVIDERS: frozenset[str] = frozenset({"codex", "ollama"})
 
 VALID_LOG_LEVELS: frozenset[str] = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 

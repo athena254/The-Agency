@@ -697,9 +697,9 @@ def run_external_agent(
     cmd_list = [str(x).replace("{task}", task) for x in base_cmd]
     effective_model = model or effective_route.model
     cmd_list, model_mechanism = apply_route_model(cmd_list, effective_model)
-    model_applied = effective_model if model_mechanism in ("placeholder", "flag") else ""
-    if model_mechanism == "already-set":
-        model_applied = pinned_model(base_cmd)
+    model_applied = effective_model if model_mechanism == "placeholder" else ""
+    if model_mechanism in ("flag", "already-set"):
+        model_applied = pinned_model(cmd_list if model_mechanism == "flag" else base_cmd)
     if not has_task_placeholder:
         cmd_list = cmd_list + [task]
 

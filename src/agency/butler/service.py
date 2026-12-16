@@ -1943,6 +1943,8 @@ class ButlerService:
         if not self._config.llm_enabled:
             return None
         provider = self._config.llm_provider.strip().lower()
+        if provider == "codex":
+            return self._codex_llm
         if provider == "ollama":
             return self._ollama_llm
         if provider in ("openai", "anthropic", "custom"):
@@ -1998,6 +2000,16 @@ class ButlerService:
         if best is None:
             return None
         return "research" if best[2] == "general" else best[2]
+
+    async def _codex_llm(self, prompt: str, context: dict[str, Any]) -> str:
+        from agency.llm.codex_cli import DEFAULT_CODEX_MODEL, generate_with_codex
+
+        self._reject_unmetered_model_dispatch(context)
+        return await generate_with_codex(
+            prompt,
+            self._config.llm_model or DEFAULT_CODEX_MODEL,
+            min(self._config.timeout, self._config.routing_timeout),
+        )
 
     async def _ollama_llm(self, prompt: str, context: dict[str, Any]) -> str:
         """Route via a local Ollama server (lazy import so core stays light)."""

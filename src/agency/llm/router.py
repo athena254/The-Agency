@@ -22,7 +22,7 @@ def _provider_name(raw: Any) -> str:
 
 def _preset_usable(config: LLMConfig) -> bool:
     """Whether a preset can actually serve requests in this environment."""
-    if config.provider is ProviderKind.ECHO:
+    if config.provider in (ProviderKind.CODEX, ProviderKind.ECHO):
         return True
     if config.provider in (ProviderKind.OLLAMA, ProviderKind.LOCAL):
         try:
@@ -197,6 +197,8 @@ class LLMRouter:
         if ctx.get("model"):
             # Model overrides apply to the selected default adapter only.
             self._log.debug("route_explicit_model", model=ctx["model"])
+            return self._adapter, None
+        if self._adapter.provider == ProviderKind.CODEX:
             return self._adapter, None
         kind = self._kind_of(task, ctx)
         for preset in self._routes.get(kind, ()):

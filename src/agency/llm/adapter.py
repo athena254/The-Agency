@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 import structlog
 from dotenv import load_dotenv
 
+from agency.llm.codex_cli import DEFAULT_CODEX_MODEL, generate_with_codex
+
 load_dotenv()
 
 logger = structlog.get_logger(__name__)
@@ -322,7 +324,7 @@ class LLMAdapter:
         self._key_ring_next = 0
         self._key_ring_lock = threading.Lock()
         ring_keys = api_key_ring()
-        if ring_keys and self._provider != "echo" and self._api_key:
+        if ring_keys and self._provider not in ("echo", "codex") and self._api_key:
             for key in ring_keys:
                 clone = object.__new__(LLMAdapter)
                 clone.__dict__.update(self.__dict__)
@@ -430,6 +432,7 @@ class LLMAdapter:
         defaults = {
             "nous": "meituan/longcat-2.0:free",
             "openai": "gpt-4o-mini",
+            "codex": DEFAULT_CODEX_MODEL,
             "anthropic": "claude-3-5-haiku-20241022",
             "openrouter": "qwen/qwen3.8-27b:free",
             "pollinations": "openai-fast",
@@ -467,6 +470,9 @@ class LLMAdapter:
         provider = ctx.get("provider", self._provider)
 
         self._log.debug("llm_generate", provider=provider, model=model)
+
+        if provider == "codex":
+            return await generate_with_codex(prompt, model, self._timeout)
 
         attempt = 0
         while True:

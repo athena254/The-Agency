@@ -16,6 +16,8 @@ from typing import Any, Literal
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from agency.llm.codex_cli import DEFAULT_CODEX_MODEL
+
 logger = structlog.get_logger(__name__)
 
 
@@ -23,6 +25,7 @@ class ProviderKind(str, Enum):
     """Supported LLM provider backends."""
 
     OPENAI = "openai"
+    CODEX = "codex"
     ANTHROPIC = "anthropic"
     OPENROUTER = "openrouter"
     GOOGLE = "google"
@@ -79,6 +82,7 @@ class LLMConfig(BaseModel):
 
 _DEFAULT_MODELS: dict[ProviderKind, str] = {
     ProviderKind.OPENAI: "gpt-4o-mini",
+    ProviderKind.CODEX: DEFAULT_CODEX_MODEL,
     ProviderKind.ANTHROPIC: "claude-sonnet-4-20250514",
     ProviderKind.OPENROUTER: "openrouter/auto",
     ProviderKind.GOOGLE: "gemini-3.5-flash-lite",
@@ -99,6 +103,7 @@ _NAMED_PRESETS: dict[str, tuple[ProviderKind, str]] = {
     "claude-opus": (ProviderKind.ANTHROPIC, "claude-opus-4-20250514"),
     "claude-haiku": (ProviderKind.ANTHROPIC, "claude-haiku-3-5-20241022"),
     "gpt": (ProviderKind.OPENAI, "gpt-4o-mini"),
+    "codex": (ProviderKind.CODEX, DEFAULT_CODEX_MODEL),
     "gpt4": (ProviderKind.OPENAI, "gpt-4o"),
     "gpt35": (ProviderKind.OPENAI, "gpt-3.5-turbo"),
     "openrouter": (ProviderKind.OPENROUTER, "openrouter/auto"),
@@ -264,7 +269,11 @@ def load_config(
     base_url = _get(env, "LLM_BASE_URL", "AGENCY_LLM_BASE_URL")
     resolved_model = model or _get(env, "LLM_MODEL", "AGENCY_LLM_MODEL")
 
-    if kind is ProviderKind.OPENAI:
+    if kind is ProviderKind.CODEX:
+        api_key = None
+        base_url = None
+        resolved_model = resolved_model or DEFAULT_CODEX_MODEL
+    elif kind is ProviderKind.OPENAI:
         api_key = (
             api_key
             or _get(env, "OPENAI_API_KEY", _prefixed("OPENAI_API_KEY"))

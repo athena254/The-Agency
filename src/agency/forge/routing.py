@@ -85,6 +85,7 @@ def _is_code_path(path: str) -> bool:
 # with a ``{model}`` placeholder in its template. We never guess a flag for an
 # unknown executable — that would be an unsafe change to an arbitrary command.
 _MODEL_FLAG_COMMANDS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("codex", "exec"), "--model"),
     (("hermes", "chat"), "--model"),
     (("opencode",), "--model"),
 )
@@ -142,16 +143,22 @@ def apply_route_model(command: list[str], model: str) -> tuple[list[str], str]:
     Precedence:
       1. A ``{model}`` placeholder in any token is substituted in place
          (mechanism ``"placeholder"``).
-      2. A known worker command (``hermes chat`` or ``opencode``) gets
+      2. A known worker command (``codex exec``, ``hermes chat`` or ``opencode``) gets
          ``--model <model>`` appended (mechanism ``"flag"``), unless the
          command already pins a model (``"already-set"``).
       3. Any other command is left untouched (``"unsupported"``), and an empty
-         model produces ``"none"``.
+         model produces ``"none"`` except on Codex, which defaults to Luna.
 
     The input list is never mutated. The mechanism label is safe to record as
     evidence — it describes *how* the model was applied, never a credential.
     """
     out = [str(part) for part in command]
+    executable = Path(out[0]).stem.lower() if out else ""
+    second = out[1].lower() if len(out) > 1 else ""
+    if not model and (executable, second) == ("codex", "exec"):
+        from agency.llm.codex_cli import DEFAULT_CODEX_MODEL
+
+        model = DEFAULT_CODEX_MODEL
     if not model:
         return out, "none"
     if any("{model}" in part for part in out):
@@ -164,8 +171,6 @@ def apply_route_model(command: list[str], model: str) -> tuple[list[str], str]:
         return out, "unsupported"
     # ``command[0]`` may already be a PATH-resolved absolute path with a .cmd
     # shim suffix; the stem keeps detection working on Windows and POSIX alike.
-    executable = Path(out[0]).stem.lower()
-    second = out[1].lower() if len(out) > 1 else ""
     for prefix, flag in _MODEL_FLAG_COMMANDS:
         if len(prefix) == 1 and executable == prefix[0]:
             return [*out, flag, model], "flag"
