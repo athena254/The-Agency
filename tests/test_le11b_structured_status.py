@@ -189,25 +189,18 @@ async def test_butler_dispatcher_branch_surfaces_output_error_status(
 
 
 @pytest.mark.asyncio
-async def test_butler_inline_branch_surfaces_result_error_status(
+async def test_butler_no_dispatcher_reports_queued_without_execute_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """§1B row 2: no worker means an explicit queued turn, never inline work."""
     service = _butler_service()
     await service.start()
 
     async def fake_submit(**_kwargs: Any) -> SimpleNamespace:
-        return SimpleNamespace(task_id="task-i503")
+        return SimpleNamespace(task_id="task-q503")
 
-    async def fake_execute(task_id: str, *, context: Any = None) -> ExecutionResult:
-        _ = context
-        return ExecutionResult(
-            task_id=task_id,
-            status=ExecutionStatus.FAILED,
-            output="",
-            error="HTTPStatusError: boom",
-            error_class="HTTPStatusError",
-            error_status=503,
-        )
+    async def forbidden_execute(*_args: Any, **_kwargs: Any) -> ExecutionResult:
+        raise AssertionError("execute_task must not run from the Butler turn")
 
     real = service._orchestrator
     monkeypatch.setattr(
@@ -216,7 +209,7 @@ async def test_butler_inline_branch_surfaces_result_error_status(
         SimpleNamespace(
             has_dispatcher=False,
             submit_task=fake_submit,
-            execute_task=fake_execute,
+            execute_task=forbidden_execute,
             stop=real.stop,
         ),
     )
@@ -224,7 +217,8 @@ async def test_butler_inline_branch_surfaces_result_error_status(
         turn = await service.handle_message_turn("hello there", "owner", {})
     finally:
         await service.stop()
-    assert turn.status == "failed"
-    assert turn.task_id == "task-i503"
-    assert turn.error_class == "HTTPStatusError"
-    assert turn.error_status == 503
+    assert turn.status == "queued"
+    assert turn.receipt_state == "queued"
+    assert turn.task_id == "task-q503"
+    assert turn.error_class is None
+    assert turn.error_status is None

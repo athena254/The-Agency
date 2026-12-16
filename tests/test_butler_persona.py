@@ -83,11 +83,17 @@ def patch_echo(monkeypatch: pytest.MonkeyPatch, svc: ButlerService) -> None:
     monkeypatch.setattr(svc.orchestrator._llm_adapter, "_echo_generate", dispatch)
 
 
+async def start_with_worker(svc: ButlerService) -> None:
+    """Start the service and its dispatcher: Butler submits, the worker runs."""
+    await svc.start()
+    await svc.orchestrator.start_dispatcher()
+
+
 async def raw_reply(monkeypatch: pytest.MonkeyPatch) -> str:
     """Run one identical turn with framing disabled to capture the raw reply."""
     svc = make_persona_service(persona_enabled=False)
     patch_echo(monkeypatch, svc)
-    await svc.start()
+    await start_with_worker(svc)
     try:
         return await svc.handle_message(MESSAGE, SENDER, {})
     finally:
@@ -215,7 +221,7 @@ async def test_service_turn_returns_agent_output_verbatim(monkeypatch: pytest.Mo
     fake = FakeLLM()
     svc = make_persona_service(llm=fake)
     patch_echo(monkeypatch, svc)
-    await svc.start()
+    await start_with_worker(svc)
     try:
         response = await svc.handle_message(MESSAGE, SENDER, {})
         assert response.startswith(RAW_OUTPUT)
@@ -235,7 +241,7 @@ async def test_service_turn_persists_verbatim_reply_to_thread(
     fake = FakeLLM()
     svc = make_persona_service(llm=fake)
     patch_echo(monkeypatch, svc)
-    await svc.start()
+    await start_with_worker(svc)
     try:
         workspace = svc.create_workspace(SENDER, "workspace")
         thread = svc.create_thread(SENDER, workspace.id, "thread")
@@ -259,7 +265,7 @@ async def test_service_turn_never_calls_failing_framing_llm(
     fake = FakeLLM(RuntimeError("provider down"))
     svc = make_persona_service(llm=fake)
     patch_echo(monkeypatch, svc)
-    await svc.start()
+    await start_with_worker(svc)
     try:
         response = await svc.handle_message(MESSAGE, SENDER, {})
         assert response == expected
@@ -275,7 +281,7 @@ async def test_persona_disabled_skips_framing_and_llm(monkeypatch: pytest.Monkey
     fake = FakeLLM()
     svc = make_persona_service(llm=fake, persona_enabled=False)
     patch_echo(monkeypatch, svc)
-    await svc.start()
+    await start_with_worker(svc)
     try:
         response = await svc.handle_message(MESSAGE, SENDER, {})
         assert response == expected
@@ -292,7 +298,7 @@ async def test_no_llm_configured_returns_verbatim(monkeypatch: pytest.MonkeyPatc
     # the developer .env (which would make has_llm True in a real checkout).
     svc = make_persona_service(llm=None, llm_provider="none")
     patch_echo(monkeypatch, svc)
-    await svc.start()
+    await start_with_worker(svc)
     try:
         response = await svc.handle_message(MESSAGE, SENDER, {})
         assert response == expected
@@ -313,7 +319,7 @@ async def test_service_turn_applies_no_persona_output_cap(
     fake = FakeLLM("F" * 500)
     svc = make_persona_service(llm=fake, persona_max_output=40)
     patch_echo(monkeypatch, svc)
-    await svc.start()
+    await start_with_worker(svc)
     try:
         response = await svc.handle_message(MESSAGE, SENDER, {})
         assert response == expected
@@ -340,7 +346,7 @@ async def test_turn_path_never_loads_persona_docs(
     fake = FakeLLM()
     svc = make_persona_service(llm=fake)
     patch_echo(monkeypatch, svc)
-    await svc.start()
+    await start_with_worker(svc)
     try:
         with capture_logs() as logs:
             response = await svc.handle_message(MESSAGE, SENDER, {})
@@ -370,7 +376,7 @@ async def test_turn_path_never_consults_persona_docs(
     fake = FakeLLM()
     svc = make_persona_service(llm=fake)
     patch_echo(monkeypatch, svc)
-    await svc.start()
+    await start_with_worker(svc)
     try:
         response = await svc.handle_message(MESSAGE, SENDER, {})
         assert response.startswith(RAW_OUTPUT)

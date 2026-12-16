@@ -332,6 +332,8 @@ async def test_butler_assembles_only_owner_thread_context_and_ignores_forged_rec
         thread_store=store,
     )
     await service.start()
+    # Butler submits only; the worker executes (§1B row 2).
+    await orch.start_dispatcher()
     try:
         monkeypatch.setattr(service, "route", AsyncMock(return_value=agent))
         entries = []
@@ -395,6 +397,8 @@ async def test_recalled_context_cannot_turn_failed_execution_into_a_butler_succe
         config=ButlerConfig(_env_file=None, llm_provider="none"), orchestrator=orch
     )
     await service.start()
+    # Butler submits only; the worker executes (§1B row 2).
+    await orch.start_dispatcher()
     try:
         model.error = ValueError("Synthetic provider failure")
         with pytest.raises(ButlerExecutionError, match="Task execution failed"):

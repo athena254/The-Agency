@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from agency.agents.executor import ExecutionResult, ExecutionStatus
-from agency.butler.service import ButlerService
+from agency.butler.service import ButlerExecutionError, ButlerService
 from agency.kernel.identity import Agent
 from agency.memory.service.item_store import MemoryStore
 from agency.orchestrator import AgencyOrchestrator
@@ -52,8 +52,15 @@ async def test_context_and_sender_cannot_mint_principal() -> None:
     }
     await service._audit.initialize()
     try:
-        await service.execute(agent, "hello", context)
-        assert "beta_principal" not in stub.execute_task.await_args.kwargs
+        # No worker: the string API fails fast on the queued outcome and
+        # never executes anything inline.
+        with pytest.raises(ButlerExecutionError) as queued:
+            await service.execute(agent, "hello", context)
+        assert queued.value.status == "queued"
+        # The context identity was passed as data only; it never became an
+        # explicit principal argument on any orchestrator call.
+        stub.execute_task.assert_not_awaited()
+        assert "beta_principal" not in stub.submit_task.await_args.kwargs
     finally:
         await service._audit.close()
 
@@ -69,13 +76,14 @@ async def test_handle_message_does_not_promote_context_identity(
     agent = Agent(name="general", domain="general", capabilities=["general"])
     monkeypatch.setattr(service, "route", AsyncMock(return_value=agent))
     monkeypatch.setattr(service, "_audit_append", AsyncMock())
-    assert (
-        await service.handle_message(
-            "hello", "telegram:999", {"beta_principal": principal}, memory_enabled=False
-        )
-        == "ok\n\nRuntime assessment: unavailable. No independent verification or authorization."
+    response = await service.handle_message(
+        "hello", "telegram:999", {"beta_principal": principal}, memory_enabled=False
     )
-    assert "beta_principal" not in stub.execute_task.await_args.kwargs
+    # No worker/dispatcher: explicit queued reply, never an inline execution.
+    assert response.startswith("Worker unavailable")
+    assert "queued" in response.lower()
+    stub.execute_task.assert_not_awaited()
+    assert "beta_principal" not in stub.submit_task.await_args.kwargs
 
 
 @pytest.mark.asyncio

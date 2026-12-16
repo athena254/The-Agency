@@ -450,7 +450,7 @@ def test_http_wired_cross_principal_same_request_id_denied_without_leak(wired_ht
     client, app = wired_http_env
     first = _wired_post(client, OWNER_TOKEN, "build me a weather tool", "req-boundary-1")
     assert first.status_code == 200, first.text
-    assert "Forge draft created (not submitted)" in first.json()["response"]
+    assert "gateway" in first.json()["response"].lower()
 
     # Eve reusing Danny's request_id — same content, then changed content —
     # is denied (403: foreign scope, indistinguishable from unknown) with
@@ -460,21 +460,17 @@ def test_http_wired_cross_principal_same_request_id_denied_without_leak(wired_ht
     for message in ("build me a weather tool", "build me something else entirely"):
         attempt = _wired_post(client, EVE_TOKEN, message, "req-boundary-1")
         assert attempt.status_code == 403, attempt.text
-        assert "Forge draft created" not in attempt.text
+        assert "Forge drafting is handled by the gateway" not in attempt.text
 
     store: GatewayStore = app.state.butler_gateway_store
     assert len(store.list_owner_requests("danny")) == 1
     assert store.list_owner_requests("eve") == []
-    decisions = [
-        e for e in store.events_since("req-boundary-1") if e.kind is EventKind.DECISION_NEEDED
-    ]
-    assert len(decisions) == 1  # exactly one execution/draft
+    results = [e for e in store.events_since("req-boundary-1") if e.kind is EventKind.RESULT]
+    assert len(results) == 1  # exactly one turn receipt
 
-    # Danny's own retry replays the existing receipt without a second draft.
+    # Danny's own retry replays the existing receipt without a second turn.
     replay = _wired_post(client, OWNER_TOKEN, "build me a weather tool", "req-boundary-1")
     assert replay.status_code == 200, replay.text
-    assert "Forge draft created (not submitted)" in replay.json()["response"]
-    decisions = [
-        e for e in store.events_since("req-boundary-1") if e.kind is EventKind.DECISION_NEEDED
-    ]
-    assert len(decisions) == 1
+    assert "gateway" in replay.json()["response"].lower()
+    results = [e for e in store.events_since("req-boundary-1") if e.kind is EventKind.RESULT]
+    assert len(results) == 1
