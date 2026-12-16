@@ -1692,3 +1692,38 @@ quota after the binding fix).
   hourly window resets. Unit/integration coverage for the underlying
   fixes is green (dispatcher recall marker test, google full-turn test
   with stubbed HTTP, 282 owner suites).
+
+## Human-like live battery on Google — 2026-12-16 (LE-17)
+
+After the local budget window reset (trailing-hour count in `quota.db`
+back to 0; 13 lifetime request rows), a packed human-style battery ran
+against the pilot (Google provider): **4/4 chat turns COMPLETED** in
+~3-6s each (vs 16-20s on the CrowLLM free tier):
+
+- BusyFounder recall ("remind me what 17*6 was", typo'd) → exact `102`.
+  Thread-history recall works on the pilot-native surface.
+- CuriousStudent packed question (Red Planet + why red) → Mars + iron
+  oxide/rust explanation, both parts answered.
+- HurriedDeveloper (reverse-string + None handling + one-line explainer
+  in one message) → correct sliced implementation with `None` guard.
+  LE-13b degradation did **not** reproduce on the pilot surface with a
+  compliant model reply (masking fix remains Butler-surface, in
+  `ecc/le13-fixes`).
+- FirstTimer (vague "computer thing" opener pivoting to a concrete ask)
+  → proper email draft (subject + body) instead of a clarifying loop.
+
+**Coding executor on Google still does not complete:**
+
+- Submit admitted (202), executor built and ran under the google
+  dispatch snapshot, reached `publish()` in `admission/service.py`
+  (~1031-1062) with `passed=False` (receipt `objective_status` != passed
+  and/or forge gate != PASS with gemini-3.5-flash-lite), recorded FAILED.
+- **LE-17a (misleading code):** every failed coding outcome is recorded
+  with `error_code="disabled"` regardless of cause (planner protocol,
+  forge gate, objective) — `admission/service.py:1061`. Suggest a
+  distinct `coding_failed` code and surfacing objective_status/gate
+  reason in the receipt view; `coding-status available=true` only
+  asserts executor presence, not model protocol compliance.
+- Battery consumed exactly the 5/hour local request budget (4 chat + 1
+  coding); researcher/bakery personas remain unmeasured until the next
+  window (LE-16b stands: limits still not surfaced in UI).
