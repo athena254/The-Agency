@@ -1,53 +1,58 @@
 # The Agency production readiness implementation plan
 
-**Goal** — Make one private installation dependable for its owner, then qualify governed execution for production v1.
+**Goal** — Butler is the only external gateway for humans and external agents. It accepts, routes, tracks and returns requests. All substantive work belongs to Agency agents.
 
-**Architecture** — Butler receives requests and selects specialists. The API manages tasks and evidence. The owner pilot serves a separate console with quotas and receipts. Forge runs coding jobs in worktrees. Lattice records activity. For v1, independent peers must authorize consequential actions before an executor can perform them.
+**Architecture** — A Telegram adapter, web client or authenticated external agent enters the same Butler boundary. Butler selects an eligible agent and submits an assignment to the internal dispatcher. The assigned agent or planner performs the work and returns an attributable result. Butler delivers it only to the original authorized requester.
 
-**Stack** — Python, FastAPI/Uvicorn, SQLite, browser UI, configurable model providers, Git, uv and Node.
+**Stack** — Python, FastAPI/Uvicorn, SQLite, Telegram long polling, browser UI and internal agent workers.
 
-## Decision on 16 December 2026
+## Consolidated baseline on 16 December 2026
 
-Keep access local and supervised. Three processes respond, but the release cannot yet be reproduced from one tested revision. Use the owner's Windows PC as the first qualification target. Public access, unattended changes and additional channels need separate approval and evidence. This plan updates the execution order in [the existing release plan](../PRODUCTION_READINESS_PLAN.md). Preserve [the owner decisions](../OWNER_DECISIONS_D01_D05.md).
+Verified main 1347daf, one registered worktree, clean before this assessment, 140 commits ahead of the local origin/main reference. No fetch performed. [LE-22](../../gaps.md) records the completed Codex, recall, routing and Google provider integration and service restarts. Retire the prior merge checklist. Preserve this single checkout and use disposable test data for qualification.
 
-## What I verified
+* API 8000 and Butler 8001 returned HTTP 200 on /v1/health, version 0.3.7. Butler reported 308 registered agents. Pilot 47110 returned 200 on /readyz. Keep these listeners private. A healthy service does not prove a particular revision or an agent's competence.
+* 396 tests passed across the Telegram suites plus Butler routing, recall, Forge wiring and owner provider binding. Full release CI, live messaging and deployed peer enforcement remain unverified.
+* Telegram authenticated @dahlia_agency_bot, one allowlisted private chat resolved, no webhook, zero pending updates. No matching local poller found. Another host's polling state is unknown. The canonical launcher refused this source. Both approved tree hashes differ from HEAD. Keep the guard active.
+* Use [the release plan](../PRODUCTION_READINESS_PLAN.md) and [owner decisions](../OWNER_DECISIONS_D01_D05.md) for the broader product gates. Qualify the private owner first. Expose only Butler through approved transports. Keep the internal API, pilot administration, workers, Forge, databases and Lattice unreachable from outside.
 
-| Observation | What it establishes |
-|---|---|
-| API 127.0.0.1:8000/v1/health returned 200, version 0.3.7, six components true | API is alive |
-| Butler 127.0.0.1:8001/v1/health returned 200, version 0.3.7, 308 agents | Registry is populated. Individual agent quality remains unmeasured |
-| Pilot 127.0.0.1:47110/readyz returned 200, console, stores and provider configuration true | Pilot can initialize. A paid or live model response remains unverified |
-| Forge status for the checkout's forge_jobs.db returned zero jobs | This queue was empty. Worker execution needs a separate trial |
-| Main 024bce1, 127 commits ahead of local origin/main, 47 worktrees, changing local edits | A moving snapshot. No remote fetch or revision check of running binaries |
-| Ruff lint passed and format checked 987 files. Core smoke passed isolation, skill lifecycle, workflow, denial and restart | Useful offline baseline |
-| First pytest run 88 passed, one failed. Second run 35 passed. After a concurrent edit, all 21 Forge and Codex cases in the focused rerun passed | The original failure cleared. Runs overlap and span different working states. Full CI, packaging, live providers and deployment remain unverified |
+## 1. Establish a single gateway before opening channels
 
-[The project log](../../gaps.md) LE-18 through LE-21 records routing and recall failures, improved results on a temporary Butler at port 8011, a pilot launched from a separate worktree and a rolling quota snapshot of 13 completed and 7 failed attempts. Those records do not establish today's live success rate. Inspect the failure causes individually. Preserve the quota and use synthetic fixtures until slots are available.
+### A. Define the contract and write boundary tests first
 
-## 1. Stabilize one candidate before restarting anything
+Create tests/test_butler_gateway_boundary.py. Run the new tests first against current behavior, then after each migration. Capture a trace for one human and one external agent sharing identical text but distinct identities.
 
-1. Record current process launchers, data paths, build IDs and configuration names privately. Preserve ongoing Codex work in a reviewed branch with its tests. Keep .env, local databases, logs and tool state out of Git. Do not reset the active checkout. Record a recoverable copy of local commits and verify it opens independently.
-2. Preserve the concurrent correction to `tests/test_forge_route_wiring.py::test_repo_env_discovered_and_provider_recorded`. The old assertion expected a temporary test value to persist in the parent process. The updated test checks the captured worker environment and parent cleanup. The restore in `src/agency/forge/external_agent.py` is intentional. Keep explicit environment precedence, provider identity and report redaction assertions.
-3. Run the focused tests again. Add an exception and overlapping-job case with distinct synthetic values. If global environment restoration loses a concurrent change, pass review settings explicitly per job. Require no cross-job values or parent changes on success or failure. Commit the tested correction independently.
+1. Authenticate at ingress. Derive requester type, principal, channel, tenant, thread and permitted reply destination from trusted bindings. Ignore caller-supplied sender or callback overrides. Scope request IDs and deduplication keys to the verified principal and channel. Reject reused keys with changed content.
+2. Persist a receipt and enqueue exactly once. Include task ID, assigned agent, permitted context, deadline and cancellation state. A retry returns the existing receipt. Separate task execution from response delivery.
+3. Allow Butler only protocol work such as authentication, routing, acknowledgements, request status, clarification of destination and delivery. No generated answers, persona rewrites, research, task planning, tool calls, code generation, approval decisions or release execution. Even greetings and recall go to agents. When unavailable return an explicit status, never fabricate an answer.
+4. Accept a result only from the assigned worker for the matching task and scope. Preserve content, provenance, artifacts and failure state. Return transport-safe text to the originating private conversation or a structured result to the calling agent. Recheck authorization on retrieval. Never reroute another user's result. Retry delivery without repeating execution.
+5. Assert zero direct worker, model, tool or Forge execution calls from Butler and adapters. Simulate a forged sender, cross-thread access, duplicate update, late result, revoked requester, cancellation, worker crash and delivery timeout.
 
-```powershell
-.venv\Scripts\python.exe -m pytest -q tests/test_forge_route_wiring.py::test_repo_env_discovered_and_provider_recorded
-.venv\Scripts\python.exe -m pytest -q tests/test_forge_route_wiring.py tests/test_forge_env_scrub.py tests/test_codex_subscription.py
-```
+### B. Migrate existing paths in this order
 
-4. In a separate integration worktree based on the reviewed candidate, check ancestry and integrate the following in order. Skip commits already included. Resolve overlaps in `src/agency/butler/service.py` and `src/agency/llm/adapter.py` with both provider paths covered by tests.
+| Location | Change | Proof |
+|---|---|---|
+| src/agency/butler/router.py and service.py | Filter by required capability, authorization, provider policy, availability and remaining budget. Rank eligible specialists by measured success on comparable tasks, then latency, cost and load. Use stable ties. Delegate ambiguous classification to an internal routing specialist if needed | Labeled routing cases, unavailable top choice, no eligible worker, and an auditable selection reason |
+| src/agency/butler/service.py | Keep submission and result collection. Remove direct execute_task fallback, inline Forge draft/release work and persona.frame rewriting. Move business logic to internal agents. A planner owns multi-agent decomposition | Worker disabled means queued or unavailable. Successful result matches worker output |
+| src/agency/butler/server.py and src/agency/gateway/ | Reuse principal binding and thread checks. Add durable request lookup and a scoped result channel. Require distinct external agent identities, never a shared owner key | Two clients cannot read or redirect each other's receipts |
+| src/telegram_bot.py and src/agency/telegram/handler.py | Replace the second in-process Butler and orchestrator with a client of the existing authenticated gateway. Route /research, agent listings, health and Lattice requests through it. Remove production demo fallback | Telegram works without importing or starting a worker. Gateway outage produces explicit unavailability |
+| src/agency/prototype/pilot_launcher.py and browser clients | Send user tasks through the same gateway. Keep local administrative endpoints separate | Same policy and task trace across Telegram, UI and external agent entry |
 
-| Branch at inspection | Required behavior |
-|---|---|
-| ecc/le13-fixes 6ea9347 | Accurate recall and explicit failures |
-| ecc/routing-fix e2e7df8 | Correct specialist selection and follow-ups |
-| ecc/google-dispatch 3d2d8fc | Correct provider binding alongside Codex |
+### C. Restore and qualify Telegram
+
+Run from the project root in PowerShell. The first command makes read-only Telegram calls. Exit 0 means the checked prerequisites passed, 1 means configuration or API failure, 2 means a launcher or webhook conflict. It never consumes updates or proves delivery.
 
 ```powershell
-uv run --no-sync pytest -q tests/test_butler_routing_le18.py tests/test_le13_recall_failure.py tests/test_beta_failure_integrity.py tests/test_autonomy_context_propagation.py tests/test_owner_provider_binding.py tests/test_owner_service.py
+.venv\Scripts\python.exe scripts/check_telegram_connection.py
+.venv\Scripts\python.exe scripts/run_telegram_bot.py --check
+$telegramTests = (Get-ChildItem tests/*telegram*.py).FullName
+.venv\Scripts\python.exe -m pytest -q @telegramTests tests/test_butler_routing_le18.py tests/test_le13_recall_failure.py tests/test_forge_route_wiring.py tests/test_owner_provider_binding.py
 ```
 
-Run after frozen dependency installation below. Require zero failures. Record the candidate commit and artifact digest, then expose a build identifier in service diagnostics. The same package version can describe different source trees.
+1. Enforce private chat and matching allowlisted sender before command parsing, typing indicators or task admission. Reject groups and unbound senders. Keep beta disabled. Avoid logging credentials, chat identifiers and message bodies.
+2. Use one supervised long poller with persistent data/telegram_poll.db and a single-instance lock. Confirm no competing host. Preserve pending updates. Store the incoming update durably before advancing its cursor. Enforce idempotency by bot and update ID. Handle reconnects, rate limits and conflicting consumers explicitly.
+3. Acknowledge long tasks with a reference. Support status and cancellation scoped to the sender. Split long responses safely, track delivered parts and preserve reply threading. A failed send must not re-run a job. Treat ambiguous send outcomes as uncertain.
+4. Run the full release gates in section 5 on the final source and tests. Record evidence, then update VERIFIED_SRC_TREE and VERIFIED_TESTS_TREE in scripts/run_telegram_bot.py to the tested Git tree IDs and replace its historical evidence comment. Review the launcher separately. Never auto-approve HEAD. Repeat preflight and require exit 0.
+5. Start the canonical launcher under supervision after approval. Use an authorized private test exchange and verify a real request, worker receipt and matching Telegram reply. Restart during a long job, replay the update and confirm one execution. Confirm group denial and an external agent's inability to claim the reply. Stop polling on misdelivery or identity mismatch. Preserve the cursor for recovery.
 
 ## 2. Prove the user journeys on that candidate
 
