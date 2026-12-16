@@ -271,10 +271,14 @@ class WorkflowRegistry:
                 for s in definition.steps
             ),
         )
-        existing = self._connection().execute(
-            "SELECT 1 FROM workflow_definitions WHERE workflow_id = ? AND version = ?",
-            (stored.workflow_id, stored.version),
-        ).fetchone()
+        existing = (
+            self._connection()
+            .execute(
+                "SELECT 1 FROM workflow_definitions WHERE workflow_id = ? AND version = ?",
+                (stored.workflow_id, stored.version),
+            )
+            .fetchone()
+        )
         if existing is not None:
             raise ValueError(f"duplicate version {stored.workflow_id!r} {stored.version!r}.")
         import datetime as _dt
@@ -297,11 +301,15 @@ class WorkflowRegistry:
         """Return the exact pinned version; raises KeyError if missing."""
         _check_id(workflow_id, "workflow_id")
         _check_version(version)
-        row = self._connection().execute(
-            "SELECT definition_json FROM workflow_definitions "
-            "WHERE workflow_id = ? AND version = ?",
-            (workflow_id, version),
-        ).fetchone()
+        row = (
+            self._connection()
+            .execute(
+                "SELECT definition_json FROM workflow_definitions "
+                "WHERE workflow_id = ? AND version = ?",
+                (workflow_id, version),
+            )
+            .fetchone()
+        )
         if row is None:
             raise KeyError(f"unknown workflow {workflow_id!r} version {version!r}.")
         return _definition_from_json(row[0])
@@ -309,10 +317,14 @@ class WorkflowRegistry:
     def list_versions(self, workflow_id: str) -> list[WorkflowDefinition]:
         """Return versions in insertion order."""
         _check_id(workflow_id, "workflow_id")
-        rows = self._connection().execute(
-            "SELECT definition_json FROM workflow_definitions WHERE workflow_id = ? ORDER BY rowid",
-            (workflow_id,),
-        ).fetchall()
+        rows = (
+            self._connection()
+            .execute(
+                "SELECT definition_json FROM workflow_definitions WHERE workflow_id = ? ORDER BY rowid",
+                (workflow_id,),
+            )
+            .fetchall()
+        )
         return [_definition_from_json(row[0]) for row in rows]
 
     def record_run(self, run: WorkflowRun) -> WorkflowRun:
@@ -360,12 +372,16 @@ class WorkflowRegistry:
         """Return a run record; raises KeyError if missing."""
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("run_id must be nonblank.")
-        row = self._connection().execute(
-            "SELECT run_id, workflow_id, version, actor_id, status, "
-            "step_results_json, created_at, completed_at "
-            "FROM workflow_runs WHERE run_id = ?",
-            (run_id,),
-        ).fetchone()
+        row = (
+            self._connection()
+            .execute(
+                "SELECT run_id, workflow_id, version, actor_id, status, "
+                "step_results_json, created_at, completed_at "
+                "FROM workflow_runs WHERE run_id = ?",
+                (run_id,),
+            )
+            .fetchone()
+        )
         if row is None:
             raise KeyError(f"unknown run {run_id!r}.")
         try:
@@ -448,13 +464,17 @@ class WorkflowRegistry:
 
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("run_id must be nonblank.")
-        row = self._connection().execute(
-            "SELECT run_id, workflow_id, version, actor_id, status, "
-            "step_results_json, input_digest, definition_digest, "
-            "ops_binding_json, schema_version, created_at, updated_at "
-            "FROM recoverable_runs WHERE run_id = ?",
-            (run_id,),
-        ).fetchone()
+        row = (
+            self._connection()
+            .execute(
+                "SELECT run_id, workflow_id, version, actor_id, status, "
+                "step_results_json, input_digest, definition_digest, "
+                "ops_binding_json, schema_version, created_at, updated_at "
+                "FROM recoverable_runs WHERE run_id = ?",
+                (run_id,),
+            )
+            .fetchone()
+        )
         if row is None:
             raise KeyError(f"unknown recoverable run {run_id!r}.")
         try:
