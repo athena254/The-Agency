@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -147,7 +147,9 @@ def _agent_directory(request: Request, pilot: OwnerPilotService) -> AgentDirecto
         return engine._directory
     directory = getattr(request.app.state, "collaboration_directory", None)
     if directory is not None and callable(getattr(directory, "describe", None)):
-        return directory
+        # Duck-checked above: the only member of the AgentDirectory protocol is
+        # a callable describe(). Cast documents that check without changing runtime.
+        return cast(AgentDirectory, directory)
     return RuntimeAgentDirectory(pilot)
 
 

@@ -205,10 +205,11 @@ def _row(
 
 
 def _section(available: bool, reason: str | None, rows: list[CapabilityRow]) -> dict[str, Any]:
-    effective_reason = None if available else (reason or "unavailable")
     if available:
+        effective_reason = None
         message, fix = "This section is available.", None
     else:
+        effective_reason = reason or "unavailable"
         message, fix = copy_for(effective_reason, available=False)
     return {
         "available": available,

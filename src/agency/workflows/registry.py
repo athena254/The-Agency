@@ -271,7 +271,7 @@ class WorkflowRegistry:
                 for s in definition.steps
             ),
         )
-        existing = self._conn.execute(
+        existing = self._connection().execute(
             "SELECT 1 FROM workflow_definitions WHERE workflow_id = ? AND version = ?",
             (stored.workflow_id, stored.version),
         ).fetchone()
@@ -280,7 +280,7 @@ class WorkflowRegistry:
         import datetime as _dt
 
         created_at = _dt.datetime.now(_dt.UTC).isoformat()
-        self._conn.execute(
+        self._connection().execute(
             "INSERT INTO workflow_definitions (workflow_id, version, "
             "definition_json, created_at) VALUES (?, ?, ?, ?)",
             (
@@ -290,14 +290,14 @@ class WorkflowRegistry:
                 created_at,
             ),
         )
-        self._conn.commit()
+        self._connection().commit()
         return stored
 
     def get(self, workflow_id: str, version: str) -> WorkflowDefinition:
         """Return the exact pinned version; raises KeyError if missing."""
         _check_id(workflow_id, "workflow_id")
         _check_version(version)
-        row = self._conn.execute(
+        row = self._connection().execute(
             "SELECT definition_json FROM workflow_definitions "
             "WHERE workflow_id = ? AND version = ?",
             (workflow_id, version),
@@ -309,7 +309,7 @@ class WorkflowRegistry:
     def list_versions(self, workflow_id: str) -> list[WorkflowDefinition]:
         """Return versions in insertion order."""
         _check_id(workflow_id, "workflow_id")
-        rows = self._conn.execute(
+        rows = self._connection().execute(
             "SELECT definition_json FROM workflow_definitions WHERE workflow_id = ? ORDER BY rowid",
             (workflow_id,),
         ).fetchall()
@@ -325,7 +325,7 @@ class WorkflowRegistry:
         # 64 individually bounded outputs; otherwise valid final runs strand
         # their last persisted state at RUNNING.
         step_results_json = _dumps_bounded(run.step_results, MAX_JSON_BYTES * (MAX_STEPS + 1))
-        self._conn.execute(
+        self._connection().execute(
             "INSERT OR REPLACE INTO workflow_runs (run_id, workflow_id, version, "
             "actor_id, status, step_results_json, created_at, completed_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -340,7 +340,7 @@ class WorkflowRegistry:
                 run.completed_at,
             ),
         )
-        self._conn.commit()
+        self._connection().commit()
         return WorkflowRun(
             run_id=run.run_id,
             workflow_id=run.workflow_id,
@@ -360,7 +360,7 @@ class WorkflowRegistry:
         """Return a run record; raises KeyError if missing."""
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("run_id must be nonblank.")
-        row = self._conn.execute(
+        row = self._connection().execute(
             "SELECT run_id, workflow_id, version, actor_id, status, "
             "step_results_json, created_at, completed_at "
             "FROM workflow_runs WHERE run_id = ?",
@@ -391,6 +391,18 @@ class WorkflowRegistry:
         if conn is not None:
             conn.close()
 
+    def _connection(self) -> sqlite3.Connection:
+        """Return the open connection; a closed registry fails as it always has.
+
+        ``close()`` nulls ``_conn`` for idempotency, so a method called after
+        close would previously die on attribute access against ``None``. Keep
+        that exact ``AttributeError`` contract instead of silently no-oping.
+        """
+        conn = self._conn
+        if conn is None:
+            raise AttributeError("WorkflowRegistry is closed.")
+        return conn
+
     @property
     def db_path(self) -> str:
         return self._db_path
@@ -407,7 +419,7 @@ class WorkflowRegistry:
         step_results_json = _dumps_bounded(step_results, MAX_JSON_BYTES * (MAX_STEPS + 1))
         ops_binding = run.ops_binding
         ops_binding_json = _dumps_bounded(ops_binding)
-        self._conn.execute(
+        self._connection().execute(
             "INSERT OR REPLACE INTO recoverable_runs (run_id, workflow_id, version, "
             "actor_id, status, step_results_json, input_digest, definition_digest, "
             "ops_binding_json, schema_version, created_at, updated_at) "
@@ -427,7 +439,7 @@ class WorkflowRegistry:
                 run.updated_at,
             ),
         )
-        self._conn.commit()
+        self._connection().commit()
         return run
 
     def get_recoverable_run(self, run_id: str) -> RecoverableRun:
@@ -436,7 +448,7 @@ class WorkflowRegistry:
 
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("run_id must be nonblank.")
-        row = self._conn.execute(
+        row = self._connection().execute(
             "SELECT run_id, workflow_id, version, actor_id, status, "
             "step_results_json, input_digest, definition_digest, "
             "ops_binding_json, schema_version, created_at, updated_at "
@@ -480,7 +492,7 @@ class WorkflowRegistry:
             query += " WHERE status = ?"
             params = (status,)
         query += " ORDER BY rowid"
-        rows = self._conn.execute(query, params).fetchall()
+        rows = self._connection().execute(query, params).fetchall()
         return [self.get_recoverable_run(str(row[0])) for row in rows]
 
 
