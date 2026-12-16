@@ -48,8 +48,12 @@ from agency.butler.persona import PersonaFraming
 from agency.butler.router import (
     FORGE_DRAFT_DOMAIN,
     FORGE_RELEASE_DOMAIN,
+    ROUTING_REASON_CONTEXT_KEY,
     MessageRouter,
+    NoEligibleAgentError,
+    SelectionReason,
     is_followup_message,
+    partition_eligible_agents,
     pick_domain_agent,
     prior_domain_from_context,
 )
@@ -219,6 +223,10 @@ class ButlerTurn:
     # (completed and timeout receipts carry no error fields).
     error_class: str | None = None
     error_status: int | None = None
+    # Plan 1B: structured selection reason stamped during routing
+    # (source/domain/chosen agent/eligible+excluded counts); ``None`` for
+    # non-routed turns (commands/forge). Additive only.
+    routing_reason: dict[str, Any] | None = None
 
 
 class ButlerExecutionError(RuntimeError):
@@ -813,6 +821,7 @@ class ButlerService:
         # history below; caller-supplied copies are never trusted.
         merged.pop("_prior_domain", None)
         merged.pop("prior_domain", None)
+        merged.pop(ROUTING_REASON_CONTEXT_KEY, None)  # Stamped server-side during routing.
         merged.pop(_TURN_DEADLINE_KEY, None)  # The turn deadline is never caller-supplied.
         merged[_TURN_DEADLINE_KEY] = turn_deadline
         thread_id = merged.get("thread_id")
@@ -938,15 +947,54 @@ class ButlerService:
         # are always stripped first. Everything else uses the public
         # routing seam below, unchanged.
         merged.pop("_fast_direct", None)
-        fast_agent, fast_reason = await self._fast_direct_agent(text)
-        fast_direct = fast_agent is not None
-        if fast_direct:
-            merged["_fast_direct"] = True
+        try:
+            fast_agent, fast_reason = await self._fast_direct_agent(text)
+            fast_direct = fast_agent is not None
+            if fast_direct:
+                merged["_fast_direct"] = True
 
-        # Public routing seam: embedders and tests may monkeypatch route().
-        # Decision-model metadata is audited by the decision path itself as a
-        # dedicated ``butler.decision`` entry (metadata only — spec §21).
-        agent = fast_agent if fast_agent is not None else await self.route(text, merged)
+            # Public routing seam: embedders and tests may monkeypatch route().
+            # Decision-model metadata is audited by the decision path itself as a
+            # dedicated ``butler.decision`` entry (metadata only — spec §21).
+            agent = fast_agent if fast_agent is not None else await self.route(text, merged)
+        except NoEligibleAgentError as exc:
+            # Plan 1B: no eligible worker -- explicit no-agent outcome on the
+            # existing failed-turn path, never a fallback to an ineligible agent.
+            reason = exc.reason.to_dict()
+            await self._audit_append(
+                agent=None,
+                action="butler.route",
+                result="no_eligible_agent",
+                target=None,
+                evidence={"message_length": len(text), "routing_reason": reason},
+            )
+            self._log.warning("butler.no_eligible_agent", excluded=len(exc.reason.excluded))
+            response = "Sorry, no eligible agent is available to handle that request right now."
+            self._persist_forge_turn(sender, thread_id, text, response)
+            return ButlerTurn(
+                text=response,
+                status="failed",
+                agent=None,
+                thread_id=thread_id,
+                receipt_state="failed",
+                request_id=request_id,
+                project_id=self._thread_project_id(sender, thread_id),
+                routing_reason=reason,
+            )
+        # Plan 1B: lift the stamped selection reason off the context before
+        # execution so it never persists into the durable task context.
+        # Fast-direct turns stamp no context reason; synthesize the keyword
+        # reason for the turn receipt instead.
+        routing_reason_obj = merged.pop(ROUTING_REASON_CONTEXT_KEY, None)
+        routing_reason: dict[str, Any] | None = (
+            routing_reason_obj
+            if isinstance(routing_reason_obj, dict)
+            else self._stamp_routing_reason(
+                merged, source="keyword", domain=agent.domain.strip().lower(), chosen=agent
+            )
+        )
+        if not isinstance(routing_reason_obj, dict):
+            merged.pop(ROUTING_REASON_CONTEXT_KEY, None)
         await self._audit_append(
             agent=agent.id,
             action="butler.route",
@@ -1083,6 +1131,7 @@ class ButlerService:
             project_id=self._thread_project_id(sender, thread_id),
             error_class=error_class,
             error_status=error_status,
+            routing_reason=routing_reason,
         )
 
     async def cancel_task(self, task_id: str, *, principal: str) -> bool:
@@ -1255,7 +1304,20 @@ class ButlerService:
             target="isolated",
             evidence={"message_length": len(text)},
         )
-        agent = await self.route(text, merged)
+        try:
+            agent = await self.route(text, merged)
+        except NoEligibleAgentError as exc:
+            await self._audit_append(
+                agent=None,
+                action="butler.route_isolated",
+                result="no_eligible_agent",
+                target=None,
+                evidence={"message_length": len(text), "routing_reason": exc.reason.to_dict()},
+            )
+            return ButlerReply(
+                text="Sorry, no eligible agent is available to handle that request right now.",
+                status="failed",
+            )
         await self._audit_append(
             agent=agent.id,
             action="butler.route_isolated",
@@ -1635,6 +1697,27 @@ class ButlerService:
             return await self._router.route(text, {}), "arithmetic"
         return None, None
 
+    def _stamp_routing_reason(
+        self,
+        context: dict[str, Any],
+        *,
+        source: str,
+        domain: str | None,
+        chosen: Agent | None,
+    ) -> dict[str, Any]:
+        """Stamp the structured selection reason into ``context``; return it."""
+        eligible, excluded = partition_eligible_agents(self._router.list_agents())
+        reason = SelectionReason(
+            source=source,
+            domain=domain,
+            chosen_agent_id=chosen.id if chosen is not None else None,
+            eligible_count=len(eligible),
+            excluded=excluded,
+        ).to_dict()
+        if isinstance(context, dict):
+            context[ROUTING_REASON_CONTEXT_KEY] = reason
+        return reason
+
     async def route(self, message: str, context: dict[str, Any]) -> Agent:
         """Select the handling agent, preferring the decision model when configured."""
         agent, _decision = await self._route_with_decision(message, context)
@@ -1708,6 +1791,9 @@ class ButlerService:
                         domain=decision.domain,
                         confidence=decision.confidence,
                     )
+                    self._stamp_routing_reason(
+                        context, source="decision", domain=decision.domain, chosen=picked
+                    )
                     return picked, decision
                 self._log.warning("butler.decision_unresolved", domain=decision.domain)
         # LE-18 deterministic intents pre-empt the naive LLM router: the
@@ -1722,6 +1808,7 @@ class ButlerService:
         # (decision -> deterministic -> LLM router -> keyword router).
         if not message.lstrip().startswith("@"):
             det_domain = self._router.deterministic_domain(message)
+            det_source = "deterministic"
             if det_domain is None:
                 prior_domain = prior_domain_from_context(context)
                 if (
@@ -1730,10 +1817,14 @@ class ButlerService:
                     and self._router.detect_domain(message) is None
                 ):
                     det_domain = prior_domain
+                    det_source = "follow-up-inherit"
             if det_domain is not None:
                 picked = pick_domain_agent(self._router.list_agents(), det_domain, message)
                 if picked is not None:
                     self._log.info("butler.deterministic_routed", domain=det_domain)
+                    self._stamp_routing_reason(
+                        context, source=det_source, domain=det_domain, chosen=picked
+                    )
                     return picked, None
         llm = self._llm or self._build_llm_from_config()
         if llm is not None:
@@ -1746,6 +1837,9 @@ class ButlerService:
                     picked = pick_domain_agent(self._router.list_agents(), domain, message)
                     if picked is not None:
                         self._log.info("butler.llm_routed", domain=domain)
+                        self._stamp_routing_reason(
+                            context, source="llm", domain=domain, chosen=picked
+                        )
                         return picked, None
                     self._log.warning("butler.llm_unknown_domain", domain=domain)
             except TimeoutError:
@@ -2051,9 +2145,17 @@ class ButlerService:
         self, llm: LLMCallable, message: str, context: dict[str, Any]
     ) -> str | None:
         self._reject_unmetered_model_dispatch(context)
+        # Plan 1B: only domains with an eligible agent are offered to the
+        # classifier (the existing internal LLM routing path; no new
+        # specialist agent is created for ambiguity).
+        eligible_agents, _excluded = partition_eligible_agents(self._router.list_agents())
         domains = sorted(
-            {a.domain.strip().lower() for a in self._router.list_agents()}
-            or {d.strip().lower() for d in _DEFAULT_DOMAINS}
+            {a.domain.strip().lower() for a in eligible_agents}
+            or (
+                {d.strip().lower() for d in _DEFAULT_DOMAINS}
+                if not self._router.list_agents()
+                else set()
+            )
         )
         # "general" is always an allowed answer (no roster need own it); it
         # maps explicitly to the seeded research domain, whose canonical
@@ -2074,7 +2176,8 @@ class ButlerService:
             "unless code is requested. Drafting emails or letters is general. "
             "A short follow-up about the previous topic keeps the previous domain."
             + (f" Previous turn domain: {prior_domain}." if prior_domain else "")
-            + " Reply with only the domain name.\nMessage: "
+            + f" Eligible domains (agents currently available): {', '.join(allowed)}. "
+            + "Reply with only the domain name.\nMessage: "
             + message[:2000]
         )
         raw = llm(prompt, dict(context))

@@ -8,6 +8,7 @@ used when no LLM is configured (and the first-pass filter when one is).
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from threading import RLock
 
 import structlog
@@ -238,6 +239,110 @@ def _deterministic_intent(text: str) -> str | None:
     return None
 
 
+# --------------------------------------------------------------------------- #
+# Eligibility-filtered, auditable selection (Plan 1B row 1)
+#
+# The roster objects are kernel ``Agent`` identities. The availability
+# signals they actually carry are ``revoked`` (identity.py) plus operator
+# flags in the free-form ``metadata`` dict; there is no per-agent
+# success/latency stats store and no per-agent budget/load field on these
+# objects, so no such signal is fabricated here -- ranking below stays the
+# existing deterministic one. ``_routing_reason`` is stamped into the turn
+# context dict (server-side, like ``_prior_domain``) so callers and tests can
+# assert the selection without HTTP.
+# --------------------------------------------------------------------------- #
+
+ROUTING_REASON_CONTEXT_KEY = "_routing_reason"
+
+_DISABLED_METADATA_STATUSES = frozenset({"disabled", "offline", "error", "draining", "unavailable"})
+
+
+@dataclass(frozen=True)
+class SelectionReason:
+    """Structured, assertable record of one routing decision.
+
+    ``source`` is the domain-decision source: ``deterministic`` (LE-18 /
+    forge intents), ``keyword``, ``llm``, ``decision``,
+    ``follow-up-inherit``, ``scored``, ``general-fallback``,
+    ``fallback-first``, or ``none`` when no eligible agent exists.
+    """
+
+    source: str
+    domain: str | None
+    chosen_agent_id: str | None
+    eligible_count: int
+    excluded: tuple[tuple[str, str], ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        """Return a JSON-shaped dict for context/audit plumbing."""
+        return {
+            "source": self.source,
+            "domain": self.domain,
+            "chosen_agent_id": self.chosen_agent_id,
+            "eligible_count": self.eligible_count,
+            "excluded_count": len(self.excluded),
+            "excluded": [
+                {"agent_id": agent_id, "reason": reason} for agent_id, reason in self.excluded
+            ],
+        }
+
+
+class NoEligibleAgentError(ValueError):
+    """No registered agent is eligible to handle a message.
+
+    Subclasses :class:`ValueError` so the historical empty-roster contract
+    (``route()`` raising ``ValueError``) is preserved. Carries the
+    :class:`SelectionReason` (source ``"none"``) for explicit handling.
+    """
+
+    def __init__(self, message: str, reason: SelectionReason) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def agent_exclusion_reason(agent: Agent) -> str | None:
+    """Return why ``agent`` is ineligible, or ``None`` when it may serve.
+
+    Only signals actually carried by kernel ``Agent`` objects are honoured:
+    ``revoked`` and metadata-carried ``disabled``/``enabled``/``status``
+    flags when present. No producer in the Butler currently writes the
+    metadata flags; they are read defensively so an operator-set flag is
+    respected instead of silently ignored.
+    """
+    if getattr(agent, "revoked", False):
+        return "revoked"
+    metadata = getattr(agent, "metadata", None)
+    if isinstance(metadata, dict):
+        if metadata.get("disabled") is True or metadata.get("enabled") is False:
+            return "disabled"
+        status = str(metadata.get("status", "") or "").strip().lower()
+        if status == "revoked":
+            return "revoked"
+        if status in _DISABLED_METADATA_STATUSES:
+            return "disabled"
+    return None
+
+
+def partition_eligible_agents(
+    agents: list[Agent],
+) -> tuple[list[Agent], tuple[tuple[str, str], ...]]:
+    """Split ``agents`` into (eligible, ((agent_id, reason), ...)) in order."""
+    eligible: list[Agent] = []
+    excluded: list[tuple[str, str]] = []
+    for agent in agents:
+        reason = agent_exclusion_reason(agent)
+        if reason is None:
+            eligible.append(agent)
+        else:
+            excluded.append((agent.id, reason))
+    return eligible, tuple(excluded)
+
+
+def _stamp_reason(context: dict[str, object] | None, reason: SelectionReason) -> None:
+    if isinstance(context, dict):
+        context[ROUTING_REASON_CONTEXT_KEY] = reason.to_dict()
+
+
 _WORD_RE = re.compile(r"[a-z0-9]+(?:[ _-][a-z0-9]+)*")
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 # Tokens shared by nearly every agent name/id: they carry no routing signal.
@@ -262,6 +367,12 @@ class MessageRouter:
         self._agents: dict[str, Agent] = {}
         self._lock = RLock()
         self._log = structlog.get_logger(__name__)
+        self._last_reason: SelectionReason | None = None
+
+    @property
+    def last_selection_reason(self) -> SelectionReason | None:
+        """The most recent selection reason recorded by this router."""
+        return self._last_reason
 
     def register_agent(self, agent: Agent) -> Agent:
         """Register (or replace) an agent by its id. Returns the agent."""
@@ -338,24 +449,62 @@ class MessageRouter:
         return _deterministic_intent(text)
 
     async def route(self, message: str, context: dict[str, object] | None = None) -> Agent:
-        """Pick the best agent for ``message``.
+        """Pick the best eligible agent for ``message``.
 
-        Selection order:
-        1. The canonical ``<domain>-agent`` (else best name score) among
-           agents whose domain matches :meth:`detect_domain`.
-        2. For a signal-free follow-up, the prior turn's domain carried in
-           ``context`` (``_prior_domain``/``prior_domain``, LE-18).
+        Eligibility (revoked/disabled) is filtered before any ranking; the
+        LE-18 zero-signal general fallback and the legacy first-registered
+        fallback apply only among eligible agents.
+
+        Raises :exc:`NoEligibleAgentError` (a :exc:`ValueError`) when no
+        agents are registered or none are eligible.
+        """
+        agent, reason = await self.route_with_reason(message, context)
+        if agent is None:
+            if reason.excluded:
+                raise NoEligibleAgentError(
+                    "No eligible agents registered — cannot route message.", reason
+                )
+            raise NoEligibleAgentError("No agents registered — cannot route message.", reason)
+        return agent
+
+    async def route_with_reason(
+        self, message: str, context: dict[str, object] | None = None
+    ) -> tuple[Agent | None, SelectionReason]:
+        """Pick the best eligible agent and return ``(agent, reason)``.
+
+        ``agent`` is ``None`` exactly when no eligible agent exists; in that
+        case ``reason.source == "none"`` and the excluded agents/reasons are
+        recorded instead of falling back to an ineligible agent. The reason
+        is also stamped into ``context`` under ``_routing_reason`` when a
+        context dict is supplied. Selection order among eligible agents:
+
+        1. The canonical ``<domain>-agent`` (else best name score, stable
+           agent-id tie-break) for :meth:`detect_domain`.
+        2. For a signal-free follow-up, the prior turn's domain (LE-18).
         3. A scored specialist whose name score is at least 2 or whose
-           domain is corroborated by the message keywords; a weak winner
-           falls back to the research/general agent.
-        4. The research/general agent, else the first registered.
-
-        Raises :exc:`ValueError` if no agents are registered.
+           domain is corroborated; a weak winner falls back to general.
+        4. The research/general agent, else the first eligible registered.
         """
         with self._lock:
-            agents = list(self._agents.values())
+            registered = list(self._agents.values())
+        agents, excluded = partition_eligible_agents(registered)
+
+        def finish(
+            picked: Agent | None, source: str, domain: str | None
+        ) -> tuple[Agent | None, SelectionReason]:
+            reason = SelectionReason(
+                source=source if picked is not None else "none",
+                domain=domain,
+                chosen_agent_id=picked.id if picked is not None else None,
+                eligible_count=len(agents),
+                excluded=excluded,
+            )
+            self._last_reason = reason
+            _stamp_reason(context, reason)
+            return picked, reason
+
         if not agents:
-            raise ValueError("No agents registered — cannot route message.")
+            return finish(None, "none", self.detect_domain(message))
 
         domain = self.detect_domain(message)
         if domain is None:
@@ -372,19 +521,27 @@ class MessageRouter:
                         domain=prior_domain,
                         agent_id=picked.id,
                     )
-                    return picked
+                    return finish(picked, "follow-up-inherit", prior_domain)
         if domain is not None:
             picked = pick_domain_agent(agents, domain, message)
             if picked is not None:
+                source = (
+                    "deterministic" if self.deterministic_domain(message) == domain else "keyword"
+                )
                 self._log.info("router.routed", domain=domain, agent_id=picked.id)
-                return picked
-        # No agent owns the detected domain (or none was detected): score each
-        # agent by its own domain keywords plus name/id token overlap, so
-        # dynamically-registered agents are reachable without a keyword table.
+                return finish(picked, source, domain)
+        # No eligible agent owns the detected domain (or none was detected):
+        # score each eligible agent by its own domain keywords plus name/id
+        # token overlap, so dynamically-registered agents are reachable
+        # without a keyword table. Ties break by agent id/name, never by
+        # registration order.
         scored = sorted(
             agents,
-            key=lambda a: self._score(a.domain, message) + self._name_score(a, message),
-            reverse=True,
+            key=lambda a: (
+                -(self._score(a.domain, message) + self._name_score(a, message)),
+                a.id.strip().lower(),
+                a.name.strip().lower(),
+            ),
         )
         best = scored[0]
         best_name_score = self._name_score(best, message)
@@ -396,30 +553,30 @@ class MessageRouter:
             ) or best_domain_score > 0
             if best_name_score >= 2 or corroborated:
                 self._log.info("router.routed", domain=best.domain, agent_id=best.id)
-                return best
+                return finish(best, "scored", best.domain.strip().lower())
             # Weak specialist winner (e.g. a name-score-1 tie): registration
             # order must not decide. Fall back to the research/general agent.
             fallback = pick_domain_agent(agents, "general", message)
             if fallback is not None:
                 self._log.info("router.fallback_general", agent_id=fallback.id)
-                return fallback
+                return finish(fallback, "general-fallback", GENERAL_DOMAIN)
 
         # Zero-signal path (LE-18): registration order must not crown the
         # first seeded specialist (coding-agent) for a signal-free ask —
-        # the LE-10 general/research fallback applies here too. The
-        # first-registered fallback remains only for rosters with no
-        # general/research agent at all.
+        # the LE-10 general/research fallback applies here too, among
+        # eligible agents only. The first-registered fallback remains only
+        # for rosters with no eligible general/research agent at all.
         fallback = pick_domain_agent(agents, GENERAL_DOMAIN, message)
         if fallback is not None:
             self._log.info("router.fallback_general", agent_id=fallback.id)
-            return fallback
+            return finish(fallback, "general-fallback", GENERAL_DOMAIN)
 
         for agent in agents:
             if agent.domain.strip().lower() == "general":
                 self._log.info("router.fallback_general", agent_id=agent.id)
-                return agent
+                return finish(agent, "general-fallback", GENERAL_DOMAIN)
         self._log.info("router.fallback_first", agent_id=agents[0].id)
-        return agents[0]
+        return finish(agents[0], "fallback-first", agents[0].domain.strip().lower())
 
     @staticmethod
     def _name_score(agent: Agent, message: str) -> int:
@@ -446,36 +603,64 @@ class MessageRouter:
         return score
 
 
-def pick_domain_agent(agents: list[Agent], domain: str, message: str = "") -> Agent | None:
-    """Pick the agent for ``domain`` deterministically, order-independent where it matters.
+def _has_capability(agent: Agent, capability: str) -> bool:
+    has_capability = getattr(agent, "has_capability", None)
+    return bool(callable(has_capability) and has_capability(capability))
 
-    Preference: the canonical ``<domain>-agent`` id (the seeded identity),
-    else the best name score against ``message`` (ties keep roster order),
-    else the first candidate. The pseudo-domain ``"general"`` maps
-    explicitly to the seeded ``research-agent`` when present, else to a
+
+def pick_domain_agent(agents: list[Agent], domain: str, message: str = "") -> Agent | None:
+    """Pick the eligible agent for ``domain`` deterministically.
+
+    Ineligible (revoked/disabled) agents are filtered before ranking, so an
+    unavailable canonical agent falls through to the next eligible one.
+    A candidate is authorized for ``domain`` by domain match or by declaring
+    the domain as a capability; capability declarations never disqualify a
+    domain match (manifest agents declare their own id as capability).
+    Preference: the canonical ``<domain>-agent`` id, else the best name
+    score against ``message`` with a stable agent-id/name tie-break. The
+    pseudo-domain ``"general"`` maps explicitly to the seeded
+    ``research-agent`` when present and eligible, else to a
     ``general``-domain agent, else to the ``research`` domain.
     """
     wanted = domain.strip().lower()
     if not wanted:
         return None
+    eligible, _excluded = partition_eligible_agents(agents)
     if wanted == "general":
-        for agent in agents:
+        for agent in eligible:
             if agent.id.strip().lower() == "research-agent":
                 return agent
-        candidates = [a for a in agents if a.domain.strip().lower() == "general"]
+        candidates = [
+            a
+            for a in eligible
+            if a.domain.strip().lower() == "general" or _has_capability(a, "general")
+        ]
         canonical = "general-agent"
         if not candidates:
-            candidates = [a for a in agents if a.domain.strip().lower() == "research"]
+            candidates = [
+                a
+                for a in eligible
+                if a.domain.strip().lower() == "research" or _has_capability(a, "research")
+            ]
             canonical = "research-agent"
     else:
-        candidates = [a for a in agents if a.domain.strip().lower() == wanted]
+        candidates = [
+            a for a in eligible if a.domain.strip().lower() == wanted or _has_capability(a, wanted)
+        ]
         canonical = f"{wanted}-agent"
     if not candidates:
         return None
     for agent in candidates:
         if agent.id.strip().lower() == canonical:
             return agent
-    return max(candidates, key=lambda a: MessageRouter._name_score(a, message))
+    return min(
+        candidates,
+        key=lambda a: (
+            -MessageRouter._name_score(a, message),
+            a.id.strip().lower(),
+            a.name.strip().lower(),
+        ),
+    )
 
 
 __all__ = [
@@ -483,8 +668,13 @@ __all__ = [
     "FORGE_DRAFT_DOMAIN",
     "FORGE_RELEASE_DOMAIN",
     "GENERAL_DOMAIN",
+    "ROUTING_REASON_CONTEXT_KEY",
     "MessageRouter",
+    "NoEligibleAgentError",
+    "SelectionReason",
+    "agent_exclusion_reason",
     "is_followup_message",
+    "partition_eligible_agents",
     "pick_domain_agent",
     "prior_domain_from_context",
 ]
