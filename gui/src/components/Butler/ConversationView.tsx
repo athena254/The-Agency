@@ -75,12 +75,13 @@ export function ConversationView({
 
   const agents = agentsQuery.data?.agents ?? []
   const participants = participantsOf(effectiveThread, agents)
-  const rows = (messagesQuery.data?.pages ?? []).flatMap((page) => page.messages ?? [])
-  const nextCursor = messagesQuery.data?.pages.at(-1)?.next_cursor ?? null
+  // Pages arrive newest-first; render oldest page first so the transcript is
+  // chronological and older pages prepend above the newest window.
+  const pages = messagesQuery.data?.pages ?? []
+  const rows = [...pages].reverse().flatMap((page) => page.messages ?? [])
+  const olderCursor = pages.at(-1)?.older_cursor ?? null
 
-  // Paging is forward: page 1 is the oldest window and the next page appends
-  // newer messages, so the control below the transcript loads newer, not older.
-  const loadNewer = () => {
+  const loadOlder = () => {
     if (!messagesQuery.isFetchingNextPage) void messagesQuery.fetchNextPage()
   }
 
@@ -181,9 +182,9 @@ export function ConversationView({
               agents={agents}
               participants={participants}
               threadId={effectiveThread.id}
-              hasNewer={Boolean(channelMessagesQuery.data?.next_cursor)}
-              loadingNewer={false}
-              onLoadNewer={() => undefined}
+              hasOlder={false}
+              loadingOlder={false}
+              onLoadOlder={() => undefined}
               onReply={onReply}
               ownSendToken={ownSendToken}
               testId={`${prefix}-transcript`}
@@ -228,9 +229,9 @@ export function ConversationView({
                 agents={agents}
                 participants={participants}
                 threadId={thread.id}
-                hasNewer={Boolean(nextCursor)}
-                loadingNewer={messagesQuery.isFetchingNextPage}
-                onLoadNewer={loadNewer}
+                hasOlder={Boolean(olderCursor)}
+                loadingOlder={messagesQuery.isFetchingNextPage}
+                onLoadOlder={loadOlder}
                 onReply={onReply}
                 ownSendToken={ownSendToken}
                 testId={`${prefix}-transcript`}

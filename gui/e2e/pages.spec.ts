@@ -4,7 +4,7 @@
 */
 
 import { expect, test, type Page } from '@playwright/test'
-import { gotoMC } from './helpers.js'
+import { expectTokenAccepted, gotoMC } from './helpers.js'
 
 const OWNER_TOKEN = process.env.AGENCY_OWNER_TOKEN ?? 'e2e-owner-token'
 
@@ -12,7 +12,9 @@ async function gotoForgeWithOwnerToken(page: Page): Promise<void> {
   await gotoMC(page, '/settings')
   await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByText('Token set for this session')).toBeVisible()
+  // A fresh unlock may return to the remembered route instead of painting
+  // the confirmation; both outcomes prove the token was accepted.
+  await expectTokenAccepted(page)
   const openNav = page.getByRole('button', { name: 'Open navigation' })
   if (await openNav.isVisible()) await openNav.click()
   await page.getByRole('link', { name: 'Forge' }).click()
@@ -69,7 +71,8 @@ test('Lattice shows real ballot governance; Forge is an owner workspace', async 
 
   const intake = page.getByRole('region', { name: 'New work order' })
   await expect(intake).toBeVisible()
-  await expect(intake.getByText(/Code-scope jobs require an approved contract reference/)).toBeVisible()
+  await expect(intake.getByText(/Code scope is either derived by the server or authorized/)).toBeVisible()
+  await expect(intake.getByText(/this intake cannot supply\s+arbitrary repository or command text/)).toBeVisible()
   await expect(intake.getByLabel('Request ID')).toHaveValue(/^[0-9a-f-]{36}$/)
   const submitButton = intake.getByRole('button', { name: 'Submit work order' })
   await expect(submitButton).toBeDisabled()
@@ -89,6 +92,11 @@ test('agents directory renders the roster table', async ({ page }) => {
 
 test('settings shows the runtime section with real health rows', async ({ page }) => {
   await gotoMC(page, '/settings')
+  // The runtime rows are owner-gated; unlock first so they report real
+  // server state instead of the "token required" lock marker.
+  await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expectTokenAccepted(page)
   const runtime = page
     .locator('section')
     .filter({ has: page.getByRole('heading', { name: 'Runtime', exact: true }) })
@@ -101,6 +109,9 @@ test('settings shows the runtime section with real health rows', async ({ page }
   ])
   // Every value is either a real server report or an explicit unavailable
   // marker — never an invented version or a displayed secret.
+  await expect
+    .poll(async () => (await runtime.locator('dd').allInnerTexts())[0])
+    .not.toBe('token required')
   const values = await runtime.locator('dd').allInnerTexts()
   expect(values).toHaveLength(4)
   expect(values[0]).toMatch(/^(starting|ok|degraded|unavailable|—)$/)

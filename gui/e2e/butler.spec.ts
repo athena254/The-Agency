@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { gotoMC } from './helpers.js'
 import { watchConsole } from './helpers.js'
+import { expectTokenAccepted } from './helpers.js'
 
 const OWNER_TOKEN = process.env.AGENCY_OWNER_TOKEN ?? 'e2e-owner-token'
 
@@ -38,7 +39,7 @@ async function signIn(page: Page): Promise<void> {
   await gotoMC(page, '/settings')
   await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByText('Token set for this session')).toBeVisible()
+  await expectTokenAccepted(page)
   await navigateViaSidebar(page, 'Dashboard', /\/mission-control\/?$/)
 }
 
@@ -185,7 +186,7 @@ test('a real echo-provider task yields one receipt and one canonical message aft
   await gotoMC(page, '/settings')
   await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByText('Token set for this session')).toBeVisible()
+  await expectTokenAccepted(page)
   await navigateViaSidebar(page, 'Threads', /\/threads/)
 
   await page.locator(T.threadDirectory).getByText(title, { exact: true }).first().click()
@@ -678,4 +679,56 @@ test('owner bubbles are attributed to their author, never to a handler', async (
   const agentBubble = transcript.getByRole('article').filter({ hasText: 'the butler answered' })
   await expect(agentBubble.getByText(/^Handled by:/)).toHaveCount(1)
   consoleErrors.assertClean()
+})
+
+test('a long thread opens on its newest window and prepends older messages above it', async ({
+  page,
+}) => {
+  const title = `E2E paging ${uniqueId()}`
+  const threadId = await createThreadViaApi(page, title)
+  await signIn(page)
+
+  const row = (id: string) => ({
+    id,
+    thread_id: threadId,
+    role: 'user',
+    content: `message ${id}`,
+    author_kind: 'owner',
+    created_at: '2026-12-15T00:00:00Z',
+  })
+  const requested: (string | null)[] = []
+  await page.route('**/api/pilot/threads/*/messages*', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const cursor = new URL(route.request().url()).searchParams.get('older_cursor')
+    requested.push(cursor)
+    return route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify(
+        cursor
+          ? { messages: [row('old-1'), row('old-2')], older_cursor: null }
+          : { messages: [row('new-3'), row('new-4')], older_cursor: 'older-page' },
+      ),
+    })
+  })
+
+  await page.locator(T.launcher).click()
+  await selectThreadInButler(page, title)
+  const transcript = page.locator(T.window).locator(T.transcript)
+  // The first request is the plain tail window: no cursor, newest messages.
+  await expect(transcript.getByText('message new-4', { exact: true })).toBeVisible()
+  await expect(transcript.getByText('message old-1', { exact: true })).toHaveCount(0)
+  expect(requested[0]).toBeNull()
+
+  const loadOlder = transcript.getByRole('button', { name: 'Load older messages' })
+  await expect(loadOlder).toBeVisible()
+  // The control sits above the list, not below it.
+  const buttonBox = await loadOlder.boundingBox()
+  const firstRowBox = await transcript.locator('ol li').first().boundingBox()
+  expect(buttonBox!.y).toBeLessThan(firstRowBox!.y)
+
+  await loadOlder.click()
+  await expect(transcript.getByText('message old-1', { exact: true })).toBeVisible()
+  // Older rows prepend; the newest window stays and appears exactly once.
+  await expect(transcript.getByText('message new-4', { exact: true })).toHaveCount(1)
+  await expect(loadOlder).toHaveCount(0)
 })

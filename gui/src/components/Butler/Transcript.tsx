@@ -114,9 +114,9 @@ export function Transcript({
   agents,
   participants,
   threadId,
-  hasNewer,
-  loadingNewer,
-  onLoadNewer,
+  hasOlder,
+  loadingOlder,
+  onLoadOlder,
   onReply,
   ownSendToken,
   testId,
@@ -125,23 +125,21 @@ export function Transcript({
   agents: AgentCandidate[]
   participants: { id: string; name: string }[]
   threadId: string
-  hasNewer: boolean
-  loadingNewer: boolean
-  onLoadNewer: () => void
+  hasOlder: boolean
+  loadingOlder: boolean
+  onLoadOlder: () => void
   onReply: (message: ConversationMessage) => void
   ownSendToken: number
   testId: string
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const nearBottom = useRef(true)
-  const seen = useRef(messages.length)
-  const first = useRef(true)
   const previousSendToken = useRef(ownSendToken)
   const [newCount, setNewCount] = useState(0)
 
   // Canonical IDs are the dedupe key; server rows are the only content source.
-  // The server writes a turn's owner row before its reply and pages forward in
-  // that same order, so first-seen order is the authoritative transcript order.
+  // Pages are concatenated oldest-first, so first-seen order is the
+  // authoritative chronological transcript order.
   // Both rows of a turn share one created_at, and message IDs are random UUIDs:
   // re-sorting by timestamp then ID can put the answer before the question.
   const rows = useMemo(() => {
@@ -151,6 +149,12 @@ export function Transcript({
     }
     return [...unique.values()]
   }, [messages])
+  const firstRowId = rows[0]?.id ?? null
+  const seen = useRef(rows.length)
+  const first = useRef(true)
+  // Anchor captured when the reader asks for older messages: after the page
+  // prepends, the scroll offset moves by the height added above the viewport.
+  const restore = useRef<{ first: string | null; height: number; top: number } | null>(null)
 
   // DENIED/FAILED state, response text and error_code live on the task view,
   // not the message row. Fetch each distinct non-owner turn's task once
@@ -229,8 +233,17 @@ export function Transcript({
   useEffect(() => {
     const element = scroller.current
     if (!element) return
-    const added = Math.max(0, messages.length - seen.current)
-    seen.current = messages.length
+    const pending = restore.current
+    if (pending) {
+      restore.current = null
+      if (firstRowId !== pending.first) {
+        element.scrollTop = pending.top + (element.scrollHeight - pending.height)
+        seen.current = rows.length
+        return
+      }
+    }
+    const added = Math.max(0, rows.length - seen.current)
+    seen.current = rows.length
     const ownSend = ownSendToken !== previousSendToken.current
     previousSendToken.current = ownSendToken
     if (first.current || ownSend || nearBottom.current) {
@@ -240,7 +253,19 @@ export function Transcript({
       setNewCount((count) => count + added)
     }
     first.current = false
-  }, [messages.length, ownSendToken])
+  }, [rows.length, firstRowId, ownSendToken])
+
+  const requestOlder = () => {
+    const element = scroller.current
+    if (element) {
+      restore.current = {
+        first: firstRowId,
+        height: element.scrollHeight,
+        top: element.scrollTop,
+      }
+    }
+    onLoadOlder()
+  }
 
   const jumpToLatest = () => {
     const element = scroller.current
@@ -253,6 +278,19 @@ export function Transcript({
   return (
     <div className="relative flex min-h-0 flex-1 flex-col" data-testid={testId}>
       <RunStrip threadId={threadId} poll={participants.length >= 2} />
+      {hasOlder ? (
+        <div className="border-b border-line px-3 py-2 text-center">
+          <button
+            type="button"
+            className="mc-btn"
+            onClick={requestOlder}
+            disabled={loadingOlder}
+          >
+            {loadingOlder ? 'Loading…' : 'Load older messages'}
+          </button>
+          <p className="mc-caption mt-1">Showing the newest loaded messages.</p>
+        </div>
+      ) : null}
       <div className="relative min-h-0 flex-1">
         {newCount > 0 ? (
           <button
@@ -385,26 +423,11 @@ export function Transcript({
               })}
             </ol>
           )}
-          {rows.length > 0 && !hasNewer ? (
+          {rows.length > 0 && !hasOlder ? (
             <p className="mc-caption mt-4 text-center">Full loaded transcript</p>
           ) : null}
         </div>
       </div>
-      {hasNewer ? (
-        <div className="border-t border-line px-3 py-2 text-center">
-          <button
-            type="button"
-            className="mc-btn"
-            onClick={onLoadNewer}
-            disabled={loadingNewer}
-          >
-            {loadingNewer ? 'Loading…' : 'Load newer messages'}
-          </button>
-          <p className="mc-caption mt-1">
-            Showing a bounded window that starts at the oldest loaded messages.
-          </p>
-        </div>
-      ) : null}
     </div>
   )
 }

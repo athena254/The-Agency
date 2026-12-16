@@ -30,6 +30,7 @@ from agency.prototype.collaboration import (
     StartRunRequest,
     event_of,
     paginate,
+    paginate_tail,
     resolve_actual_executor,
     summary_of,
     validate_thread_metadata,
@@ -425,6 +426,28 @@ async def messages(request: Request, thread_id: str) -> JSONResponse:
         principal, await pilot.list_messages(principal, thread_id)
     )
     cursor = request.query_params.get("cursor")
+    tails = request.query_params.getlist("tail")
+    olders = request.query_params.getlist("older_cursor")
+    if len(tails) > 1 or len(olders) > 1:
+        raise PilotError("invalid_request")
+    tail = tails[0] if tails else None
+    older = olders[0] if olders else None
+    if tail not in (None, "0", "1") or (older is not None and tail != "1"):
+        raise PilotError("invalid_request")
+    if tail == "1":
+        # Opt-in newest-first window: the caller pages backward with the
+        # additive older_cursor and never mixes in the forward cursor.
+        if cursor is not None:
+            raise PilotError("invalid_request")
+        window, older_cursor = paginate_tail(
+            decorated,
+            cursor=older,
+            scope="messages",
+            owner_id=principal.owner_id,
+            thread_id=thread_id,
+            key=lambda row: row["id"],
+        )
+        return JSONResponse(content={"messages": window, "older_cursor": older_cursor})
     window, next_cursor = paginate(
         decorated,
         cursor=cursor,

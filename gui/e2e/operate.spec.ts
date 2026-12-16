@@ -1,6 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { gotoMC } from './helpers.js'
+import { expectTokenAccepted, gotoMC } from './helpers.js'
 
 const OWNER_TOKEN = process.env.AGENCY_OWNER_TOKEN ?? 'e2e-owner-token'
 
@@ -60,21 +60,36 @@ async function reSignInAfterReload(page: Page, expectedUrl: URL): Promise<void> 
   await gotoMC(page, '/settings')
   await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByText('Token set for this session')).toBeVisible()
-  await page.goBack()
-  await expect(page).toHaveURL(new RegExp(`${expectedUrl.pathname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*`))
+  // A fresh unlock returns to the remembered route by design; accept the
+  // confirmation or that return (both only happen after the token is
+  // accepted), then only go back if Settings is still showing.
+  await expectTokenAccepted(page)
+  if (page.url().includes('/settings')) await page.goBack()
+  await expect
+    .poll(() => page.url())
+    .toMatch(new RegExp(`${expectedUrl.pathname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*`))
 }
 
 /** Re-enter the in-memory bearer through a client-side Settings visit so a
  *  browser Back returns to the same document (and keeps the deep link). */
 async function reSignInInPlace(page: Page): Promise<void> {
+  const expected = page.url()
   await openNavIfNeeded(page)
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   await expect(page).toHaveURL(/\/settings/)
   await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByText('Token set for this session')).toBeVisible()
-  await page.goBack()
+  await expectTokenAccepted(page)
+  if (page.url().includes('/settings')) {
+    await page.goBack()
+  } else {
+    // The unlock already returned to the remembered route; step back over
+    // the Settings entry it was pushed from so callers keep their history.
+    await page.goBack()
+    await expect(page).toHaveURL(/\/settings/)
+    await page.goBack()
+  }
+  await expect.poll(() => page.url()).toBe(expected)
 }
 
 async function csrfToken(page: Page): Promise<string> {
@@ -87,6 +102,22 @@ async function fetchTasks(page: Page): Promise<unknown> {
   const response = await page.request.get('/api/pilot/tasks?limit=100', { headers: authHeaders() })
   expect(response.ok()).toBeTruthy()
   return await response.json()
+}
+
+/** Seed one admitted owner task so Board/List compare real cards, not an empty state. */
+async function seedAdmittedTask(page: Page): Promise<void> {
+  const headers = { ...authHeaders(), 'X-Prototype-CSRF': await csrfToken(page) }
+  const thread = await page.request.post('/api/pilot/threads', {
+    headers,
+    data: { request_id: `e2e-board-${uniqueId()}`, title: `Board parity ${uniqueId()}` },
+  })
+  expect(thread.ok(), `thread seed must be real: ${thread.status()}`).toBeTruthy()
+  const threadId = ((await thread.json()) as { thread: { id: string } }).thread.id
+  const admitted = await page.request.post('/api/e2e/admit-owner-task', {
+    headers,
+    data: { request_id: `e2e-board-task-${uniqueId()}`, thread_id: threadId, message: 'Board parity task' },
+  })
+  expect(admitted.status(), await admitted.text()).toBe(201)
 }
 
 async function skipIfServerUnavailable(page: Page, key: string, feature: string): Promise<void> {
@@ -285,6 +316,7 @@ function normalizeCards(values: string[]): string[] {
 
 test('Board and List show the same tasks and keep view, scope and filters in the URL', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
+  await seedAdmittedTask(page)
   await signIn(page, 'Tasks', /\/tasks/)
 
   await expect(page.locator(T.tasksBoard)).toBeVisible()

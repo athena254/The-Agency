@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { gotoMC } from './helpers.js'
+import { expectTokenAccepted, gotoMC } from './helpers.js'
 
 const OWNER_TOKEN = process.env.AGENCY_OWNER_TOKEN ?? 'e2e-owner-token'
 
@@ -358,7 +358,9 @@ test('reload during a run recovers the same server-backed run by ID', async ({ p
   await gotoMC(page, '/settings')
   await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByText('Token set for this session')).toBeVisible()
+  // After a reload the remembered route is restored on unlock, which can
+  // pre-empt the confirmation; either outcome proves the token was accepted.
+  await expectTokenAccepted(page)
   const openNav = page.getByRole('button', { name: 'Open navigation' })
   if (await openNav.isVisible()) await openNav.click()
   await page.getByRole('link', { name: 'Threads', exact: true }).click()

@@ -171,6 +171,8 @@ export interface ThreadPage {
 export interface MessagePage {
   messages: ConversationMessage[]
   next_cursor?: string | null
+  /** Additive tail-mode field: cursor for the page before this window. */
+  older_cursor?: string | null
   available?: boolean
   reason?: string | null
 }
@@ -395,15 +397,21 @@ export function isVerifiedChannelThread(thread: ConversationThread | null | unde
   return Boolean(thread?.shared_thread_id && thread.verified_binding === 'verified')
 }
 
+/**
+ * GET /threads/{id}/messages?tail=1[&older_cursor=…] — newest window first,
+ * then pages backward. Each page is chronological; `older_cursor` addresses
+ * the page before it and is null once the thread's beginning is reached.
+ */
 export function fetchMessagePage(
   csrf: string | null,
   threadId: string,
-  cursor?: string | null,
+  olderCursor?: string | null,
   signal?: AbortSignal,
 ): Promise<MessagePage> {
-  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+  const params = new URLSearchParams({ tail: '1' })
+  if (olderCursor) params.set('older_cursor', olderCursor)
   return pilotRequest<MessagePage>(
-    `/api/pilot/threads/${encodeURIComponent(threadId)}/messages${query}`,
+    `/api/pilot/threads/${encodeURIComponent(threadId)}/messages?${params.toString()}`,
     { csrf, signal },
   )
 }

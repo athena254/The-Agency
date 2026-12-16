@@ -440,6 +440,8 @@ export function DashboardPage() {
             <p className="px-5 py-4 text-xs text-text-3">Sign in to open your threads.</p>
           ) : overview.error ? (
             <div className="p-4"><ErrorBlock detail={failureLabel(overview.error)} onRetry={() => void overview.refetch()} /></div>
+          ) : overview.isPending ? (
+            <LoadingBlock label="Loading recent threads…" />
           ) : !overview.data?.owner.available ? (
             <p className="px-5 py-4 text-xs text-amber">Thread inventory unavailable: {overview.data?.owner.reason ?? 'not collected'}</p>
           ) : threads.length === 0 ? (
@@ -467,7 +469,9 @@ export function DashboardPage() {
             <h2 className="mc-card-title">Evidence</h2>
             <Link className="mc-meta hover:text-signal" to="/evidence">view evidence</Link>
           </div>
-          {!overview.data?.evidence.available ? (
+          {token && overview.isPending ? (
+            <LoadingBlock label="Loading evidence…" />
+          ) : !overview.data?.evidence.available ? (
             <p className="px-5 py-4 text-xs text-amber">
               {!token
                 ? 'Sign in to read evidence.'

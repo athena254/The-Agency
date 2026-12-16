@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -177,6 +178,109 @@ def ticket(scope: str, owner: str, thread: str, anchor: str) -> str:
         separators=(",", ":"),
     ).encode()
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def seed_messages(db_path: str, thread_id: str, count: int) -> list[str]:
+    """Write canonical thread rows in order; rowid order is the server order."""
+    ids = [f"{thread_id[:8]}-m{index:03d}" for index in range(count)]
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executemany(
+            "INSERT INTO thread_messages(id,thread_id,role,content,created_at) VALUES (?,?,?,?,?)",
+            [
+                (mid, thread_id, "user", f"message {mid}", "2026-01-01T00:00:00+00:00")
+                for mid in ids
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return ids
+
+
+async def test_tail_window_starts_at_newest_and_pages_backward(harness: Harness) -> None:
+    client = harness.client
+    thread_id = await new_thread(client, "tail", "Tail")
+    empty = await client.get(f"/api/pilot/threads/{thread_id}/messages", params={"tail": "1"})
+    assert empty.status_code == 200, empty.text
+    assert empty.json() == {"messages": [], "older_cursor": None}
+    ids = seed_messages(harness.concrete["store"]._db_path, thread_id, 120)
+
+    response = await client.get(f"/api/pilot/threads/{thread_id}/messages", params={"tail": "1"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [row["id"] for row in body["messages"]] == ids[70:120]
+    assert body["older_cursor"] == ticket("messages", "owner", thread_id, ids[70])
+    assert "next_cursor" not in body
+
+    windows = [[row["id"] for row in body["messages"]]]
+    cursor = body["older_cursor"]
+    while cursor is not None:
+        page = await client.get(
+            f"/api/pilot/threads/{thread_id}/messages",
+            params={"tail": "1", "older_cursor": cursor},
+        )
+        assert page.status_code == 200, page.text
+        page_body = page.json()
+        windows.append([row["id"] for row in page_body["messages"]])
+        cursor = page_body["older_cursor"]
+    windows.reverse()
+    assert windows == [ids[0:20], ids[20:70], ids[70:120]]
+    assert [mid for window in windows for mid in window] == ids
+
+
+async def test_legacy_message_pages_are_unchanged(harness: Harness) -> None:
+    client = harness.client
+    thread_id = await new_thread(client, "legacy-paging", "Legacy")
+    empty = await client.get(f"/api/pilot/threads/{thread_id}/messages")
+    assert empty.json() == {"messages": []}
+    ids = seed_messages(harness.concrete["store"]._db_path, thread_id, 120)
+
+    first = await client.get(f"/api/pilot/threads/{thread_id}/messages")
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert list(body) == ["messages", "next_cursor"]
+    assert [row["id"] for row in body["messages"]] == ids[0:50]
+    assert body["next_cursor"] == ticket("messages", "owner", thread_id, ids[49])
+
+    second = await client.get(
+        f"/api/pilot/threads/{thread_id}/messages", params={"cursor": body["next_cursor"]}
+    )
+    assert second.status_code == 200, second.text
+    assert [row["id"] for row in second.json()["messages"]] == ids[50:100]
+
+    # tail=0 is still the legacy contract, byte for byte.
+    zero = await client.get(f"/api/pilot/threads/{thread_id}/messages", params={"tail": "0"})
+    assert zero.json() == body
+
+
+async def test_tail_cursor_is_scoped_and_parameters_are_strict(harness: Harness) -> None:
+    client = harness.client
+    thread_id = await new_thread(client, "scope-a", "A")
+    other_id = await new_thread(client, "scope-b", "B")
+    ids = seed_messages(harness.concrete["store"]._db_path, thread_id, 60)
+    other_ids = seed_messages(harness.concrete["store"]._db_path, other_id, 5)
+    page = await client.get(f"/api/pilot/threads/{thread_id}/messages", params={"tail": "1"})
+    cursor = page.json()["older_cursor"]
+    assert cursor is not None
+
+    for params in (
+        {"tail": "1", "older_cursor": ticket("messages", "owner", other_id, other_ids[0])},
+        {"tail": "1", "older_cursor": ticket("messages", "other", thread_id, ids[10])},
+        {"tail": "1", "older_cursor": ticket("messages", "owner", thread_id, "missing")},
+        {"tail": "1", "older_cursor": "garbage"},
+        {"older_cursor": cursor},
+        {"tail": "2"},
+        {"tail": "1", "cursor": ticket("messages", "owner", thread_id, ids[0])},
+    ):
+        response = await client.get(f"/api/pilot/threads/{thread_id}/messages", params=params)
+        assert response.status_code == 422, (params, response.text)
+
+    duplicated = await client.get(
+        f"/api/pilot/threads/{thread_id}/messages",
+        params=[("tail", "1"), ("tail", "1")],
+    )
+    assert duplicated.status_code == 422, duplicated.text
 
 
 async def test_capabilities_additive_and_subsystem_map(harness: Harness) -> None:

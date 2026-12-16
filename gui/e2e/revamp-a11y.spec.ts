@@ -98,57 +98,59 @@ async function describedByText(control: Locator): Promise<string> {
 }
 
 /**
- * APG tablist contract: roving focus follows selection (automatic
- * activation), ArrowRight/Left move one step, Home/End jump, and the
- * selected tab owns a tabpanel via aria-controls / aria-labelledby.
+ * Toggle-group contract (the deliberate design for dataset/filter switches:
+ * Forge job groups, Memory filters). Asserts role=group with the accessible
+ * name, every option a button exposing aria-pressed, exactly one roving tab
+ * stop, ArrowRight/Left moving focus AND selection, and Home/End jumping.
  */
-async function expectTabsKeyboard(page: Page, tablistName: string, labels: string[]): Promise<void> {
-  const tablist = page.getByRole('tablist', { name: tablistName })
-  await expect(tablist, `tablist "${tablistName}"`).toBeVisible()
-  const tab = (name: string) => tablist.getByRole('tab', { name, exact: true })
+async function expectToggleGroupKeyboard(
+  page: Page,
+  groupName: string,
+  labels: string[],
+): Promise<void> {
+  const group = page.getByRole('group', { name: groupName })
+  await expect(group, `toggle group "${groupName}"`).toBeVisible()
+  const option = (name: string) => group.getByRole('button', { name, exact: true })
   const first = labels[0]
   const second = labels[1]
   const last = labels[labels.length - 1]
 
-  const expectSelectedPanel = async (name: string) => {
-    const selected = tab(name)
-    await expect(selected, `${name}: selected`).toHaveAttribute('aria-selected', 'true')
-    const tabId = await selected.getAttribute('id')
-    expect(tabId, `${name}: tab needs an id for aria-labelledby`).toBeTruthy()
-    const controls = await selected.getAttribute('aria-controls')
-    expect(controls, `${name}: tab needs aria-controls (APG)`).toBeTruthy()
-    const panel = page.locator(`#${controls}`)
-    await expect(panel, `${name}: controlled panel`).toHaveCount(1)
-    await expect(panel, `${name}: panel role`).toHaveAttribute('role', 'tabpanel')
-    await expect(panel, `${name}: panel labelled by tab`).toHaveAttribute('aria-labelledby', tabId as string)
+  // Every option is a real button exposing its pressed state.
+  for (const label of labels) {
+    await expect(option(label), `${label}: renders once as a button`).toHaveCount(1)
+    await expect(option(label), `${label}: exposes aria-pressed`).toHaveAttribute('aria-pressed', /^(true|false)$/)
   }
 
-  await tab(first).focus()
-  await expect(tab(first)).toBeFocused()
+  const expectSelection = async (name: string) => {
+    await expect(option(name), `${name}: selected`).toHaveAttribute('aria-pressed', 'true')
+    await expect(option(name), `${name}: selected option owns the tab stop`).toHaveAttribute('tabindex', '0')
+    await expect(group.locator('button[tabindex="0"]'), 'exactly one roving tab stop').toHaveCount(1)
+    await expect(group.locator('button[tabindex="-1"]'), 'the rest leave the tab order').toHaveCount(labels.length - 1)
+    for (const other of labels.filter((label) => label !== name)) {
+      await expect(option(other), `${other}: not selected`).toHaveAttribute('aria-pressed', 'false')
+    }
+  }
+
+  // Normalise selection to the first option so the key sequence is deterministic.
+  await option(first).click()
+  await expectSelection(first)
+  await expect(option(first)).toBeFocused()
 
   await page.keyboard.press('ArrowRight')
-  await expect(tab(second), 'ArrowRight moves focus to the next tab').toBeFocused()
-  await expect(tab(second), 'ArrowRight moves selection with focus').toHaveAttribute('aria-selected', 'true')
-  await expect(tab(first)).toHaveAttribute('aria-selected', 'false')
+  await expect(option(second), 'ArrowRight moves focus to the next option').toBeFocused()
+  await expectSelection(second)
 
   await page.keyboard.press('ArrowLeft')
-  await expect(tab(first), 'ArrowLeft moves focus back').toBeFocused()
-  await expect(tab(first)).toHaveAttribute('aria-selected', 'true')
+  await expect(option(first), 'ArrowLeft moves focus back').toBeFocused()
+  await expectSelection(first)
 
   await page.keyboard.press('End')
-  await expect(tab(last), 'End jumps focus to the last tab').toBeFocused()
-  await expect(tab(last), 'End moves selection to the last tab').toHaveAttribute('aria-selected', 'true')
+  await expect(option(last), 'End jumps focus to the last option').toBeFocused()
+  await expectSelection(last)
 
   await page.keyboard.press('Home')
-  await expect(tab(first), 'Home jumps focus to the first tab').toBeFocused()
-  await expect(tab(first)).toHaveAttribute('aria-selected', 'true')
-
-  // Panel wiring is checked after the keyboard contract so a base failure
-  // names the keyboard gap first; the revamp must satisfy both halves.
-  await expectSelectedPanel(first)
-  await page.keyboard.press('ArrowRight')
-  await expect(tab(second)).toBeFocused()
-  await expectSelectedPanel(second)
+  await expect(option(first), 'Home jumps focus to the first option').toBeFocused()
+  await expectSelection(first)
 }
 
 /**
@@ -188,18 +190,18 @@ function panelWithHeading(page: Page, heading: string): Locator {
 }
 
 /* ------------------------------------------------------------------ */
-/* 1. TABS APG — Forge job groups + Memories category tabs             */
-/*    Expected FAIL on base: tabs are plain buttons (no key handler,   */
-/*    no ids/aria-controls/panel wiring in Forge.tsx; Memories tabs    */
-/*    have aria-controls but no tab id, panel role, or key handler).   */
+/* 1. TOGGLE GROUPS — Forge job groups + Memory filters                */
+/*    These widgets switch datasets, not labelled panels, so the app  */
+/*    deliberately renders pressed-button groups (ui.tsx ToggleGroup), */
+/*    not APG tablists: pin the toolbar-style keyboard contract.       */
 /* ------------------------------------------------------------------ */
 
-test('tabs (Forge job groups): arrows move focus+selection, Home/End jump, panel labelled by tab', async ({ page }) => {
+test('toggle group (Forge job groups): pressed options, one tab stop, arrows move focus+selection, Home/End jump', async ({ page }) => {
   test.setTimeout(60_000)
   await page.setViewportSize({ width: 1440, height: 900 })
   await signInStay(page)
   await navigateViaSidebar(page, 'Forge', /\/forge$/)
-  await expectTabsKeyboard(page, 'Forge job groups', [
+  await expectToggleGroupKeyboard(page, 'Forge job groups', [
     'Queue',
     'Needs review',
     'Needs attention',
@@ -207,18 +209,24 @@ test('tabs (Forge job groups): arrows move focus+selection, Home/End jump, panel
   ])
 })
 
-test('tabs (Memories categories): arrows move focus+selection, Home/End jump, panel labelled by tab', async ({ page }) => {
+test('toggle group (Memory filters): pressed options, one tab stop, arrows move focus+selection, Home/End jump', async ({ page }) => {
   test.setTimeout(60_000)
   await page.setViewportSize({ width: 1440, height: 900 })
   await signInStay(page)
   await navigateViaSidebar(page, 'Memories', /\/memories$/)
-  await expectTabsKeyboard(page, 'Memory filters', [
+  await expectToggleGroupKeyboard(page, 'Memory filters', [
     'Search',
     'Decisions',
     'Documents',
     'Checkpoints',
     'Proposals',
   ])
+  // The filter switch is real, not just ARIA state: leaving Search disables
+  // the query form, and the helper ends on Home (Search) so it is enabled.
+  const query = page.getByTestId('memory-search')
+  await expect(query, 'Search keeps the query field enabled').toBeEnabled()
+  await page.getByRole('group', { name: 'Memory filters' }).getByRole('button', { name: 'Proposals', exact: true }).click()
+  await expect(query, 'Proposals switches the dataset off search').toBeDisabled()
 })
 
 /* ------------------------------------------------------------------ */
@@ -388,7 +396,9 @@ test('field error (Settings token): invalid submit sets aria-invalid, describedb
   await expect(input).toBeVisible()
   await input.fill(BAD_TOKEN)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByText('Token rejected')).toBeVisible()
+  // The field error and the polite status line both mention rejection; the
+  // field error is the one aria-describedby must name.
+  await expect(page.locator('#mc-owner-token-error')).toBeVisible()
   await expect(input, 'rejected token must be marked invalid').toHaveAttribute('aria-invalid', 'true')
   expect(await describedByText(input), 'aria-describedby must name the error text').toMatch(/token rejected/i)
   await expect(input, 'focus must land on the invalid field').toBeFocused()
@@ -406,7 +416,9 @@ test('field error (Calendar event): missing title sets aria-invalid, describedby
   await expect(titleInput).toBeVisible()
   await expect(titleInput).toHaveValue('')
   await dialog.getByRole('button', { name: 'Create event', exact: true }).click()
-  await expect(page.getByText('A title is required.')).toBeVisible()
+  // The per-field error and the role=alert summary both carry the message;
+  // assert the field error that aria-describedby must name.
+  await expect(page.locator('#event-title-error')).toBeVisible()
   await expect(titleInput, 'missing title must be marked invalid').toHaveAttribute('aria-invalid', 'true')
   expect(await describedByText(titleInput), 'aria-describedby must name the error text').toMatch(/title is required/i)
   await expect(titleInput, 'focus must land on the invalid field').toBeFocused()

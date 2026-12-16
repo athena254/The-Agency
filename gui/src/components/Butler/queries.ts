@@ -120,12 +120,14 @@ export function useMessagePages(
   poll = false,
 ) {
   const scope = useScope()
+  // Newest window first: pages[0] is the tail of the thread and every next
+  // page is older, addressed by the server's older_cursor.
   return useInfiniteQuery({
     queryKey: scopeKey(scope, 'messages', threadId),
     queryFn: ({ pageParam, signal }) =>
       fetchMessagePage(csrf, threadId as string, pageParam, signal),
     initialPageParam: null as string | null,
-    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    getNextPageParam: (lastPage) => lastPage.older_cursor ?? undefined,
     enabled: Boolean(token && csrf && threadId),
     refetchInterval: poll ? 2_000 : false,
     refetchIntervalInBackground: false,

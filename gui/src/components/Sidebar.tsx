@@ -1,28 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import {
-  Activity,
-  Bot,
-  Brain,
-  CalendarDays,
-  Code,
-  Crosshair,
-  FolderKanban,
-  Gauge,
-  Layers,
-  Lock,
-  Menu,
-  MessageSquareText,
-  MessagesSquare,
-  ScrollText,
-  Settings,
-  Shield,
-  Sparkles,
-  X,
-  type LucideIcon,
-} from 'lucide-react'
+import { Crosshair, Lock, Menu, X, type LucideIcon } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 import { api, isAuthRequired, type HealthResponse } from '../api/client'
+import { SURFACE_GROUPS, surfaceLock, surfacesForGroup, type UiSurface } from '../lib/surfaces'
 import { useAuth } from '../stores/auth'
 import { useModalDialog } from './ui'
 import { WorkspaceSelector } from './Butler/WorkspaceSelector'
@@ -34,79 +15,62 @@ export interface NavItem {
   icon: LucideIcon
   locked?: boolean
   gate?: string
+  reason?: string
 }
 
-// Hand-maintained navigation. App.tsx's PAGES route table does NOT generate
-// this list (the comment there claiming one table drives both overstates the
-// coupling); keeping the two in sync is manual until U04 unifies navigation.
-// Every routed path in App.tsx PAGES must still appear here.
-const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
-  {
-    label: 'Work',
-    items: [
-      { to: '/', label: 'Dashboard', icon: Gauge },
-      { to: '/threads', label: 'Threads', icon: MessageSquareText },
-      { to: '/agents', label: 'Agents', icon: Bot },
-      { to: '/tasks', label: 'Tasks', icon: FolderKanban },
-      // The Calendar route lands in a separate slice; the link is valid now.
-      { to: '/calendar', label: 'Calendar', icon: CalendarDays },
-    ],
-  },
-  {
-    label: 'Build',
-    items: [
-      { to: '/forge', label: 'Forge', icon: Shield },
-      { to: '/coding', label: 'Coding', icon: Code },
-      { to: '/ide', label: 'IDE', icon: MessagesSquare },
-    ],
-  },
-  {
-    label: 'System',
-    items: [
-      { to: '/skills', label: 'Skills', icon: Sparkles },
-      { to: '/inventories', label: 'Inventories', icon: Layers },
-      { to: '/memories', label: 'Memories', icon: Brain },
-      { to: '/evidence', label: 'Evidence', icon: ScrollText },
-      { to: '/lattice', label: 'Lattice', icon: Layers },
-      { to: '/observability', label: 'Observability', icon: Activity },
-      { to: '/settings', label: 'Settings', icon: Settings },
-    ],
-  },
-]
+function toNavItem(surface: UiSurface, ownerToken: boolean): NavItem {
+  const { locked, gate, reason } = surfaceLock(surface, { ownerToken })
+  return { to: surface.path, label: surface.label, icon: surface.icon, locked, gate, reason }
+}
 
+// Navigation is derived from the single surface registry (lib/surfaces.ts);
+// the router in App.tsx reads the same list, so the two cannot drift.
 function NavGroups({ onNavigate }: { onNavigate?: () => void }) {
+  const ownerToken = useAuth((state) => state.ownerToken)
   return (
     <>
-      {NAV_GROUPS.map((group) => (
-        <div key={group.label} className="mb-4">
+      {SURFACE_GROUPS.map((group) => (
+        <div key={group.id} className="mb-4">
           <div className="mc-meta px-2 pb-1.5">{group.label}</div>
           <ul className="space-y-0.5">
-            {group.items.map((item) => (
-              <li key={item.to}>
-                <NavLink
-                  to={item.to}
-                  end={item.to === '/'}
-                  onClick={onNavigate}
-                  aria-disabled={item.locked || undefined}
-                  title={item.locked ? `Locked — readiness gate ${item.gate}` : undefined}
-                  className={({ isActive }) =>
-                    `mc-nav-item w-full${isActive ? ' active' : ''}`
-                  }
-                >
-                  <item.icon size={15} className="flex-none" aria-hidden="true" />
-                  <span className="flex-1 text-left">
-                    {item.label}
-                    {item.locked ? <span className="sr-only"> (locked)</span> : null}
-                  </span>
-                  {item.locked ? (
-                    <span className="inline-flex items-center gap-1 text-amber">
-                      <Lock size={10} aria-hidden="true" />
-                      <span className="mc-meta text-amber">{item.gate ?? 'Locked'}</span>
+            {surfacesForGroup(group.id).map((surface) => {
+              const item = toNavItem(surface, Boolean(ownerToken))
+              return (
+                <li key={surface.id}>
+                  <NavLink
+                    to={item.to}
+                    end={item.to === '/'}
+                    onClick={onNavigate}
+                    aria-disabled={item.locked || undefined}
+                    title={
+                      item.locked
+                        ? `Locked — ${item.reason ?? item.gate ?? 'unavailable'}`
+                        : undefined
+                    }
+                    className={({ isActive }) =>
+                      `mc-nav-item w-full${isActive ? ' active' : ''}`
+                    }
+                  >
+                    <item.icon size={15} className="flex-none" aria-hidden="true" />
+                    <span className="flex-1 text-left">
+                      {item.label}
+                      {item.locked ? (
+                        <span className="sr-only">
+                          {' '}
+                          (locked{item.gate ? `: ${item.gate}` : ''})
+                        </span>
+                      ) : null}
                     </span>
-                  ) : null}
-                </NavLink>
-              </li>
-            ))}
+                    {item.locked ? (
+                      <span className="inline-flex items-center gap-1 text-amber">
+                        <Lock size={10} aria-hidden="true" />
+                        <span className="mc-meta text-amber">{item.gate ?? 'Locked'}</span>
+                      </span>
+                    ) : null}
+                  </NavLink>
+                </li>
+              )
+            })}
           </ul>
         </div>
       ))}

@@ -14,6 +14,29 @@ export async function gotoMC(page: Page, route = '/'): Promise<void> {
 }
 
 /**
+ * Wait for an owner-token Save to be accepted.
+ *
+ * A fresh unlock (no token was in memory) returns to the remembered route by
+ * design (Settings.tsx `takeMcRoute`), which can pre-empt the "Token set for
+ * this session" confirmation. Leaving Settings therefore also proves the
+ * capabilities read accepted the token; a rejection stays on Settings with
+ * "Token rejected" and never satisfies this.
+ */
+export async function expectTokenAccepted(page: Page): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        if (page.url().includes('/settings')) {
+          return (await page.getByText('Token set for this session').count()) > 0
+        }
+        return true
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true)
+}
+
+/**
  * Console hygiene guard for the shell journeys.
  *
  * Human workspace queries are gated on a human cookie session (see

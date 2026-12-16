@@ -41,7 +41,12 @@ async function csrfToken(page: Page): Promise<string> {
 
 async function searchViaUi(page: Page, query: string): Promise<void> {
   await page.getByTestId('memory-search').fill(query)
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  // The category toggle group also has a "Search" button; submit the form.
+  await page
+    .locator('form')
+    .filter({ has: page.getByTestId('memory-search') })
+    .getByRole('button', { name: 'Search', exact: true })
+    .click()
 }
 
 test('a real proposal can be found by exact ID, inspected, withdrawn and verified absent', async ({ page }) => {

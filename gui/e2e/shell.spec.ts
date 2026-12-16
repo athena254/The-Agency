@@ -4,7 +4,9 @@
 */
 
 import { expect, test } from '@playwright/test'
-import { gotoMC, watchConsole } from './helpers.js'
+import { expectTokenAccepted, gotoMC, watchConsole } from './helpers.js'
+
+const OWNER_TOKEN = process.env.AGENCY_OWNER_TOKEN ?? 'e2e-owner-token'
 
 test('console stays clean apart from intentional workspace sign-in probes', async ({ page }) => {
   const console = watchConsole(page)
@@ -44,10 +46,22 @@ test('dashboard shows honest live data, never fabricated activity', async ({ pag
 
   // The redesigned dashboard keeps the audit/evidence surface honest: the
   // Evidence panel exists with a real empty, unavailable, or loaded state and
-  // links to the full evidence inventory.
+  // links to the full evidence inventory. Signed out it must gate, not invent.
   const evidence = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Evidence', exact: true }) })
   await expect(evidence).toBeVisible()
-  await expect(evidence).toContainText(/no findings reported|evidence unavailable|Finding/i)
+  await expect(evidence).toContainText('Sign in to read evidence.')
+
+  // Unlock through the in-app Settings route (the bearer is memory-only, so
+  // no full reload) and read the real evidence state.
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await expect(page).toHaveURL(/\/settings$/)
+  await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expectTokenAccepted(page)
+  if (page.url().includes('/settings')) {
+    await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+  }
+  await expect(evidence).toContainText(/no findings reported|evidence (?:source )?unavailable|Finding/i)
   await expect(evidence.getByRole('link', { name: 'view evidence' })).toBeVisible()
 
   // Sidebar runtime footer reports real shapes (starting / unreachable /

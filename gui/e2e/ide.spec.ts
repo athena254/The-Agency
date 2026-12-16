@@ -1,15 +1,37 @@
 /*
-  IDE isolated-chat journey. With the echo provider the Butler replies
-  deterministically; the page must show the user message immediately and
-  either an assistant reply or an honest error — never a stuck spinner.
+  IDE isolated-chat journey. After unlock the page must either run a real
+  chat turn (with the echo provider the Butler replies deterministically) or
+  honestly explain why the legacy isolated chat is off - the owner pilot
+  disables it by design. A stuck spinner or a dead composer is never honest.
 */
 
-import { expect, test } from '@playwright/test'
-import { gotoMC } from './helpers.js'
+import { expect, test, type Page } from '@playwright/test'
+import { expectTokenAccepted, gotoMC } from './helpers.js'
+
+const OWNER_TOKEN = process.env.AGENCY_OWNER_TOKEN ?? 'e2e-owner-token'
+
+async function unlock(page: Page): Promise<void> {
+  await gotoMC(page, '/settings')
+  await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expectTokenAccepted(page)
+  if (page.url().includes('/settings')) {
+    await page.getByRole('link', { name: 'IDE', exact: true }).click()
+  }
+}
 
 test('chat turn produces a reply or an honest error', async ({ page }) => {
   await gotoMC(page, '/ide')
+  await unlock(page)
   await expect(page.getByRole('heading', { name: 'Isolated chat' })).toBeVisible()
+
+  // The owner pilot hard-disables the legacy isolated-chat endpoint: the
+  // honest state is an explainer with a real next action, not a dead composer.
+  if (await page.getByRole('heading', { name: /Isolated chat is off/ }).count()) {
+    await expect(page.getByRole('link', { name: 'Open Threads' })).toBeVisible()
+    await expect(page.getByLabel('Message the Butler')).toHaveCount(0)
+    return
+  }
 
   const input = page.getByLabel('Message the Butler')
   await expect(input).toBeVisible()

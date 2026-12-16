@@ -297,6 +297,11 @@ export function TabPanel({
  * dataset or filter (Forge job groups, Memories categories, scope/layout
  * switches) rather than labelled panels. Selected wears the distinct
  * `.mc-toggle-selected` token style — never mc-btn-primary.
+ *
+ * Keyboard follows the APG toolbar pattern: one roving tab stop on the
+ * selected option, ArrowLeft/ArrowRight move focus and activate (wrapping),
+ * Home/End jump to the first/last option. The group is a horizontal row with
+ * no orientation concept, so Up/Down are not bound.
  */
 export function ToggleGroup<K extends string>({
   items,
@@ -309,15 +314,32 @@ export function ToggleGroup<K extends string>({
   onChange: (key: K) => void
   ariaLabel: string
 }) {
+  const selectedIndex = items.findIndex((item) => item.key === value)
+  const tabStop = selectedIndex === -1 ? 0 : selectedIndex
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const current = Math.max(0, selectedIndex)
+    let next = current
+    if (event.key === 'ArrowRight') next = (current + 1) % items.length
+    else if (event.key === 'ArrowLeft') next = (current - 1 + items.length) % items.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = items.length - 1
+    else return
+    event.preventDefault()
+    // Capture the option nodes before the re-render moves the roving tab stop.
+    const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('button')
+    onChange(items[next].key)
+    window.requestAnimationFrame(() => buttons[next]?.focus())
+  }
   return (
-    <div className="flex flex-wrap gap-1" role="group" aria-label={ariaLabel}>
-      {items.map((item) => (
+    <div className="flex flex-wrap gap-1" role="group" aria-label={ariaLabel} onKeyDown={onKeyDown}>
+      {items.map((item, index) => (
         <button
           key={item.key}
           type="button"
           data-testid={item.testId}
           className={`mc-btn${value === item.key ? ' mc-toggle-selected' : ''}`}
           aria-pressed={value === item.key}
+          tabIndex={index === tabStop ? 0 : -1}
           onClick={() => onChange(item.key)}
         >
           {item.label}

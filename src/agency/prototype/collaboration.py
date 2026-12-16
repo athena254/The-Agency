@@ -256,6 +256,47 @@ def paginate(
     return window, next_cursor
 
 
+def paginate_tail(
+    rows: list[Any],
+    *,
+    cursor: str | None,
+    scope: str,
+    owner_id: str,
+    thread_id: str,
+    key: Any,
+) -> tuple[list[Any], str | None]:
+    """Return the last page, then preceding pages, always in source order.
+
+    ``cursor`` is the ``older_cursor`` issued for the previous window: the
+    window ends just before that anchor, so consecutive pages neither overlap
+    nor leave gaps. The returned cursor is None once the first row is reached.
+    """
+    if cursor is None:
+        end = len(rows)
+    else:
+        ticket = _unseal(cursor, scope=scope, owner_id=owner_id, thread_id=thread_id)
+        keys = [key(row) for row in rows]
+        if ticket["anchor"] not in keys:
+            raise PilotError("invalid_request")
+        end = keys.index(ticket["anchor"])
+    start = max(0, end - _PAGE)
+    window = rows[start:end]
+    older_cursor = (
+        _seal(
+            {
+                "v": 1,
+                "scope": scope,
+                "owner": owner_id,
+                "thread": thread_id,
+                "anchor": key(window[0]),
+            }
+        )
+        if start > 0 and window
+        else None
+    )
+    return window, older_cursor
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS pilot_conversation_ext (
  resource_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, thread_id TEXT NOT NULL,
@@ -1304,6 +1345,7 @@ __all__ = [
     "StartRunRequest",
     "event_of",
     "paginate",
+    "paginate_tail",
     "resolve_actual_executor",
     "summary_of",
     "validate_thread_metadata",
