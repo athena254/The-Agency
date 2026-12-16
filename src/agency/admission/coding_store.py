@@ -411,6 +411,47 @@ def read_record(
     return record
 
 
+def failure_outcome(
+    store: OwnerPilotStore,
+    conn: sqlite3.Connection,
+    principal: OwnerPrincipal,
+    task_id: str,
+    workspace_id: str,
+) -> dict[str, Any] | None:
+    """Narrow nonsecret outcome projection for a staged-but-failed coding row.
+
+    The approved read boundary above deliberately conceals the full staged
+    evidence (patch/artifact) for non-completed rows. This projection exposes
+    only the receipt plus gate/phase facts needed to explain a failure; it
+    never returns the patch, artifact text, or full evidence document.
+    """
+
+    row = conn.execute(
+        "SELECT * FROM pilot_requests WHERE owner_id=? AND task_id=? AND operation='turn'",
+        (principal.owner_id, task_id),
+    ).fetchone()
+    if row is None:
+        raise PilotError("not_found")
+    thread = store._thread(conn, principal, row["thread_id"])
+    if workspace_id and workspace_id != thread["workspace_id"]:
+        raise PilotError("forbidden")
+    record = _load(store, conn, row)
+    if (
+        record is None
+        or record.evidence is None
+        or row["state"] != "FAILED"
+        or record.evidence_phase != "staged"
+    ):
+        return None
+    evidence = record.evidence
+    return {
+        "objective_status": evidence.receipt.objective_status,
+        "forge_gate": evidence.forge_report.gate,
+        "evidence_phase": record.evidence_phase,
+        "receipt": evidence.receipt.model_dump(mode="json"),
+    }
+
+
 def intent_snapshot(
     binding: CodingBinding, edits: object, digest: object, branch: object
 ) -> _IntentSnapshot:

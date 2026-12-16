@@ -24,6 +24,7 @@ _ERRORS = {
     "invalid_request": (422, "Invalid request."),
     "quota": (429, "Owner quota exceeded."),
     "disabled": (503, "Owner pilot unavailable."),
+    "coding_failed": (422, "Coding task did not pass its checks."),
     "audit": (503, "Owner audit unavailable."),
     "store": (503, "Owner store unavailable."),
     "uncertainty": (503, "Owner execution outcome uncertain."),

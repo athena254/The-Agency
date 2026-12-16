@@ -1170,6 +1170,7 @@ def test_terminal_denied_and_failed_views_carry_plain_english_response():
     codes = [
         "quota",
         "disabled",
+        "coding_failed",
         "forbidden",
         "unauthorized",
         "conflict",
@@ -1193,6 +1194,13 @@ def test_terminal_denied_and_failed_views_carry_plain_english_response():
             assert "_" not in view.response, (state, code, view.response)
             if code == "quota":
                 assert view.response == quota_text
+            if code == "coding_failed":
+                assert view.response == (
+                    "The coding task ran but did not pass its checks. "
+                    "Open the Coding page receipt for its objective result."
+                )
+            if code == "disabled":
+                assert "pilot is unavailable" in view.response
     # Non-terminal and uncertain views keep their existing empty response.
     for state in ("ADMITTED", "RUNNING", "UNCERTAIN", "CANCELLED"):
         view = OwnerPilotService._view(row(state, "uncertainty"))
