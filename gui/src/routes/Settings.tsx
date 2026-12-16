@@ -784,8 +784,8 @@ export function SettingsPage() {
           The bearer authorizes the owner-pilot surface. It is held in memory for this session only —
           never written to disk, logs or the repository.
         </p>
-        <form id="owner-token-form" className="flex items-start gap-2" onSubmit={(event) => void verifyToken(event)}>
-          <div className="relative flex-1">
+        <form id="owner-token-form" className="flex flex-wrap items-start gap-2" onSubmit={(event) => void verifyToken(event)}>
+          <div className="relative min-w-0 flex-1 basis-52">
             <label htmlFor="mc-owner-token" className="sr-only">Owner pilot bearer token</label>
             <input
               id="mc-owner-token"

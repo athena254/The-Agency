@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   FileSignature,
@@ -8,10 +8,9 @@ import {
   Vote,
 } from 'lucide-react'
 import {
-  fetchProposals,
   GovError,
+  loadProposals,
   parseEnvelope,
-  probeV1Health,
   submitBallot,
   type BallotVerdict,
   type GovernanceProposal,
@@ -367,18 +366,13 @@ function ProposalCard({ proposal }: { proposal: GovernanceProposal }) {
   )
 }
 
-function ProposalsPanel({ grant }: { grant: string }) {
+function ProposalsPanel({ grant }: { grant: string | null }) {
   const scope = useScope()
   const queryClient = useQueryClient()
-  const key = useMemo(() => scopeKey(scope, 'gov-proposals'), [scope])
-  const previousGrant = useRef(grant)
-
-  useEffect(() => {
-    if (previousGrant.current !== grant) {
-      previousGrant.current = grant
-      void queryClient.resetQueries({ queryKey: key })
-    }
-  }, [grant, key, queryClient])
+  // The grant is part of the key: a new grant is a new authorized read, not a
+  // silent refetch of the old one. The authorized read is the probe - no
+  // separate health gate decides whether this panel can work.
+  const key = useMemo(() => [...scopeKey(scope, 'gov-proposals'), grant], [scope, grant])
 
   useEffect(
     () => () => {
@@ -390,10 +384,10 @@ function ProposalsPanel({ grant }: { grant: string }) {
 
   const proposalsQuery = useQuery({
     queryKey: key,
-    queryFn: () => fetchProposals(grant),
-    enabled: Boolean(grant),
-    refetchInterval: 15_000,
+    queryFn: () => loadProposals(grant),
+    refetchInterval: grant ? 15_000 : false,
   })
+  const state = proposalsQuery.data
 
   return (
     <section className="space-y-3">
@@ -401,14 +395,14 @@ function ProposalsPanel({ grant }: { grant: string }) {
         <h3 className="text-sm font-semibold text-text-1">Open proposals</h3>
         <div className="flex items-center gap-2">
           <span className="mc-meta">GET /v1/governance/proposals</span>
-          {proposalsQuery.data ? (
-            <Chip tone="green">{proposalsQuery.data.proposals.length} open</Chip>
+          {state?.kind === 'ok' ? (
+            <Chip tone="green">{state.proposals.length} open</Chip>
           ) : null}
           <button
             type="button"
             className="mc-icon-btn"
             onClick={() => void proposalsQuery.refetch()}
-            disabled={proposalsQuery.isFetching}
+            disabled={proposalsQuery.isFetching || !grant}
             aria-label="Refresh proposals"
             title="Refresh proposals"
           >
@@ -421,28 +415,75 @@ function ProposalsPanel({ grant }: { grant: string }) {
         </div>
       </div>
 
-      {proposalsQuery.isLoading ? (
+      {proposalsQuery.isPending ? (
         <div className="mc-panel" aria-live="polite">
-          <LoadingBlock label="Reading proposals with your grant…" />
+          <LoadingBlock label={grant ? 'Reading proposals with your grant…' : 'Waiting for a grant…'} />
         </div>
-      ) : proposalsQuery.error ? (
+      ) : proposalsQuery.isError ? (
         <div className="mc-panel p-4" role="alert">
           <p className="text-xs leading-relaxed text-text-2">
-            The proposals read was refused — nothing was fetched or shown.
+            The proposals read failed unexpectedly — nothing was shown.
           </p>
           <p className="mt-2 text-xs text-red">
-            {proposalsQuery.error instanceof GovError
-              ? proposalsQuery.error.detail
+            {proposalsQuery.error instanceof Error
+              ? proposalsQuery.error.message
               : String(proposalsQuery.error)}
           </p>
-          <p className="mt-2 mc-text-2xs text-text-3">
-            Re-mint the grant with <span className="mc-value">consensus-sign-grant</span> using the
-            genesis the server runs with, then paste it above.
-          </p>
         </div>
-      ) : proposalsQuery.data && proposalsQuery.data.proposals.length > 0 ? (
+      ) : !state ? (
+        <div className="mc-panel" aria-live="polite">
+          <LoadingBlock label="Waiting for a response…" />
+        </div>
+      ) : state.kind === 'no_grant' ? (
+        <Panel as="div" variant="section">
+          <Notice tone="info">
+            <div className="text-xs font-medium">No grant in this session</div>
+            <p className="mt-1">
+              Proposal reads are grant-gated. Paste the signed{' '}
+              <span className="mc-value">X-Agency-Grant</span> value above to read the lattice;
+              nothing is requested until then.
+            </p>
+          </Notice>
+        </Panel>
+      ) : state.kind === 'denied' ? (
+        <Panel as="div" variant="section">
+          <Notice tone="danger">
+            <div className="text-xs font-medium">Grant refused (HTTP {state.status})</div>
+            <p className="mt-1 break-words">{state.detail}</p>
+            <p className="mt-2 mc-text-2xs opacity-90">
+              This is a permission decision, not an outage. Re-mint the grant with{' '}
+              <span className="mc-value">consensus-sign-grant</span> against the genesis the server
+              loaded, then paste it above.
+            </p>
+          </Notice>
+        </Panel>
+      ) : state.kind === 'proxy_unavailable' ? (
+        <Panel as="div" variant="section">
+          <Notice tone="warning">
+            <div className="text-xs font-medium">Governance proxy unavailable</div>
+            <p className="mt-1 break-words">{state.detail}</p>
+            <p className="mt-2 mc-text-2xs opacity-90">
+              This is a transport problem, not a permission decision. Start the main API with{' '}
+              <span className="mc-value">agency start</span> on :8000, or open this page through the
+              dev proxy (vite forwards <span className="mc-value">/v1</span> to :8000).
+            </p>
+          </Notice>
+        </Panel>
+      ) : state.kind === 'upstream_error' ? (
+        <Panel as="div" variant="section">
+          <Notice tone="danger">
+            <div className="text-xs font-medium">Governance service error (HTTP {state.status})</div>
+            <p className="mt-1 break-words">{state.detail}</p>
+            <p className="mt-2 mc-text-2xs opacity-90">
+              {state.status === 404
+                ? 'The /v1 governance surface is not mounted on this origin, or the upstream does not expose this route.'
+                : 'The upstream answered with an error; the grant itself was not refused.'}
+            </p>
+          </Notice>
+        </Panel>
+      ) : state.proposals.length > 0 ? (
         <ul className="space-y-3">
-          {proposalsQuery.data.proposals.map((proposal) => (
+          {state.proposals.map((proposal) => (
             <ProposalCard key={proposal.proposal_id} proposal={proposal} />
           ))}
         </ul>
@@ -459,15 +500,6 @@ function ProposalsPanel({ grant }: { grant: string }) {
 
 export function LatticePage() {
   const govGrant = useAuth((s) => s.govGrant)
-  // Probe before any grant/ballot UI: /v1 lives on the main API (:8000), not
-  // on every origin that serves this bundle. When it is not mounted here the
-  // honest state is "unreachable", not a grant form that can only fail.
-  const v1 = useQuery({
-    queryKey: ['gov-v1-health'],
-    queryFn: probeV1Health,
-    retry: false,
-    staleTime: 30_000,
-  })
 
   return (
     <div className="space-y-4">
@@ -487,34 +519,8 @@ export function LatticePage() {
         </div>
       </Panel>
 
-      {v1.isPending ? (
-        <div className="mc-panel" aria-live="polite">
-          <LoadingBlock label="Checking whether the main API is reachable…" />
-        </div>
-      ) : v1.data ? (
-        <>
-          <GrantGate />
-          {govGrant ? <ProposalsPanel grant={govGrant} /> : null}
-        </>
-      ) : (
-        <Panel as="div" variant="section" role="status">
-          <Notice tone="warning">
-            Main API not reachable from this origin — start the main API with{' '}
-            <span className="mc-value">agency start</span> on :8000, or open this page through
-            the dev proxy (vite forwards <span className="mc-value">/v1</span> to :8000). The
-            governance API is not mounted on this origin, so the grant and ballot panels stay
-            hidden until it is.
-          </Notice>
-          <button
-            type="button"
-            className="mc-btn mt-3"
-            onClick={() => void v1.refetch()}
-            disabled={v1.isFetching}
-          >
-            {v1.isFetching ? 'Checking…' : 'Check again'}
-          </button>
-        </Panel>
-      )}
+      <GrantGate />
+      <ProposalsPanel grant={govGrant} />
     </div>
   )
 }

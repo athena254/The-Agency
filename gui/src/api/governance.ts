@@ -7,12 +7,18 @@
   The GUI only carries the minted grant bytes in memory and never holds key
   material.
 
+  The authorized read is its own probe: there is no separate health endpoint
+  to gate on. A read is classified into the discriminated ProposalsState so
+  that an empty listing, a missing grant, a refused grant, an unavailable
+  proxy and an upstream error stay distinct facts instead of collapsing into
+  one boolean.
+
   Ballot submission carries no grant: POST /v1/governance/ballot is authorized
   exclusively by the Ed25519 signature inside the pasted envelope, produced by
   the human via `agency consensus-sign-ballot`. Nothing here fabricates,
   signs, or alters a ballot — the panel is a transport and verdict display.
-
-  Failures surface as GovError with the HTTP status and the backend `detail`.
+  Ballot failures surface as GovError with the HTTP status and the backend
+  `detail`.
 */
 
 export class GovError extends Error {
@@ -78,6 +84,21 @@ export interface ProposalsResponse {
   proposals: GovernanceProposal[]
 }
 
+/**
+ * Outcome of one authorized proposals read. Every arm is a distinct fact:
+ * - `ok`             the read succeeded; the list may legitimately be empty
+ * - `no_grant`       nothing was requested because no grant is configured
+ * - `denied`         the grant was refused (401/403) — a permission decision
+ * - `proxy_unavailable` the /v1 proxy or network is down (503/network)
+ * - `upstream_error` the governance service answered with another error
+ */
+export type ProposalsState =
+  | { kind: 'ok'; proposals: GovernanceProposal[] }
+  | { kind: 'no_grant' }
+  | { kind: 'denied'; status: number; detail: string }
+  | { kind: 'proxy_unavailable'; detail: string }
+  | { kind: 'upstream_error'; status: number; detail: string }
+
 export interface BallotTally {
   approve: number
   deny: number
@@ -103,25 +124,52 @@ export interface BallotEnvelope {
 /* ------------------------------ requests -------------------------------- */
 
 /**
- * Liveness probe for the same-origin /v1 surface (GET /v1/health). Returns
- * false when the main API is not mounted on this origin (e.g. the prototype
- * server serving the bundle without /v1) or is unreachable — callers render
- * an honest unreachable state instead of grant/ballot UI that cannot work.
+ * Read the proposal listing, classifying the outcome instead of throwing.
+ * With no grant nothing is requested (`no_grant`); otherwise the read itself
+ * is the probe of the /v1 governance surface.
  */
-export async function probeV1Health(): Promise<boolean> {
-  try {
-    const res = await fetch('/v1/health', { headers: { Accept: 'application/json' } })
-    return res.ok
-  } catch {
-    return false
-  }
-}
+export async function loadProposals(grant: string | null): Promise<ProposalsState> {
+  if (!grant) return { kind: 'no_grant' }
 
-/** Fetch open proposals. `grant` is the base64 X-Agency-Grant header value. */
-export function fetchProposals(grant: string): Promise<ProposalsResponse> {
-  return govRequest<ProposalsResponse>('/v1/governance/proposals', {
-    headers: { 'X-Agency-Grant': grant },
-  })
+  let res: Response
+  try {
+    res = await fetch('/v1/governance/proposals', {
+      headers: { Accept: 'application/json', 'X-Agency-Grant': grant },
+    })
+  } catch (error) {
+    return {
+      kind: 'proxy_unavailable',
+      detail: error instanceof Error ? error.message : String(error),
+    }
+  }
+
+  const text = await res.text()
+  if (res.ok) {
+    try {
+      const parsed = JSON.parse(text) as Partial<ProposalsResponse>
+      if (!Array.isArray(parsed.proposals)) {
+        return {
+          kind: 'upstream_error',
+          status: res.status,
+          detail: 'The response did not contain a proposals list.',
+        }
+      }
+      return { kind: 'ok', proposals: parsed.proposals }
+    } catch {
+      return {
+        kind: 'upstream_error',
+        status: res.status,
+        detail: `Unexpected non-JSON response: ${text.slice(0, 200)}`,
+      }
+    }
+  }
+
+  const detail = detailFrom(res.status, text)
+  if (res.status === 401 || res.status === 403) {
+    return { kind: 'denied', status: res.status, detail }
+  }
+  if (res.status === 503) return { kind: 'proxy_unavailable', detail }
+  return { kind: 'upstream_error', status: res.status, detail }
 }
 
 /** Submit a pasted, human-signed ballot envelope for backend verification. */

@@ -520,7 +520,34 @@ async def submit_calculator(request: Request) -> JSONResponse:
         payload = CalculatorTaskRequest.model_validate(body).as_owner_task()
     except ValidationError:
         raise PilotError("invalid_request") from None
+    store = await _conversation_store(request, pilot)
+    threads = await pilot.list_threads(principal)
+    if not any(row.id == payload.thread_id for row in threads):
+        raise PilotError("not_found")
+    executor_kind, executor_agent_id = resolve_actual_executor(pilot)
     view = await pilot.submit(principal, payload)
+    if not view.replayed:
+        row = await pilot._store.get(principal, view.task_id)
+        await store.link_task(
+            principal,
+            payload.thread_id,
+            view.task_id,
+            row.user_message_id or "",
+            row.assistant_message_id or "",
+            {
+                "author_kind": "owner",
+                "author_id": principal.owner_id,
+                "task_id": view.task_id,
+            },
+            {
+                "author_kind": "butler",
+                "author_id": None,
+                "author_display_name": None,
+                "task_id": view.task_id,
+                "executor_kind": executor_kind,
+                "executor_agent_id": executor_agent_id,
+            },
+        )
     return JSONResponse(
         status_code=200 if view.replayed else 202, content=view.model_dump(mode="json")
     )

@@ -26,6 +26,43 @@ interface AttentionItem {
   href: string
 }
 
+interface AttentionSource {
+  label: string
+  available: boolean
+  reason: string | null
+}
+
+/**
+ * One Butler label for the runtime panel. In the single-owner pilot the pilot
+ * service owns the Butler: /api/health ORs pilot_started into `butler`, while
+ * Observability reports the raw butler_started=false + pilot_started=true, so
+ * repeating the raw `butler` word here would contradict that page.
+ */
+function butlerConnectionLabel({
+  hasToken,
+  modeKnown,
+  pilotMode,
+  health,
+}: {
+  hasToken: boolean
+  modeKnown: boolean
+  pilotMode: boolean
+  health: { isPending: boolean; isError: boolean; error: unknown; status?: string; butler?: string }
+}): string {
+  if (!hasToken) return 'not reported'
+  if (health.isPending) return 'checking…'
+  if (health.isError) {
+    return isAuthRequired(health.error) ? 'owner token required' : 'unreachable'
+  }
+  if (!modeKnown) return 'hosting mode not reported'
+  if (pilotMode) {
+    if (health.status === 'ok') return 'Pilot service hosts Butler'
+    if (health.status === 'starting') return 'Pilot service starting'
+    return 'Pilot service degraded'
+  }
+  return health.butler ?? 'not reported'
+}
+
 export function DashboardPage() {
   const scope = useScope()
   const token = useAuth((s) => s.ownerToken)
@@ -120,10 +157,53 @@ export function DashboardPage() {
     return [...unique.values()].sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))
   }, [forge.data, overview.data])
 
-  // A count is authoritative only when every contributing source succeeded.
-  const ownerComplete = Boolean(overview.data?.owner.available && overview.data?.tasks.available)
-  const attentionComplete = Boolean(token && !overview.error && !forge.error && ownerComplete)
+  // A count is authoritative only when every named attention source (owner
+  // snapshot, observed task ledger, recent Forge jobs) completed a successful
+  // read. A local subset is reported as "N shown", never rounded to a total,
+  // and a missing source is never converted to zero.
+  const attentionSources = useMemo<AttentionSource[]>(() => {
+    if (!token) return []
+    const snapshot = overview.data
+    const overviewReason = overview.error
+      ? failureLabel(overview.error)
+      : snapshot
+        ? null
+        : 'not loaded yet'
+    const ownerReason = overviewReason
+      ? overviewReason
+      : snapshot?.owner.available
+        ? null
+        : (snapshot?.owner.reason ?? 'not collected')
+    const tasksReason = overviewReason
+      ? overviewReason
+      : snapshot?.tasks.available
+        ? null
+        : (snapshot?.tasks.reason ?? 'not collected')
+    return [
+      {
+        label: 'Owner snapshot',
+        available: !overview.error && Boolean(snapshot?.owner.available),
+        reason: ownerReason,
+      },
+      {
+        label: 'Observed tasks',
+        available: !overview.error && Boolean(snapshot?.tasks.available),
+        reason: tasksReason,
+      },
+      {
+        label: 'Forge jobs',
+        available: Boolean(forge.data) && !forge.error,
+        reason: forge.error ? failureLabel(forge.error) : forge.data ? null : 'not loaded yet',
+      },
+    ]
+  }, [token, overview.data, overview.error, forge.data, forge.error])
+  const attentionComplete =
+    attentionSources.length > 0 && attentionSources.every((source) => source.available)
+  const unavailableSources = attentionSources.filter((source) => !source.available)
   const attentionLimited = Boolean(token && !attentionComplete)
+  // Items actually rendered below: error blocks take precedence over the list.
+  const shownAttention =
+    token && !overview.error && !forge.error && !overview.isPending ? attention : []
   const activeTasks = (tasks.data?.tasks ?? []).filter((task) =>
     ['RUNNING', 'ADMITTED'].includes(String(task.state).toUpperCase()),
   )
@@ -180,7 +260,20 @@ export function DashboardPage() {
         </div>
         <div>
           <div className="mc-meta">Butler</div>
-          <div className="text-sm text-text-1">{health.data?.butler ?? 'not reported'}</div>
+          <div className="text-sm text-text-1">
+            {butlerConnectionLabel({
+              hasToken: Boolean(token),
+              modeKnown: capabilities.data !== undefined,
+              pilotMode: capabilities.data?.mode === 'single_owner_pilot',
+              health: {
+                isPending: health.isPending,
+                isError: health.isError,
+                error: health.error,
+                status: health.data?.status,
+                butler: health.data?.butler,
+              },
+            })}
+          </div>
         </div>
         <div className="ml-auto flex items-center gap-2">
           <button type="button" className="mc-icon-btn" onClick={refresh} aria-label="Refresh dashboard">
@@ -193,16 +286,21 @@ export function DashboardPage() {
       <section className="mc-panel" data-testid="needs-attention" aria-label="Needs attention">
         <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
           <h2 className="mc-section-title mr-auto">Needs attention</h2>
-          {attentionComplete ? (
+          {!token ? (
+            <Badge tone="muted">Recent items</Badge>
+          ) : attentionComplete ? (
             <Badge tone={attention.length ? 'amber' : 'green'}>{attention.length} authoritative</Badge>
           ) : (
-            <Badge tone="muted">Recent items</Badge>
+            <Badge tone="muted">{shownAttention.length} shown</Badge>
           )}
         </div>
         {attentionLimited ? (
           <div className="border-b border-line px-5 py-3">
             <Notice tone="warning">
-              A contributing source is unavailable or limited, so no complete attention count is shown.{' '}
+              Showing {shownAttention.length} attention item{shownAttention.length === 1 ? '' : 's'} from
+              the sources that responded. Scope: owner task snapshot, observed task ledger, recent
+              Forge jobs. No total is claimed while these sources are unavailable:{' '}
+              {unavailableSources.map((source) => `${source.label} (${source.reason})`).join('; ')}.{' '}
               <Link className="mc-link" to="/tasks">Tasks</Link> · <Link className="mc-link" to="/forge">Forge</Link> ·{' '}
               <Link className="mc-link" to="/observability">Observability</Link>
             </Notice>
@@ -223,7 +321,18 @@ export function DashboardPage() {
         ) : overview.isPending ? (
           <LoadingBlock label="Loading attention items…" />
         ) : attention.length === 0 ? (
-          <EmptyState title="No attention items reported" detail="Uncertainty, blocked work, pending decisions and failures appear here when a source reports them." />
+          <EmptyState
+            title={
+              attentionComplete
+                ? 'No attention items reported'
+                : 'No attention items from the sources that responded'
+            }
+            detail={
+              attentionComplete
+                ? 'Uncertainty, blocked work, pending decisions and failures appear here when a source reports them.'
+                : `Not a zero total: ${unavailableSources.map((source) => source.label).join(', ')} unavailable.`
+            }
+          />
         ) : (
           <ul className="divide-y divide-line">
             {attention.map((item) => (

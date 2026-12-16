@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { gotoMC } from './helpers.js'
+import { watchConsole } from './helpers.js'
 
 const OWNER_TOKEN = process.env.AGENCY_OWNER_TOKEN ?? 'e2e-owner-token'
 
@@ -497,4 +498,184 @@ test('DENIED turns render plain-English notices, never the raw error code', asyn
   // Raw codes are title/aria material only, never primary visible text.
   await expect(window.getByText('quota', { exact: true })).toHaveCount(0)
   await expect(window.getByText('provider_error', { exact: true })).toHaveCount(0)
+})
+
+test('a calculator receipt renders as a typed card, never the stored prompt', async ({ page }) => {
+  const consoleErrors = watchConsole(page)
+  const title = `E2E calc ${uniqueId()}`
+  const threadId = await createThreadViaApi(page, title)
+  await signIn(page)
+
+  const prompt =
+    '[agency:calculator.v1]\nexpression=2+3\nReturn only the base-10 integer result, without prose or markup.'
+  const stalePrompt =
+    '[agency:calculator.v1]\nexpression=9+9\nReturn only the base-10 integer result, without prose or markup.'
+  const receipt = {
+    schema_version: 'calculator.v1',
+    method: 'bounded_integer_arithmetic/v1',
+    task_id: 'calc-task-1',
+    request_id: 'calc-request-1',
+    thread_id: threadId,
+    expression: '2+3',
+    criteria_sha256: 'a'.repeat(64),
+    output_sha256: 'b'.repeat(64),
+    status: 'passed',
+    reason: 'matches',
+    expected: '5',
+    observed: '5',
+  }
+  await page.route('**/api/pilot/threads/*/messages*', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    return route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        next_cursor: null,
+        messages: [
+          {
+            id: 'calc-owner-1',
+            thread_id: threadId,
+            role: 'user',
+            content: prompt,
+            author_kind: 'owner',
+            task_id: 'calc-task-1',
+            created_at: '2026-12-15T00:00:00Z',
+          },
+          {
+            id: 'calc-owner-stale',
+            thread_id: threadId,
+            role: 'user',
+            content: stalePrompt,
+            author_kind: 'owner',
+            task_id: 'stale-task-2',
+            created_at: '2026-12-15T00:00:01Z',
+          },
+        ],
+      }),
+    })
+  })
+  await page.route('**/api/pilot/tasks/**', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const url = route.request().url()
+    if (!url.endsWith('/verification')) return route.continue()
+    const taskId = decodeURIComponent(url.split('/tasks/')[1]?.replace(/\/verification$/, '') ?? '')
+    const body =
+      taskId === 'calc-task-1'
+        ? {
+            task_id: taskId,
+            request_id: 'calc-request-1',
+            thread_id: threadId,
+            execution_state: 'completed',
+            receipt,
+            reason: 'available',
+          }
+        : {
+            task_id: taskId,
+            request_id: 'stale-request-2',
+            thread_id: threadId,
+            execution_state: 'completed',
+            // A late receipt bound to another task must never fill this card.
+            receipt,
+            reason: 'available',
+          }
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) })
+  })
+
+  await page.locator(T.launcher).click()
+  await selectThreadInButler(page, title)
+  const transcript = page.locator(T.window).locator(T.transcript)
+  const card = transcript.getByTestId('calculation-card')
+  await expect(card).toHaveCount(1)
+  await expect(card).toContainText('2+3')
+  await expect(card).toContainText('Passed')
+  await expect(card).toContainText('Expected')
+  // The internal prompt is debugging material behind a closed disclosure.
+  await expect(card.locator('details pre')).toBeHidden()
+  // The same-looking marker with only a stale receipt stays a plain message.
+  await expect(transcript.locator('p').filter({ hasText: 'expression=9+9' })).toBeVisible()
+  await expect(transcript.locator('p').filter({ hasText: 'expression=2+3' })).toHaveCount(0)
+  consoleErrors.assertClean()
+})
+
+test('owner bubbles are attributed to their author, never to a handler', async ({ page }) => {
+  const consoleErrors = watchConsole(page)
+  const title = `E2E attribution ${uniqueId()}`
+  const threadId = await createThreadViaApi(page, title)
+  await signIn(page)
+
+  await page.route('**/api/pilot/threads/*/messages*', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    return route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        next_cursor: null,
+        messages: [
+          {
+            id: 'attr-owner-1',
+            thread_id: threadId,
+            role: 'user',
+            content: 'who handled this?',
+            author_kind: 'owner',
+            task_id: 'attr-task-1',
+            created_at: '2026-12-15T00:00:00Z',
+          },
+          {
+            id: 'attr-assistant-1',
+            thread_id: threadId,
+            role: 'assistant',
+            content: 'the butler answered',
+            author_kind: 'butler',
+            task_id: 'attr-task-1',
+            executor_kind: 'butler',
+            created_at: '2026-12-15T00:00:00Z',
+          },
+        ],
+      }),
+    })
+  })
+  await page.route('**/api/pilot/tasks/*', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const url = route.request().url()
+    if (url.endsWith('/verification')) {
+      return route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          task_id: 'attr-task-1',
+          request_id: 'attr-request-1',
+          thread_id: threadId,
+          execution_state: 'completed',
+          receipt: null,
+          reason: 'not_requested',
+        }),
+      })
+    }
+    return route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        request_id: 'attr-request-1',
+        task_id: 'attr-task-1',
+        thread_id: threadId,
+        state: 'COMPLETED',
+        replayed: false,
+        cancel_requested: false,
+        response: 'the butler answered',
+        assessment: null,
+        error_code: null,
+        uncertain: false,
+        usage: { model_attempts: 1, tool_attempts: 0 },
+        created_at: '2026-12-15T00:00:00Z',
+        updated_at: '2026-12-15T00:00:00Z',
+      }),
+    })
+  })
+
+  await page.locator(T.launcher).click()
+  await selectThreadInButler(page, title)
+  const transcript = page.locator(T.window).locator(T.transcript)
+  const ownerBubble = transcript.getByRole('article', { name: 'Message from Owner' })
+  await expect(ownerBubble).toBeVisible()
+  await expect(ownerBubble.getByText(/^Handled by:/)).toHaveCount(0)
+
+  const agentBubble = transcript.getByRole('article').filter({ hasText: 'the butler answered' })
+  await expect(agentBubble.getByText(/^Handled by:/)).toHaveCount(1)
+  consoleErrors.assertClean()
 })

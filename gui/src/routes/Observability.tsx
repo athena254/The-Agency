@@ -139,13 +139,13 @@ function Section({
 }) {
   return (
     <Panel variant="padded" className="flex flex-col">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
-          <Icon size={14} className="text-text-3" /> {title}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold text-text-1">
+          <Icon size={14} className="flex-none text-text-3" /> {title}
         </h3>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {action}
-          <span className="mc-meta">{endpoint}</span>
+          <span className="mc-meta min-w-0 [overflow-wrap:anywhere]" title={endpoint}>{endpoint}</span>
           {state.kind === 'ready' ? <Chip tone="green">available</Chip> : null}
           {state.kind === 'loading' ? <Chip tone="muted">loading</Chip> : null}
           {state.kind === 'error' ? <Chip tone="red">error</Chip> : null}
@@ -555,7 +555,7 @@ export function ObservabilityPage() {
         </button>
       </div>
 
-      <Panel as="div" variant="section" className="flex items-start gap-3">
+      <Panel as="div" variant="section" className="flex flex-wrap items-start gap-3">
         <AlertTriangle size={15} className="mt-0.5 flex-none text-amber" />
         <div className="min-w-0 text-xs leading-relaxed text-text-3">
           <span className="text-text-1">Read-only local snapshot.</span> Peer authority is
@@ -564,7 +564,7 @@ export function ObservabilityPage() {
           are the local legacy heuristic&apos;s estimate over local findings; memory text
           is the local store&apos;s own.
         </div>
-        <div className="ml-auto flex flex-none flex-wrap items-center justify-end gap-1.5">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
           <Chip tone="amber">read_only</Chip>
           <Chip tone="muted">peer authority unavailable</Chip>
           <Chip tone="muted">write_controls false</Chip>

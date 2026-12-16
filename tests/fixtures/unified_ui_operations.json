@@ -1,0 +1,875 @@
+[
+  {
+    "method": "POST",
+    "normalized_path": "/api/agent-intake/v1/workspaces/{workspace_id}/requests",
+    "access": "machine",
+    "ui_destination": null,
+    "exclusion_reason": "machine identity - never exposed to owner UI",
+    "client": null,
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/agent-intake/v1/workspaces/{workspace_id}/requests/{receipt_id}",
+    "access": "machine",
+    "ui_destination": null,
+    "exclusion_reason": "machine identity - never exposed to owner UI",
+    "client": null,
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/agent-intake/v1/workspaces/{workspace_id}/requests/{receipt_id}/cancel",
+    "access": "machine",
+    "ui_destination": null,
+    "exclusion_reason": "machine identity - never exposed to owner UI",
+    "client": null,
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/agents",
+    "access": "bootstrap",
+    "ui_destination": "Session and runtime",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:fetchAgentCandidates",
+    "test": "gui/e2e/unified-core.spec.ts::a Butler message stays one durable thread and task across Pilot and Mission Control"
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/chat",
+    "access": "prototype_only",
+    "ui_destination": null,
+    "exclusion_reason": "owner-pilot mode disables this route",
+    "client": "gui/src/routes/Ide.tsx:IdePage",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/health",
+    "access": "bootstrap",
+    "ui_destination": "Session and runtime",
+    "exclusion_reason": null,
+    "client": "gui/src/api/client.ts:api.get",
+    "test": "gui/e2e/unified-core.spec.ts::a Butler message stays one durable thread and task across Pilot and Mission Control"
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/agent-connections",
+    "access": "owner_bearer",
+    "ui_destination": "Settings → Connections",
+    "exclusion_reason": null,
+    "client": "gui/src/api/agentConnections.ts:fetchAgentConnections",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/agent-connections",
+    "access": "owner_bearer",
+    "ui_destination": "Settings → Connections",
+    "exclusion_reason": null,
+    "client": "gui/src/api/agentConnections.ts:createAgentConnection",
+    "test": null
+  },
+  {
+    "method": "DELETE",
+    "normalized_path": "/api/pilot/agent-connections/{connection_id}",
+    "access": "owner_bearer",
+    "ui_destination": "Settings → Connections",
+    "exclusion_reason": null,
+    "client": "gui/src/api/agentConnections.ts:revokeAgentConnection",
+    "test": null
+  },
+  {
+    "method": "PATCH",
+    "normalized_path": "/api/pilot/agent-connections/{connection_id}",
+    "access": "owner_bearer",
+    "ui_destination": "Settings → Connections",
+    "exclusion_reason": null,
+    "client": "gui/src/api/agentConnections.ts:updateAgentConnection",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/agents",
+    "access": "owner_bearer",
+    "ui_destination": "People → Agents",
+    "exclusion_reason": null,
+    "client": "gui/src/routes/Agents.tsx:AgentsPage",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/agents/{agent_id}/capabilities",
+    "access": "owner_bearer",
+    "ui_destination": "People → Agents",
+    "exclusion_reason": null,
+    "client": "gui/src/api/agentCapabilities.ts:fetchAgentCapabilities",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/calculator-tasks",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": null,
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/calendar",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Schedule",
+    "exclusion_reason": null,
+    "client": "gui/src/api/calendar.ts:fetchCalendar",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/calendar/events",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Schedule",
+    "exclusion_reason": null,
+    "client": "gui/src/api/calendar.ts:createCalendarEvent",
+    "test": null
+  },
+  {
+    "method": "DELETE",
+    "normalized_path": "/api/pilot/calendar/events/{event_id}",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Schedule",
+    "exclusion_reason": null,
+    "client": "gui/src/api/calendar.ts:deleteCalendarEvent",
+    "test": null
+  },
+  {
+    "method": "PATCH",
+    "normalized_path": "/api/pilot/calendar/events/{event_id}",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Schedule",
+    "exclusion_reason": null,
+    "client": "gui/src/api/calendar.ts:updateCalendarEvent",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/capabilities",
+    "access": "owner_bearer",
+    "ui_destination": "Session and access",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:fetchCapabilities",
+    "test": "gui/e2e/unified-core.spec.ts::a Butler message stays one durable thread and task across Pilot and Mission Control"
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/channels/threads",
+    "access": "owner_bearer",
+    "ui_destination": "Conversation → Channels",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:fetchChannelThreads",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/channels/threads/{shared_thread_id}/messages",
+    "access": "owner_bearer",
+    "ui_destination": "Conversation → Channels",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:fetchChannelMessages",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/channels/threads/{shared_thread_id}/relay",
+    "access": "owner_bearer",
+    "ui_destination": "Conversation → Channels",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:relayChannelMessage",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/coding-status",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Sandbox",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:fetchCodingStatus",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/coding-tasks",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Sandbox",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:submitCodingTask",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/coding-tasks/{task_id}",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Sandbox",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:fetchCodingReceipt",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/forge/dispatch",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Jobs",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:fetchForgeDispatch",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/forge/dispatch",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Jobs",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:dispatchForgeJob",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/forge/evidence/{evidence_id}",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Review and delivery",
+    "exclusion_reason": null,
+    "client": "gui/src/api/forgeRecords.ts:fetchForgeEvidence",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/forge/jobs",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Review and delivery",
+    "exclusion_reason": null,
+    "client": "gui/src/api/forgeRecords.ts:fetchForgeJobHistory",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/forge/jobs",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Jobs",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:submitForgeJob",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/forge/jobs/{job_id}",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Jobs",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:fetchForgeJob",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/forge/jobs/{job_id}/approval",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Review and delivery",
+    "exclusion_reason": null,
+    "client": "gui/src/api/forgeRecords.ts:fetchForgeApprovalReceipt",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/forge/jobs/{job_id}/attempts/{attempt}",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Review and delivery",
+    "exclusion_reason": null,
+    "client": "gui/src/api/forgeRecords.ts:fetchForgeAttemptRecord",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/forge/jobs/{job_id}/attempts/{attempt}/repository-map",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Review and delivery",
+    "exclusion_reason": null,
+    "client": "gui/src/api/forgeRecords.ts:fetchForgeRepositoryMap",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/forge/jobs/{job_id}/delivery",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Review and delivery",
+    "exclusion_reason": null,
+    "client": "gui/src/api/forgeRecords.ts:fetchForgeDeliveryReceipt",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/forge/metrics",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Jobs",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:fetchForgeMetrics",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/forge/status",
+    "access": "owner_bearer",
+    "ui_destination": "Build → Jobs",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:fetchForgeStatus",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/incoming",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Incoming",
+    "exclusion_reason": null,
+    "client": "gui/src/api/intake.ts:fetchIncoming",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/incoming/{receipt_id}/decision",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Incoming",
+    "exclusion_reason": null,
+    "client": "gui/src/api/intake.ts:decideIncoming",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/inventories/blueprints",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Registry",
+    "exclusion_reason": null,
+    "client": "gui/src/api/inventories.ts:fetchInventory",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/inventories/prompts",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Registry",
+    "exclusion_reason": null,
+    "client": "gui/src/api/inventories.ts:fetchInventory",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/inventories/workflows",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Registry",
+    "exclusion_reason": null,
+    "client": "gui/src/api/inventories.ts:fetchInventory",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/memory/exports",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Memory",
+    "exclusion_reason": null,
+    "client": "gui/src/api/memory.ts:exportMemory",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/memory/health",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Memory",
+    "exclusion_reason": null,
+    "client": "gui/src/api/memory.ts:memoryHealth",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/memory/imports/apply",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Memory",
+    "exclusion_reason": null,
+    "client": "gui/src/api/memory.ts:applyImport",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/memory/imports/preview",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Memory",
+    "exclusion_reason": null,
+    "client": "gui/src/api/memory.ts:previewImport",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/memory/proposals",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Memory",
+    "exclusion_reason": null,
+    "client": "gui/src/api/memory.ts:proposeMemory",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/memory/records/{record_id}",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Memory",
+    "exclusion_reason": null,
+    "client": "gui/src/api/memory.ts:getMemoryRecord",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/memory/records/{record_id}/approve",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Memory",
+    "exclusion_reason": null,
+    "client": "gui/src/api/memory.ts:mutateMemory",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/memory/records/{record_id}/markdown",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Memory",
+    "exclusion_reason": null,
+    "client": "gui/src/api/memory.ts:fetchMemoryMarkdown",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/memory/records/{record_id}/revise",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Memory",
+    "exclusion_reason": null,
+    "client": "gui/src/api/memory.ts:mutateMemory",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/memory/records/{record_id}/withdraw",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Memory",
+    "exclusion_reason": null,
+    "client": "gui/src/api/memory.ts:mutateMemory",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/memory/search",
+    "access": "owner_bearer",
+    "ui_destination": "Library → Memory",
+    "exclusion_reason": null,
+    "client": "gui/src/api/memory.ts:searchMemory",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/observe/agents",
+    "access": "owner_bearer",
+    "ui_destination": "System → Diagnostics",
+    "exclusion_reason": null,
+    "client": "gui/src/api/observe.ts:fetchObserveAgents",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/observe/audit",
+    "access": "owner_bearer",
+    "ui_destination": "System → Diagnostics",
+    "exclusion_reason": null,
+    "client": "gui/src/api/observe.ts:fetchObserveAudit",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/observe/evidence",
+    "access": "owner_bearer",
+    "ui_destination": "System → Diagnostics",
+    "exclusion_reason": null,
+    "client": "gui/src/api/observe.ts:fetchObserveEvidence",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/observe/memories",
+    "access": "owner_bearer",
+    "ui_destination": "System → Diagnostics",
+    "exclusion_reason": null,
+    "client": "gui/src/api/observe.ts:fetchObserveMemories",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/observe/overview",
+    "access": "owner_bearer",
+    "ui_destination": "System → Diagnostics",
+    "exclusion_reason": null,
+    "client": "gui/src/api/observe.ts:fetchObserveOverview",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/observe/owner",
+    "access": "owner_bearer",
+    "ui_destination": "System → Diagnostics",
+    "exclusion_reason": null,
+    "client": "gui/src/api/observe.ts:fetchObserveOwner",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/observe/runtime",
+    "access": "owner_bearer",
+    "ui_destination": "System → Diagnostics",
+    "exclusion_reason": null,
+    "client": "gui/src/api/observe.ts:fetchObserveRuntime",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/observe/skills",
+    "access": "owner_bearer",
+    "ui_destination": "System → Diagnostics",
+    "exclusion_reason": null,
+    "client": "gui/src/api/observe.ts:fetchObserveSkills",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/observe/status",
+    "access": "owner_bearer",
+    "ui_destination": "System → Diagnostics",
+    "exclusion_reason": null,
+    "client": null,
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/observe/tasks",
+    "access": "owner_bearer",
+    "ui_destination": "System → Diagnostics",
+    "exclusion_reason": null,
+    "client": "gui/src/api/observe.ts:fetchObserveTasks",
+    "test": "gui/e2e/unified-core.spec.ts::a Butler message stays one durable thread and task across Pilot and Mission Control"
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/observe/tools",
+    "access": "owner_bearer",
+    "ui_destination": "System → Diagnostics",
+    "exclusion_reason": null,
+    "client": "gui/src/api/observe.ts:fetchObserveTools",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/planning-items",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Plans",
+    "exclusion_reason": null,
+    "client": "gui/src/api/planning.ts:fetchPlanningItems",
+    "test": "gui/e2e/unified-core.spec.ts::a Butler message stays one durable thread and task across Pilot and Mission Control"
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/planning-items",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Plans",
+    "exclusion_reason": null,
+    "client": "gui/src/api/planning.ts:createPlanningItem",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/planning-items/{item_id}",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Plans",
+    "exclusion_reason": null,
+    "client": "gui/src/api/planning.ts:fetchPlanningItem",
+    "test": null
+  },
+  {
+    "method": "PATCH",
+    "normalized_path": "/api/pilot/planning-items/{item_id}",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Plans",
+    "exclusion_reason": null,
+    "client": "gui/src/api/planning.ts:updatePlanningItem",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/spending",
+    "access": "owner_bearer",
+    "ui_destination": "Usage",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:fetchSpending",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/tasks",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:fetchTasks",
+    "test": "gui/e2e/unified-core.spec.ts::a Butler message stays one durable thread and task across Pilot and Mission Control"
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/tasks",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:submitTurn",
+    "test": "gui/e2e/unified-core.spec.ts::a Butler message stays one durable thread and task across Pilot and Mission Control"
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/tasks/{task_id}",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:fetchTask",
+    "test": "gui/e2e/unified-core.spec.ts::a Butler message stays one durable thread and task across Pilot and Mission Control"
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/tasks/{task_id}/cancel",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:cancelTask",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/tasks/{task_id}/verification",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:fetchVerification",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/threads",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:fetchThreadPage",
+    "test": "gui/e2e/unified-core.spec.ts::a Butler message stays one durable thread and task across Pilot and Mission Control"
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/threads",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:createConversation",
+    "test": "gui/e2e/unified-core.spec.ts::a Butler message stays one durable thread and task across Pilot and Mission Control"
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/threads/{thread_id}/messages",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:fetchMessagePage",
+    "test": "gui/e2e/unified-core.spec.ts::a Butler message stays one durable thread and task across Pilot and Mission Control"
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/threads/{thread_id}/runs",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": "gui/src/components/Butler/queries.ts:useRuns",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/threads/{thread_id}/runs",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:startCollaborationRun",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/threads/{thread_id}/runs/{run_id}",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:fetchRunDetail",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/pilot/threads/{thread_id}/runs/{run_id}/cancel",
+    "access": "owner_bearer",
+    "ui_destination": "Work → Conversation and receipt",
+    "exclusion_reason": null,
+    "client": "gui/src/components/Butler/queries.ts:cancelRun",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/pilot/tool-status",
+    "access": "owner_bearer",
+    "ui_destination": "System → Tools",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:fetchToolStatus",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/session",
+    "access": "bootstrap",
+    "ui_destination": "Session and runtime",
+    "exclusion_reason": null,
+    "client": "gui/src/api/pilot.ts:useCsrf",
+    "test": "gui/e2e/unified-core.spec.ts::a Butler message stays one durable thread and task across Pilot and Mission Control"
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/workspaces",
+    "access": "human_workspace",
+    "ui_destination": "Workspace → Access",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:fetchWorkspaceDirectory",
+    "test": null
+  },
+  {
+    "method": "DELETE",
+    "normalized_path": "/api/workspaces/session",
+    "access": "human_workspace",
+    "ui_destination": "Workspace → Access",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:signOutHuman",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/workspaces/session",
+    "access": "human_workspace",
+    "ui_destination": "Workspace → Access",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:signInHuman",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/workspaces/{workspace_id}",
+    "access": "human_workspace",
+    "ui_destination": "Workspace → Access",
+    "exclusion_reason": null,
+    "client": null,
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/workspaces/{workspace_id}/context",
+    "access": "human_workspace",
+    "ui_destination": "Workspace → Access",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:fetchWorkspaceContext",
+    "test": null
+  },
+  {
+    "method": "DELETE",
+    "normalized_path": "/api/workspaces/{workspace_id}/members",
+    "access": "human_workspace",
+    "ui_destination": "Workspace → Access",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:removeWorkspaceMember",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/workspaces/{workspace_id}/members",
+    "access": "human_workspace",
+    "ui_destination": "Workspace → Access",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:fetchWorkspaceMembers",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/workspaces/{workspace_id}/members",
+    "access": "human_workspace",
+    "ui_destination": "Workspace → Access",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:addWorkspaceMember",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/workspaces/{workspace_id}/resources",
+    "access": "human_workspace",
+    "ui_destination": "Workspace → Access",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:fetchWorkspaceResources",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/workspaces/{workspace_id}/resources/{kind}/{resource_id}",
+    "access": "human_workspace",
+    "ui_destination": "Workspace → Access",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:fetchWorkspaceResource",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/api/workspaces/{workspace_id}/shares",
+    "access": "human_workspace",
+    "ui_destination": "Workspace → Access",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:fetchWorkspaceShares",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/api/workspaces/{workspace_id}/shares",
+    "access": "human_workspace",
+    "ui_destination": "Workspace → Access",
+    "exclusion_reason": null,
+    "client": "gui/src/api/conversation.ts:setThreadVisibility",
+    "test": null
+  },
+  {
+    "method": "POST",
+    "normalized_path": "/v1/governance/ballot",
+    "access": "owner_bearer",
+    "ui_destination": "Decisions → Governance",
+    "exclusion_reason": null,
+    "client": "gui/src/api/governance.ts:submitBallot",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/v1/governance/proposals",
+    "access": "owner_bearer",
+    "ui_destination": "Decisions → Governance",
+    "exclusion_reason": null,
+    "client": "gui/src/api/governance.ts:loadProposals",
+    "test": null
+  },
+  {
+    "method": "GET",
+    "normalized_path": "/v1/governance/proposals/{proposal_id}/decision",
+    "access": "owner_bearer",
+    "ui_destination": "Decisions → Governance",
+    "exclusion_reason": null,
+    "client": null,
+    "test": null
+  }
+]

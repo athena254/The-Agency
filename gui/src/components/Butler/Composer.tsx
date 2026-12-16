@@ -1,7 +1,7 @@
 /* Recipient-aware composer: stable IDs, IME-safe Enter, recoverable sends. */
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQueryClient, type Query } from '@tanstack/react-query'
 import { AlertTriangle, CornerUpLeft, Send } from 'lucide-react'
 import {
   availabilityReason,
@@ -10,7 +10,13 @@ import {
   submitTurn,
   type ConversationThread,
 } from '../../api/conversation'
-import { fetchTask, isPilotAuthFailure, pilotErrorMessage, useCsrf } from '../../api/pilot'
+import {
+  fetchTask,
+  isPilotAuthFailure,
+  pilotErrorMessage,
+  useCsrf,
+  type OwnerTaskView,
+} from '../../api/pilot'
 import { PilotError, useAuth } from '../../stores/auth'
 import { draftKey, useButler, type PendingSubmission } from '../../stores/butler'
 import { scopeKey, useScope } from './queries'
@@ -93,7 +99,12 @@ export function Composer({
         queryKey: scopeKey(scope, 'pilot-task', taskId),
         queryFn: ({ signal }: { signal: AbortSignal }) => fetchTask(csrf, taskId, signal),
         enabled: Boolean(token && csrf),
-        refetchInterval: 2_000,
+        // A terminal task never changes again: stop the 2s poll immediately,
+        // even if the submission has not been removed yet.
+        refetchInterval: (query: Query<OwnerTaskView, Error, OwnerTaskView, readonly unknown[]>) => {
+          const state = query.state.data?.state
+          return state && SETTLED_TASK_STATES.has(state) ? false : 2_000
+        },
         refetchIntervalInBackground: false,
       }]
     }),
@@ -169,6 +180,9 @@ export function Composer({
         queryKey: scopeKey(scope, 'channel-messages', thread.shared_thread_id ?? null),
       })
       await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-tasks') })
+      // The run strip no longer polls while idle, so a run started by this
+      // send must be surfaced by invalidation.
+      await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'runs', thread.id) })
       onSent()
     } catch (err) {
       if (isPilotAuthFailure(err)) {
@@ -220,7 +234,10 @@ export function Composer({
         return
       }
       if (event.key === 'Escape') {
+        // Dismiss only the mention list: the Butler window listens for
+        // Escape on document, so the event must not leave this handler.
         event.preventDefault()
+        event.stopPropagation()
         setMentionDismissed(true)
         return
       }

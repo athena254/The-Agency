@@ -9,12 +9,19 @@ import {
   type AgentCandidate,
   type ConversationMessage,
 } from '../../api/conversation'
-import { fetchTask, useCsrf } from '../../api/pilot'
+import { fetchTask, fetchVerification, useCsrf, type VerificationView } from '../../api/pilot'
 import { useAuth } from '../../stores/auth'
 import { formatDateTime } from '../../lib/format'
 import { EmptyState, Notice } from '../ui'
 import { RunDetailPanel } from '../RunDetailPanel'
-import { authorOf, executorLabel, handoffLabel, turnFailureText } from './labels'
+import {
+  authorOf,
+  calculatorReceiptFor,
+  executorLabel,
+  handoffLabel,
+  turnFailureText,
+} from './labels'
+import { CalculationCard } from './CalculationCard'
 import { activeRun, cancelRun, scopeKey, useRuns, useScope } from './queries'
 
 /**
@@ -107,9 +114,9 @@ export function Transcript({
   agents,
   participants,
   threadId,
-  nextCursor,
-  loadingOlder,
-  onLoadOlder,
+  hasNewer,
+  loadingNewer,
+  onLoadNewer,
   onReply,
   ownSendToken,
   testId,
@@ -118,9 +125,9 @@ export function Transcript({
   agents: AgentCandidate[]
   participants: { id: string; name: string }[]
   threadId: string
-  nextCursor?: string | null
-  loadingOlder: boolean
-  onLoadOlder: () => void
+  hasNewer: boolean
+  loadingNewer: boolean
+  onLoadNewer: () => void
   onReply: (message: ConversationMessage) => void
   ownSendToken: number
   testId: string
@@ -133,12 +140,16 @@ export function Transcript({
   const [newCount, setNewCount] = useState(0)
 
   // Canonical IDs are the dedupe key; server rows are the only content source.
+  // The server writes a turn's owner row before its reply and pages forward in
+  // that same order, so first-seen order is the authoritative transcript order.
+  // Both rows of a turn share one created_at, and message IDs are random UUIDs:
+  // re-sorting by timestamp then ID can put the answer before the question.
   const rows = useMemo(() => {
     const unique = new Map<string, ConversationMessage>()
-    for (const message of messages) unique.set(message.id, message)
-    return [...unique.values()].sort((a, b) =>
-      (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.id.localeCompare(b.id),
-    )
+    for (const message of messages) {
+      if (!unique.has(message.id)) unique.set(message.id, message)
+    }
+    return [...unique.values()]
   }, [messages])
 
   // DENIED/FAILED state, response text and error_code live on the task view,
@@ -178,6 +189,43 @@ export function Transcript({
     return byId
   }, [taskIds, taskResults])
 
+  // A calculator task stores its internal prompt as the owner message. The
+  // linked task's typed verification receipt is the only card source; the
+  // message text is never parsed to decide what the card says. The canonical
+  // marker only decides whether a lookup is worth making - otherwise every
+  // owner task (non-calculator included) would fetch a verification that can
+  // legitimately 404 and pollute the console.
+  const ownerTaskIds = useMemo(
+    () => [
+      ...new Set(
+        rows
+          .filter(
+            (message) =>
+              message.task_id &&
+              message.content.startsWith('[agency:calculator.v1]') &&
+              authorOf(message, agents, participants).kind === 'owner',
+          )
+          .map((message) => message.task_id as string),
+      ),
+    ],
+    [rows, agents, participants],
+  )
+  const verificationResults = useQueries({
+    queries: ownerTaskIds.map((taskId) => ({
+      queryKey: scopeKey(scope, 'pilot-verification', taskId),
+      queryFn: () => fetchVerification(csrf, taskId),
+      enabled: Boolean(token && csrf),
+    })),
+  })
+  const verificationByTask = useMemo(() => {
+    const byTask = new Map<string, VerificationView>()
+    ownerTaskIds.forEach((taskId, index) => {
+      const data = verificationResults[index]?.data
+      if (data) byTask.set(taskId, data)
+    })
+    return byTask
+  }, [ownerTaskIds, verificationResults])
+
   useEffect(() => {
     const element = scroller.current
     if (!element) return
@@ -205,136 +253,158 @@ export function Transcript({
   return (
     <div className="relative flex min-h-0 flex-1 flex-col" data-testid={testId}>
       <RunStrip threadId={threadId} poll={participants.length >= 2} />
-      {newCount > 0 ? (
-        <button
-          type="button"
-          className="mc-btn mc-btn-primary absolute bottom-2 left-1/2 z-10 -translate-x-1/2 shadow-[var(--mc-shadow-overlay)]"
-          onClick={jumpToLatest}
+      <div className="relative min-h-0 flex-1">
+        {newCount > 0 ? (
+          <button
+            type="button"
+            className="mc-btn mc-btn-primary absolute bottom-2 left-1/2 z-10 -translate-x-1/2 shadow-[var(--mc-shadow-overlay)]"
+            onClick={jumpToLatest}
+          >
+            <ArrowDown size={13} aria-hidden="true" /> Jump to latest ({newCount} new)
+          </button>
+        ) : null}
+        <div
+          ref={scroller}
+          className="h-full overflow-y-auto px-3 py-3"
+          role="log"
+          aria-label="Conversation transcript"
+          tabIndex={0}
+          onScroll={(event) => {
+            const element = event.currentTarget
+            nearBottom.current =
+              element.scrollHeight - element.scrollTop - element.clientHeight < 80
+          }}
         >
-          <ArrowDown size={13} aria-hidden="true" /> Jump to latest ({newCount} new)
-        </button>
-      ) : null}
-      <div
-        ref={scroller}
-        className="min-h-0 flex-1 overflow-y-auto px-3 py-3"
-        role="log"
-        aria-label="Conversation transcript"
-        tabIndex={0}
-        onScroll={(event) => {
-          const element = event.currentTarget
-          nearBottom.current =
-            element.scrollHeight - element.scrollTop - element.clientHeight < 80
-        }}
-      >
-        {nextCursor ? (
-          <div className="mb-3 text-center">
-            <button
-              type="button"
-              className="mc-btn"
-              onClick={onLoadOlder}
-              disabled={loadingOlder}
-            >
-              {loadingOlder ? 'Loading…' : 'Load older messages'}
-            </button>
-            <p className="mc-caption mt-1">Showing a bounded loaded window.</p>
-          </div>
-        ) : null}
-
-        {rows.length === 0 ? (
-          <EmptyState
-            title="No messages yet"
-            detail="Send the first message below. Messages come from the owner's durable thread."
-          />
-        ) : (
-          <ol className="space-y-4">
-            {rows.map((message) => {
-              const author = authorOf(message, agents, participants)
-              const handoff = handoffLabel(message, agents, participants)
-              const reply = message.reply_to_message_id
-                ? rows.find((item) => item.id === message.reply_to_message_id)
-                : null
-              const targetNames = (message.target_agent_ids ?? [])
-                .map((id) => agents.find((agent) => agent.id === id)?.name ?? participants.find((p) => p.id === id)?.name ?? id)
-                .join(', ')
-              const turn = message as TurnMessage
-              const fetchedTask = message.task_id ? taskById.get(message.task_id) : undefined
-              const turnState = (inlineTaskState(message) ?? fetchedTask?.state ?? '').toUpperCase()
-              const failedTurn =
-                author.kind !== 'owner' && (turnState === 'DENIED' || turnState === 'FAILED')
-              const failureText = failedTurn
-                ? turnFailureText({
-                    response: turn.response ?? fetchedTask?.response,
-                    error_code: turn.error_code ?? fetchedTask?.error_code,
-                  })
-                : null
-              const failureCode = turn.error_code ?? fetchedTask?.error_code ?? null
-              return (
-                <li key={message.id}>
-                  <article className="rounded-control border border-line bg-ink-1 px-3 py-2" aria-label={`Message from ${author.label}`}>
-                    <div className="flex flex-wrap items-baseline gap-2">
-                      <span className="text-xs font-semibold text-text-1">{author.label}</span>
-                      <span
-                        className="mc-value mc-text-2xs text-text-3"
-                        title={message.created_at}
-                      >
-                        {formatDateTime(message.created_at ?? null, true)}
-                      </span>
-                      <button
-                        type="button"
-                        className="mc-link ml-auto mc-text-xs"
-                        onClick={() => onReply(message)}
-                      >
-                        <CornerUpLeft size={11} className="inline" aria-hidden="true" /> Reply
-                      </button>
-                    </div>
-                    {reply ? (
-                      <p className="mc-caption mt-1 truncate">
-                        Replying to {authorOf(reply, agents, participants).label}:{' '}
-                        {reply.content.slice(0, 120)}
-                      </p>
-                    ) : null}
-                    {targetNames ? (
-                      <p className="mc-caption mt-1">To: {targetNames}</p>
-                    ) : null}
-                    <p className="mc-caption mt-1">Handled by: {executorLabel(message, agents, participants)}</p>
-                    <p className="mt-1 whitespace-pre-wrap break-words text-sm text-text-1">
-                      {message.content}
-                    </p>
-                    {failureText ? (
-                      <div
-                        className="mt-2"
-                        data-testid="turn-failure-notice"
-                        title={failureCode ? `Error code: ${failureCode}` : undefined}
-                      >
-                        <Notice tone="danger">
-                          <AlertTriangle size={14} className="mt-0.5 flex-none" aria-hidden="true" />
-                          <span>{failureText}</span>
-                        </Notice>
+          {rows.length === 0 ? (
+            <EmptyState
+              title="No messages yet"
+              detail="Send the first message below. Messages come from the owner's durable thread."
+            />
+          ) : (
+            <ol className="space-y-4">
+              {rows.map((message) => {
+                const author = authorOf(message, agents, participants)
+                const handoff = handoffLabel(message, agents, participants)
+                const reply = message.reply_to_message_id
+                  ? rows.find((item) => item.id === message.reply_to_message_id)
+                  : null
+                const targetNames = (message.target_agent_ids ?? [])
+                  .map((id) => agents.find((agent) => agent.id === id)?.name ?? participants.find((p) => p.id === id)?.name ?? id)
+                  .join(', ')
+                const turn = message as TurnMessage
+                const fetchedTask = message.task_id ? taskById.get(message.task_id) : undefined
+                const turnState = (inlineTaskState(message) ?? fetchedTask?.state ?? '').toUpperCase()
+                const failedTurn =
+                  author.kind !== 'owner' && (turnState === 'DENIED' || turnState === 'FAILED')
+                const failureText = failedTurn
+                  ? turnFailureText({
+                      response: turn.response ?? fetchedTask?.response,
+                      error_code: turn.error_code ?? fetchedTask?.error_code,
+                    })
+                  : null
+                const failureCode = turn.error_code ?? fetchedTask?.error_code ?? null
+                const verification = message.task_id
+                  ? verificationByTask.get(message.task_id)
+                  : undefined
+                const receipt =
+                  author.kind === 'owner'
+                    ? calculatorReceiptFor(verification, message.task_id)
+                    : null
+                return (
+                  <li key={message.id}>
+                    <article className="rounded-control border border-line bg-ink-1 px-3 py-2" aria-label={`Message from ${author.label}`}>
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="text-xs font-semibold text-text-1">{author.label}</span>
+                        <span
+                          className="mc-value mc-text-2xs text-text-3"
+                          title={message.created_at}
+                        >
+                          {formatDateTime(message.created_at ?? null, true)}
+                        </span>
+                        <button
+                          type="button"
+                          className="mc-link ml-auto mc-text-xs"
+                          onClick={() => onReply(message)}
+                        >
+                          <CornerUpLeft size={11} className="inline" aria-hidden="true" /> Reply
+                        </button>
                       </div>
-                    ) : null}
-                    {handoff ? (
-                      <div className="mc-panel mt-2 flex flex-wrap items-center gap-2 px-2 py-1.5">
-                        <span className="mc-meta">{handoff}</span>
-                        {message.task_id ? (
-                          <Link
-                            className="mc-link mc-text-xs"
-                            to={`/tasks?task=${encodeURIComponent(message.task_id)}`}
-                          >
-                            View run
-                          </Link>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </article>
-                </li>
-              )
-            })}
-          </ol>
-        )}
-        {rows.length > 0 && !nextCursor ? (
-          <p className="mc-caption mt-4 text-center">Full loaded transcript</p>
-        ) : null}
+                      {reply ? (
+                        <p className="mc-caption mt-1 truncate">
+                          Replying to {authorOf(reply, agents, participants).label}:{' '}
+                          {reply.content.slice(0, 120)}
+                        </p>
+                      ) : null}
+                      {targetNames ? (
+                        <p className="mc-caption mt-1">To: {targetNames}</p>
+                      ) : null}
+                      {author.kind === 'agent' || author.kind === 'butler' ? (
+                        <p className="mc-caption mt-1">
+                          Handled by: {executorLabel(message, agents, participants)}
+                        </p>
+                      ) : null}
+                      {receipt ? (
+                        <CalculationCard
+                          receipt={receipt}
+                          executionState={verification?.execution_state ?? ''}
+                          rawContent={message.content}
+                        />
+                      ) : (
+                        <p className="mt-1 whitespace-pre-wrap break-words text-sm text-text-1">
+                          {message.content}
+                        </p>
+                      )}
+                      {failureText ? (
+                        <div
+                          className="mt-2"
+                          data-testid="turn-failure-notice"
+                          title={failureCode ? `Error code: ${failureCode}` : undefined}
+                        >
+                          <Notice tone="danger">
+                            <AlertTriangle size={14} className="mt-0.5 flex-none" aria-hidden="true" />
+                            <span>{failureText}</span>
+                          </Notice>
+                        </div>
+                      ) : null}
+                      {handoff ? (
+                        <div className="mc-panel mt-2 flex flex-wrap items-center gap-2 px-2 py-1.5">
+                          <span className="mc-meta">{handoff}</span>
+                          {message.task_id ? (
+                            <Link
+                              className="mc-link mc-text-xs"
+                              to={`/tasks?task=${encodeURIComponent(message.task_id)}`}
+                            >
+                              View run
+                            </Link>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </article>
+                  </li>
+                )
+              })}
+            </ol>
+          )}
+          {rows.length > 0 && !hasNewer ? (
+            <p className="mc-caption mt-4 text-center">Full loaded transcript</p>
+          ) : null}
+        </div>
       </div>
+      {hasNewer ? (
+        <div className="border-t border-line px-3 py-2 text-center">
+          <button
+            type="button"
+            className="mc-btn"
+            onClick={onLoadNewer}
+            disabled={loadingNewer}
+          >
+            {loadingNewer ? 'Loading…' : 'Load newer messages'}
+          </button>
+          <p className="mc-caption mt-1">
+            Showing a bounded window that starts at the oldest loaded messages.
+          </p>
+        </div>
+      ) : null}
     </div>
   )
 }

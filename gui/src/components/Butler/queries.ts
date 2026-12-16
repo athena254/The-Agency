@@ -92,8 +92,12 @@ export function useWorkspaceContext() {
   return query
 }
 
-/** Canonical owner-thread key for the conversation surface (shared by both surfaces). */
-export function useThreadPages(csrf: string | null, token: string | null) {
+/**
+ * Canonical owner-thread key for the conversation surface (shared by both surfaces).
+ * `active` gates the directory read and its 15s poll: a host that keeps the hook
+ * mounted while its surface is closed (the Butler window) passes false.
+ */
+export function useThreadPages(csrf: string | null, token: string | null, active = true) {
   const scope = useScope()
   return useInfiniteQuery({
     queryKey: scopeKey(scope, 'threads'),
@@ -101,8 +105,8 @@ export function useThreadPages(csrf: string | null, token: string | null) {
       fetchThreadPage(csrf, pageParam, scope.workspaceId, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
-    enabled: Boolean(token && csrf),
-    refetchInterval: 15_000,
+    enabled: Boolean(token && csrf && active),
+    refetchInterval: active ? 15_000 : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
@@ -212,12 +216,10 @@ export function useRuns(
         signal,
       }),
     enabled: Boolean(token && csrf && threadId),
+    // Poll only while a run is queued/running; an idle thread is refetched by
+    // invalidation (send/stop) or window focus/reconnect, never on a timer.
     refetchInterval: (query) =>
-      !poll
-        ? false
-        : (query.state.data as RunPage | undefined)?.runs.some(activeRun)
-          ? 2_000
-          : 500,
+      poll && (query.state.data as RunPage | undefined)?.runs.some(activeRun) ? 2_000 : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,

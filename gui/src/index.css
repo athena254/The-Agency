@@ -450,7 +450,9 @@
     background: var(--color-ink-1);
     border: 1px solid var(--color-line);
     border-radius: var(--radius-control);
-    white-space: nowrap;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .mc-notice {
@@ -479,8 +481,10 @@
   }
 
   .mc-notice-danger {
-    border-color: rgba(229, 100, 95, 0.3);
-    background: rgba(229, 100, 95, 0.1);
+    /* Derived from the token so the tint can never drift from --mc-danger
+       (the old hardcoded rgba was the pre-change red and failed AA). */
+    border-color: color-mix(in srgb, var(--mc-danger) 30%, transparent);
+    background: color-mix(in srgb, var(--mc-danger) 10%, transparent);
     color: var(--mc-danger);
   }
 

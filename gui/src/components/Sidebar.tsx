@@ -36,6 +36,10 @@ export interface NavItem {
   gate?: string
 }
 
+// Hand-maintained navigation. App.tsx's PAGES route table does NOT generate
+// this list (the comment there claiming one table drives both overstates the
+// coupling); keeping the two in sync is manual until U04 unifies navigation.
+// Every routed path in App.tsx PAGES must still appear here.
 const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: 'Work',
@@ -237,6 +241,14 @@ export function Topbar({
 }) {
   const token = useAuth((state) => state.ownerToken)
   const tokenVerified = useAuth((state) => state.tokenVerified)
+  const authLabel = tokenVerified
+    ? 'Owner token · verified'
+    : token
+      ? 'Owner token · unverified'
+      : 'No owner token'
+  // Below sm the full label does not fit, but the dot alone says nothing to
+  // sighted or screen-reader users, so a short text label is always shown.
+  const authShort = tokenVerified ? 'verified' : token ? 'unverified' : 'no token'
 
   return (
     <header className="flex items-center gap-3 border-b border-line bg-ink-1/80 px-4 py-3 backdrop-blur sm:px-6">
@@ -259,16 +271,11 @@ export function Topbar({
       <div className="flex flex-none items-center gap-2">
         <WorkspaceSelector />
         <span
-          className={`mc-status-dot ${tokenVerified ? 'bg-green' : 'bg-amber'}`}
+          className={`mc-status-dot flex-none ${tokenVerified ? 'bg-green' : 'bg-amber'}`}
           aria-hidden="true"
         />
-        <span className="mc-meta hidden sm:inline">
-          {tokenVerified
-            ? 'Owner token · verified'
-            : token
-              ? 'Owner token · unverified'
-              : 'No owner token'}
-        </span>
+        <span className="mc-meta hidden sm:inline">{authLabel}</span>
+        <span className="mc-meta sm:hidden" title={authLabel}>{authShort}</span>
       </div>
     </header>
   )

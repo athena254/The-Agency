@@ -21,6 +21,8 @@ export function ButlerHost() {
   const selectThread = useButler((s) => s.selectThread)
   const showDirectory = useButler((s) => s.showDirectory)
   const clearAll = useButler((s) => s.clearAll)
+  const announcement = useButler((s) => s.announcement)
+  const setAnnouncement = useButler((s) => s.setAnnouncement)
 
   const token = useAuth((s) => s.ownerToken)
   const csrf = useCsrf()
@@ -43,7 +45,17 @@ export function ButlerHost() {
     }
   }, [token, clearAll])
 
-  const threads = useThreadPages(csrf, token)
+  // Announce composer confirmations, then clear so an identical message can
+  // be announced again later. The live region below stays mounted always.
+  useEffect(() => {
+    if (!announcement) return
+    const timer = window.setTimeout(() => setAnnouncement(''), 4_000)
+    return () => window.clearTimeout(timer)
+  }, [announcement, setAnnouncement])
+
+  // Directory read + 15s poll only while the window is open; the Threads page
+  // mounts its own directory observer when it needs the same query.
+  const threads = useThreadPages(csrf, token, open)
   const all = (threads.data?.pages ?? []).flatMap((page) => page.threads ?? [])
   const thread: ConversationThread | null =
     view === 'thread' && selectedThreadId
@@ -188,6 +200,9 @@ export function ButlerHost() {
 
   return (
     <>
+      <div aria-live="polite" className="sr-only" data-testid="butler-announcement">
+        {announcement}
+      </div>
       <button
         ref={launcher}
         type="button"

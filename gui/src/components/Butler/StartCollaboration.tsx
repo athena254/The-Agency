@@ -1,6 +1,7 @@
 /* Bounded multi-agent run request for group threads (server-backed only). */
 
 import { useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Users } from 'lucide-react'
 import {
   availabilityReason,
@@ -11,6 +12,7 @@ import {
 import { useCsrf } from '../../api/pilot'
 import { useAuth } from '../../stores/auth'
 import { useModalDialog } from '../ui'
+import { scopeKey, useScope } from './queries'
 
 export function StartCollaboration({
   threadId,
@@ -21,6 +23,8 @@ export function StartCollaboration({
 }) {
   const token = useAuth((s) => s.ownerToken)
   const csrf = useCsrf()
+  const scope = useScope()
+  const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [goal, setGoal] = useState('')
   const [ids, setIds] = useState<string[]>(participants.map((p) => p.id))
@@ -50,6 +54,7 @@ export function StartCollaboration({
         initial_agent_ids: ids,
       })
       setResult(run)
+      void queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'runs', threadId) })
       setOpen(false)
     } catch (err) {
       setError(`Collaboration runs are unavailable: ${availabilityReason(err)}`)

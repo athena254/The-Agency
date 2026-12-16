@@ -147,16 +147,16 @@ export function Row({
   const content = children ?? value
   if (stacked) {
     return (
-      <div className="flex flex-col gap-1">
+      <div className="flex min-w-0 flex-col gap-1">
         <dt className="mc-label">{label}</dt>
-        <dd className="mc-value mc-text-xs text-text-1">{content}</dd>
+        <dd className="mc-value mc-text-xs text-text-1 [overflow-wrap:anywhere]">{content}</dd>
       </div>
     )
   }
   return (
-    <div className="flex items-center justify-between gap-3">
-      <dt className="mc-label">{label}</dt>
-      <dd className="mc-value mc-text-xs text-text-1">{content}</dd>
+    <div className="flex min-w-0 items-center justify-between gap-3">
+      <dt className="mc-label flex-none">{label}</dt>
+      <dd className="mc-value mc-text-xs min-w-0 text-text-1 [overflow-wrap:anywhere]">{content}</dd>
     </div>
   )
 }

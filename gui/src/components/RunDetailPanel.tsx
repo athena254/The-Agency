@@ -13,7 +13,7 @@ import {
   type RunSummary,
 } from '../api/conversation'
 import { formatDateTime } from '../lib/format'
-import { Badge, EmptyState, ErrorBlock, LoadingBlock, Row } from './ui'
+import { Badge, EmptyState, ErrorBlock, LoadingBlock, Row, useModalDialog } from './ui'
 
 function isActiveRun(state: string | undefined): boolean {
   const value = String(state ?? '').toLowerCase()
@@ -32,27 +32,19 @@ export function RunDetailPanel({
   onClose: () => void
 }) {
   const closeRef = useRef<HTMLButtonElement>(null)
-  const onCloseRef = useRef(onClose)
-  useEffect(() => {
-    onCloseRef.current = onClose
-  }, [onClose])
+  const dialogRef = useRef<HTMLDivElement>(null)
   const [run, setRun] = useState<RunSummary | null>(null)
   const [events, setEvents] = useState<RunEventView[]>([])
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
 
-  useEffect(() => {
-    const trigger = document.activeElement as HTMLElement | null
-    closeRef.current?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCloseRef.current()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      trigger?.focus()
-    }
-  }, [])
+  // Shared modal discipline: focus enters on Close, Tab stays inside, the
+  // background is inert, Escape closes, and focus returns to the trigger.
+  useModalDialog(dialogRef, {
+    active: true,
+    initialFocusRef: closeRef,
+    onEscape: onClose,
+  })
 
   useEffect(() => {
     let cancelled = false
@@ -104,8 +96,9 @@ export function RunDetailPanel({
 
   return (
     <div className="fixed inset-0 z-[var(--mc-z-overlay)] flex items-center justify-center p-4">
-      <div className="mc-overlay" onClick={() => onCloseRef.current()} aria-hidden="true" />
+      <div className="mc-overlay" onClick={onClose} aria-hidden="true" />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="mc-run-detail-title"
@@ -125,7 +118,7 @@ export function RunDetailPanel({
             ref={closeRef}
             type="button"
             className="mc-btn min-h-11"
-            onClick={() => onCloseRef.current()}
+            onClick={onClose}
           >
             Close run detail
           </button>

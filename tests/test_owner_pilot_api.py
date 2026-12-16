@@ -145,6 +145,78 @@ async def test_actual_http_calculator_turn_and_replay_publish_once(api):
     assert not c["butler"]._started and not c["orch"]._started
 
 
+async def test_calculator_submission_links_messages_and_rejects_unknown_thread(api):
+    client, c, _app = api
+    c["replies"][1] = '{"final":"5"}'
+    made = await client.post(
+        "/api/pilot/threads", json={"request_id": "thread", "title": "Linked calculation"}
+    )
+    assert made.status_code == 201, made.text
+    thread_id = made.json()["thread"]["id"]
+    payload = {"request_id": "calculation", "thread_id": thread_id, "expression": "2+3"}
+    accepted = await client.post("/api/pilot/calculator-tasks", json=payload)
+    assert accepted.status_code == 202, accepted.text
+    task_id = accepted.json()["task_id"]
+    async with asyncio.timeout(10):
+        while True:
+            read = await client.get(f"/api/pilot/tasks/{task_id}")
+            assert read.status_code == 200, read.text
+            if read.json()["state"] not in {"ADMITTED", "RUNNING"}:
+                break
+            await asyncio.sleep(0.005)
+    assert read.json()["state"] == "COMPLETED", read.json()
+    check = await client.get(f"/api/pilot/tasks/{task_id}/verification")
+    assert check.status_code == 200, check.text
+    receipt = check.json()["receipt"]
+    assert receipt["schema_version"] == "calculator.v1" and receipt["task_id"] == task_id
+    messages = (await client.get(f"/api/pilot/threads/{thread_id}/messages")).json()["messages"]
+    assert [(m["role"], m["content"]) for m in messages] == [
+        (
+            "user",
+            (
+                "[agency:calculator.v1]\nexpression=2+3\n"
+                "Return only the base-10 integer result, without prose or markup."
+            ),
+        ),
+        ("assistant", "5"),
+    ]
+    owner_message, assistant_message = messages
+    assert owner_message["author_kind"] == "owner" and owner_message["author_id"] == "owner"
+    assert owner_message["task_id"] == task_id
+    assert assistant_message["author_kind"] == "butler"
+    assert (
+        assistant_message["author_id"] is None and assistant_message["author_display_name"] is None
+    )
+    assert assistant_message["executor_kind"] == "butler"
+    assert assistant_message["executor_agent_id"] is None
+    assert assistant_message["task_id"] == task_id
+    replay = await client.post("/api/pilot/calculator-tasks", json=payload)
+    assert replay.status_code == 200 and replay.json()["replayed"] is True
+    assert (await client.get(f"/api/pilot/threads/{thread_id}/messages")).json()[
+        "messages"
+    ] == messages
+    import sqlite3
+
+    conn = sqlite3.connect(c["store"]._db_path)
+    try:
+        linked = conn.execute(
+            "SELECT COUNT(*) FROM pilot_conversation_ext WHERE resource_id=? AND resource_kind='task'",
+            (task_id,),
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert linked == 1
+    missing = await client.post(
+        "/api/pilot/calculator-tasks",
+        json={"request_id": "missing", "thread_id": "unknown-thread", "expression": "2+3"},
+    )
+    assert missing.status_code == 404, missing.text
+    assert missing.json()["code"] == "not_found"
+    listed = await client.get("/api/pilot/tasks")
+    assert [row["task_id"] for row in listed.json()["tasks"]] == [task_id]
+    assert len(c["requests"]) == 2
+
+
 async def test_http_history_lists_real_threads_and_tasks(api):
     client, c, _ = api
     created = await client.post(

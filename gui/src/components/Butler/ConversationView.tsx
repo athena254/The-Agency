@@ -1,6 +1,6 @@
 /* Shared transcript + composer surface used by the popout and Threads page. */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import {
   availabilityReason,
@@ -42,7 +42,6 @@ export function ConversationView({
   const setDraft = useButler((s) => s.setDraft)
   const submissions = useButler((s) => s.submissions)
   const [ownSendToken, setOwnSendToken] = useState(0)
-  const anchor = useRef<{ height: number; top: number } | null>(null)
   const hasPending = Object.values(submissions).some((s) => s.threadId === thread.id)
   const messagesQuery = useMessagePages(csrf, token, thread.id, hasPending)
   const agentsQuery = useAgentDirectory(csrf, token)
@@ -79,26 +78,11 @@ export function ConversationView({
   const rows = (messagesQuery.data?.pages ?? []).flatMap((page) => page.messages ?? [])
   const nextCursor = messagesQuery.data?.pages.at(-1)?.next_cursor ?? null
 
-  const scroller = useCallback(
-    () =>
-      document.querySelector(
-        `[data-testid="${prefix}-transcript"] [role="log"]`,
-      ) as HTMLElement | null,
-    [prefix],
-  )
-
-  const loadOlder = async () => {
-    const element = scroller()
-    anchor.current = element ? { height: element.scrollHeight, top: element.scrollTop } : null
-    await messagesQuery.fetchNextPage()
+  // Paging is forward: page 1 is the oldest window and the next page appends
+  // newer messages, so the control below the transcript loads newer, not older.
+  const loadNewer = () => {
+    if (!messagesQuery.isFetchingNextPage) void messagesQuery.fetchNextPage()
   }
-
-  useEffect(() => {
-    if (!anchor.current) return
-    const element = scroller()
-    if (element) element.scrollTop = anchor.current.top + (element.scrollHeight - anchor.current.height)
-    anchor.current = null
-  }, [rows.length, scroller])
 
   const onReply = (message: ConversationMessage) => {
     const sender = agents.find(
@@ -197,9 +181,9 @@ export function ConversationView({
               agents={agents}
               participants={participants}
               threadId={effectiveThread.id}
-              nextCursor={channelMessagesQuery.data?.next_cursor ?? null}
-              loadingOlder={false}
-              onLoadOlder={() => undefined}
+              hasNewer={Boolean(channelMessagesQuery.data?.next_cursor)}
+              loadingNewer={false}
+              onLoadNewer={() => undefined}
               onReply={onReply}
               ownSendToken={ownSendToken}
               testId={`${prefix}-transcript`}
@@ -244,9 +228,9 @@ export function ConversationView({
                 agents={agents}
                 participants={participants}
                 threadId={thread.id}
-                nextCursor={nextCursor}
-                loadingOlder={messagesQuery.isFetchingNextPage}
-                onLoadOlder={() => void loadOlder()}
+                hasNewer={Boolean(nextCursor)}
+                loadingNewer={messagesQuery.isFetchingNextPage}
+                onLoadNewer={loadNewer}
                 onReply={onReply}
                 ownSendToken={ownSendToken}
                 testId={`${prefix}-transcript`}

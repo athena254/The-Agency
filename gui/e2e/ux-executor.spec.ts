@@ -1,8 +1,9 @@
 /*
-  Trust: a transcript must keep the chosen recipient ("To:") separate from the
-  agent that actually handled the message ("Handled by:"). The send uses the
-  real echo provider; no executor fields are required for this assertion to
-  hold, so it also covers legacy messages.
+  Trust: a transcript must keep the chosen recipient ("To:" on the owner
+  bubble) separate from the agent that actually handled the message
+  ("Handled by:" on the reply). The send uses the real echo provider; no
+  executor fields are required for this assertion to hold, so it also covers
+  legacy messages.
 */
 
 import { expect, test, type Page } from '@playwright/test'
@@ -110,27 +111,40 @@ test('the requested recipient and the actual executor stay distinct labels', asy
     .filter({ has: page.getByText(bodyText, { exact: true }) })
   await expect(messageCard).toBeVisible({ timeout: 20_000 })
 
-  // Two distinct, always-present labels, even for legacy rows with no
-  // executor fields: "To:" is the chosen target, "Handled by:" who replied.
+  // Wave-1 U02: only the reply attributes an executor. The owner bubble names
+  // the requested recipient ("To:") and never claims who handled it.
   const toLine = messageCard.locator('p').filter({ hasText: /^To:/ })
   await expect(toLine, 'the requested recipient stays a separate "To:" line').toHaveCount(1)
-  const handledLine = messageCard.locator('p').filter({ hasText: /^Handled by:/ })
-  await expect(handledLine, 'the actual executor gets its own line').toHaveCount(1)
+  await expect(
+    messageCard.locator('p').filter({ hasText: /^Handled by:/ }),
+    'the owner bubble must not claim an executor',
+  ).toHaveCount(0)
 
   const requested = (await toLine.textContent()) ?? ''
-  const handled = (await handledLine.textContent()) ?? ''
   expect(requested, 'the "To:" label must still name a recipient').toMatch(/^To:\s*\S/)
-  expect(handled, 'the "Handled by:" label must always resolve to someone').toMatch(
-    /^Handled by:\s*\S/,
-  )
-  // MC-P0 direct-turn honesty: in this direct thread the requested recipient
-  // is the chosen agent, while the actual executor is reported separately —
-  // an explicit unknown when the server sent no executor metadata, never
-  // the author (Owner) or the requested recipient presented as "actual".
   expect(
     requested.includes(agent.name) || requested.includes(agent.id),
     'direct turn: "To:" names the requested agent',
   ).toBe(true)
+
+  // The assistant reply keeps the executor attribution: requested-vs-actual
+  // stay distinct labels, even for legacy rows with no executor fields.
+  const replyCard = messageCard
+    .locator('xpath=../following-sibling::li[1]')
+    .getByRole('article')
+  await expect(replyCard, 'the assistant reply renders after the owner turn').toHaveCount(1, {
+    timeout: 20_000,
+  })
+  const handledLine = replyCard.locator('p').filter({ hasText: /^Handled by:/ })
+  await expect(handledLine, 'the actual executor gets its own line').toHaveCount(1)
+
+  const handled = (await handledLine.textContent()) ?? ''
+  expect(handled, 'the "Handled by:" label must always resolve to someone').toMatch(
+    /^Handled by:\s*\S/,
+  )
+  // MC-P0 direct-turn honesty: the actual executor is reported separately —
+  // an explicit unknown when the server sent no executor metadata, never
+  // the author (Owner) or the requested recipient presented as "actual".
   expect(handled, 'direct turn: author is never claimed as executor').not.toMatch(
     /Handled by:\s*Owner\b/,
   )

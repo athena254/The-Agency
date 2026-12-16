@@ -788,7 +788,7 @@ export function ForgePage() {
                               <span className="mc-caption">Outcome not reported</span>
                             )}
                           </div>
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mc-value mc-text-xs text-text-3">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mc-value mc-text-xs text-text-3 [overflow-wrap:anywhere]">
                             <span>Candidate SHA: {dash(attempt.candidate_sha)}</span>
                             {attempt.worktree_ref ? <span>Worktree ref: {attempt.worktree_ref}</span> : null}
                             <span>{dash(attempt.at)}</span>

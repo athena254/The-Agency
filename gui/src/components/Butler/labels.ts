@@ -6,6 +6,7 @@ import type {
   ConversationThread,
   WorkspaceContext,
 } from '../../api/conversation'
+import type { CalculatorReceipt, VerificationView } from '../../api/pilot'
 import { formatDateTime } from '../../lib/format'
 import { agentName } from './queries'
 
@@ -119,7 +120,9 @@ export function authorOf(
   participants: { id: string; name: string }[],
 ): AuthorInfo {
   const declared = message.author_kind
-  if (declared === 'owner' || message.role === 'user') return { label: 'Owner', kind: 'owner' }
+  if (declared === 'owner' || message.role === 'user') {
+    return { label: message.author_display_name || 'Owner', kind: 'owner' }
+  }
   if (declared === 'system' || message.role === 'system') return { label: 'System', kind: 'system' }
   if (declared === 'butler') return { label: 'Butler', kind: 'butler' }
   if (declared === 'agent') {
@@ -206,6 +209,42 @@ export function turnFailureText(input: {
 }): string {
   const response = input.response?.trim()
   return response ? response : humanizedTurnError(input.error_code)
+}
+
+function receiptText(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0
+}
+
+/**
+ * The typed calculator receipt bound to this exact task, or null.
+ *
+ * Every CalculationCard field comes from the receipt; the message text is
+ * never parsed to decide what the card says. A receipt for a different task
+ * (a stale task id or a late response) is rejected, as is any receipt that
+ * does not carry the calculator fields the card renders.
+ */
+export function calculatorReceiptFor(
+  verification: VerificationView | undefined,
+  taskId: string | undefined,
+): CalculatorReceipt | null {
+  if (!taskId || !verification) return null
+  const receipt: Partial<CalculatorReceipt> | null = verification.receipt
+  if (
+    !receipt ||
+    !receiptText(receipt.schema_version) ||
+    !receiptText(receipt.method) ||
+    !receiptText(receipt.task_id) ||
+    receipt.task_id !== taskId ||
+    !receiptText(receipt.expression) ||
+    !receiptText(receipt.criteria_sha256) ||
+    !receiptText(receipt.output_sha256) ||
+    !receiptText(receipt.expected) ||
+    !(receipt.observed === null || receiptText(receipt.observed)) ||
+    !['passed', 'failed', 'unable_to_verify'].includes(receipt.status ?? '')
+  ) {
+    return null
+  }
+  return receipt as CalculatorReceipt
 }
 
 export type ConnectionState = 'connected' | 'sign-in' | 'unavailable'
