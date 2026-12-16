@@ -36,8 +36,11 @@ def _fake_agent(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
     """Replace the spawned agent with a stub that edits one file in the worktree."""
     captured: dict[str, list[str]] = {}
 
-    def fake(cmd_list: list[str], cwd: str, timeout_s: int) -> tuple[int, str, str]:
+    def fake(
+        cmd_list: list[str], cwd: str, timeout_s: int, *, env: dict[str, str] | None = None
+    ) -> tuple[int, str, str]:
         captured["command"] = list(cmd_list)
+        captured["env"] = dict(env or {})
         Path(cwd, "README.md").write_text("changed\n", encoding="utf-8")
         return (0, "", "")
 
@@ -182,7 +185,7 @@ def test_repo_env_discovered_and_provider_recorded(
     )
     monkeypatch.delenv("FORGE_WIRING_KEY", raising=False)
     monkeypatch.delenv("AGENCY_FORGE_REVIEW_PROVIDER", raising=False)
-    _fake_agent(monkeypatch)
+    captured = _fake_agent(monkeypatch)
     monkeypatch.setattr(ea, "build_review_llm", lambda: _FakeAdapter())
     monkeypatch.setattr(ea, "run_review", lambda *a, **k: _pass_review())
 
@@ -190,7 +193,10 @@ def test_repo_env_discovered_and_provider_recorded(
 
     assert report.gate == "PASS"
     assert report.review_config_source == ".env"
-    assert os.environ["FORGE_WIRING_KEY"] == "wire-secret"
+    # FGA-5A: repo .env reaches the child via its scrubbed env copy; the
+    # parent os.environ is restored unchanged after the call.
+    assert captured["env"]["FORGE_WIRING_KEY"] == "wire-secret"
+    assert "FORGE_WIRING_KEY" not in os.environ
     assert report.review_provider == "fake-google"
     assert report.review_provider_mode == "agency"
     assert "wire-secret" not in report.model_dump_json()
