@@ -36,6 +36,9 @@ _PLATFORMS = frozenset({"local", "telegram", "slack", "whatsapp", "discord"})
 _REQUEST_STATES = frozenset(
     {"admitted", "running", "blocked", "decision_needed", "completed", "failed", "uncertain"}
 )
+# A cancelled request only records intent while it can still change outcome:
+# terminal work reports its terminal state instead of pretending to cancel.
+_TERMINAL_STATES = frozenset({"completed", "failed", "uncertain"})
 _MAX_EVENT_TEXT = 2000
 _MAX_EVIDENCE_IDS = 8
 _MAX_STATUS_EVIDENCE_IDS = 32
@@ -80,6 +83,7 @@ CREATE TABLE IF NOT EXISTS gateway_requests (
     state           TEXT NOT NULL,
     task_id         TEXT,
     project_id      TEXT NOT NULL DEFAULT '',
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL
 );
@@ -206,6 +210,7 @@ class RequestRecord:
     project_id: str
     created_at: str
     updated_at: str
+    cancel_requested: bool = False
 
 
 @dataclass(frozen=True)
@@ -264,6 +269,11 @@ class GatewayStore:
         if "project_id" not in columns:
             self._conn.execute(
                 "ALTER TABLE gateway_requests ADD COLUMN project_id TEXT NOT NULL DEFAULT ''"
+            )
+        if "cancel_requested" not in columns:
+            self._conn.execute(
+                "ALTER TABLE gateway_requests ADD COLUMN"
+                " cancel_requested INTEGER NOT NULL DEFAULT 0"
             )
         self._conn.commit()
 
@@ -545,7 +555,9 @@ class GatewayStore:
 
     @staticmethod
     def _record(row: sqlite3.Row) -> RequestRecord:
-        return RequestRecord(**{key: row[key] for key in RequestRecord.__dataclass_fields__})
+        values = {key: row[key] for key in RequestRecord.__dataclass_fields__}
+        values["cancel_requested"] = bool(values["cancel_requested"])
+        return RequestRecord(**values)
 
     def get_request(self, request_id: str) -> RequestRecord | None:
         row = (
@@ -589,6 +601,29 @@ class GatewayStore:
             .fetchall()
         )
         return [self._record(row) for row in rows]
+
+    def request_cancel(self, request_id: str) -> RequestRecord:
+        """Record durable cancellation intent for a non-terminal request.
+
+        Idempotent: the first call flips the flag and appends one progress
+        event; repeats return the same record without a second event.
+        Terminal requests report their terminal state unchanged.
+        """
+        request = _require_id(request_id, "request_id")
+        conn = self._connection()
+        with conn:
+            cursor = conn.execute(
+                "UPDATE gateway_requests SET cancel_requested = 1, updated_at = ?"
+                " WHERE request_id = ? AND cancel_requested = 0"
+                " AND state NOT IN (?, ?, ?)",
+                (_now(), request, *_TERMINAL_STATES),
+            )
+        if cursor.rowcount == 1:
+            self.append_event(request, kind=EventKind.PROGRESS, text="Cancellation requested.")
+        record = self.get_request(request)
+        if record is None:
+            raise AuthorizationError("not_found")
+        return record
 
     # ------------------------------------------------------------------ #
     # Typed, sequenced progress events
@@ -899,6 +934,7 @@ class GatewayStore:
             "state": record.state,
             "task_id": record.task_id,
             "project_id": record.project_id,
+            "cancel_requested": record.cancel_requested,
             "thread_id": record.thread_id,
             "destination": record.destination,
             "last_sequence": events[-1].sequence if events else 0,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from typing import Any
 
 import structlog
@@ -12,7 +13,7 @@ from agency.agents.assessment import assessed_output
 from agency.telegram.adapter import TelegramAdapter
 from agency.telegram.budget_store import BetaBudgetStore, BudgetUnavailable
 from agency.telegram.config import TelegramConfig
-from agency.telegram.gateway_client import ButlerGatewayUnavailable
+from agency.telegram.gateway_client import ButlerGatewayUnavailable, ButlerTaskNotFound
 from agency.telegram.profile_store import ProfileStore
 
 logger = structlog.get_logger(__name__)
@@ -39,6 +40,7 @@ _KNOWN_NONBETA_COMMANDS = frozenset(
         "help",
         "whoami",
         "status",
+        "cancel",
         "agents",
         "name",
         "research",
@@ -72,6 +74,85 @@ _CREATION_ATTEMPT = re.compile(
     r"|\b(create|make|build|spawn|add)\s+(?:(?:a|an|the|new)\s+)?one\s+(called|named|for)\b",
     re.IGNORECASE,
 )
+
+# The gateway's bounded identifier shape: a task reference echoed by a user
+# is validated before it is queried or rendered back into chat text.
+_TASK_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+
+class TelegramDeliveryUncertain(RuntimeError):
+    """A send failed after some parts may have been delivered.
+
+    The outcome is ambiguous (a timeout can hide a delivered message), so the
+    caller reports uncertainty and never retries the job that produced it.
+    """
+
+    def __init__(self, total_parts: int, delivered_parts: int) -> None:
+        self.total_parts = total_parts
+        self.delivered_parts = delivered_parts
+        super().__init__(f"delivery uncertain after {delivered_parts}/{total_parts} parts")
+
+
+def _utf16_len(text: str) -> int:
+    """Telegram's message limit counts UTF-16 code units, not code points."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _is_extension(char: str) -> bool:
+    """True for a code point that must stay attached to its base character."""
+    return (
+        unicodedata.combining(char) != 0
+        or unicodedata.category(char) in ("Mn", "Me")
+        or char in ("\ufe0e", "\ufe0f")
+        or "\U0001f3fb" <= char <= "\U0001f3ff"
+    )
+
+
+def _safe_cut(text: str, cut: int) -> int:
+    """Move a hard cut left so no cluster or CRLF pair is split."""
+    while 0 < cut < len(text) and (
+        _is_extension(text[cut])
+        or text[cut - 1] == "\u200d"
+        or text[cut] == "\u200d"
+        or (text[cut - 1] == "\r" and text[cut] == "\n")
+    ):
+        cut -= 1
+    return max(cut, 1)
+
+
+def split_for_delivery(text: str, limit: int) -> list[str]:
+    """Split ``text`` into parts of at most ``limit`` UTF-16 units.
+
+    Prefers paragraph, then line, then word boundaries; a hard cut never
+    lands inside a CRLF pair, a combining sequence or a ZWJ emoji sequence.
+    ``"".join(parts)`` reproduces the input exactly, so no character is lost
+    and no part is sent twice.
+    """
+    if limit < 1:
+        raise ValueError("limit must be positive")
+    if not text:
+        return []
+    parts: list[str] = []
+    remaining = text
+    while _utf16_len(remaining) > limit:
+        units = 0
+        cut = 0
+        for index, char in enumerate(remaining):
+            width = _utf16_len(char)
+            if units + width > limit:
+                break
+            units += width
+            cut = index + 1
+        cut = _safe_cut(remaining, cut)
+        for separator in ("\n\n", "\n", " "):
+            boundary = remaining.rfind(separator, 0, cut)
+            if boundary >= cut // 2:
+                cut = boundary + len(separator)
+                break
+        parts.append(remaining[:cut])
+        remaining = remaining[cut:]
+    parts.append(remaining)
+    return parts
 
 
 def unknown_command_text(command: str) -> str:
@@ -413,6 +494,24 @@ class TelegramHandler:
             # beta must expose the failed write to its durable request ledger.
             status = "error" if self._config.beta_mode and not saved else "ok"
             return {"status": status, "chat_id": chat_id, "command": "/name"}
+        # Task reference commands: /status <ref> and /cancel <ref> are served
+        # by the Butler gateway (caller-scoped server-side), never the model.
+        # Beta keeps its constrained one-word /status (system health) only.
+        if not self._config.beta_mode and command_base in ("/status", "/cancel"):
+            argument = text.strip().split(None, 1)[1].strip() if " " in text.strip() else ""
+            if command_base == "/cancel" and not argument:
+                if chat_id:
+                    await self._adapter.send_message(
+                        chat_id,
+                        "Usage: /cancel <ref> - cancel a task you started "
+                        "(the ref is shown on every gateway reply).",
+                    )
+                return {"status": "ok", "chat_id": chat_id, "command": "/cancel"}
+            if argument:
+                response = await self._task_command(command_base, argument)
+                if chat_id:
+                    await self._adapter.send_message(chat_id, response)
+                return {"status": "ok", "chat_id": chat_id, "command": command_base}
         if effective_command in ("/agents", "/status", "/whoami", "/proposals", "/start", "/help"):
             response = await self._system_answer(effective_command, display_name)
             if chat_id:
@@ -430,7 +529,9 @@ class TelegramHandler:
             args = text.strip()[len("/research") :].strip()
             response = await self._handle_research(args, conversation_sender, display_name)
             if chat_id:
-                await self._send_long(chat_id, response)
+                uncertain = await self._deliver(chat_id, response)
+                if uncertain is not None:
+                    return uncertain
             return {"status": "ok", "chat_id": chat_id, "command": "/research"}
 
         # Creation is refused before the Butler/LLM path until peer governance exists.
@@ -485,7 +586,9 @@ class TelegramHandler:
 
         # Send response
         if chat_id:
-            await self._adapter.send_message(chat_id, response)
+            uncertain = await self._deliver(chat_id, response)
+            if uncertain is not None:
+                return uncertain
 
         if not audit_acknowledged:
             return {"status": "rejected", "reason": "audit unavailable"}
@@ -542,10 +645,95 @@ class TelegramHandler:
         )
         return f"🔍 *Research execution finished*\n\n{output}"
 
-    async def _send_long(self, chat_id: int, text: str, limit: int = 3800) -> None:
-        """Send text, splitting into multiple messages above the limit."""
-        for i in range(0, max(len(text), 1), limit):
-            await self._adapter.send_message(chat_id, text[i : i + limit])
+    async def _send_long(self, chat_id: int, text: str, limit: int | None = None) -> int:
+        """Send text in safe parts; return how many parts were delivered.
+
+        Each part fits the Telegram limit in UTF-16 units, so the adapter's
+        own splitter never re-cuts it. A failure after earlier parts raises
+        :class:`TelegramDeliveryUncertain` with the delivered count.
+        """
+        effective_limit = limit if limit is not None else self._config.max_message_length
+        parts = split_for_delivery(text, effective_limit)
+        delivered = 0
+        for part in parts:
+            try:
+                await self._adapter.send_message(chat_id, part)
+            except Exception as exc:
+                raise TelegramDeliveryUncertain(len(parts), delivered) from exc
+            delivered += 1
+        return delivered
+
+    async def _deliver(self, chat_id: int, text: str) -> dict[str, Any] | None:
+        """Send one reply; return an uncertain result dict instead of raising.
+
+        The producing job already ran exactly once, so a delivery failure is
+        reported as uncertain and is never turned into a retry of that job.
+        """
+        try:
+            await self._send_long(chat_id, text)
+        except TelegramDeliveryUncertain as exc:
+            self._log.warning(
+                "telegram.delivery_uncertain",
+                delivered_parts=exc.delivered_parts,
+                total_parts=exc.total_parts,
+            )
+            return {
+                "status": "uncertain",
+                "reason": "delivery uncertain",
+                "delivered_parts": exc.delivered_parts,
+                "total_parts": exc.total_parts,
+            }
+        return None
+
+    async def _task_command(self, command: str, reference: str) -> str:
+        """Task status/cancel through the Butler gateway; no model, no retry."""
+        if _TASK_REF_RE.fullmatch(reference) is None:
+            return f"No task found for {reference[:64]}."
+        if self._butler is None:
+            return GATEWAY_UNAVAILABLE_NOTICE
+        try:
+            if command == "/status":
+                result = await self._butler.task_status(reference)
+            else:
+                result = await self._butler.cancel_task(reference)
+        except ButlerTaskNotFound:
+            # Foreign and unknown references are deliberately identical.
+            return f"No task found for {reference}."
+        except ButlerGatewayUnavailable:
+            self._log.warning("telegram.gateway_unavailable")
+            return GATEWAY_UNAVAILABLE_NOTICE
+        if not isinstance(result, dict):
+            return GATEWAY_UNAVAILABLE_NOTICE
+        return self._render_task(command, reference, result)
+
+    @staticmethod
+    def _render_task(command: str, reference: str, result: dict[str, Any]) -> str:
+        """Bounded, plain-text rendering of one gateway task receipt."""
+        request_id = str(result.get("request_id") or reference)
+        state = str(result.get("state") or "unknown")
+        if command == "/cancel":
+            if result.get("cancel_requested") is True:
+                return f"Cancellation requested for {request_id}. Current state: {state}."
+            return f"Task {request_id} is already {state}; nothing to cancel."
+        lines = [f"📋 Task {request_id}", f"State: {state}"]
+        task_id = result.get("task_id")
+        if isinstance(task_id, str) and task_id:
+            lines.append(f"Worker task: {task_id}")
+        if result.get("cancel_requested") is True:
+            lines.append("Cancellation: requested")
+        step = result.get("last_verified_step")
+        if isinstance(step, str) and step:
+            lines.append(f"Last step: {step[:300]}")
+        decision = result.get("decision_needed")
+        if isinstance(decision, str) and decision:
+            lines.append(f"Decision needed: {decision[:300]}")
+        failures = result.get("failures")
+        if isinstance(failures, list) and failures:
+            lines.append(f"Failures: {'; '.join(str(f)[:200] for f in failures[:3])}")
+        link = result.get("status_link")
+        if isinstance(link, str) and link:
+            lines.append(f"Link: {link}")
+        return "\n".join(lines)
 
     def _name_command(self, user_id: int, value: str, private: bool) -> tuple[str, bool]:
         """Return a reply and whether profile storage completed without error."""
@@ -632,7 +820,8 @@ class TelegramHandler:
                 "Commands:\n"
                 "• /research <topic> — Web research with cited sources\n"
                 "• /agents — List registered agents\n"
-                "• /status — Live system health\n"
+                "• /status [ref] — Live system health, or one task's status\n"
+                "• /cancel <ref> — Cancel a task you started\n"
                 "• /whoami — What this bot is\n"
                 "• /name <nickname> — Your private name for me (/name reset to undo)\n"
                 f"{thread_lines}\n"
