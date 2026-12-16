@@ -88,9 +88,13 @@ async def test_router_routes_to_correct_agent(service: ButlerService) -> None:
     agent = await service._router.route("research the latest AI news", {})
     assert agent.domain == "research"
     # The keyword table has no security-operations entries, so an unqualified
-    # security request falls back to the first approved domain agent (coding).
+    # security request has no owning agent and scores zero everywhere.
+    # LE-18 (deliberate pin update): zero-signal asks now take the LE-10
+    # general/research fallback instead of crowning the first registered
+    # agent (coding) by registration order — the same fallback_first bug
+    # that sent greetings/explanations/follow-ups to coding-agent live.
     agent = await service._router.route("check the firewall for intrusions", {})
-    assert agent.domain == "coding"
+    assert agent.domain == "research"
 
 
 @pytest.mark.asyncio
