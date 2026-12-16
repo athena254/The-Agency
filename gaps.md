@@ -3,6 +3,21 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
+## Coding agent handoff — 16 December 2026
+
+Start with the production plan for the overall rules, then select one task from the relevant plan. These are implementation instructions. A link here does not mean the work is complete.
+
+| Plan | Current position | Start here |
+|---|---|---|
+| [Unified Mission Control and Pilot](docs/plans/2026-12-16-unified-mission-control.md) | Open. [Browser audit and screenshots](docs/plans/mission-control-audit-2026-12-16/audit.md) and [97 backend operations](docs/plans/mission-control-audit-2026-12-16/api.md). | Start U01. Correct message order and service signals in U02–U03. Prove Pilot parity in U06 before replacing either entry. |
+| [Production readiness and the single Butler gateway](docs/plans/2026-12-16-production-readiness.md) | Partial. See LE-23 below and the [broader release gates](docs/PRODUCTION_READINESS_PLAN.md). | Recheck §1 against current code, especially direct execution and Forge shortcuts. Track §§2–5 independently. |
+| [Forge integration with The Agency](docs/plans/2026-12-16-forge-agency-integration.md) | Open. The earlier focused run had 237 passes and 3 failures. | F01 reproduces the failures. F02 binds each task to its own job. Finish F03–F05 before relying on conversational builds. |
+| [One Butler, many channels](docs/plans/2026-12-16-one-butler-many-channels.md) | Open. Covers Agency TUI, Telegram, Slack, Discord and WhatsApp. | Start at 01. Include 07A and 07B for the TUI before Telegram. Prove isolation at 09 before adding more providers. |
+
+**Shared work** — Use one gateway identity, receipt and delivery implementation. Coordinate changes to Butler and the gateway across the plans. Forge F06 consumes the channel plan's 03–05 contracts. Keep channel-specific approval disabled until the originating principal and thread can be verified. The production plan controls deployment and release.
+
+**Progress log** — Append one entry per task with plan and task ID, status, revision, changed paths, verification command and result, remaining blockers and next task. Preserve earlier findings. Mark live trials and approvals separately from local tests.
+
 **Status 2026-12-14 (merge reconciliation; main at `ed620ed`):** gaps 1-9, 11-16, 19,
 20*, 21d and 21f closed (*20 sequential-dispatch residual noted at §20); gap 10 partial
 (live evidence external, not re-run); gap 17 code-closed/contested-text (see §17 note);
