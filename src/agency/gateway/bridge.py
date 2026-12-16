@@ -292,10 +292,34 @@ class ButlerGateway:
     # Reconnect, continuation and delivery resumption
     # ------------------------------------------------------------------ #
 
-    def status(self, binding: PrincipalBinding, request_id: str) -> dict[str, Any]:
+    def _scoped_record(
+        self, binding: PrincipalBinding, request_id: str, destination_id: str | None = None
+    ) -> Any:
+        """Fetch a request only inside the caller's verified scope.
+
+        Retrieval rechecks authorization at read time: the record must
+        belong to this binding's owner, platform and account (and, when
+        given, destination), otherwise it is indistinguishable from an
+        unknown request.
+        """
         record = self._store.get_request(request_id)
-        if record is None or record.owner_id != binding.owner_id:
+        if (
+            record is None
+            or record.owner_id != binding.owner_id
+            or record.platform != binding.platform
+            or record.sender_id != binding.account_id
+            or (destination_id is not None and record.destination != destination_id)
+        ):
             raise AuthorizationError("not_found")
+        return record
+
+    def status(self, binding: PrincipalBinding, request_id: str) -> dict[str, Any]:
+        record = self._scoped_record(binding, request_id)
+        # Recheck thread/destination authorization now, not only at
+        # admission: a revoked grant must stop retrieval immediately.
+        self.authorize_thread(
+            binding, thread_id=record.thread_id, destination_id=record.destination
+        )
         status = self._store.status(request_id)
         if not status["project_id"]:
             # Older requests predate the project column: resolve the stored
@@ -311,13 +335,7 @@ class ButlerGateway:
         self, binding: PrincipalBinding, request_id: str, destination_id: str
     ) -> list[ProgressEvent]:
         """Unacknowledged events for an authorized destination, bounded by adapter."""
-        record = self._store.get_request(request_id)
-        if (
-            record is None
-            or record.owner_id != binding.owner_id
-            or record.destination != destination_id
-        ):
-            raise AuthorizationError("not_found")
+        record = self._scoped_record(binding, request_id, destination_id)
         audience = self.authorize_thread(
             binding,
             thread_id=record.thread_id,
@@ -329,13 +347,7 @@ class ButlerGateway:
     def acknowledge_delivery(
         self, binding: PrincipalBinding, request_id: str, destination_id: str, sequence: int
     ) -> None:
-        record = self._store.get_request(request_id)
-        if (
-            record is None
-            or record.owner_id != binding.owner_id
-            or record.destination != destination_id
-        ):
-            raise AuthorizationError("not_found")
+        self._scoped_record(binding, request_id, destination_id)
         self._store.ack_delivery(request_id, destination_id, sequence)
 
     def continuation_thread(

@@ -1,9 +1,12 @@
 """Tests for the Butler persona reply-framing layer.
 
-Covers the LLM-voiced framing path (prompt contract, document/message caps,
-MEMORY exclusion, audit metadata), the deterministic verbatim fallback (no
-LLM configured, LLM failure, empty reply, persona disabled), output-length
-governance, missing-SOUL containment, and private-directory overrides.
+Covers the PersonaFraming class itself (LLM-voiced framing path, prompt
+contract, document/message caps, MEMORY exclusion, audit metadata, the
+deterministic verbatim fallback), plus the §1A.3 service contract:
+``handle_message_turn`` no longer frames at all — Butler does protocol
+work only, delivers the assigned agent's output verbatim (plus any
+``_execute_result`` assessment-notice suffix), and never calls the
+framing LLM from the turn path.
 """
 
 from __future__ import annotations
@@ -59,7 +62,8 @@ class FakeLLM:
 
 def make_persona_service(llm: LLMCallable | None = None, **config_overrides: Any) -> ButlerService:
     """Build an unstarted Butler with decision routing (fake) so the injected
-    LLM callable is used for persona framing only, never for routing."""
+    LLM callable is never used for routing — and, since §1A.3, never for
+    persona framing from the turn path either."""
     config = ButlerConfig(decision_provider="jev", **config_overrides)
     svc = ButlerService(
         config=config, orchestrator=AgencyOrchestrator(memory_db_path=":memory:"), llm=llm
@@ -205,31 +209,29 @@ async def test_frame_truncates_to_max_output_with_marker() -> None:
 
 
 @pytest.mark.asyncio
-async def test_framed_reply_flows_through_service(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_service_turn_returns_agent_output_verbatim(monkeypatch: pytest.MonkeyPatch) -> None:
+    """§1A.3: the turn path delivers the agent output verbatim (+ any
+    assessment notice) and never calls the framing LLM."""
     fake = FakeLLM()
     svc = make_persona_service(llm=fake)
     patch_echo(monkeypatch, svc)
     await svc.start()
     try:
         response = await svc.handle_message(MESSAGE, SENDER, {})
-        # Framed body first; the service appends its runtime-assessment
-        # notice after framing (deliberate LE-11b behavior).
-        assert response.startswith(FRAMED_OUTPUT)
-        # Decision routing handled routing; the fake was used for framing only.
-        assert len(fake.calls) == 1
-        prompt, context = fake.calls[0]
-        assert MESSAGE in prompt and "coding" in prompt.lower()
-        assert "# Framing contract" in prompt
-        assert context["purpose"] == "persona_framing"
+        assert response.startswith(RAW_OUTPUT)
+        assert not response.startswith(FRAMED_OUTPUT)
+        assert fake.calls == []  # framing LLM never called from the turn path
         evidence = await handle_evidence(svc)
-        assert evidence["framing"] == "llm"
+        assert evidence["framing"] == "disabled"
         assert evidence["response_length"] == len(response)
     finally:
         await svc.stop()
 
 
 @pytest.mark.asyncio
-async def test_framed_reply_persisted_to_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_service_turn_persists_verbatim_reply_to_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     fake = FakeLLM()
     svc = make_persona_service(llm=fake)
     patch_echo(monkeypatch, svc)
@@ -238,20 +240,21 @@ async def test_framed_reply_persisted_to_thread(monkeypatch: pytest.MonkeyPatch)
         workspace = svc.create_workspace(SENDER, "workspace")
         thread = svc.create_thread(SENDER, workspace.id, "thread")
         response = await svc.handle_message(MESSAGE, SENDER, {"thread_id": thread.id})
-        assert response.startswith(FRAMED_OUTPUT)
+        assert response.startswith(RAW_OUTPUT)
         messages = svc.thread_store.list_messages(SENDER, thread.id)
         assert [(m.role, m.content) for m in messages[:1]] == [("user", MESSAGE)]
         assert messages[1].role == "assistant"
-        assert messages[1].content.startswith(FRAMED_OUTPUT)
-        assert "Continuing an existing thread: yes" in fake.calls[0][0]
+        assert messages[1].content.startswith(RAW_OUTPUT)
+        assert fake.calls == []
     finally:
         await svc.stop()
 
 
 @pytest.mark.asyncio
-async def test_llm_failure_falls_back_to_verbatim_in_service(
+async def test_service_turn_never_calls_failing_framing_llm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A framing LLM that would fail is simply never consulted."""
     expected = await raw_reply(monkeypatch)
     fake = FakeLLM(RuntimeError("provider down"))
     svc = make_persona_service(llm=fake)
@@ -260,8 +263,8 @@ async def test_llm_failure_falls_back_to_verbatim_in_service(
     try:
         response = await svc.handle_message(MESSAGE, SENDER, {})
         assert response == expected
-        assert len(fake.calls) == 1  # framing attempted exactly once, then contained
-        assert (await handle_evidence(svc))["framing"] == "verbatim"
+        assert fake.calls == []  # never attempted, so nothing to fall back from
+        assert (await handle_evidence(svc))["framing"] == "disabled"
     finally:
         await svc.stop()
 
@@ -293,36 +296,40 @@ async def test_no_llm_configured_returns_verbatim(monkeypatch: pytest.MonkeyPatc
     try:
         response = await svc.handle_message(MESSAGE, SENDER, {})
         assert response == expected
-        assert svc._persona is not None and svc._persona.has_llm is False
-        assert (await handle_evidence(svc))["framing"] == "verbatim"
+        # The turn path never builds a framer at all (§1A.3).
+        assert svc._persona is None
+        assert (await handle_evidence(svc))["framing"] == "disabled"
     finally:
         await svc.stop()
 
 
 @pytest.mark.asyncio
-async def test_output_capped_to_persona_max_output_in_service(
+async def test_service_turn_applies_no_persona_output_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """persona_max_output no longer governs service replies: the agent
+    output reaches the caller uncapped by any framing layer."""
+    expected = await raw_reply(monkeypatch)
     fake = FakeLLM("F" * 500)
     svc = make_persona_service(llm=fake, persona_max_output=40)
     patch_echo(monkeypatch, svc)
     await svc.start()
     try:
         response = await svc.handle_message(MESSAGE, SENDER, {})
-        # The cap governs the framed body; the runtime-assessment notice is
-        # appended by the service after framing.
-        framed_body = response.split("\n\nRuntime assessment:")[0]
-        assert len(framed_body) <= 40
-        assert framed_body.endswith("(truncated)")
-        assert (await handle_evidence(svc))["framing"] == "llm"
+        assert response == expected
+        assert not response.startswith("F" * 40)
+        assert fake.calls == []
+        assert (await handle_evidence(svc))["framing"] == "disabled"
     finally:
         await svc.stop()
 
 
 @pytest.mark.asyncio
-async def test_soul_missing_disables_framing_with_loud_warning(
+async def test_turn_path_never_loads_persona_docs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """With framing out of the turn path, a missing SOUL.md cannot warn,
+    disable, or otherwise affect a turn — the docs are never loaded."""
     empty_root = tmp_path / "empty"
     empty_root.mkdir()
 
@@ -338,18 +345,20 @@ async def test_soul_missing_disables_framing_with_loud_warning(
         with capture_logs() as logs:
             response = await svc.handle_message(MESSAGE, SENDER, {})
         soul = [e for e in logs if e["event"] == "butler.persona_soul_missing"]
-        assert soul and soul[0]["log_level"] == "warning"
-        assert response  # the turn survives as the verbatim relay
-        assert fake.calls == []  # framing disabled → no LLM call
+        assert soul == []  # never consulted, so never missing
+        assert response.startswith(RAW_OUTPUT)  # the turn survives verbatim
+        assert fake.calls == []
         assert (await handle_evidence(svc))["framing"] == "disabled"
     finally:
         await svc.stop()
 
 
 @pytest.mark.asyncio
-async def test_private_dir_overrides_persona_docs(
+async def test_turn_path_never_consults_persona_docs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Private persona docs (incl. any sentinel content) never reach a
+    framing prompt from the turn path, because no framing call is made."""
     private = tmp_path / "private"
     doc_dir = private / "intelligence" / "butler"
     doc_dir.mkdir(parents=True)
@@ -363,11 +372,8 @@ async def test_private_dir_overrides_persona_docs(
     patch_echo(monkeypatch, svc)
     await svc.start()
     try:
-        await svc.handle_message(MESSAGE, SENDER, {})
-        assert fake.calls
-        prompt = fake.calls[0][0]
-        assert "PRIVATE-SOUL-SENTINEL-A31" in prompt
-        # The remaining base docs still resolve from the committed templates.
-        assert "## SOUL" in prompt and "## IDENTITY" in prompt
+        response = await svc.handle_message(MESSAGE, SENDER, {})
+        assert response.startswith(RAW_OUTPUT)
+        assert fake.calls == []  # no framing prompt was ever built
     finally:
         await svc.stop()
