@@ -2613,9 +2613,13 @@ class AgencyOrchestrator:
         elif all_completed and has_useful_output and not has_tool_errors:
             final_status = TaskStatus.COMPLETED
             sanitized_error = None
-        elif (not assessments) or (
-            not has_useful_output
-            and (blocked_count or timed_out_count or len(assessments) > completed_count)
+        elif not assessments:
+            # An empty plan ran no work at all: fail closed with its own code
+            # so callers can distinguish it from a failed execution.
+            final_status = TaskStatus.FAILED
+            sanitized_error = "empty_plan"
+        elif not has_useful_output and (
+            blocked_count or timed_out_count or len(assessments) > completed_count
         ):
             final_status = (
                 TaskStatus.BLOCKED
@@ -2736,33 +2740,45 @@ class AgencyOrchestrator:
             )
         # The result payload lands atomically with the terminal status so a
         # poller never observes COMPLETED without its result.
-        await self._task_manager.update_status(
-            task_id,
-            final_status,
-            output={
+        persisted_output: dict[str, Any] = {
+            "summary": final_output,
+            "partial_answer": partial_output,
+            "execution_status": final_status.value,
+            "subtasks": len(assessments),
+            "subtask_results": subtask_results,
+            "subtask_breakdown": {
+                "completed": completed_count,
+                "failed": sum(1 for s in assessments if s.execution_status == "failed"),
+                "blocked": blocked_count,
+                "timed_out": timed_out_count,
+                "duplicates_deduped": max(0, len(outputs) - len(deduped_outputs)),
+            },
+            "verification": str(report.verification.value),
+            "risk": str(report.risk_status),
+            "error": sanitized_error,
+            "error_class": first_error_class if final_status is not TaskStatus.COMPLETED else None,
+            "error_status": first_error_status
+            if final_status is not TaskStatus.COMPLETED
+            else None,
+            "assessment": report.model_dump(mode="json"),
+        }
+        if not audit_ok:
+            # B-13: the beta sink never acknowledged the outcome, so the stored
+            # payload withholds every success-shaped subtask detail (statuses,
+            # breakdown, assessment). Only the partial text and failure facts
+            # survive; the full detail stays on the in-memory result.
+            persisted_output = {
                 "summary": final_output,
                 "partial_answer": partial_output,
                 "execution_status": final_status.value,
-                "subtasks": len(assessments),
-                "subtask_results": subtask_results,
-                "subtask_breakdown": {
-                    "completed": completed_count,
-                    "failed": sum(1 for s in assessments if s.execution_status == "failed"),
-                    "blocked": blocked_count,
-                    "timed_out": timed_out_count,
-                    "duplicates_deduped": max(0, len(outputs) - len(deduped_outputs)),
-                },
-                "verification": str(report.verification.value),
-                "risk": str(report.risk_status),
                 "error": sanitized_error,
-                "error_class": first_error_class
-                if final_status is not TaskStatus.COMPLETED
-                else None,
-                "error_status": first_error_status
-                if final_status is not TaskStatus.COMPLETED
-                else None,
-                "assessment": report.model_dump(mode="json"),
-            },
+                "error_class": first_error_class,
+                "error_status": first_error_status,
+            }
+        await self._task_manager.update_status(
+            task_id,
+            final_status,
+            output=persisted_output,
             error=sanitized_error,
             expected_lease_owner=expected_lease_owner,
             expected_lease_gen=expected_lease_gen,

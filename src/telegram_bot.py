@@ -572,7 +572,17 @@ class TelegramBot:
                 self._remember_seen(update_id)
                 continue
             status = result.get("status") if isinstance(result, dict) else None
-            if status in _ADVANCING_STATUSES:
+            # "uncertain" means the job already ran exactly once and only the
+            # reply delivery is ambiguous. Nonbeta dead-letters it (confirmed
+            # past, never re-executed) exactly like the handler-exception path
+            # above; beta keeps the offset for ledger-mediated replay.
+            uncertain_delivery = status == "uncertain"
+            if status in _ADVANCING_STATUSES or (uncertain_delivery and not self._config.beta_mode):
+                if uncertain_delivery:
+                    logger.error(
+                        "telegram_poll_delivery_uncertain_dead_letter",
+                        update_id=update_id,
+                    )
                 try:
                     self._confirm_offset(update_id)
                 except Exception as exc:  # noqa: BLE001 — durable commit failed.
