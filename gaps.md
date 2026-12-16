@@ -2004,3 +2004,65 @@ Remaining gaps:
   completed DeepSeek pilot turn still unmeasured.
 - Mojibake (U+FFFD) and multi-turn persona preamble leak remain open.
 
+
+## NO-GO remediation round - 2026-12-16 (LE-24)
+
+Owner assessment listed remaining mandatory release work. Plan: four parallel
+lanes for the code-fixable items, then full-suite verification and a
+failure-fix wave. All merged into `main`; worktrees/branches removed again
+(single clean tree, one branch).
+
+Lanes (tdd-guide) and merges:
+
+- Butler gateway-only (`105ef01`): removed the direct `execute_task`
+  fallback (worker unavailable now returns an explicit `queued` turn with
+  task id, never inline execution) and the inline Forge draft/release turn
+  work (explicit gateway directive instead). 838 Butler-constructing tests
+  migrated/passing; service.py coverage 88%. mypy service.py error fixed.
+- Long-task tracking (`bf4d93b`): caller-scoped `GET /v1/requests/{id}` and
+  `POST /v1/requests/{id}/cancel` on the Butler server (foreign ids 404),
+  cancel intent in the gateway ledger (idempotent, terminal-safe), Telegram
+  `Ref:` footer + `/status` + `/cancel`, UTF-16-safe long-response splitter
+  with delivered-part tracking, uncertain-send handling (no re-run).
+- Type checking (`57424a7`): all 17 mypy errors fixed (12 nullable
+  `_conn` sites in `workflows/registry.py` via a guarded accessor preserving
+  post-close behavior; 4 narrowed handles). `mypy src/` => 0 errors.
+- Ops monitoring (`3d96fa3`): `src/agency/ops/status.py` (service health,
+  quota use, stuck jobs, disk, backup age; exit 0/1/2; optional webhook),
+  `supervisor.py` (bounded restarts, log rotation, stop marker),
+  `scripts/ops_status.py`, `scripts/start_stack.ps1` (loopback-only,
+  `-Stop` pause), DEPLOYMENT.md sections + recovery checklist.
+
+Full-suite verification (chunked, 494 test files) then a fix wave:
+
+- 37 failures across chunks; `ecc-pr-realfix` (`6fc9748`, merge `5f74977`):
+  uncertain Telegram delivery now dead-letters instead of retrying an
+  executed update; audit-failure payload withheld (no success-shaped
+  subtasks); dedicated `empty_plan` reason.
+- `ecc-pr-envfix` (`c554e49`, merge `46b19a4`) + `ecc-pr-finalfix`
+  (`404bfc5`, merge `475f6e7`): developer `.env` leakage isolated
+  (`AGENCY_API_TOKENS`, `BUTLER_LLM_BASE_URL`, `AGENCY_LLM_MAX_TOKENS`);
+  two REAL product bugs found and fixed - SandboxManager discarded an
+  injected backend (test doubles were silently replaced by a real Docker
+  backend), and the Forge patch writer downgraded a CRLF payload to LF;
+  stale forge/wiring test fakes realigned with current contracts.
+- Final: all previously failing files pass in the main checkout (242
+  passed in the last targeted run); chunked full-suite runs green after
+  fixes; ruff check + format clean; mypy 0 errors.
+- Clean restart from final main: API :8000, Butler :8001, Pilot :47110
+  all HTTP 200.
+
+Remaining release requirements (not code-fixable here):
+
+- Telegram live operation: launcher still gated on `VERIFIED_SRC_TREE` /
+  `VERIFIED_TESTS_TREE` approval (plan §1C.4) and a live exchange with the
+  owner watching; `--check` still fails tree mismatch by design.
+- Seven-day / 50-task reliability trial: calendar time + owner-agreed
+  limits.
+- Live decentralized governance enforcement: owner/peer approval gated
+  (D1/D3/D8).
+- Monitoring alert channel choice and OS-level service registration:
+  operator decisions; webhook contract and scheduler snippet shipped.
+- Pilot live turns: local budget exhausted until ~2026-12-16T15:05Z.
+- Release approval and packaging: named human approval.
+
