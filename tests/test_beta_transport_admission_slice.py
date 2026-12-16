@@ -33,7 +33,7 @@ def bot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TelegramBot:
     )
     b._handler._adapter.get_updates = AsyncMock(return_value=[])
     b._handler._adapter.send_message = AsyncMock()
-    b._butler.handle_message = AsyncMock(return_value="UNSAFE")
+    b._handler._butler.handle_message = AsyncMock(return_value="UNSAFE")
     return b
 
 
@@ -48,7 +48,7 @@ async def test_caller_dict_cannot_mint_model_access(
     assert (await b._handler.handle_update(payload))["status"] == "rejected"
     with pytest.raises(ValueError, match="trusted polling"):
         await b._handler.process_message(payload["message"])
-    b._butler.handle_message.assert_not_awaited()
+    b._handler._butler.handle_message.assert_not_awaited()
     b._handler._adapter.send_message.assert_not_awaited()
     await b.stop()
 
@@ -121,7 +121,7 @@ async def test_beta_model_paths_never_reach_butler_even_via_poll(
     for number, text in enumerate(("hello", "/research planets"), start=20):
         b._handler._adapter.get_updates = AsyncMock(return_value=[update(101, text, number)])
         assert await b._poll_batch() == "ok"
-    b._butler.handle_message.assert_not_awaited()
+    b._handler._butler.handle_message.assert_not_awaited()
     assert b._handler._adapter.send_message.await_count == 2
     await b.stop()
 
@@ -142,7 +142,7 @@ async def test_trusted_status_and_model_denials_consume_one_durable_request_each
             "SELECT update_id, state FROM requests WHERE user_id = 101 ORDER BY update_id"
         ).fetchall()
     assert rows == [(40, "COMPLETED"), (41, "FAILED")]
-    b._butler.handle_message.assert_not_awaited()
+    b._handler._butler.handle_message.assert_not_awaited()
     assert b._handler._adapter.send_message.await_count == 3
     assert "budget" in b._handler._adapter.send_message.await_args.args[1].lower()
     await b.stop()

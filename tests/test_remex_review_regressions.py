@@ -71,21 +71,22 @@ async def test_webhook_default_handler_uses_persistent_profiles(
 
 @pytest.mark.asyncio
 async def test_group_chat_cannot_recall_private_or_other_group_memory(tmp_path: Path) -> None:
+    # Plan §1C.2: group/supergroup chats never reach the gateway at all, so
+    # private memory cannot be recalled or probed from a group.
     store = ProfileStore(str(tmp_path / "profiles.db"))
     store.set_name(101, "Atlas")
     butler = AsyncMock()
     butler.handle_message.return_value = "ok"
     handler = TelegramHandler(TelegramConfig(bot_token="test"), butler=butler, profile_store=store)
     handler._adapter.send_message = AsyncMock()
-    for chat_id in (101, -400, -500):
-        await handler.handle_update(_message(101, "hello", chat_id))
-    senders = [call.args[1] for call in butler.handle_message.await_args_list]
-    assert senders[0] == "telegram:101"
-    assert len(set(senders)) == 3
-    assert all(
-        call.args[2]["assistant_name"] == "Remex"
-        for call in butler.handle_message.await_args_list[1:]
-    )
+    result = await handler.handle_update(_message(101, "hello", 101))
+    assert result["status"] == "ok"
+    assert butler.handle_message.await_args.args[1] == "telegram:101"
+    assert butler.handle_message.await_args.args[2]["assistant_name"] == "Atlas"
+    for chat_id in (-400, -500):
+        result = await handler.handle_update(_message(101, "hello", chat_id))
+        assert result["status"] == "rejected"
+    assert butler.handle_message.await_count == 1
     await handler.close()
 
 
@@ -95,8 +96,9 @@ async def test_process_message_group_uses_distinct_memory_scope(tmp_path: Path) 
     butler = AsyncMock()
     butler.handle_message.return_value = "ok"
     handler = TelegramHandler(TelegramConfig(bot_token="test"), butler=butler, profile_store=store)
-    await handler.process_message(_message(101, "hello", -400)["message"])
-    assert butler.handle_message.await_args.args[1] != "telegram:101"
+    with pytest.raises(ValueError, match="private"):
+        await handler.process_message(_message(101, "hello", -400)["message"])
+    butler.handle_message.assert_not_awaited()
     await handler.close()
 
 

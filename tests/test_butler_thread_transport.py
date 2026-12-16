@@ -51,6 +51,27 @@ def _group_update(user_id: int, chat_id: int, text: str) -> dict[str, Any]:
     }
 
 
+class _ServiceGatewayAdapter:
+    """Gateway-surface adapter over a real ButlerService (plan §1C.1).
+
+    The handler only sees the gateway duck interface
+    (handle_message/list_agents/health_check); this adapter delegates to the
+    in-process service the way the HTTP gateway client delegates over HTTP.
+    """
+
+    def __init__(self, service: ButlerService) -> None:
+        self._service = service
+
+    async def handle_message(self, message: str, sender: str, context: Any, **kw: Any) -> str:
+        return await self._service.handle_message(message, sender, context, **kw)
+
+    async def list_agents(self) -> Any:
+        return await self._service.orchestrator.list_agents()
+
+    async def health_check(self) -> Any:
+        return await self._service.orchestrator.health_check()
+
+
 class _Transport:
     """Real service + handler pair with a route spy (zero-LLM proof)."""
 
@@ -66,7 +87,7 @@ class _Transport:
             self.butler.handle_message.return_value = "SHOULD-NOT-HAPPEN"
         else:
             config = TelegramConfig(bot_token="test")
-            self.butler = self.service
+            self.butler = _ServiceGatewayAdapter(self.service)
         self.handler = TelegramHandler(config, butler=self.butler)
         self.handler._adapter.send_message = AsyncMock()  # type: ignore[method-assign]
         self.route_calls: list[str] = []
@@ -213,10 +234,12 @@ async def test_two_users_are_isolated(transport: _Transport) -> None:
 async def test_group_thread_commands_never_enable_state(
     transport: _Transport,
 ) -> None:
-    result = await transport.send(_group_update(101, 555, "/new GroupThread"))
+    # Plan §1C.2: groups are rejected pre-parse — no reply, no state, no route.
+    result = await transport.send(_group_update(101, -555, "/new GroupThread"))
     assert result["status"] == "rejected"
-    assert "private" in transport.last_reply().lower()
-    assert transport.store.get_active_thread("telegram:chat:555:user:101") is None
+    assert result["reason"] == "private chat required"
+    transport.handler._adapter.send_message.assert_not_awaited()  # type: ignore[attr-defined]
+    assert transport.store.get_active_thread("telegram:chat:-555:user:101") is None
     assert transport.store.get_active_thread(transport.owner(101)) is None
     assert transport.store.list_workspaces(transport.owner(101)) == []
     assert transport.route_calls == []
@@ -226,9 +249,9 @@ async def test_group_thread_commands_never_enable_state(
 async def test_group_unknown_command_never_reaches_butler(
     transport: _Transport,
 ) -> None:
-    result = await transport.send(_group_update(101, 555, "/unknown"))
-    assert result["status"] == "ok"
-    assert "Unknown command" in transport.last_reply()
+    result = await transport.send(_group_update(101, -555, "/unknown"))
+    assert result["status"] == "rejected"
+    transport.handler._adapter.send_message.assert_not_awaited()  # type: ignore[attr-defined]
     assert transport.route_calls == []
 
 

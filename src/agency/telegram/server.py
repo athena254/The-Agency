@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request, Response
 from starlette.requests import ClientDisconnect
 
 from agency.telegram.config import TelegramConfig
+from agency.telegram.gateway_client import ButlerGatewayClient
 from agency.telegram.handler import TelegramHandler
 from agency.telegram.profile_store import ProfileStore
 
@@ -28,7 +29,7 @@ def create_app(config: TelegramConfig, handler: TelegramHandler | None = None) -
     else:
         profiles = ProfileStore(os.environ.get("REMEX_PROFILE_DB_PATH", "data/remex_profiles.db"))
         try:
-            _handler = TelegramHandler(config, profile_store=profiles)
+            _handler = TelegramHandler(config, butler=ButlerGatewayClient(), profile_store=profiles)
         except BaseException as primary:
             try:
                 profiles.close()

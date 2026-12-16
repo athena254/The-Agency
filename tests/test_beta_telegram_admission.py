@@ -207,8 +207,7 @@ async def test_beta_public_model_and_write_paths_require_trusted_polling(text: s
     assert result == {"status": "rejected", "reason": "trusted polling required"}
     assert h._profiles.get_name(101) is None
     butler.handle_message.assert_not_awaited()
-    butler.orchestrator.submit_task.assert_not_awaited()
-    butler.orchestrator.execute_task.assert_not_awaited()
+    butler.list_agents.assert_not_awaited()
     h._adapter.send_message.assert_not_awaited()  # type: ignore[attr-defined]
     await h.close()
 
@@ -216,7 +215,7 @@ async def test_beta_public_model_and_write_paths_require_trusted_polling(text: s
 @pytest.mark.asyncio
 async def test_beta_invited_status_is_deterministic_without_model() -> None:
     h, butler = _handler()
-    butler.orchestrator.health_check = AsyncMock(return_value={})
+    butler.health_check = AsyncMock(return_value={})
     result = await h.handle_update(_update(202, "/status"))
     assert result == {"status": "ok", "chat_id": 202, "command": "/status"}
     h._adapter.send_message.assert_awaited_once()  # type: ignore[attr-defined]
@@ -355,11 +354,12 @@ async def test_help_hides_creation_in_all_modes() -> None:
 @pytest.mark.asyncio
 async def test_nonbeta_legacy_paths_unchanged() -> None:
     h, butler = _handler(TelegramConfig(bot_token="test"), butler="auto")
-    # group + unlisted user still flow to Butler in non-beta
-    r = await h.handle_update(_update(999, "hello", chat_type="group", chat_id=555))
-    assert r["status"] == "ok"
-    assert butler.handle_message.await_args.args[1] == "telegram:chat:555:user:999"
-    # Legacy chat remains available, but synthetic creation votes are refused.
+    # Plan §1C.2: group chats are rejected pre-parse in non-beta too.
+    r = await h.handle_update(_update(999, "hello", chat_type="group", chat_id=-555))
+    assert r["status"] == "rejected"
+    assert r["reason"] == "private chat required"
+    butler.handle_message.assert_not_awaited()
+    # Private legacy chat remains available, but synthetic creation votes are refused.
     r = await h.handle_update(_update(999, "/propose_agent X d c1"))
     assert r == {"status": "rejected", "reason": "agent creation disabled"}
     await h.close()
@@ -418,7 +418,7 @@ async def test_beta_process_message_denies_creation_shortcuts(cmd: str) -> None:
 async def test_nonbeta_process_message_refuses_legacy_governance() -> None:
     h, butler = _handler(TelegramConfig(bot_token="test"), butler="auto")
     result = await h.process_message(
-        {"from": {"id": 999}, "chat": {"id": 555, "type": "group"}, "text": "/proposals"}
+        {"from": {"id": 999}, "chat": {"id": 999, "type": "private"}, "text": "/proposals"}
     )
     assert result == BETA_CREATION_DISABLED
     butler.handle_message.assert_not_awaited()
@@ -494,12 +494,8 @@ async def test_beta_never_calls_detect_intent_for_stockbot_phrase() -> None:
 async def test_beta_public_plain_text_no_proposal_or_votes(text: str) -> None:
     """B-02: untrusted text must not submit proposals or trigger synthetic votes."""
     h, butler = _handler()
-    lattice_spy = AsyncMock()
-    butler.orchestrator._lattice = lattice_spy  # type: ignore[attr-defined]
     result = await h.handle_update(_update(101, text))
     assert result == {"status": "rejected", "reason": "trusted polling required"}
-    lattice_spy.submit_proposal.assert_not_awaited()
-    butler.orchestrator.resolve_agent_proposal.assert_not_awaited()
     butler.handle_message.assert_not_awaited()
     h._adapter.send_message.assert_not_awaited()  # type: ignore[attr-defined]
     await h.close()

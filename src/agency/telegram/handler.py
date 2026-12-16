@@ -9,10 +9,10 @@ from typing import Any
 import structlog
 
 from agency.agents.assessment import assessed_output
-from agency.agents.demo.agent import DemoAgent
 from agency.telegram.adapter import TelegramAdapter
 from agency.telegram.budget_store import BetaBudgetStore, BudgetUnavailable
 from agency.telegram.config import TelegramConfig
+from agency.telegram.gateway_client import ButlerGatewayUnavailable
 from agency.telegram.profile_store import ProfileStore
 
 logger = structlog.get_logger(__name__)
@@ -55,6 +55,15 @@ _THREAD_PRIVATE_ONLY = "Thread commands are available in a private chat with thi
 _AUDIT_UNAVAILABLE_NOTICE = (
     "Audit unavailable; execution outcome unconfirmed. Do not automatically retry."
 )
+# Plan §1C.1: the handler is a client of the running Butler gateway. When it
+# is unreachable/unconfigured the user gets this explicit notice — never a
+# local demo/orchestrator fallback execution.
+GATEWAY_UNAVAILABLE_NOTICE = (
+    "Butler gateway unavailable; your message was not executed. Please try again later."
+)
+# No Butler gateway endpoint exposes Lattice proposals, so there is no
+# direct-import fallback (plan §1C.1).
+LATTICE_UNAVAILABLE_NOTICE = "Lattice proposals are unavailable through the Butler gateway."
 
 _CREATION_ATTEMPT = re.compile(
     r"\b(create|make|build|spawn|add|set\s+up|spin\s+up|stand\s+up|launch)\b.*\b(agent|bot)\b"
@@ -136,7 +145,6 @@ class TelegramHandler:
         self._polling_marker = polling_marker
         self._butler = butler
         self._adapter = TelegramAdapter(config)
-        self._demo = DemoAgent()
         self._profiles = profile_store if profile_store is not None else ProfileStore(":memory:")
         self._log = structlog.get_logger(__name__)
 
@@ -165,6 +173,41 @@ class TelegramHandler:
             return "missing text"
         if len(text) > self._config.max_message_length:
             return "message too long"
+        return None
+
+    def _preparse_rejection_reason(self, message: dict[str, Any]) -> str | None:
+        """Nonbeta pre-parse guard (plan §1C.2): private chat + bound sender.
+
+        Runs before command parsing, profile reads, typing/task admission or
+        any gateway call. Group/supergroup/channel chats and senders outside
+        the configured allowlist are rejected silently. A missing chat
+        ``type`` is tolerated only when the chat id equals the sender id
+        (legacy synthetic updates); an explicit non-private type or a
+        mismatched chat id is always rejected. An empty allowlist keeps the
+        documented dev allow-all (the canonical launcher refuses to start
+        with one).
+        """
+        from_field = message.get("from")
+        from_map = from_field if isinstance(from_field, dict) else {}
+        user_id = from_map.get("id")
+        if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+            return "missing Telegram user ID"
+        if self._config.allowed_user_ids and user_id not in self._config.allowed_user_ids:
+            return "user not authorized"
+        chat_field = message.get("chat")
+        chat_map = chat_field if isinstance(chat_field, dict) else {}
+        # Type first: group/supergroup ids are legitimately negative, and any
+        # explicit non-private chat is rejected regardless of id shape.
+        chat_type = chat_map.get("type")
+        if chat_type is not None and chat_type != "private":
+            return "private chat required"
+        chat_id = chat_map.get("id")
+        if isinstance(chat_id, bool) or not isinstance(chat_id, int) or chat_id <= 0:
+            return "missing Telegram chat ID"
+        if self._config.allowed_chat_ids and chat_id not in self._config.allowed_chat_ids:
+            return "chat not allowed"
+        if chat_id != user_id:
+            return "private chat required"
         return None
 
     def _nonbeta_unauthorized_reason(self, user_id: int) -> str | None:
@@ -301,34 +344,30 @@ class TelegramHandler:
         if not message:
             return {"status": "ignored", "reason": "no message"}
 
+        if not self._config.beta_mode and (reason := self._preparse_rejection_reason(message)):
+            # Silent drop before command parsing/profile/gateway work: no
+            # reply, no profile read, no Butler/LLM/memory work (plan §1C.2).
+            return {"status": "rejected", "reason": reason}
+
         chat_id = message.get("chat", {}).get("id")
         text = message.get("text", "")
         user_id = message.get("from", {}).get("id")
         if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
             return {"status": "rejected", "reason": "missing Telegram user ID"}
-        if not self._config.beta_mode and (reason := self._nonbeta_unauthorized_reason(user_id)):
-            # Silent drop: no reply, no profile read, no Butler/LLM/memory work.
-            return {"status": "rejected", "reason": reason}
         sender = f"telegram:{user_id}"
+        conversation_sender = sender
 
         if not text:
             return {"status": "ignored", "reason": "empty text"}
 
-        # Check allowed chat IDs
-        if self._config.allowed_chat_ids and chat_id not in self._config.allowed_chat_ids:
-            return {"status": "rejected", "reason": "chat not allowed"}
-
-        private = message.get("chat", {}).get("type") == "private" and chat_id == user_id
-        if message.get("chat", {}).get("type") in ("group", "supergroup"):
-            if isinstance(chat_id, bool) or not isinstance(chat_id, int):
-                return {"status": "rejected", "reason": "missing Telegram chat ID"}
-            conversation_sender = f"telegram:chat:{chat_id}:user:{user_id}"
-        else:
-            conversation_sender = sender
+        # Both modes reach here only for a validated private chat (beta via
+        # _beta_rejection_reason above, nonbeta via the pre-parse guard).
+        private = True
         try:
-            display_name = (self._profiles.get_name(user_id) if private else None) or "Remex"
-        except sqlite3.Error:
-            self._log.exception("telegram.name_read_failed", user_id=user_id)
+            display_name = self._profiles.get_name(user_id) or "Remex"
+        except sqlite3.Error as exc:
+            # Never log user/chat ids or exception text (may quote DB paths).
+            self._log.error("telegram.name_read_failed", error_class=type(exc).__name__)
             if chat_id:
                 await self._adapter.send_message(chat_id, "Profile unavailable. Please try again.")
             return {"status": "error", "reason": "profile unavailable"}
@@ -414,8 +453,8 @@ class TelegramHandler:
                             commands_enabled=True,
                         )
                     else:
-                        response = "Butler not running."
-                        audit_acknowledged = True
+                        response = GATEWAY_UNAVAILABLE_NOTICE
+                        audit_acknowledged = False
                     if chat_id:
                         await self._adapter.send_message(chat_id, response)
                     if not audit_acknowledged:
@@ -431,9 +470,9 @@ class TelegramHandler:
                     await self._adapter.send_message(chat_id, unknown_command_text(unknown))
                 return {"status": "ok", "chat_id": chat_id, "command": f"/{unknown}"}
 
-        # Process via Butler if available, else demo agent
+        # Process via the Butler gateway only; no local execution fallback.
         audit_acknowledged = True
-        if self._butler:
+        if self._butler is not None:
             response, audit_acknowledged = await self._call_butler(
                 text,
                 conversation_sender,
@@ -441,7 +480,8 @@ class TelegramHandler:
                 commands_enabled=(private and not self._config.beta_mode),
             )
         else:
-            response = await self._demo.handle(text, {"sender": sender, "chat_id": chat_id})
+            response = GATEWAY_UNAVAILABLE_NOTICE
+            audit_acknowledged = False
 
         # Send response
         if chat_id:
@@ -470,42 +510,34 @@ class TelegramHandler:
         except ButlerAuditError:
             self._log.warning("telegram.audit_unavailable")
             return _AUDIT_UNAVAILABLE_NOTICE, False
+        except ButlerGatewayUnavailable:
+            self._log.warning("telegram.gateway_unavailable")
+            return GATEWAY_UNAVAILABLE_NOTICE, False
         return response, True
 
     async def _handle_research(self, args: str, sender: str, display_name: str = "Remex") -> str:
-        """Run the research agent's tool loop on a topic."""
+        """Run research through the Butler gateway's message surface only.
+
+        The gateway routes the turn to its research agent server-side; this
+        handler never touches an orchestrator, task store, or worker directly.
+        """
         topic = args.strip()
         if not topic:
             return "Usage: /research <topic>"
-        if not self._butler:
-            return "Butler not running."
-
-        orchestrator = self._butler.orchestrator
-        research_agent = next(
-            (a for a in await orchestrator.list_agents() if a.domain == "research"),
-            None,
+        if self._butler is None:
+            return GATEWAY_UNAVAILABLE_NOTICE
+        response, acknowledged = await self._call_butler(
+            f"Research: {topic}",
+            sender,
+            {"assistant_name": display_name},
+            commands_enabled=True,
         )
-        if research_agent is None:
-            return "No research agent registered. Restart the bot to seed it."
-
-        task = await orchestrator.submit_task(
-            title=f"Research: {topic[:80]}",
-            description=topic,
-            agent_id=research_agent.id,
-        )
-        result = await orchestrator.execute_task(
-            task.task_id, context={"sender": sender, "assistant_name": display_name}
-        )
-        if getattr(result, "status", None) != "completed":
-            if getattr(result, "status", None) == "timeout":
-                return "Research timed out. Please try again."
-            return "Research could not be completed. Please try again."
+        if not acknowledged:
+            return response
         output = assessed_output(
-            result.output,
-            assessment=getattr(result, "assessment", None)
-            if getattr(result, "task_id", None) == task.task_id
-            else None,
-            task_id=task.task_id,
+            response,
+            assessment=None,
+            task_id="gateway",
             execution_status="completed",
         )
         return f"🔍 *Research execution finished*\n\n{output}"
@@ -536,27 +568,48 @@ class TelegramHandler:
         return f"You can call me {value.strip()} in your conversations.", True
 
     async def _system_answer(self, command: str, display_name: str = "Remex") -> str:
-        """Deterministic answers built from real system state."""
+        """Deterministic answers built from real gateway system state."""
         if command == "/agents":
-            if self._butler:
-                agents = await self._butler.orchestrator.list_agents()
-                lines = [f"• {a.name} — domain: {a.domain}" for a in agents]
-                return "🤖 *Registered agents (live from the registry)*\n\n" + "\n".join(lines)
-            return "Butler not running."
+            if self._butler is None:
+                return GATEWAY_UNAVAILABLE_NOTICE
+            try:
+                agents = await self._butler.list_agents()
+            except ButlerGatewayUnavailable:
+                self._log.warning("telegram.gateway_unavailable")
+                return GATEWAY_UNAVAILABLE_NOTICE
+            if not isinstance(agents, (list, tuple)):
+                agents = []
+            lines = []
+            for agent in agents:
+                if isinstance(agent, dict):
+                    name = str(agent.get("name", "?"))
+                    domain = str(agent.get("domain", "?"))
+                else:
+                    name = str(getattr(agent, "name", "?"))
+                    domain = str(getattr(agent, "domain", "?"))
+                lines.append(f"• {name} — domain: {domain}")
+            return "🤖 *Registered agents (live from the registry)*\n\n" + "\n".join(lines)
         if command == "/status":
-            if self._butler:
-                health = await self._butler.orchestrator.health_check()
-                return (
-                    "🤖 *System status (live)*\n\n"
-                    f"• Orchestrator: {health.get('orchestrator')}\n"
-                    f"• Agents: {health.get('identity_registry')}\n"
-                    f"• Tasks: {health.get('tasks')}\n"
-                    f"• LLM: {health.get('llm', {}).get('provider')}/"
-                    f"{health.get('llm', {}).get('model')}\n"
-                    f"• Memory: {health.get('memory')}\n"
-                    f"• Evidence: {health.get('evidence')}"
-                )
-            return "Butler not running."
+            if self._butler is None:
+                return GATEWAY_UNAVAILABLE_NOTICE
+            try:
+                health = await self._butler.health_check()
+            except ButlerGatewayUnavailable:
+                self._log.warning("telegram.gateway_unavailable")
+                return GATEWAY_UNAVAILABLE_NOTICE
+            if not isinstance(health, dict):
+                health = {}
+            lines = ["🤖 *System status (live)*", ""]
+            for key, label in (
+                ("status", "Butler status"),
+                ("butler", "Butler"),
+                ("agents", "Agents"),
+                ("version", "Version"),
+                ("lattice", "Lattice"),
+            ):
+                if key in health:
+                    lines.append(f"• {label}: {health[key]}")
+            return "\n".join(lines)
         if command == "/whoami":
             return (
                 f"🤖 I am *{display_name}* — your assistant and the gateway of The Agency, a real "
@@ -594,25 +647,8 @@ class TelegramHandler:
         return BETA_CREATION_DISABLED
 
     async def _list_proposals(self) -> str:
-        """List all open governance proposals."""
-        if not self._butler:
-            return "Butler not running."
-        orchestrator = self._butler.orchestrator
-        lattice = orchestrator._lattice
-        if lattice is None:
-            return "Lattice not available."
-
-        proposals = await lattice.list_open_proposals()
-        if not proposals:
-            return "📋 No open proposals."
-
-        lines = []
-        for p in proposals:
-            lines.append(
-                f"• {p.proposal_id[:16]}... — {p.proposal_type} "
-                f"(quorum: {p.quorum_required}, votes: {len(p.votes)})"
-            )
-        return "📋 *Open Proposals*\n\n" + "\n".join(lines)
+        """Lattice proposals have no Butler gateway endpoint: explicit unavailable."""
+        return LATTICE_UNAVAILABLE_NOTICE
 
     def _detect_agent_creation_intent(self, text: str) -> dict[str, Any] | None:
         """Detect if the user wants to create a new agent.
@@ -727,6 +763,18 @@ class TelegramHandler:
         if reason := self._nonbeta_unauthorized_reason(user_id):
             raise ValueError(reason)
         sender = f"telegram:{user_id}"
+        chat = message.get("chat", {})
+        if not isinstance(chat, dict):
+            chat = {}
+        # Pre-parse private-chat guard (§1C.2). A missing chat (legacy
+        # synthetic callers) is tolerated as private; any explicit
+        # non-private type or mismatched chat id is rejected before parsing.
+        if chat:
+            chat_type = chat.get("type")
+            if chat_type is not None and chat_type != "private":
+                raise ValueError("private chat required")
+            if chat.get("id") is not None and chat.get("id") != user_id:
+                raise ValueError("private chat required")
         command_token = text.strip().lower().split(maxsplit=1)[0] if text.strip() else ""
         command_base = command_token.split("@", 1)[0]
         if command_base in (
@@ -735,14 +783,8 @@ class TelegramHandler:
             "/propose_agent",
         ) or self._is_agent_creation_attempt(text):
             return BETA_CREATION_DISABLED
-        chat = message.get("chat", {})
-        private = chat.get("type") == "private" and chat.get("id") == user_id
-        if chat.get("type") in ("group", "supergroup"):
-            chat_id = chat.get("id")
-            if isinstance(chat_id, bool) or not isinstance(chat_id, int):
-                raise ValueError("missing Telegram chat ID")
-            sender = f"telegram:chat:{chat_id}:user:{user_id}"
-        display_name = (self._profiles.get_name(user_id) if private else None) or "Remex"
+        private = True
+        display_name = self._profiles.get_name(user_id) or "Remex"
         # Legacy entry point mirrors the update path: this bot's thread
         # commands run owner-scoped via commands_enabled only in private
         # chats; anything else slash-shaped is deterministic. (Beta raises
@@ -751,21 +793,21 @@ class TelegramHandler:
         if normalized is not None:
             if not private:
                 return _THREAD_PRIVATE_ONLY
-            if self._butler:
+            if self._butler is not None:
                 response, _audit_acknowledged = await self._call_butler(
                     normalized, sender, {"assistant_name": display_name}, commands_enabled=True
                 )
                 return str(response)
-            return "Butler not running."
+            return GATEWAY_UNAVAILABLE_NOTICE
         unknown = _unknown_command_name(text)
         if unknown is not None:
             return unknown_command_text(unknown)
-        if self._butler:
+        if self._butler is not None:
             response, _audit_acknowledged = await self._call_butler(
                 text, sender, {"assistant_name": display_name}, commands_enabled=private
             )
             return str(response)
-        return await self._demo.handle(text, {"sender": sender})
+        return GATEWAY_UNAVAILABLE_NOTICE
 
     async def send_response(self, chat_id: int, text: str) -> dict[str, Any]:
         """Send a response to a Telegram chat."""

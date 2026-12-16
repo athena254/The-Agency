@@ -108,8 +108,8 @@ async def test_telegram_reports_audit_failure_without_fallback_or_success(
     )
     send = AsyncMock(return_value={"message_id": 1})
     monkeypatch.setattr(handler._adapter, "send_message", send)
-    fallback = AsyncMock()
-    monkeypatch.setattr(handler._demo, "handle", fallback)
+    # Plan §1C.1: there is no local demo fallback to spy on any more.
+    assert not hasattr(handler, "_demo")
     phase = (
         "butler.request"
         if not late
@@ -142,7 +142,6 @@ async def test_telegram_reports_audit_failure_without_fallback_or_success(
                 assert result["status"] == "rejected"
                 assert result["reason"] == "audit unavailable"
                 send.assert_awaited_once_with(101, NOTICE)
-        fallback.assert_not_awaited()
         assert dispatch.call_count == int(late and "thread" not in path)
         assert not any(r.get("exc_info") for r in logs)
         assert all("PRIVATE_TELEGRAM_STORAGE_ERROR" not in repr(r) for r in logs)
@@ -183,8 +182,8 @@ async def test_real_legacy_poller_separates_audit_failure_from_delivery(
     bot = TelegramBot(
         token="synthetic", config=TelegramConfig(bot_token="synthetic", beta_mode=False)
     )
-    bot._butler = service
-    bot._orchestrator = service.orchestrator
+    # Plan §1C.1: the bot owns only its gateway client; this test injects a
+    # real service as the handler's gateway double and stops it explicitly.
     bot._handler._butler = service
     send = AsyncMock(side_effect=RuntimeError("fixture delivery failure") if send_fails else None)
     monkeypatch.setattr(bot._handler._adapter, "send_message", send)
@@ -217,6 +216,7 @@ async def test_real_legacy_poller_separates_audit_failure_from_delivery(
             assert dispatch.call_count == int(late and not text.startswith("/"))
     finally:
         await bot.stop()
+        await service.stop()
         await service._audit.close()
 
 
