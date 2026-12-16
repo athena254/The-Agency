@@ -31,6 +31,8 @@ async def service() -> ButlerService:
         config=ButlerConfig(), orchestrator=AgencyOrchestrator(memory_db_path=":memory:")
     )
     await svc.start()
+    # Butler submits only; the worker executes (§1B row 2).
+    await svc.orchestrator.start_dispatcher()
     try:
         yield svc
     finally:

@@ -7,6 +7,7 @@ release is a decision-required release intent (never a draft, never executed).
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
@@ -95,6 +96,8 @@ async def service() -> AsyncGenerator[ButlerService]:
         config=ButlerConfig(), orchestrator=AgencyOrchestrator(memory_db_path=":memory:")
     )
     await svc.start()
+    # Butler submits only; the worker executes (§1B row 2).
+    await svc.orchestrator.start_dispatcher()
     try:
         yield svc
     finally:
@@ -109,6 +112,7 @@ async def test_release_turn_is_decision_required_and_executes_nothing(
     turn = await service.handle_message_turn("ship my app", "tester", {})
     assert "decision required" in turn.text.lower()
     assert "nothing" in turn.text.lower()
+    assert "gateway" in turn.text.lower()
     assert turn.task_id is None
     assert turn.forge_draft is None
     after = await service.orchestrator.list_tasks()
@@ -126,12 +130,14 @@ async def test_coding_debug_turn_still_executes(service: ButlerService) -> None:
 
 
 @pytest.mark.asyncio
-async def test_draft_intent_without_forge_gateway_submits_nothing(
+async def test_draft_intent_directs_to_gateway_and_submits_nothing(
     service: ButlerService,
 ) -> None:
     before = await service.orchestrator.list_tasks()
     turn = await service.handle_message_turn("build me a weather tool", "tester", {})
-    assert "not submitted" in turn.text.lower()
+    assert "gateway" in turn.text.lower()
+    assert "no draft was created" in turn.text.lower()
+    assert "no job was submitted" in turn.text.lower()
     assert turn.task_id is None
     assert turn.forge_draft is None
     after = await service.orchestrator.list_tasks()
@@ -139,12 +145,33 @@ async def test_draft_intent_without_forge_gateway_submits_nothing(
 
 
 # ------------------------------------------------------------------ #
-# Wired journey: gateway admit -> Butler draft turn -> confirm(s)
+# Wired journey: gateway draft surface -> explicit confirm
 # ------------------------------------------------------------------ #
 
 
+def _save_draft(
+    store: GatewayStore, draft: ForgeDraft, sequence: int, *, owner: str = "owner-1"
+) -> None:
+    """Durable draft mirror the confirm action loads after a restart."""
+    store.save_forge_draft(
+        draft.request_id,
+        owner,
+        json.dumps(
+            {
+                "request_id": draft.request_id,
+                "product": draft.product,
+                "user_goal": draft.user_goal,
+                "assumptions": list(draft.assumptions),
+                "acceptance": list(draft.acceptance),
+                "decision": draft.decision,
+            }
+        ),
+        sequence,
+    )
+
+
 @pytest.mark.asyncio
-async def test_chat_draft_then_confirm_queues_exactly_one_forge_job(
+async def test_gateway_draft_then_confirm_queues_exactly_one_forge_job(
     tmp_path: Path,
 ) -> None:
     threads = ThreadStore(str(tmp_path / "threads.db"))
@@ -173,20 +200,20 @@ async def test_chat_draft_then_confirm_queues_exactly_one_forge_job(
             destination_id="local-owner",
             conversation_id="local-owner",
         )
-        # Structured draft summary, explicit confirm semantics, no job yet.
-        assert "Product: weather tool" in receipt.reply_text
-        assert "User goal:" in receipt.reply_text
-        assert "Assumptions:" in receipt.reply_text
-        assert "Acceptance criteria:" in receipt.reply_text
-        assert "Unresolved decision:" in receipt.reply_text
-        assert "Confirm to submit" in receipt.reply_text
+        # The Butler turn performs no Forge work: it directs to the gateway.
+        assert "gateway" in receipt.reply_text.lower()
+        assert "no draft was created" in receipt.reply_text.lower()
         assert receipt.task_id is None
         jobs, _has_more = forge.list_jobs(None, 10)
         assert jobs == []
+
+        # The gateway draft surface owns drafting; submission stays separate.
+        draft = gateway.draft_forge_work("req-weather", "build me a weather tool", thread.id)
         events = store.events_since("req-weather")
         decision = next(e for e in events if e.kind is EventKind.DECISION_NEEDED)
         assert decision.published is False
         assert not any(e.text.startswith("Forge job queued:") for e in events)
+        _save_draft(store, draft, decision.sequence)
 
         # Separate explicit confirm action queues exactly one job.
         result = svc.confirm_forge_draft(binding, "req-weather")
@@ -299,7 +326,7 @@ def _admit_record(store: GatewayStore, request_id: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_draft_turn_from_non_owner_fails_closed_without_ledger_append(
+async def test_draft_turn_directs_to_gateway_without_ledger_append(
     tmp_path: Path,
 ) -> None:
     svc, _gateway, store, forge, threads, _binding = await _wired(tmp_path)
@@ -310,9 +337,8 @@ async def test_draft_turn_from_non_owner_fails_closed_without_ledger_append(
             "build me a weather tool", "owner-2", {"request_id": "req-owner"}
         )
         assert turn.forge_draft is None
-        assert "not created" in turn.text.lower()
-        assert "not submitted" in turn.text.lower()
-        # No DECISION_NEEDED (or any event) was appended for the stranger.
+        assert "gateway" in turn.text.lower()
+        # No DECISION_NEEDED (or any event) was appended by the turn.
         assert store.events_since("req-owner") == before
         jobs, _has_more = forge.list_jobs(None, 10)
         assert jobs == []
@@ -324,24 +350,26 @@ async def test_draft_turn_from_non_owner_fails_closed_without_ledger_append(
 
 
 @pytest.mark.asyncio
-async def test_draft_failure_is_fail_closed_reply_not_exception(
+async def test_draft_turn_never_calls_a_failing_gateway_draft(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     svc, gateway, store, forge, threads, _binding = await _wired(tmp_path)
+    calls: list[tuple[object, ...]] = []
+
+    def _boom(*args: object) -> ForgeDraft:
+        calls.append(args)
+        raise RuntimeError("secret draft failure text")
+
+    monkeypatch.setattr(gateway, "draft_forge_work", _boom)
     try:
         _admit_record(store, "req-boom")
-
-        def _boom(*_args: object) -> ForgeDraft:
-            raise RuntimeError("secret draft failure text")
-
-        monkeypatch.setattr(gateway, "draft_forge_work", _boom)
         before = store.events_since("req-boom")
         turn = await svc.handle_message_turn(
             "build me a weather tool", "owner-1", {"request_id": "req-boom"}
         )
+        assert calls == [], "the Butler turn attempted inline Forge drafting"
         assert turn.forge_draft is None
-        assert turn.status == "failed"
-        assert "Forge draft not created (not submitted)" in turn.text
+        assert "gateway" in turn.text.lower()
         assert "secret" not in turn.text.lower()
         assert store.events_since("req-boom") == before
         jobs, _has_more = forge.list_jobs(None, 10)
@@ -358,19 +386,15 @@ async def test_confirm_submits_draft_bound_to_its_decision_sequence(tmp_path: Pa
     svc, gateway, store, forge, threads, binding = await _wired(tmp_path)
     try:
         _admit_record(store, "req-bind")
-        first = await svc.handle_message_turn(
-            "build me a weather tool", "owner-1", {"request_id": "req-bind"}
-        )
-        assert first.forge_draft is not None
-        second = await svc.handle_message_turn(
-            "build a reporting tool", "owner-1", {"request_id": "req-bind"}
-        )
-        assert second.forge_draft is not None
+        first = gateway.draft_forge_work("req-bind", "build me a weather tool", "")
+        second = gateway.draft_forge_work("req-bind", "build a reporting tool", "")
         decisions = [
             e for e in store.events_since("req-bind") if e.kind is EventKind.DECISION_NEEDED
         ]
         assert len(decisions) == 2
         first_seq, second_seq = decisions[0].sequence, decisions[1].sequence
+        # The durable mirror carries the latest snapshot + its sequence.
+        _save_draft(store, second, second_seq)
 
         # A different owner's confirm cannot spend this owner's draft.
         store.bind_account("owner-2", "local", "owner-2", "local")
@@ -394,6 +418,7 @@ async def test_confirm_submits_draft_bound_to_its_decision_sequence(tmp_path: Pa
         jobs, _has_more = forge.list_jobs(None, 10)
         assert len(jobs) == 1
         assert "reporting tool" in jobs[0][0].title.lower()
+        assert first.request_id == second.request_id == "req-bind"
     finally:
         await svc.stop()
         forge.close()
@@ -441,11 +466,20 @@ async def test_production_create_app_wires_forge_gateway_end_to_end(
             destination_id="local-owner",
             conversation_id="local-owner",
         )
-        # Wired in production composition: a draft is created, not the
-        # unwired fail-closed reply.
-        assert "Forge draft created (not submitted)" in receipt.reply_text
+        # The wired production turn directs to the gateway; it drafts nothing.
+        assert "gateway" in receipt.reply_text.lower()
         jobs, _has_more = forge.list_jobs(None, 10)
         assert jobs == []
+
+        # The gateway draft surface creates the draft (never a job), and the
+        # durable mirror lets the explicit confirm submit it exactly once.
+        store = app.state.butler_gateway_store
+        assert store is not None
+        draft = gateway.draft_forge_work("req-comp", "build me a weather tool", thread.id)
+        decision = next(
+            e for e in store.events_since("req-comp") if e.kind is EventKind.DECISION_NEEDED
+        )
+        _save_draft(store, draft, decision.sequence)
 
         result = svc.confirm_forge_draft(binding, "req-comp")
         assert result["replayed"] is False

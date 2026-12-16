@@ -29,9 +29,29 @@ def isolated_lattice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+class _InlineWorkerOrchestrator(AgencyOrchestrator):
+    """Dispatcher test double: the queued task runs when the turn waits.
+
+    Butler no longer executes inline (§1B row 2); these audit-consumer tests
+    attach a worker double so late-audit failures still happen after one
+    execution, exactly like the old inline call.
+    """
+
+    @property
+    def has_dispatcher(self) -> bool:
+        return True
+
+    async def wait_task_result(self, task_id: str, *, timeout: float | None = None):
+        _ = timeout
+        await self.execute_task(task_id)
+        task = await self._task_manager.get_task(task_id)
+        assert task is not None
+        return task
+
+
 def gateway(tmp_path: Path) -> ButlerService:
     model = LLMAdapter(provider="echo", model="echo")
-    orchestrator = AgencyOrchestrator(llm=model, memory_db_path=str(tmp_path / "memory.db"))
+    orchestrator = _InlineWorkerOrchestrator(llm=model, memory_db_path=str(tmp_path / "memory.db"))
     return ButlerService(
         config=ButlerConfig(llm_provider="none"),
         orchestrator=orchestrator,

@@ -464,7 +464,29 @@ async def test_real_gateway_receives_leaf_blocker_without_fallback_success(
     if consumer == "forced":
         leaf.responses.append('{"action": {"name": "web_search", "args": {"query": "fixture"}}}')
     monkeypatch.setenv("LATTICE_SQLITE_PATH", str(tmp_path / "gateway-lattice.db"))
-    orchestrator = AgencyOrchestrator(llm=leaf.inner, memory_db_path=str(tmp_path / "memory.db"))
+
+    class InlineWorkerOrchestrator(AgencyOrchestrator):
+        """Dispatcher double: waiting runs the task so leaf blockers propagate.
+
+        Butler no longer executes inline (§1B row 2); this double keeps the
+        worker in-process so a metering failure inside execution still
+        reaches the caller instead of being swallowed by the queue loop.
+        """
+
+        @property
+        def has_dispatcher(self) -> bool:
+            return True
+
+        async def wait_task_result(self, task_id: str, *, timeout: float | None = None):
+            _ = timeout
+            await self.execute_task(task_id)
+            task = await self._task_manager.get_task(task_id)
+            assert task is not None
+            return task
+
+    orchestrator = InlineWorkerOrchestrator(
+        llm=leaf.inner, memory_db_path=str(tmp_path / "memory.db")
+    )
     orchestrator._sandbox_manager = SandboxManager(base_workspace_dir=tmp_path / "sandbox")
     gateway_audit = AuditLog(tmp_path / "gateway-audit.db")
     service = ButlerService(

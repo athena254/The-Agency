@@ -90,12 +90,13 @@ def test_butler_config_forge_settings_default_unset_and_env_driven(
     assert str(config.gateway_db) == str(tmp_path / "gateway.db")
 
 
-def test_build_request_creates_draft_not_400(wired_env: tuple) -> None:
+def test_build_request_directs_to_gateway_not_400(wired_env: tuple) -> None:
     client, app, _service_obj, threads = wired_env
     response = _post(client, "build me a weather tool", "req-http-1")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert "Forge draft created (not submitted)" in body["response"]
+    assert "gateway" in body["response"].lower()
+    assert "no draft was created" in body["response"].lower()
     assert body["agent_id"] is None
     assert body["request_id"] == "req-http-1"
     assert body["status_link"] == "gateway://request/req-http-1"
@@ -105,8 +106,9 @@ def test_build_request_creates_draft_not_400(wired_env: tuple) -> None:
     store: GatewayStore = app.state.butler_gateway_store
     record = store.get_request("req-http-1")
     assert record is not None and record.owner_id == "danny"
+    # The turn performs no Forge work: no draft decision was appended.
     decisions = [e for e in store.events_since("req-http-1") if e.kind is EventKind.DECISION_NEEDED]
-    assert len(decisions) == 1
+    assert decisions == []
 
     forge: ForgeGateway = app.state.forge_gateway
     jobs, _ = forge.list_jobs(None, 10)
@@ -135,23 +137,21 @@ def test_first_turn_autoprovisions_binding_and_thread(wired_env: tuple) -> None:
     assert "hello there, status please" in contents
 
 
-def test_replay_same_request_id_creates_one_draft(wired_env: tuple) -> None:
+def test_replay_same_request_id_returns_one_receipt(wired_env: tuple) -> None:
     client, app, _service_obj, _threads = wired_env
     first = _post(client, "build me a weather tool", "req-replay-1")
     second = _post(client, "build me a weather tool", "req-replay-1")
     assert first.status_code == 200, first.text
     assert second.status_code == 200, second.text
-    assert "Forge draft created (not submitted)" in second.json()["response"]
+    assert "gateway" in second.json()["response"].lower()
 
     store: GatewayStore = app.state.butler_gateway_store
     assert len(store.list_owner_requests("danny")) == 1
-    decisions = [
-        e for e in store.events_since("req-replay-1") if e.kind is EventKind.DECISION_NEEDED
-    ]
-    assert len(decisions) == 1
-    loaded = store.load_forge_draft("req-replay-1", "danny")
-    assert loaded is not None
-    assert loaded[1] == decisions[0].sequence
+    events = store.events_since("req-replay-1")
+    assert len([e for e in events if e.kind is EventKind.RESULT]) == 1
+    assert [e for e in events if e.kind is EventKind.DECISION_NEEDED] == []
+    # No inline draft was created by either turn.
+    assert store.load_forge_draft("req-replay-1", "danny") is None
 
 
 def test_gateway_store_closes_on_shutdown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -280,7 +280,28 @@ async def test_draft_persistence_restart_confirm(tmp_path: Path) -> None:
             destination_id="local-owner",
             conversation_id="local-owner",
         )
-        assert "Forge draft created (not submitted)" in receipt.reply_text
+        # The turn performs no Forge work; the gateway surface drafts and the
+        # durable mirror is what a restarted confirm loads.
+        assert "gateway" in receipt.reply_text.lower()
+        draft = gateway.draft_forge_work("req-restart", "build me a weather tool", thread.id)
+        decision = next(
+            e for e in store.events_since("req-restart") if e.kind is EventKind.DECISION_NEEDED
+        )
+        store.save_forge_draft(
+            "req-restart",
+            "owner-1",
+            json.dumps(
+                {
+                    "request_id": draft.request_id,
+                    "product": draft.product,
+                    "user_goal": draft.user_goal,
+                    "assumptions": list(draft.assumptions),
+                    "acceptance": list(draft.acceptance),
+                    "decision": draft.decision,
+                }
+            ),
+            decision.sequence,
+        )
     finally:
         await svc.stop()
         store.close()

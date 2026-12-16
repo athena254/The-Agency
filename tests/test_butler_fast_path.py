@@ -90,6 +90,8 @@ async def fast_service(
     )
     counters = _Counters(orchestrator)
     await service.start()
+    # Butler no longer executes inline: the worker owns execution (§1B row 2).
+    await orchestrator.start_dispatcher()
     try:
         yield service, counters
     finally:
@@ -559,6 +561,8 @@ async def _started_custom_service(
         )
     counters = _Counters(orchestrator)
     await service.start()
+    # Butler no longer executes inline: the worker owns execution (§1B row 2).
+    await orchestrator.start_dispatcher()
     return service, counters
 
 

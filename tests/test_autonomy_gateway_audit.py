@@ -26,11 +26,32 @@ def isolated_lattice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+class _InlineWorkerOrchestrator(AgencyOrchestrator):
+    """Dispatcher test double: the queued task runs when the turn waits.
+
+    Butler no longer executes inline (§1B row 2), so these audit-ordering
+    tests attach a worker double that runs the submitted task inside
+    ``wait_task_result``. Worker-internal exceptions still propagate to the
+    turn exactly like the old inline call.
+    """
+
+    @property
+    def has_dispatcher(self) -> bool:
+        return True
+
+    async def wait_task_result(self, task_id: str, *, timeout: float | None = None):
+        _ = timeout
+        await self.execute_task(task_id)
+        task = await self._task_manager.get_task(task_id)
+        assert task is not None
+        return task
+
+
 @pytest_asyncio.fixture
 async def service(tmp_path: Path) -> AsyncIterator[ButlerService]:
     audit = AuditLog(tmp_path / "gateway-audit.db")
     model = LLMAdapter(provider="echo", model="echo")
-    orchestrator = AgencyOrchestrator(llm=model, memory_db_path=str(tmp_path / "memory.db"))
+    orchestrator = _InlineWorkerOrchestrator(llm=model, memory_db_path=str(tmp_path / "memory.db"))
     gateway = ButlerService(
         config=ButlerConfig(llm_provider="none"), orchestrator=orchestrator, audit_log=audit
     )

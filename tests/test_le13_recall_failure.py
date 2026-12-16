@@ -130,6 +130,8 @@ async def butler_runtime(
         orchestrator=orch,
     )
     await service.start()
+    # Butler submits only; the worker executes (§1B row 2).
+    await orch.start_dispatcher()
     try:
         yield orch, service, model
     finally:

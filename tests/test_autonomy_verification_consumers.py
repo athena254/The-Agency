@@ -33,6 +33,8 @@ async def test_butler_string_reply_appends_real_runtime_notice(runtime, domain):
         config=ButlerConfig(_env_file=None, llm_provider="none"), orchestrator=orch
     )
     await service.start()
+    # Butler submits only; the worker executes (§1B row 2).
+    await orch.start_dispatcher()
     try:
         text = await service.execute(agent, "Summarize fixture.", {"sender": "fixture"})
         body, notice = text.rsplit("\n\n", 1)
@@ -53,6 +55,8 @@ async def test_butler_string_reply_appends_real_runtime_notice(runtime, domain):
 async def test_butler_never_substitutes_report_identity_for_missing_or_mismatched_result(
     runtime, monkeypatch, mismatch
 ):
+    from agency.kernel.tasks import TaskStatus
+
     orch, _ = runtime
     agent = await orch.register_agent("fixture", "general", ["respond"])
     service = ButlerService(
@@ -60,30 +64,45 @@ async def test_butler_never_substitutes_report_identity_for_missing_or_mismatche
     )
     await service.start()
     try:
-
-        async def execute(task_id, **kwargs):
-            report = build_assessment(
-                task_id,
-                execution_status="completed",
-                output="body",
-                subtasks=(
-                    unchecked_subtask(
-                        "tool_loop", path="tool", execution_status="completed", output="body"
-                    ),
+        report = build_assessment(
+            "task-fixture",
+            execution_status="completed",
+            output="body",
+            subtasks=(
+                unchecked_subtask(
+                    "tool_loop", path="tool", execution_status="completed", output="body"
                 ),
-            )
+            ),
+        )
+        if mismatch == "status":
+            report = report.model_copy(update={"execution_status": "failed"})
+        elif mismatch == "id":
+            report = report.model_copy(update={"task_id": "other-task"})
+
+        async def fake_submit(**_kwargs):
+            return SimpleNamespace(task_id="task-fixture")
+
+        async def fake_wait(task_id, *, timeout=None):
+            _ = (task_id, timeout)
             return SimpleNamespace(
-                status=ExecutionStatus.COMPLETED,
-                output="changed" if mismatch == "body" else "body",
-                task_id="other" if mismatch == "id" else task_id,
-                assessment=None
-                if mismatch == "missing"
-                else report.model_copy(update={"execution_status": "failed"})
-                if mismatch == "status"
-                else report,
+                status=TaskStatus.COMPLETED,
+                output={
+                    "summary": "changed" if mismatch == "body" else "body",
+                    "assessment": None if mismatch == "missing" else report.model_dump(mode="json"),
+                },
             )
 
-        monkeypatch.setattr(orch, "execute_task", execute)
+        real = orch
+        monkeypatch.setattr(
+            service,
+            "_orchestrator",
+            SimpleNamespace(
+                has_dispatcher=True,
+                submit_task=fake_submit,
+                wait_task_result=fake_wait,
+                stop=real.stop,
+            ),
+        )
         text = await service.execute(agent, "Summarize fixture.", {"sender": "fixture"})
         assert text.endswith(
             "Runtime assessment: unavailable. No independent verification or authorization."
@@ -184,6 +203,8 @@ async def test_telegram_research_reports_execution_not_verified_research(runtime
         config=ButlerConfig(_env_file=None, llm_provider="none"), orchestrator=orch
     )
     await service.start()
+    # Butler submits only; the worker executes (§1B row 2).
+    await orch.start_dispatcher()
     handler = TelegramHandler(config=TelegramConfig(bot_token="fixture"), butler=service)
     try:
         text = await handler._handle_research("fixture", "fixture")
@@ -230,6 +251,8 @@ async def test_isolated_report_failure_logs_only_exception_class_not_private_bod
 async def test_a_self_consistent_wrong_task_report_is_still_unavailable_to_butler(
     runtime, monkeypatch
 ):
+    from agency.kernel.tasks import TaskStatus
+
     orch, _ = runtime
     agent = await orch.register_agent("fixture", "general", ["respond"])
     service = ButlerService(
@@ -247,10 +270,27 @@ async def test_a_self_consistent_wrong_task_report_is_still_unavailable_to_butle
                 ),
             ),
         )
-        result = ExecutionResult(
-            task_id="other-task", status=ExecutionStatus.COMPLETED, output="body", assessment=report
+
+        async def fake_submit(**_kwargs):
+            return SimpleNamespace(task_id="task-fixture")
+
+        async def fake_wait(task_id, *, timeout=None):
+            _ = (task_id, timeout)
+            return SimpleNamespace(
+                status=TaskStatus.COMPLETED,
+                output={"summary": "body", "assessment": report.model_dump(mode="json")},
+            )
+
+        monkeypatch.setattr(
+            service,
+            "_orchestrator",
+            SimpleNamespace(
+                has_dispatcher=True,
+                submit_task=fake_submit,
+                wait_task_result=fake_wait,
+                stop=orch.stop,
+            ),
         )
-        monkeypatch.setattr(orch, "execute_task", AsyncMock(return_value=result))
         text = await service.execute(agent, "fixture", {"sender": "fixture"})
         assert "Runtime assessment: unavailable" in text
     finally:
@@ -271,6 +311,8 @@ async def test_failed_heuristic_checks_still_deliver_once_without_telegram_retry
         config=ButlerConfig(_env_file=None, llm_provider="none"), orchestrator=orch
     )
     await service.start()
+    # Butler submits only; the worker executes (§1B row 2).
+    await orch.start_dispatcher()
     handler = TelegramHandler(config=TelegramConfig(bot_token="fixture"), butler=service)
     monkeypatch.setattr(service, "route", AsyncMock(return_value=agent))
     send = AsyncMock()

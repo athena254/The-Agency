@@ -729,6 +729,8 @@ async def test_legacy_turn_keeps_tool_and_lattice_behavior_for_other_callers(
 ) -> None:
     service = _real_service(monkeypatch)
     await service.start()
+    # Butler submits only; the worker executes (§1B row 2).
+    await service.orchestrator.start_dispatcher()
     try:
         lattice = _RecordingLattice()
         service.orchestrator._lattice = lattice

@@ -5,7 +5,9 @@
 1. Validate + truncate the inbound message.
 2. Route to an :class:`Agent` (Jev decision model when configured, else
    LLM decision, else keyword).
-3. Execute via :class:`AgencyOrchestrator` (submit + execute a task).
+3. Submit via :class:`AgencyOrchestrator`; the dispatcher/worker executes
+   the task. A turn with no worker is reported queued, never executed
+   inline.
 4. Return the assigned agent's output verbatim — Butler does protocol
    work only and never re-voices the reply through the persona (the
    runtime-assessment notice suffix from ``_execute_result`` is status
@@ -27,7 +29,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
 
 import structlog
 
@@ -213,7 +214,7 @@ class ButlerTurn:
     request_id: str | None = None
     project_id: str | None = None
     # Stable state a transport can render/reconnect on: completed, running,
-    # uncertain, failed. Set even when the reply deadline expires first.
+    # uncertain, failed, queued. Set even when the reply deadline expires first.
     receipt_state: str = ""
     # Typed Forge draft when this turn created one (B-3); submission still
     # needs the separate explicit confirm action, never this turn.
@@ -875,19 +876,15 @@ class ButlerService:
             if active is not None:
                 thread_id = active.id
 
-        # B-3 Forge intents are deterministic and pre-empt routing/execution:
-        # a build request drafts (never submits), a ship/deploy/release
-        # request is decision-required (never drafts, never executes).
+        # B-3 Forge intents are deterministic and pre-empt routing/execution.
+        # Butler performs no Forge work itself (plan §1B row 2): drafting,
+        # approval and release live on the gateway surface, so the turn only
+        # states that and points the requester there.
         forge_domain = self._router.detect_domain(text)
-        if forge_domain == FORGE_RELEASE_DOMAIN:
-            forge_turn = await self._forge_release_turn(sender, text, thread_id)
-            return replace(
-                forge_turn,
-                request_id=request_id,
-                project_id=self._thread_project_id(sender, forge_turn.thread_id),
+        if forge_domain in (FORGE_DRAFT_DOMAIN, FORGE_RELEASE_DOMAIN):
+            forge_turn = await self._forge_gateway_directive(
+                sender, text, thread_id, forge_domain, started
             )
-        if forge_domain == FORGE_DRAFT_DOMAIN:
-            forge_turn = await self._forge_draft_turn(sender, text, thread_id, merged, started)
             return replace(
                 forge_turn,
                 request_id=request_id,
@@ -1043,6 +1040,11 @@ class ButlerService:
             if exec_status == "completed":
                 result = "completed"
                 receipt_state = "completed"
+            elif exec_status == "queued":
+                # No worker/dispatcher claimed the persisted task: keep the
+                # submission, report the durable queue link explicitly.
+                result = "queued"
+                receipt_state = "queued"
             else:
                 result = "failed"
                 receipt_state = "failed"
@@ -1381,191 +1383,41 @@ class ButlerService:
             self.thread_store.append_message(sender, thread_id, "user", user_text)
             self.thread_store.append_message(sender, thread_id, "assistant", response)
 
-    async def _forge_release_turn(
-        self, sender: str, user_text: str, thread_id: str | None
-    ) -> ButlerTurn:
-        """Ship/deploy/release intent: decision-required framing, no execution."""
-        # R-6 shadow (default off): would-grant logging only; the explicit
-        # owner release decision below stays required either way.
-        from agency.forge.approval_grants import log_would_grant_shadow
-
-        log_would_grant_shadow(
-            repo=thread_id or "",
-            action_class="release",
-            env=os.environ.get("AGENCY_ENV", "").strip() or "local",
-        )
-        response = (
-            "Release requested — decision required, nothing was shipped, deployed, "
-            "or submitted. Check the current status for this work and make an "
-            "explicit owner release decision before anything is released."
-        )
-        await self._audit_append(
-            agent=None,
-            action="butler.forge_release",
-            result="decision_required",
-            target=thread_id,
-            evidence={"message_length": len(user_text)},
-        )
-        self._persist_forge_turn(sender, thread_id, user_text, response)
-        return ButlerTurn(
-            text=response,
-            status="completed",
-            agent=None,
-            task_id=None,
-            thread_id=thread_id,
-            receipt_state="completed",
-        )
-
-    async def _forge_draft_turn(
+    async def _forge_gateway_directive(
         self,
         sender: str,
         user_text: str,
         thread_id: str | None,
-        merged: dict[str, Any],
+        domain: str,
         started: datetime,
     ) -> ButlerTurn:
-        """Forge-draft intent: draft via the bridge, submit nothing.
+        """Point a Forge intent at the gateway; do no Forge work in this turn.
 
-        The bridge draft needs an admitted gateway request (its event
-        ledger); without the attached gateway/store record this fails
-        closed with an honest "not created" reply instead of executing a
-        coding task or inventing a second draft store.
+        Drafting, owner approval and release are gateway-surface actions
+        (``ButlerGateway``/Forge), not chat-turn work: this turn only returns
+        the explicit directive and persists it in the thread (plan §1B row 2).
         """
-        raw_request_id = merged.get("request_id")
-        request_id = (
-            raw_request_id
-            if isinstance(raw_request_id, str) and raw_request_id.strip()
-            else f"butler-forge-{uuid4().hex}"
-        )
-        gateway = self._forge_gateway
-        store = getattr(gateway, "_store", None) if gateway is not None else None
-        record = store.get_request(request_id) if store is not None else None
-        if gateway is None or store is None or record is None:
-            response = (
-                "Forge draft not created (not submitted): this Butler "
-                "has no admitted owner Forge request for it. Send the build request "
-                "through the authorized owner workspace, then confirm to submit the "
-                "draft that is created there."
-            )
-            await self._audit_append(
-                agent=None,
-                action="butler.forge_draft",
-                result="unconfigured",
-                target=thread_id,
-                evidence={"message_length": len(user_text)},
-            )
-            self._persist_forge_turn(sender, thread_id, user_text, response)
-            return ButlerTurn(
-                text=response,
-                status="failed",
-                agent=None,
-                task_id=None,
-                thread_id=thread_id,
-                receipt_state="failed",
-            )
-        # The admitted record's owner is the principal admit_turn verified;
-        # the turn sender is that same owner_id on the gateway path. A
-        # mismatch drafts nothing and appends no ledger event.
-        if record.owner_id != sender:
-            response = (
-                "Forge draft not created (not submitted): this request "
-                "belongs to a different owner. Send the build request through "
-                "the authorized owner workspace, then confirm to submit the "
-                "draft that is created there."
-            )
-            await self._audit_append(
-                agent=None,
-                action="butler.forge_draft",
-                result="owner_mismatch",
-                target=thread_id,
-                evidence={"message_length": len(user_text)},
-            )
-            self._persist_forge_turn(sender, thread_id, user_text, response)
-            return ButlerTurn(
-                text=response,
-                status="failed",
-                agent=None,
-                task_id=None,
-                thread_id=thread_id,
-                receipt_state="failed",
-            )
-        try:
-            draft = gateway.draft_forge_work(request_id, user_text, thread_id or "")
-            from agency.gateway.contract import EventKind
-
-            sequence = next(
-                (
-                    event.sequence
-                    for event in reversed(store.events_since(request_id))
-                    if event.kind is EventKind.DECISION_NEEDED
-                ),
-                None,
-            )
-            if sequence is None:
-                raise ValueError("forge draft decision event missing")
-        except Exception as exc:  # noqa: BLE001 — draft failures become a fail-closed turn.
-            self._log.warning("butler.forge_draft_failed", error_type=type(exc).__name__)
-            response = (
-                "Forge draft not created (not submitted): the draft could "
-                "not be created. No job was submitted; try again from the "
-                "authorized owner workspace."
-            )
-            await self._audit_append(
-                agent=None,
-                action="butler.forge_draft",
-                result="failed",
-                target=thread_id,
-                evidence={"message_length": len(user_text)},
-            )
-            self._persist_forge_turn(sender, thread_id, user_text, response)
-            return ButlerTurn(
-                text=response,
-                status="failed",
-                agent=None,
-                task_id=None,
-                thread_id=thread_id,
-                receipt_state="failed",
-            )
-        self._forge_drafts[(record.owner_id, request_id)] = (draft, sequence)
-        # Durable mirror: confirm after a restart loads this row instead of
-        # failing closed on the empty in-memory dict. The sequence binds the
-        # snapshot to its DECISION_NEEDED event, exactly like the dict entry.
-        try:
-            store.save_forge_draft(
-                request_id,
-                record.owner_id,
-                json.dumps(
-                    {
-                        "request_id": draft.request_id,
-                        "product": draft.product,
-                        "user_goal": draft.user_goal,
-                        "assumptions": list(draft.assumptions),
-                        "acceptance": list(draft.acceptance),
-                        "decision": draft.decision,
-                    }
-                ),
-                sequence,
-            )
-        except Exception as exc:  # noqa: BLE001 — in-memory entry stays authoritative here.
-            self._log.warning("butler.forge_draft_persist_failed", error_type=type(exc).__name__)
+        draft = domain == FORGE_DRAFT_DOMAIN
         response = (
-            "Forge draft created (not submitted):\n"
-            f"Product: {draft.product}\n"
-            f"User goal: {draft.user_goal}\n"
-            f"Assumptions: {'; '.join(draft.assumptions)}\n"
-            f"Acceptance criteria: {'; '.join(draft.acceptance)}\n"
-            f"Unresolved decision: {draft.decision}\n"
-            "Confirm to submit: use the explicit confirm action for this draft "
-            f"when you are ready. No job has been submitted. Request: {request_id}"
+            "Forge drafting is handled by the gateway, not by this chat turn: "
+            "no draft was created and no job was submitted. Create the draft on "
+            "the Forge gateway surface, then use the explicit confirm action to "
+            "submit it."
+            if draft
+            else (
+                "Release is handled by the gateway, not by this chat turn: "
+                "nothing was shipped, deployed, or submitted. Decision required: "
+                "use the Forge gateway release surface and make an explicit owner "
+                "release decision before anything is released."
+            )
         )
         await self._audit_append(
             agent=None,
-            action="butler.forge_draft",
-            result="drafted",
-            target=request_id,
+            action="butler.forge_draft" if draft else "butler.forge_release",
+            result="gateway_directed",
+            target=thread_id,
             evidence={
                 "message_length": len(user_text),
-                "product_length": len(draft.product),
                 "duration_s": (datetime.now(UTC) - started).total_seconds(),
             },
         )
@@ -1577,7 +1429,6 @@ class ButlerService:
             task_id=None,
             thread_id=thread_id,
             receipt_state="completed",
-            forge_draft=draft,
         )
 
     def _thread_project_id(self, sender: str, thread_id: str | None) -> str | None:
@@ -1941,7 +1792,9 @@ class ButlerService:
             raise ButlerExecutionError(
                 f"Task execution failed with status: {exec_status}",
                 task_id=task_id,
-                status=exec_status,
+                # Receipt status is a string field; coerce only a present
+                # value so None stays None (never "None").
+                status=str(exec_status) if exec_status is not None else None,
                 error_class=raw_error_class
                 if isinstance(raw_error_class, str) and raw_error_class
                 else "ButlerExecutionError",
@@ -2065,42 +1918,17 @@ class ButlerService:
                 )
                 error_status = raw_error_status if type(raw_error_status) is int else None
         else:
-            result = await self._orchestrator.execute_task(task.task_id, context=context)
-            output = assessed_output(
-                result.output,
-                assessment=getattr(result, "assessment", None)
-                if getattr(result, "task_id", None) == task.task_id
-                else None,
-                task_id=task.task_id,
-                execution_status=result.status.value,
+            # No worker/dispatcher is running: the task was persisted above
+            # but this gateway turn never executes it (plan §1B row 2). Keep
+            # the submission and report the durable queue link explicitly.
+            status_value = "queued"
+            output = (
+                f"Worker unavailable: your request was queued as task {task.task_id} "
+                "and has not been executed. It will run when a worker is available."
             )
-            status_value = result.status.value
             error_class = None
             error_status = None
-            if result.status is not ExecutionStatus.COMPLETED:
-                await self._audit_append(
-                    agent=agent.id,
-                    action="butler.execute",
-                    result=result.status.value,
-                    target=task.task_id,
-                    evidence={"task_id": task.task_id},
-                )
-                self._log.warning(
-                    "butler.execute_failed_status",
-                    agent_id=agent.id,
-                    task_id=task.task_id,
-                    status=result.status.value,
-                )
-                # LE-13b: same propagation as the dispatcher branch above —
-                # structured facts travel with the status, body preserved.
-                raw_error_class = getattr(result, "error_class", None)
-                raw_error_status = getattr(result, "error_status", None)
-                error_class = (
-                    raw_error_class
-                    if isinstance(raw_error_class, str) and raw_error_class
-                    else "ButlerExecutionError"
-                )
-                error_status = raw_error_status if type(raw_error_status) is int else None
+            self._log.warning("butler.worker_unavailable", task_id=task.task_id)
         await self._audit_append(
             agent=agent.id,
             action="butler.execute",

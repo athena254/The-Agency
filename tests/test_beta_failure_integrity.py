@@ -190,6 +190,10 @@ def _agent() -> Agent:
 
 
 class _StubOrchestrator:
+    """Dispatcher-shaped double: waiting yields the scripted worker outcome."""
+
+    has_dispatcher = True
+
     def __init__(self, result: ExecutionResult | Exception) -> None:
         self._result = result
 
@@ -197,13 +201,23 @@ class _StubOrchestrator:
         _ = kwargs
         return SimpleNamespace(task_id="task-1", title="t")
 
-    async def execute_task(
-        self, task_id: str, context: dict[str, Any] | None = None
-    ) -> ExecutionResult:
-        _ = (task_id, context)
+    async def wait_task_result(
+        self, task_id: str, *, timeout: float | None = None
+    ) -> SimpleNamespace:
+        _ = (task_id, timeout)
         if isinstance(self._result, Exception):
             raise self._result
-        return self._result
+        from agency.kernel.tasks import TaskStatus
+
+        status = (
+            TaskStatus.COMPLETED
+            if self._result.status is ExecutionStatus.COMPLETED
+            else TaskStatus.FAILED
+        )
+        return SimpleNamespace(
+            status=status,
+            output={"summary": self._result.output, "assessment": None},
+        )
 
 
 def _service_with(stub: _StubOrchestrator, **config_kwargs: Any) -> ButlerService:

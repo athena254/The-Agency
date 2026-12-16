@@ -51,6 +51,9 @@ async def test_http_message_routes_once_and_reports_the_executed_agent(
 
     app = create_app()
     orchestrator = AgencyOrchestrator(memory_db_path=":memory:", skill_db_path=":memory:")
+    await orchestrator.start()
+    # Butler submits only; the worker executes (§1B row 2).
+    await orchestrator.start_dispatcher()
     app.state.orchestrator = orchestrator
     service = ButlerService(config=ButlerConfig(), orchestrator=orchestrator, llm=None)
     app.state.butler = service
@@ -90,6 +93,8 @@ async def test_string_api_still_returns_a_plain_string(
         orchestrator=AgencyOrchestrator(memory_db_path=":memory:", skill_db_path=":memory:"),
     )
     await service.start()
+    # Butler submits only; the worker executes (§1B row 2).
+    await service.orchestrator.start_dispatcher()
     try:
         reply = await service.handle_message("hello there", "owner", {})
         assert isinstance(reply, str) and reply
