@@ -367,7 +367,11 @@ async def test_uncertain_judgment_without_general_agent_defers_to_keyword_router
     await svc.start()
     try:
         agent = await svc.route("tell me a joke please", {"sender": "t"})
-        assert agent.domain == "coding"
+        # LE-18 (deliberate pin update): the deferral/keyword-router part of
+        # this pin is unchanged, but a zero-signal ask no longer crowns the
+        # first registered agent (coding); it takes the LE-10
+        # general/research fallback, as greetings do.
+        assert agent.domain == "research"
     finally:
         await svc.stop()
 

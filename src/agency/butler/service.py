@@ -47,7 +47,9 @@ from agency.butler.router import (
     FORGE_DRAFT_DOMAIN,
     FORGE_RELEASE_DOMAIN,
     MessageRouter,
+    is_followup_message,
     pick_domain_agent,
+    prior_domain_from_context,
 )
 from agency.butler.threads import Thread, ThreadMessage, ThreadStore, Workspace
 from agency.factory.default_agents import DEFAULT_AGENT_DOMAINS, seed_default_agent_blueprints
@@ -805,6 +807,10 @@ class ButlerService:
         merged: dict[str, Any] = {**context, "sender": sender}
         merged.pop("beta_principal", None)  # Context is data, never an identity channel.
         merged.pop("memory_context", None)  # Recalled memory is never caller-supplied.
+        # LE-18: the prior-turn domain is stamped server-side from thread
+        # history below; caller-supplied copies are never trusted.
+        merged.pop("_prior_domain", None)
+        merged.pop("prior_domain", None)
         merged.pop(_TURN_DEADLINE_KEY, None)  # The turn deadline is never caller-supplied.
         merged[_TURN_DEADLINE_KEY] = turn_deadline
         thread_id = merged.get("thread_id")
@@ -914,6 +920,14 @@ class ButlerService:
             memory_context = ""
         if memory_context:
             merged["memory_context"] = memory_context
+
+        # LE-18: stamp the prior turn's domain (from the last user message
+        # already in this thread) so a signal-free follow-up can inherit it
+        # in route() instead of defaulting to a specialist. The current
+        # message is not persisted yet, so thread history is exactly the
+        # prior turns. Best-effort: never blocks the turn.
+        if thread_id is not None:
+            self._stamp_prior_domain(merged, sender, thread_id)
 
         # Fast path (LT-15/16): an eligible trivial turn is routed by the
         # keyword router alone and stamped server-side on the stored task
@@ -1595,6 +1609,28 @@ class ButlerService:
         except Exception:  # noqa: BLE001 — summarization must not block turns.
             self._log.debug("butler.summarize_failed", thread_id=thread_id)
 
+    def _stamp_prior_domain(self, merged: dict[str, Any], sender: str, thread_id: str) -> None:
+        """Stamp ``_prior_domain`` from the last user turn in ``thread_id``.
+
+        The domain is recomputed with the deterministic keyword router over
+        the prior user text (thread messages record no agent/domain). Forge
+        pseudo-domains are not stamped: they are handled pre-routing and
+        have no domain agent to inherit to. Failures only lose inheritance;
+        they never block or fail the turn.
+        """
+        try:
+            messages = self.thread_store.list_messages(sender, thread_id)
+        except Exception:  # noqa: BLE001 — inheritance is best-effort context.
+            self._log.debug("butler.prior_domain_failed", thread_id=thread_id)
+            return
+        prior_users = [m.content for m in messages if m.role == "user"]
+        if not prior_users:
+            return
+        domain = self._router.detect_domain(prior_users[-1])
+        if domain is None or domain in (FORGE_DRAFT_DOMAIN, FORGE_RELEASE_DOMAIN):
+            return
+        merged["_prior_domain"] = domain
+
     async def _fast_direct_agent(self, text: str) -> tuple[Agent | None, str | None]:
         """Return the keyword-routed agent for an eligible simple turn.
 
@@ -1643,7 +1679,8 @@ class ButlerService:
     ) -> tuple[Agent, RoutingDecision | None]:
         """Route and return the agent plus any decision-model outcome.
 
-        Order: decision model (when ``decision_enabled``) → naive LLM →
+        Order: decision model (when ``decision_enabled``) → LE-18
+        deterministic intents/follow-up inheritance → naive LLM →
         keyword router. The decision model never raises into the turn; any
         failure defers to the existing chain, which stays untouched.
         """
@@ -1707,6 +1744,31 @@ class ButlerService:
                     )
                     return picked, decision
                 self._log.warning("butler.decision_unresolved", domain=decision.domain)
+        # LE-18 deterministic intents pre-empt the naive LLM router: the
+        # live classifier chose research for a python-function ask and coding
+        # for an explanation/follow-up, so prompt-only fixes are not enough
+        # for these request shapes. The guard sits after the decision model
+        # (whose wiring/audit semantics are pinned by its own suite) and
+        # before the LLM layer. A leading @mention keeps its explicit
+        # semantics and is never pre-empted. A follow-up with no domain
+        # signal of its own inherits the server-stamped prior domain (see
+        # _stamp_prior_domain); otherwise the chain is untouched
+        # (decision -> deterministic -> LLM router -> keyword router).
+        if not message.lstrip().startswith("@"):
+            det_domain = self._router.deterministic_domain(message)
+            if det_domain is None:
+                prior_domain = prior_domain_from_context(context)
+                if (
+                    prior_domain is not None
+                    and is_followup_message(message)
+                    and self._router.detect_domain(message) is None
+                ):
+                    det_domain = prior_domain
+            if det_domain is not None:
+                picked = pick_domain_agent(self._router.list_agents(), det_domain, message)
+                if picked is not None:
+                    self._log.info("butler.deterministic_routed", domain=det_domain)
+                    return picked, None
         llm = self._llm or self._build_llm_from_config()
         if llm is not None:
             try:
@@ -2028,10 +2090,22 @@ class ButlerService:
         # maps explicitly to the seeded research domain, whose canonical
         # research-agent the routing loops then prefer.
         allowed = sorted(set(domains) | {"general"})
+        # LE-18: guidance for the live misclassifications (the bare prompt
+        # let the classifier pick research for code asks and coding for
+        # explanations). Deterministic intents in MessageRouter already
+        # pre-empt these shapes in _route_with_decision; this covers the
+        # phrasings the regexes miss. Only the prior-domain label (never
+        # message/thread content) rides along as context.
+        prior_domain = prior_domain_from_context(context)
         prompt = (
             "Classify the user message into exactly one of these domains: "
             + ", ".join(allowed)
-            + ". Reply with only the domain name.\nMessage: "
+            + ". Coding/programming requests (code, functions, scripts) are coding. "
+            "Explanations and general-knowledge questions are general, not coding, "
+            "unless code is requested. Drafting emails or letters is general. "
+            "A short follow-up about the previous topic keeps the previous domain."
+            + (f" Previous turn domain: {prior_domain}." if prior_domain else "")
+            + " Reply with only the domain name.\nMessage: "
             + message[:2000]
         )
         raw = llm(prompt, dict(context))
