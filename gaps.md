@@ -1883,3 +1883,37 @@ reverse, None guard preserved) both COMPLETED correctly.
 - Daily pilot budget now 20/20 (trailing) — no further pilot turns
   until oldest rows expire (~21:57Z Dec 16); hourly window alone is
   not the binding constraint late in the day (LE-16b refinement).
+
+## Consolidation: WIP finished, stacks merged, single clean tree — 2026-12-16 (LE-22)
+
+- Main-checkout Codex WIP finished and committed as-is (`64c5c77`):
+  Codex subscription provider (`llm/codex_cli.py`, `ProviderKind.CODEX`,
+  adapter/router/butler/forge wiring, `scripts/check_google_models.py`)
+  plus `1ba0148` fixing pre-existing `test_forge_route_wiring` fake
+  drift (`_run_agent(env=...)` kwarg; FGA-5A parent-env-restore
+  assertion). Surrounding suites green (84 passed). Empty `.codex/`
+  scaffold and stray `channel_bindings.db` discarded.
+- Merged in order, all ort-clean: `ecc/le13-fixes` (`f9f9ee2`),
+  `ecc/routing-fix` (`5265399`), `ecc/google-dispatch` (`e9712c5`), on
+  top of `docs(plans)` `732c92f`. Merged-tree verification found 7
+  `test_owner_provider_binding` failures: kwargs-constructed echo
+  adapters inherited `AGENCY_LLM_API_KEY`/`BASE_URL` from the real
+  `.env` (loaded at import) and failed snapshot validation — fixed in
+  `ddfaff2` (echo adapters normalized to empty key/url at
+  construction; freeze test env-isolated for `AGENCY_LLM_MAX_TOKENS`;
+  empty-output moved to the rejects set matching deliberate
+  `EmptyLLMResponseError`). File now 148 passed.
+- All services restarted from merged main (API :8000, Butler :8001,
+  Pilot :47110 — pilot no longer needs the worktree runner). Live
+  routing spot-check on production :8001: coding probe → `coding`
+  ✓, explain probe → `research` (not coding) ✓, both completed on
+  TokenRouter/DeepSeek via `.env`.
+- Cleanup: all 46 extra worktrees removed (each verified merged +
+  clean first), all merged local branches deleted (`git branch -d`
+  guard), `git worktree prune`. Remaining: single worktree
+  `C:/Users/PC/The-Agency` on `main`, `git status` clean, ahead of
+  `origin/main` by 139 (unpushed — push only on owner instruction).
+- Still pending by design: first completed DeepSeek pilot turn and
+  researcher/bakery personas await local budget slots (oldest frees
+  2026-12-16T15:05Z, then rolling); owner-gated items unchanged
+  (LE-16a cleared by this consolidation).
