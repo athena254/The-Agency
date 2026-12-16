@@ -485,6 +485,17 @@ def create_e2e_app() -> FastAPI:
         visibility="private",
         payload={"pilot_id": "e2e-seeded-job"},
     )
+    # A second, deliberately similar job: same kind and near-identical title,
+    # different server ID, owned by the other human in the same workspace.
+    # Selectors and counts must disambiguate by ID, never by title prefix.
+    ws_store.add_resource(
+        "e2e-workspace-a",
+        "forge_job",
+        "E2E seeded forge job (retry)",
+        owner_human_id="e2e-viewer",
+        visibility="workspace",
+        payload={"pilot_id": "e2e-seeded-job-retry"},
+    )
     with ws_store.lock:
         share_id = workspaces_api.new_id("shr")
         ws_store.shares[share_id] = workspaces_api.ShareRecord(

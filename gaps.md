@@ -5,18 +5,58 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 
 ## Coding agent handoff — 16 December 2026
 
+**UI redesign starts at R00** in the [Flash UI plan](docs/plans/2026-12-16-mission-control-revamp.md). [Explore the layout study](docs/plans/2026-12-16-mission-control-revamp.html) and [read the audit](docs/plans/mission-control-revamp-baseline/results.md). The served UI suite had 178 passes, 10 failures and 4 skips. Four failed cases passed with dedicated fixtures. Keep the full-suite failures open until independently resolved. Dashboard is the first redesigned page after baseline, regression, scope and shell work. No runtime UI changes in this review. The R00 baseline is recorded in the [R00 record](docs/plans/mission-control-revamp-r00/README.md) (2026-12-17); start R01.
+
+**Production test update** — The earlier Python run finished with 7,496 passed, 5 failed and 103 skipped. Investigate the observability isolation case in `tests/test_observability_api.py` and four tool provisioning cases in `tests/test_tool_provisioning_acceptance.py`. This supersedes the pending status below. Recheck the final candidate.
+
+**Start with the [Flash production runbook](docs/plans/2026-12-16-flash-production.md), task 01.** This local update supersedes the review below for Windows cleanup and F02. Base `16fb805`, changes uncommitted. Release remains **NO-GO**.
+
+* Windows timeout cleanup passed locally after extracting `src/agency/core/windows_job.py` from `desktop_app.py` for reuse in `forge/external_agent.py`. The original worktree removal check passed. Retain Windows host qualification.
+* F02 partial. `src/agency/orchestrator.py` now submits once and claims its linked standalone job through `src/agency/forge/orchestration.py`. The regression failed on the old queue path. Added restart, changed replay and concurrent controller tests in `tests/test_agency_forge_correlation.py`. Updated the beta audit double and formatted `tests/test_ui_spec_transcript.py`. Outstanding work includes eventual task reconciliation when another consumer wins, verified owner isolation and reverse completion.
+* Verification used the Flash runbook's isolated pytest configuration. Nine targeted files passed (122 tests), then the expanded correlation and routing run passed (11 tests, overlapping). Ruff lint and format passed, mypy passed, offline core smoke passed and Node passed 85 tests. The full Python run was still pending at handoff and started before the last three regression tests were added. Look for `%TEMP%\tmpud5zfums\results.xml` if that run finishes. Repeat on the final candidate.
+
 Start with the production plan for the overall rules, then select one task from the relevant plan. These are implementation instructions. A link here does not mean the work is complete.
 
 | Plan | Current position | Start here |
 |---|---|---|
-| [Unified Mission Control and Pilot](docs/plans/2026-12-16-unified-mission-control.md) | In progress. First fix batch committed at `fc88037`; newest-first paging, the navigation registry and the pre-existing E2E triage are local and uncommitted. [Browser audit and screenshots](docs/plans/mission-control-audit-2026-12-16/audit.md) and [97 backend operations](docs/plans/mission-control-audit-2026-12-16/api.md). | Continue with U05 (one unlock and scope boundary), then the rest of U04 (selection model, inspector, legacy link mapping) behind the shell flag. U06 Pilot parity still gates replacing either entry. |
-| [Production readiness and the single Butler gateway](docs/plans/2026-12-16-production-readiness.md) | Partial. See LE-23 below and the [broader release gates](docs/PRODUCTION_READINESS_PLAN.md). | Recheck §1 against current code, especially direct execution and Forge shortcuts. Track §§2–5 independently. |
-| [Forge integration with The Agency](docs/plans/2026-12-16-forge-agency-integration.md) | Open. The earlier focused run had 237 passes and 3 failures. | F01 reproduces the failures. F02 binds each task to its own job. Finish F03–F05 before relying on conversational builds. |
-| [One Butler, many channels](docs/plans/2026-12-16-one-butler-many-channels.md) | Open. Covers Agency TUI, Telegram, Slack, Discord and WhatsApp. | Start at 01. Include 07A and 07B for the TUI before Telegram. Prove isolation at 09 before adding more providers. |
+| [Unified Mission Control and Pilot](docs/plans/2026-12-16-unified-mission-control.md) | U01–U03 changes and the first U04 slice committed in `fc88037` and `16fb805`. [Browser audit](docs/plans/mission-control-audit-2026-12-16/audit.md) and [operation map](docs/plans/mission-control-audit-2026-12-16/api.md). | Do U05 next. Finish U04 selection, inspector and legacy links behind the disabled shell. Require U06 parity before replacing either entry. |
+| [Production readiness and the single Butler gateway](docs/plans/2026-12-16-production-readiness.md) | **NO-GO.** LE-24 records gateway, long-task and operations changes. [Broader release gates](docs/PRODUCTION_READINESS_PLAN.md) still apply. | Trace Pilot through §1B, verify routing and cancellation, then qualify §§2–5. Both Telegram tree pins differ. |
+| [Forge integration with The Agency](docs/plans/2026-12-16-forge-agency-integration.md) | F01 passed at `16fb805`. F02 remains a P0 risk. | Start with two owners and two queued jobs. Persist the submitted job ID and observe only that job. F03–F05 still gate conversational builds. |
+| [One Butler, many channels](docs/plans/2026-12-16-one-butler-many-channels.md) | Principal bindings and Telegram transport exist. Installation-specific request keys remain open. | Start at 01. Include TUI 07A and 07B before Telegram. Prove two-bot isolation at 09 before adding providers. |
 
 **Shared work** — Use one gateway identity, receipt and delivery implementation. Coordinate changes to Butler and the gateway across the plans. Forge F06 consumes the channel plan's 03–05 contracts. Keep channel-specific approval disabled until the originating principal and thread can be verified. The production plan controls deployment and release.
 
 **Progress log** — Append one entry per task with plan and task ID, status, revision, changed paths, verification command and result, remaining blockers and next task. Preserve earlier findings. Mark live trials and approvals separately from local tests.
+
+**2026-12-17 · Flash UI R00 · Establish a reliable baseline**
+
+* Status: PASS for the baseline (recorded and triaged); no failure was fixed in R00. Revision: local main `16fb805` plus the uncommitted working tree; served static bundle unchanged (original baseline kept).
+* Changed paths: `gui/e2e/control-contracts.md` (living control table), `gui/e2e/fixtures.md` (fixture catalogue + fixture gaps), `src/agency/prototype/e2e_app.py` (one twin similar forge job: "E2E seeded forge job (retry)", owner `e2e-viewer`, workspace visibility; no other seed changed), `docs/plans/mission-control-revamp-r00/` (record plus five copied error-context snapshots), `gaps.md`.
+* Verification (fresh data dir and unused loopback ports per run; command form in the R00 record):
+  * Isolated: `shell.spec.ts` dashboard mobile FAIL (30.2 s timeout at line 56); `pages.spec.ts` Forge mobile PASS; `unified-core.spec.ts` continuity PASS both projects; `revamp-a11y.spec.ts` MC-4 PASS both projects; `operate.spec.ts` axe loop PASS 8 (3.4 min).
+  * Minimal repro: deadline journey + axe 1440 desktop → 2 failed; axe reports `/calendar: label-content-name-mismatch`.
+  * Suite order, five affected spec files, two workers → **89 passed, 9 failed, 4 skipped** (6.9 min).
+  * `workspaces.spec.ts` after the fixture change → 4 passed both projects; Ruff check/format on `e2e_app.py` → pass.
+* Reproduced causes: Calendar axe ×4 is an app defect at `gui/src/routes/Calendar.tsx:670` (day-button `aria-label` omits the visible entry titles; WCAG 2.5.3; passes on an empty calendar, deterministic after one dated item exists). Forge region ambiguity mobile ×1 is a test locator (region "Forge jobs" vs "Forge jobs table" when populated; passes alone). Dashboard Settings link mobile ×1 is test setup (drawer closed at 390 px; the snapshot has no Settings link; no cross-account disclosure).
+* New in suite order: `operate.spec.ts:349` ×2 and `:439` ×1 — `[data-testid="calendar-event"]` exists on event rows only, not month cells; agenda is date-selected, so a due date outside "today" (UTC vs display zone) times out.
+* Not reproduced this run: MC-4 owner switch ×2 and thread continuity ×2 passed in isolation and in suite order. Keep them open per the audit (quota/race-sensitive under full-suite load) until independently explained.
+* Skips (4): ThreadVisibility dialog trap ×2 (no share grant fixture) and the documented duplicate drawer pin ×2. Both are explicit coverage gaps.
+* Remaining blockers: the end-to-end full-suite count was not re-run; traces remain unarchived in the temp run dirs; owner-token expiry is untested; the Calendar axe case does not seed its own data.
+* Next task: R01 · Repair broken journeys before restyling.
+
+**2026-12-16 · Plan review on local main `16fb805`**
+
+This review supersedes the earlier work-in-progress labels below. Only the four linked plans and this register changed in the review.
+
+**Regression result — 488 passed, 1 failed.** Ran `.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q` with the combined Forge and channel regression lists plus `tests/test_{gateway_longtask,unified_ui_contract,ui_spec_conversation_runs,ui_spec_transcript}.py` (35 unique files). Used `PYTHON_DOTENV_DISABLED=1`, temporary `LOCALAPPDATA` and a fresh pytest `--basetemp` to isolate local settings.
+
+**Open Forge timeout cleanup gap.** Rerunning `tests/test_forge_external_agent.py::test_agent_timeout_kills_process_tree` alone reproduced the failure at line 223. The runner reported exit 124 and FAIL. Git reported permission denied removing the disposable worktree, which still existed after cleanup. Check child-process exit and open handles on Windows alongside directory permissions in `src/agency/forge/external_agent.py`. Require worktree removal and the existing elapsed-time assertion to pass in isolation and in the regression block. The cause remains unconfirmed.
+
+* **U02 and U04** — `16fb805` includes newest-first paging, `gui/src/lib/surfaces.ts` and browser test repairs. `WorkspaceShell.tsx` still sets `WORKSPACE_SHELL = false`. The earlier browser results remain historical. Start U05 with a scope switch while a request is pending.
+* **Production §1** — `src/agency/butler/service.py` returns a queued receipt when the worker is unavailable and directs Forge turns to the gateway. `src/telegram_bot.py` uses the gateway client. Pilot still constructs a local orchestrator and Butler in `prototype/pilot_launcher.py`. Verify the actual submission path. Comparing `git rev-parse HEAD:src HEAD:tests` with `scripts/run_telegram_bot.py` gave `d52d350` vs `3b29b45` and `49784bb` vs `5b3b69d`. Leave polling disabled pending §1C qualification and approval.
+* **F01** — The plan's three cases plus malformed-baseline and unpromoted-worker denial cases passed (10 passed, 78 deselected). The pipeline fixture uses an external v3 baseline. Both fencing tests use promoted workers to reach the contract checks.
+* **F02** — `src/agency/orchestrator.py` discards the return from `ops.submit`, calls `dispatch_next()` and records the returned job and report against the current task. Queue order can therefore attach the wrong evidence. No cross-owner disclosure was observed in this review.
+* **Channels 01** — `src/agency/gateway/contract.py` already scopes principal lookup by installation. The planned key helper and collision test are absent. Verify same-bot retries and different-bot separation before relying on deduplication.
 
 **2026-12-16 · Unified Mission Control U01–U03 + defect set (local, uncommitted, main `7cb971a`)**
 
@@ -33,6 +73,77 @@ Start with the production plan for the overall rules, then select one task from 
 * U04 slice: `gui/src/lib/surfaces.ts` is now the single navigation registry (15 routes, groups, icons, descriptions, availability, page component); `gui/src/App.tsx` and `gui/src/components/Sidebar.tsx` both derive from it and the duplicate `PAGES`/`NAV_GROUPS` lists are gone. `gui/src/components/workspace/WorkspaceShell.tsx` scaffold ships behind `WORKSPACE_SHELL = false`. New `gui/e2e/unified-navigation.spec.ts` (registry parity + legacy deep link).
 * Pre-existing E2E triage: 11 of 14 failures were test-side (unlock auto-return races, strict-mode locators, stale copy) and are fixed in `gui/e2e/{helpers,shell,pages,operate,collaboration,memory,ide,revamp-a11y}.spec.ts`; 1 needed fixture seeding (Board/List). The remaining app gaps were then fixed: Dashboard pending branches (`gui/src/routes/Dashboard.tsx`) and APG keyboard support for `ToggleGroup` (`gui/src/components/ui.tsx`) with the two specs rewritten to the toggle-group contract.
 * Verification: `npx tsc -b` pass; `npm run lint` 0 errors (pre-existing warnings only); pytest 61 passed; Playwright targeted desktop+mobile: 8/8 on the new/fixed journeys after the final bundle rebuild, plus 43/44 in the broader wave (the one failure was the same unlock race, fixed with `expectTokenAccepted` in `butler.spec.ts`). No commit yet.
+
+**2026-12-16 - Flash production 01 - Recheck the candidate before editing**
+
+* Status: PASS. Revision: local main `16fb805` plus the uncommitted working tree (untouched; no commit). Changed paths: `gaps.md` only.
+* The previous full-run XML at `%TEMP%\tmpud5zfums\results.xml` is missing, so it proves nothing per the runbook; no full-suite node IDs are available to record.
+* Verification used the isolated pytest configuration (`PYTHON_DOTENV_DISABLED=1`, temporary `LOCALAPPDATA`, fresh `--basetemp` per run, `-p no:cacheprovider`):
+  * `Invoke-AgencyCheck tests/test_agency_forge_correlation.py tests/test_forge_routing.py tests/test_audit_fail_closed_beta.py tests/test_gateway_forge_atomicity.py tests/test_forge_fencing.py` -> 49 passed in 10.82s.
+  * `Invoke-AgencyCheck tests/test_forge_external_agent.py tests/test_desktop_app.py` -> 68 passed in 53.61s. Windows timeout cleanup passed, so `src/agency/core/windows_job.py` and `src/agency/forge/external_agent.py` needed no inspection this round.
+* Remaining blockers: the handoff full-suite run is still pending with no report on disk; F02 recovery work is incomplete; release stays NO-GO.
+* Next task: 02 - Finish Forge job recovery (F02).
+
+**2026-12-16 - Flash production 02 - Finish Forge job recovery (F02)**
+
+* Status: PASS. Revision: local main `16fb805` plus the uncommitted working tree (no commit).
+* Changed paths: `src/agency/orchestrator.py`, `tests/test_agency_forge_correlation.py`, `gaps.md`.
+* `_execute_forge` keeps one durable link per task: `submit_once` with the per-task request key (fingerprint binds principal `created_by`, title, stored input - including the approved revision/contract when present - repo and test paths) and `dispatch_submitted(job_id)` only; `dispatch_next()` is not in the task path.
+* New bounded observation (`_observe_forge_job`): while the linked job is QUEUED/DISPATCHED the Agency polls only that job with `asyncio.sleep` (event loop stays free; default 30 s, `forge_observe_timeout` config). At the deadline it returns RUNNING with no audit or terminal write; the request key replays to the same job after task-lease recovery, so a restart resumes observation. `dispatch.py` needed no change: the dispatcher already heartbeats in-flight tasks during observation and lease recovery is the documented resume path (gaps #19). No organization attribute exists on Agency tasks, so only principal, task id and the stored approved revision are bound - nothing is invented.
+* A controller that returns a different job is refused: fenced FAILED `forge_job_mismatch`, no report accepted, no foreign job/report identifier in the task record, no audit entry. Lease fencing (`expected_lease_owner/gen`) and the beta audit-ack failure handling are unchanged.
+* New tests (7 items): second-controller claim observed to completion; restart reconciliation (bounded observation expires pending, lease recovery requeues, replay finalizes terminal exactly once with the linked report only, runner executed once); two owners sharing one assigned agent with reverse completion (the assigned agent id is never owner proof); mismatched job refused; stale worker verdict fenced at the linked job; replay conflicts for a changed principal and a changed approved revision.
+* Verification (isolated pytest configuration, fresh basetemp per run):
+  * `Invoke-AgencyCheck tests/test_agency_forge_correlation.py tests/test_forge_routing.py tests/test_audit_fail_closed_beta.py tests/test_gateway_forge_atomicity.py tests/test_forge_fencing.py` -> 56 passed in 15.44s.
+  * `Invoke-AgencyCheck tests/test_forge_external_agent.py tests/test_desktop_app.py` -> 68 passed in 52.67s.
+  * Ruff check/format and mypy on the two changed Python files -> pass.
+* Remaining blockers/risk: a zombie finalizer can still append its audit entry before its lease-fenced terminal write yields (the task record stays exactly-once, the audit could duplicate); not exercised by the deterministic tests. No live-provider or multi-process soak was run for this change. F03-F05 still gate conversational builds; release stays NO-GO.
+* Next task: 03 - Keep queued requests cancellable.
+
+**2026-12-16 - Flash production 03 - Keep queued requests cancellable**
+
+* Status: PASS. Revision: local main `16fb805` plus the uncommitted working tree (no commit).
+* Changed paths: `src/agency/gateway/bridge.py`, `src/agency/gateway/contract.py`, `tests/test_gateway_bridge.py`, `gaps.md`.
+* `admit_turn` now maps a `queued` turn to state `queued` and a PROGRESS event; it previously fell through to `uncertain` + BLOCKED. `gateway/contract.py` `_REQUEST_STATES` accepts `queued`, so the ledger can store it; queued stays non-terminal, so `request_cancel` records intent. Timeout still maps to `uncertain` + UNCERTAIN (pinned by the existing test).
+* `src/agency/butler/server.py` was checked, not modified: `MessageResponse` passes `state`/`receipt_state`/`task_id` through from the receipt and `TaskCancelResponse` passes the cancel result, so queued shows over HTTP unchanged.
+* New test `test_queued_turn_keeps_task_id_progress_and_cancel_across_reopen` (`EchoButler(status="queued")`): receipt and replay are `queued` with task ID `task-1`, events are ACKNOWLEDGED+PROGRESS (no BLOCKED), replay creates no second turn (one butler call), cancel is accepted (`cancel_requested=True`), and after closing/reopening SQLite the record still has state `queued`, the task ID and the cancel flag. RED was confirmed first: `assert 'uncertain' == 'queued'`.
+* Verification (isolated pytest configuration, fresh basetemp per run):
+  * `Invoke-AgencyCheck tests/test_gateway_bridge.py tests/test_gateway_contract.py tests/test_gateway_longtask.py tests/test_butler_gateway_http.py` -> 50 passed in 27.43s.
+  * Extra gateway neighbors `tests/test_butler_forge_draft.py tests/test_butler_gateway_boundary.py tests/test_gateway_telegram_adapter.py tests/test_telegram_gateway_plan1c.py tests/test_research_integration.py` -> 81 passed in 28.25s.
+  * Ruff check/format and mypy on the changed Python files -> pass.
+* Worker cancellation: only the cancellation request (durable intent) is verified. No worker was stopped or signalled, and no test claims actual cancellation; honouring the flag in the dispatcher/worker is task 05.
+* Remaining blockers/risk: a queued task keeps running after the request unless a worker honours the flag - that wiring is unproven; `queued` is a new ledger state value for any older reader of `state` (additive, no reader enumerated it); release stays NO-GO.
+* Next task: 04 - Bind receipts to installations.
+
+**2026-12-16 - Flash production 04 - Bind receipts to installations**
+
+* Status: PASS. Revision: local main `16fb805` plus the uncommitted working tree (no commit).
+* Changed paths: `src/agency/gateway/channel_keys.py` (new), `src/agency/gateway/contract.py`, `src/agency/gateway/bridge.py`, `tests/test_channel_keys.py` (new), `tests/test_gateway_bridge.py`, `tests/test_gateway_contract.py`, `tests/test_gateway_longtask.py`, `tests/test_butler_forge_draft.py`, `gaps.md`.
+* Channels IDs: **01 PASS** - `channel_key` (HMAC-SHA256 over a JSON tuple) namespaces by installation; tests cover installation separation, organization/topic/account/kind changes, ambiguous separators and missing identities. **Stopped at 02**: only the installation-identity persistence at the heart of 02 is done (`gateway_requests.installation_id`, additive `ALTER TABLE` with default `''`). The profile/route configuration surface (profiles.py, operator script, channel_profiles/channel_routes tables) and 03's private channel ingress endpoints are not built in this task; both remain open.
+* `admit_request` replay scoping and `ButlerGateway` reads/decisions now compare the verified installation. Old rows stay readable with `installation_id=''` and are denied to every installation-bound caller (ambiguous ownership is never guessed). `_recheck_binding` re-resolves the principal before admission, `_scoped_record`, `approve_draft` and `submit_approved_draft`, so a cached binding object cannot outlive revocation.
+* New bridge test: two Telegram installations sharing owner, account, thread and native update ID get independent `channel_key` request IDs; cross-installation replay, status, cancel, delivery acknowledgement, draft approval and draft submission are denied (`not_found`, no second turn, no ack, no publish, no Forge call) while the owning installation still succeeds. Revocation test: after `revoke_binding` the cached object is denied (`unbound_principal`). New contract migration test: legacy row preserved, unattributed replay denied, new rows replay only inside their installation.
+* Verification (isolated pytest configuration, fresh basetemp per run):
+  * `Invoke-AgencyCheck tests/test_gateway_bridge.py tests/test_gateway_contract.py tests/test_gateway_longtask.py tests/test_butler_gateway_http.py` -> 53 passed in 25.56s (the queued-cancellation test from 03 still passes).
+  * `Invoke-AgencyCheck tests/test_channel_keys.py tests/test_gateway_telegram_adapter.py tests/test_butler_forge_draft.py` -> 37 passed in 12.36s.
+  * Extra gateway neighbors (`test_gateway_router`, `test_butler_gateway_boundary`, `test_telegram_gateway_plan1c`, `test_durable_channels`, `test_ui_spec_channels`, `test_butler_thread_transport`, `test_tui`, `test_forge_tui_build`, `test_gateway_forge_atomicity`, `test_butler_worker_authority`) -> 132 passed in 43.50s.
+  * Ruff check/format and mypy on the changed Python files -> pass.
+* Remaining blockers/risk: channels 02-03 as standalone IDs are incomplete (profile/route management and channel ingress); the delivery ack table is still keyed by (request_id, destination) and relies on the record-scope check for installation isolation; no live channel was run and no provider was enabled (Telegram-only fixture path unchanged). Release stays NO-GO.
+* Next task: 05 - Prove cancellation and delivery.
+
+**2026-12-17 - Channels 02 - Configure profiles and bindings offline**
+
+* Status: PASS. Revision: local main `16fb805` plus the uncommitted working tree (no commit). No live trial or approval was run.
+* Changed paths: `src/agency/gateway/profiles.py` (new), `scripts/configure_channel_profiles.py` (new), `tests/test_channel_profiles.py` (new), `src/agency/gateway/contract.py`, `gaps.md`.
+* Additive gateway tables (existing database, `CREATE TABLE IF NOT EXISTS`): `channel_profiles(org, id, version, tone, purpose, workspace, agents_json)` keyed by (org, id, version); `channel_routes(route_key PK, org, profile_id, version, owner_id, thread_id, destination, active, generation)` with a partial unique index enforcing one active route per thread; `channel_destination_coordinates(destination PK, ...)` as the protected delivery lookup; `channel_workspace_threads` (owned threads per workspace) and `channel_account_proofs` (operator-approved accounts) as the seeded registries. The legacy `gateway_requests` record stays readable unchanged.
+* `GatewayStore` gained a public `connection` accessor, a savepoint-aware `_write` helper and a `transaction()` context manager; `bind_account`, `grant_thread_access` and `allow_destination` now compose inside a caller-owned transaction (standalone behavior unchanged, no early inner commit).
+* `profiles.py`: strict frozen Pydantic models (`extra="forbid"`, strict; tone restricted to warm/concise/playful/professional; known providers; nonempty unique approved agents; bounded identifiers) and operator-only `validate`, `apply` (dry run by default), `list_redacted`, `revoke_route`. Every row is validated before one transaction. Account, destination and route identifiers are opaque installation-scoped `channel_key`s; raw provider coordinates live only in the protected lookup. Apply requires an existing verified installation binding for the owner plus an approved account proof, and reuses `bind_account`, `grant_thread_access` and `allow_destination`. Profiles are versioned: content changes add a version, unchanged re-applies do not. A stored route keeps its thread and its generation bumps only when the bound version changes; revocation deactivates and bumps generation. Nothing in this module is reachable from inbound payloads, so no grant is ever made from message text.
+* Tests: 14 passed in `tests/test_channel_profiles.py` - plan fixture validation and strict models; dry run writes nothing and `--apply`/`apply=True` writes; registry+proof required; invalid second row (and an injected mid-transaction failure) leaves zero writes; repeated apply preserves the thread; tone edit increments the version and bumps the route generation; foreign workspace fails; revocation survives reopening SQLite; duplicate routes rejected; one active route per thread (in one import and against the store); redacted listing hides account keys and destinations while the protected lookup keeps the coordinates; legacy records preserved; operator script validate/dry-run/apply.
+* Verification (isolated pytest configuration, fresh basetemp per run):
+  * `Invoke-AgencyCheck tests/test_channel_profiles.py tests/test_channel_keys.py tests/test_gateway_contract.py tests/test_gateway_bridge.py` -> 37 passed in 9.10s.
+  * `Invoke-AgencyCheck tests/test_gateway_router.py tests/test_gateway_telegram_adapter.py tests/test_butler_gateway_boundary.py tests/test_butler_gateway_http.py tests/test_telegram_gateway_plan1c.py tests/test_durable_channels.py tests/test_ui_spec_channels.py tests/test_butler_thread_transport.py` -> 110 passed in 43.23s.
+  * `Invoke-AgencyCheck tests/test_tui.py tests/test_forge_tui_build.py` -> 17 passed in 4.25s.
+  * Ruff check and `ruff format --check` on the changed files -> pass; mypy on `contract.py` + `profiles.py` -> pass; `git diff --check` -> clean.
+* Remaining blockers/risk: channel ingress (03) is not built, so no inbound path consumes these routes yet; no bot was started, no message was sent and no live provider was used - all channel providers stay disabled. Workspace/thread and account registries are operator-seeded only (no self-service linking). The pilot directory was deliberately not edited.
+* Next task: 03 - Preserve installation identity at ingress.
 
 **Status 2026-12-14 (merge reconciliation; main at `ed620ed`):** gaps 1-9, 11-16, 19,
 20*, 21d and 21f closed (*20 sequential-dispatch residual noted at §20); gap 10 partial
