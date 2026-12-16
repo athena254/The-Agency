@@ -1803,6 +1803,37 @@ Notes:
 - Test Butler instance shut down; its temp runner/probe scripts
   deleted; no worktree artifacts left.
 
+## Merge-readiness re-verification — 2026-12-16 (LE-21)
+
+Pending branches re-run just now (no live budget spent): routing stack
+(`ecc/routing-fix` incl. LE-13 fixes) — `test_butler_routing_le18` +
+`test_le13_recall_failure` + `test_beta_failure_integrity` +
+`test_autonomy_context_propagation`: **85 passed**.
+`ecc/google-dispatch` — provider-binding google subset 13 passed,
+owner-service google subset 2 passed. All three services healthy on
+their current (pre-merge) code.
+
+**Merge order once main-checkout WIP clears** (still present:
+`butler/service.py`, `llm/adapter.py`, `llm/config.py`, `llm/router.py`
+Codex WIP — merging now would overwrite that session's uncommitted
+work): (1) `ecc/le13-fixes` `6ea9347`, (2) `ecc/routing-fix` `e2e7df8`
+(stacked on le13), (3) `ecc/google-dispatch` `3d2d8fc`. Expected
+conflict surfaces vs WIP: `butler/service.py` (le13/routing vs WIP) and
+`llm/adapter.py` (google snapshot vs Codex provider) — resolve in
+favor of keeping both the WIP Codex provider and the google snapshot/
+binding admissions. Then rebuild bundle only if GUI changed (it did
+not in these branches), restart Butler :8001 and pilot from merged
+main (pilot currently runs the google-dispatch worktree via temp
+runner), and run acceptance: LE-18 routing matrix on :8001, recall
+turn, coding submit expecting `coding_failed` (not `disabled`) with
+objective/gate in receipt, one DeepSeek pilot turn.
+
+**Budget state at writing:** pilot `quota.db` 20 rows all within
+trailing 24h (13 COMPLETED / 7 FAILED) — daily cap full; oldest slot
+frees 2026-12-16T15:05Z, then rolling. Hourly headroom exists (2/5)
+but daily binds. First DeepSeek pilot turn and researcher/bakery
+personas remain unmeasured until slots free (LE-16c).
+
 ## Routing verification live — 2026-12-16 (LE-18)
 
 Method: Butler HTTP surface (`POST /v1/message` on :8001, pre-fix code,
