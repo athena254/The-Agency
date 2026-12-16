@@ -1917,3 +1917,66 @@ reverse, None guard preserved) both COMPLETED correctly.
   researcher/bakery personas await local budget slots (oldest frees
   2026-12-16T15:05Z, then rolling); owner-gated items unchanged
   (LE-16a cleared by this consolidation).
+
+## Production-readiness plan §1A/§1B/§1C/§3 implemented and merged - 2026-12-16 (LE-23)
+
+Baseline: main `1347daf` (LE-22). Lanes (tdd-guide x4) -> merges
+`bad6af7` (§1A), `f2e8db0` (§1B), `4c84f37` (§1C), `3c5e520` (§3), plus
+plan/script commit `e39d04a`. All work merged into `main`; worktrees and
+branches removed again (single clean tree, one branch).
+
+Measured improvements vs baseline:
+
+- §1C plan subset (telegram suites + routing/recall/forge wiring/owner
+  binding): 396 -> 423 passed (+6.8%).
+- Butler gateway boundary contract: 0 -> 13 new tests; pre-fix run had
+  10 pass and 3 REAL defects (cross-principal replay leak via forged
+  fingerprint, same-owner cross-thread request-id reuse, status read
+  after thread revocation); all 3 fixed (gateway `contract.py` scope
+  check, `bridge.py` scoped lookup + read-time reauthorization).
+- Butler turn path no longer persona-rewrites agent output (plan §1A.3):
+  agent output delivered verbatim; framing LLM never called (tests pin
+  fake.calls == []). PersonaFraming class retained for other readers.
+- Router eligibility: 0 -> 16 new tests (revoked/disabled filtered
+  before ranking, no-eligible -> explicit error instead of coding
+  fallback, stable tie-break, auditable SelectionReason surfaced as
+  `ButlerTurn.routing_reason`); router coverage 87% on focused run.
+  No per-agent success/latency stats source exists in code, so ranking
+  stays deterministic (documented, not invented).
+- Telegram: bot is now a pure gateway client (new
+  `src/agency/telegram/gateway_client.py`; in-process Butler/orchestrator/
+  demo removed from `src/telegram_bot.py` + handler). Relevant telegram
+  area: 200 -> 342 passed (+71%); 27 new plan tests (pre-parse guards,
+  duplicate update_id single execution across restart, gateway outage
+  explicit unavailable with zero local execution, credential-free logs,
+  single-instance lock, durable claim before execution).
+- Pilot ops: `scripts/backup_pilot_state.py` (backup/restore, SHA-256
+  manifest, integrity + row-count verification, tamper refusal) with 7
+  new tests; focused run 78 passed; `docs/DEPLOYMENT.md` backup/restore
+  section; 13-DB inventory documented from code.
+- Post-merge gates on main: targeted plan suites 311 passed; §1C
+  subset 423 passed; peer/governed-execution suite 63 passed;
+  `agency_core_smoke.py` OK; node tests 85 pass/0 fail; ruff check +
+  format clean (994 files). mypy: 17 errors, byte-identical to baseline
+  (pre-existing; 0% change).
+- Clean restart from merged main: API :8000, Butler :8001, Pilot
+  :47110 all HTTP 200; live routing spot-check coding->Coding Agent,
+  explain->research.
+
+Remaining gaps:
+
+- Telegram production launch still gated on `VERIFIED_SRC_TREE` /
+  `VERIFIED_TESTS_TREE` update in `scripts/run_telegram_bot.py` (plan
+  §1C.4; deliberately not auto-approved) - `--check` still exits 1 on
+  tree mismatch. Live Telegram exchange not performed.
+- Long-task ack/status/cancellation not built (needs an async gateway
+  task endpoint; plan §1C.3 partial).
+- Telegram claims table has no pruning; `/research` now depends on
+  gateway routing of the message text; Lattice requests report explicit
+  unavailable (no gateway endpoint exists).
+- §3 deferred: 7-day/50-task acceptance trial, alert injection
+  (no alerting subsystem), supervised reboot startup (host-level).
+- Pilot live turns budget-blocked until ~2026-12-16T15:05Z; first
+  completed DeepSeek pilot turn still unmeasured.
+- Mojibake (U+FFFD) and multi-turn persona preamble leak remain open.
+
