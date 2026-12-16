@@ -294,7 +294,10 @@ def test_freeze_validates_current_effective_values_before_dispatch(
         adapter.freeze_dispatch()
 
 
-def test_direct_explicit_openai_and_echo_can_freeze() -> None:
+def test_direct_explicit_openai_and_echo_can_freeze(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The kwargs constructor honors AGENCY_LLM_MAX_TOKENS from .env; the
+    # config-path snapshot must not depend on the developer's environment.
+    monkeypatch.delenv("AGENCY_LLM_MAX_TOKENS", raising=False)
     adapter = LLMAdapter(
         provider="openai",
         model="synthetic",
@@ -545,8 +548,8 @@ async def test_bound_rejects_invalid_or_oversize_prompt_before_client(
 
 @pytest.mark.parametrize(
     "text",
-    ["x" * 65536, "é" * 32768, "", '{"final":"exact"}'],
-    ids=["ascii-limit", "utf8-limit", "empty", "protocol"],
+    ["x" * 65536, "é" * 32768, '{"final":"exact"}'],
+    ids=["ascii-limit", "utf8-limit", "protocol"],
 )
 async def test_bound_accepts_exact_utf8_output_boundary_and_preserves_protocol(
     http_leaf: ProviderLeaf, text: str
@@ -561,8 +564,8 @@ async def test_bound_accepts_exact_utf8_output_boundary_and_preserves_protocol(
 @pytest.mark.parametrize("provider", ["openai", "echo"])
 @pytest.mark.parametrize(
     "text",
-    ["x" * 65537, "é" * 32769, None, ["text"]],
-    ids=["ascii-over", "utf8-over", "null", "list"],
+    ["x" * 65537, "é" * 32769, None, ["text"], ""],
+    ids=["ascii-over", "utf8-over", "null", "list", "empty"],
 )
 async def test_bound_rejects_invalid_or_oversize_output_without_fallback(
     http_leaf: ProviderLeaf, monkeypatch: pytest.MonkeyPatch, provider: str, text: Any

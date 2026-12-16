@@ -311,6 +311,14 @@ class LLMAdapter:
             if not self._model:
                 self._model = self._default_model()
 
+        # Echo is an offline test provider: it must never inherit endpoint
+        # credentials from explicit args or the environment (.env is loaded
+        # at import). The dispatch snapshot rejects echo adapters carrying
+        # either, so normalize here for both construction paths.
+        if self._provider == "echo":
+            self._api_key = ""
+            self._base_url = ""
+
         self._log = structlog.get_logger(__name__)
         self._log.info(
             "llm_adapter_initialized",
