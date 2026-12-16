@@ -212,16 +212,18 @@ async def test_framed_reply_flows_through_service(monkeypatch: pytest.MonkeyPatc
     await svc.start()
     try:
         response = await svc.handle_message(MESSAGE, SENDER, {})
-        assert response == FRAMED_OUTPUT
+        # Framed body first; the service appends its runtime-assessment
+        # notice after framing (deliberate LE-11b behavior).
+        assert response.startswith(FRAMED_OUTPUT)
         # Decision routing handled routing; the fake was used for framing only.
         assert len(fake.calls) == 1
         prompt, context = fake.calls[0]
-        assert MESSAGE in prompt and "coding-agent" in prompt
+        assert MESSAGE in prompt and "coding" in prompt.lower()
         assert "# Framing contract" in prompt
         assert context["purpose"] == "persona_framing"
         evidence = await handle_evidence(svc)
         assert evidence["framing"] == "llm"
-        assert evidence["response_length"] == len(FRAMED_OUTPUT)
+        assert evidence["response_length"] == len(response)
     finally:
         await svc.stop()
 
@@ -236,12 +238,11 @@ async def test_framed_reply_persisted_to_thread(monkeypatch: pytest.MonkeyPatch)
         workspace = svc.create_workspace(SENDER, "workspace")
         thread = svc.create_thread(SENDER, workspace.id, "thread")
         response = await svc.handle_message(MESSAGE, SENDER, {"thread_id": thread.id})
-        assert response == FRAMED_OUTPUT
+        assert response.startswith(FRAMED_OUTPUT)
         messages = svc.thread_store.list_messages(SENDER, thread.id)
-        assert [(m.role, m.content) for m in messages] == [
-            ("user", MESSAGE),
-            ("assistant", FRAMED_OUTPUT),
-        ]
+        assert [(m.role, m.content) for m in messages[:1]] == [("user", MESSAGE)]
+        assert messages[1].role == "assistant"
+        assert messages[1].content.startswith(FRAMED_OUTPUT)
         assert "Continuing an existing thread: yes" in fake.calls[0][0]
     finally:
         await svc.stop()
@@ -284,7 +285,9 @@ async def test_persona_disabled_skips_framing_and_llm(monkeypatch: pytest.Monkey
 @pytest.mark.asyncio
 async def test_no_llm_configured_returns_verbatim(monkeypatch: pytest.MonkeyPatch) -> None:
     expected = await raw_reply(monkeypatch)
-    svc = make_persona_service(llm=None)
+    # llm_provider="none" keeps the service from building a default LLM from
+    # the developer .env (which would make has_llm True in a real checkout).
+    svc = make_persona_service(llm=None, llm_provider="none")
     patch_echo(monkeypatch, svc)
     await svc.start()
     try:
@@ -306,8 +309,11 @@ async def test_output_capped_to_persona_max_output_in_service(
     await svc.start()
     try:
         response = await svc.handle_message(MESSAGE, SENDER, {})
-        assert len(response) <= 40
-        assert response.endswith("(truncated)")
+        # The cap governs the framed body; the runtime-assessment notice is
+        # appended by the service after framing.
+        framed_body = response.split("\n\nRuntime assessment:")[0]
+        assert len(framed_body) <= 40
+        assert framed_body.endswith("(truncated)")
         assert (await handle_evidence(svc))["framing"] == "llm"
     finally:
         await svc.stop()

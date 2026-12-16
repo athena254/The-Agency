@@ -271,7 +271,10 @@ async def test_handle_message_rejects_empty(service: ButlerService) -> None:
 
 
 @pytest.mark.asyncio
-async def test_http_message_flow() -> None:
+async def test_http_message_flow(monkeypatch: pytest.MonkeyPatch) -> None:
+    # This scenario pins the peer-auth-unavailable 503s; a developer .env
+    # (loaded at import) would configure real tokens and turn them into 401s.
+    monkeypatch.delenv("AGENCY_API_TOKENS", raising=False)
     app = create_app(ButlerConfig())
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
