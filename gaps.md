@@ -1727,3 +1727,53 @@ against the pilot (Google provider): **4/4 chat turns COMPLETED** in
 - Battery consumed exactly the 5/hour local request budget (4 chat + 1
   coding); researcher/bakery personas remain unmeasured until the next
   window (LE-16b stands: limits still not surfaced in UI).
+
+## Routing verification live — 2026-12-16 (LE-18)
+
+Method: Butler HTTP surface (`POST /v1/message` on :8001, pre-fix code,
+CrowLLM) returns `agent_id`/`agent_name`/`domain` per turn — routing is
+directly observable. Pilot surface by contrast always reports
+`executor_kind="butler"` (no specialist routing in
+`handle_owner_message`/`execute_owner_request` — by design; verified
+across dev/student/founder/first-timer threads).
+
+**Butler routing matrix (live):**
+
+| Probe | Routed to | Verdict |
+|---|---|---|
+| "Look up population of Japan…" | research-agent | ✅ correct, sourced answer |
+| "Write a Python function that reverses a string" | research-agent | ❌ wrong domain (answer still correct) |
+| "Explain why the sky is blue…" | coding-agent | ❌ LE-13c reproduced |
+| "28473 × 91?" | research-agent | ⚠️ wrong-ish, exact answer `2591043` |
+| "Draft email to landlord…" | research-agent | ❌ + body "Could not produce a final answer." with `state=completed` — LE-13b masking reproduced live |
+| MT T2 follow-up ("which month… crowds?") | coding-agent | ❌ wrong + `state=failed` generic sorry (honest receipt, task_id present) |
+| MT T3 recall ("What did I ask first?") | coding-agent | ❌ LE-13a reproduced: answered with the recall question itself |
+
+Pattern: everything defaults to research; explain/follow-ups fall to
+coding. Answers often remain correct because the ToolDriver loop is
+capable regardless of domain agent — routing errors are masked by
+execution competence, which is why they persisted.
+
+**Pilot multi-turn (Google, budget's last 2 daily requests):** student
+follow-up ("how does its size compare to Earth?" → Mars ≈53% Earth
+radius, correct context) and developer revision (strip spaces then
+reverse, None guard preserved) both COMPLETED correctly.
+
+**Gaps:**
+
+- **LE-18a (router quality):** keyword/LLM routing in `butler/router.py`
+  + `service.py` route path misclassifies coding asks (→research),
+  explanations (→coding), writing (→research), and context follow-ups
+  (→coding). Fix lane `ecc/routing-fix` (stacked on `ecc/le13-fixes`)
+  launched: smallest correct classification fix + per-category route
+  tests. Live retest requires Butler restart after merges land.
+- **LE-18b (LE-13a/b live on :8001):** expected — :8001 still runs
+  pre-fix code; fixes exist on `ecc/le13-fixes` (`6ea9347`), merge
+  blocked by main-checkout WIP (LE-16a). Re-verify after merge+restart.
+- **LE-18c (mojibake):** MT T1 response contained U+FFFD replacement
+  characters ("Japan�s") — encoding artifact somewhere in
+  provider→agent→response path on the Butler surface; cosmetic but
+  user-visible. Investigate with routing lane or separate micro-fix.
+- Daily pilot budget now 20/20 (trailing) — no further pilot turns
+  until oldest rows expire (~21:57Z Dec 16); hourly window alone is
+  not the binding constraint late in the day (LE-16b refinement).
