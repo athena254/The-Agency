@@ -167,3 +167,104 @@ until Mission Control, the required stores, and provider configuration are
 available. The launcher keeps owner planning items and calendar events in
 `planning-calendar.db` inside the private data directory. A separate live task
 verifies provider connectivity.
+
+## Pilot state backup & restore
+
+`scripts/backup_pilot_state.py` (standard library only; no services are
+launched) takes consistent SQLite backups of the pilot data directory and
+restores them into an isolated directory with verification. This covers the
+SQLite state only: `owner.token`, the owner config file, workspace/coding
+fixture files and the sibling `memory/markdown` root are **not** copied —
+protect and transport those separately, and never put provider keys in a
+backup. Stop the pilot process before backup or restore.
+
+### Inventory
+
+Derived from `agency.prototype.pilot_launcher` (`_REQUIRED_STORE_FILES` and
+the remaining `.db` names in `_RUNTIME_NAMES`); all paths are inside the
+launcher `--data-dir`:
+
+| DB | Purpose | Required at backup |
+|---|---|---|
+| `pilot.db` | Owner pilot store (`OwnerPilotStore`) and Butler threads/messages (`ThreadStore` opens the same file) | yes |
+| `quota.db` | Beta budget/quota store (`BetaBudgetStore`) | yes |
+| `audit.db` | Beta audit log (`BetaAuditLog`) | yes |
+| `planning-calendar.db` | Owner planning/calendar data (`OwnerDataStore`) | yes |
+| `spend.db` | Spending ledger; only opened when spending is configured | no |
+| `memory.db` | Memory-tools store; only used when memory tools are enabled | no |
+| `forge_jobs.db` | Forge job database passed to the app | no |
+| `butler_gateway.db` | Butler gateway store, sibling of `forge_jobs.db` | no |
+| `workspaces.db` | Workspace inventory, sibling of `forge_jobs.db` | no |
+| `channel_bindings.db` | Channel bindings, sibling of `forge_jobs.db` | no |
+| `factory.db` | Agent factory inventory (degrades if unavailable) | no |
+| `prompts.db` | Prompt registry (degrades if unavailable) | no |
+| `workflows.db` | Workflow registry (degrades if unavailable) | no |
+
+Decision: a missing **required** database fails the backup before anything
+is written. A missing **optional** database is not an error; it is recorded
+in the manifest as `absent` and is not created by restore.
+
+### Backup
+
+```powershell
+# PowerShell example (stop the pilot first); --out is the backup dir itself
+$stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+python scripts/backup_pilot_state.py --data-dir <data-dir> --out "C:\backups\pilot-$stamp"
+```
+
+```bash
+python scripts/backup_pilot_state.py --data-dir <data-dir> --out /backups/pilot-<stamp>
+```
+
+* Each database is copied with the SQLite online backup API
+  (`Connection.backup`) from a read-only connection, so committed WAL
+  content is captured without copying `-wal`/`-shm` sidecars.
+* `manifest.json` in the backup dir records, per inventoried DB: name,
+  required flag, `backed_up`/`absent`, size, SHA-256, per-table row counts,
+  integrity-check result and UTC creation time. Row values and secrets are
+  never printed or written to the manifest — hashes only.
+* The backup dir must not exist non-empty unless `--force` is given, and
+  must never be inside the data dir (or vice versa). Backup output is never
+  written into the source dir. A failed backup writes no manifest, so a
+  backup without `manifest.json` must never be trusted.
+
+### Restore rehearsal
+
+```bash
+python scripts/backup_pilot_state.py --restore <backup-dir> --target <empty-isolated-dir>
+```
+
+1. Stop the pilot. Pick a new, empty isolated target dir; restore refuses a
+   non-empty target unconditionally.
+2. Restore verifies, before copying, that every `backed_up` file's SHA-256
+   matches the manifest, then after copying verifies SHA-256,
+   `PRAGMA integrity_check` and per-table row counts against the manifest.
+   Any mismatch fails the restore.
+3. Inspect the restored dir before any cutover: reopen the real stores
+   against it (for example `ThreadStore` on the restored `pilot.db`) and
+   confirm thread/message and other counts match the manifest. Treat the
+   rehearsal dir as throwaway; do not point the live launcher at it as part
+   of the rehearsal.
+4. File-level restore does not reconcile workflow/owner recovery state.
+   After a real cutover, follow `docs/SPEC_LOCAL_RECOVERY_V1.md` and the
+   offline owner-recovery procedure with the server stopped.
+5. Rollback = restore the previous **verified** backup into an isolated dir,
+   verify it the same way, swap it in while the pilot is stopped, and only
+   then restart. Rehearse rollback with a compatible snapshot before any
+   migration.
+
+### Operations notes
+
+* **Limits/budget visibility:** check `GET /api/pilot/capabilities`
+  (`subsystems.provider_usage` reports `owner_spending_read`) and
+  `GET /api/pilot/spending` on the running pilot instead of reading the
+  databases directly.
+* **Pause:** there is no documented in-app pause control; pausing intake
+  means stopping the pilot process.
+* **Logs:** the launcher writes to its stdout/stderr. Redirect them wherever
+  the operator/supervisor chooses and rotate there; `pilot*.log` files under
+  a session temp directory are not a documented production log path and
+  must not be relied on as one.
+* Backup-age, queue-age and provider-failure alerting are not implemented
+  by this script (see the remaining production-readiness §3 gaps); the
+  manifest `created_at` is the record an operator can check manually.
