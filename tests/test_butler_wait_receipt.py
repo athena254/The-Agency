@@ -136,7 +136,7 @@ async def test_persona_framing_keeps_structured_timeout_receipt(
 
 
 @pytest.mark.asyncio
-async def test_persona_framing_preserves_structured_receipt(
+async def test_turn_path_delivers_verbatim_preserving_structured_receipt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service = ButlerService(
@@ -157,18 +157,21 @@ async def test_persona_framing_preserves_structured_receipt(
             task_holder["task_id"] = "task-789"
         return "raw answer", "task-789"
 
+    framed: list[str] = []
+
     class Framer:
         async def frame(self, text: str, **_kwargs: Any) -> str:
+            framed.append(text)
             return f"framed: {text}"
 
     monkeypatch.setattr(service, "_execute_result", complete)
     monkeypatch.setattr(service, "_ensure_persona", lambda: Framer())
     try:
-        # Non-fast prompt: greetings take the fast path, which skips persona
-        # framing by design (service fast-direct branch).
         turn = await service.handle_message_turn("hello there", "owner", {})
-        # Framing rewrites only presentation text, never the structured link.
-        assert turn.text.startswith("framed:")
+        # §1A.3: no re-voicing in the turn path — the agent's raw answer is
+        # delivered verbatim and the structured link is untouched.
+        assert framed == []
+        assert turn.text == "raw answer"
         assert turn.task_id == "task-789"
         assert turn.receipt_state == "completed"
     finally:

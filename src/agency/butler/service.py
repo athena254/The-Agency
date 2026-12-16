@@ -6,8 +6,10 @@
 2. Route to an :class:`Agent` (Jev decision model when configured, else
    LLM decision, else keyword).
 3. Execute via :class:`AgencyOrchestrator` (submit + execute a task).
-4. Frame the completed reply through the persona (LLM-voiced, or verbatim
-   when no LLM/framing is available — presentation-only, never execution).
+4. Return the assigned agent's output verbatim — Butler does protocol
+   work only and never re-voices the reply through the persona (the
+   runtime-assessment notice suffix from ``_execute_result`` is status
+   metadata, not agent content, and stays attached).
 5. Audit-log every step and persist the turn in memory.
 """
 
@@ -1037,50 +1039,14 @@ class ButlerService:
             result = "failed"
             self._log.warning("butler.execute_failed", error_type=type(exc).__name__)
 
-        # Persona framing is presentation-only and applies to successful agent
-        # outputs only — timeout/failure replies are already the Butler's own
-        # voice. The framed response is what gets audited, persisted, returned.
+        # §1A.3: Butler does protocol work only. The assigned agent's
+        # output is delivered verbatim — no persona re-voicing in the turn
+        # path (the ``_execute_result`` runtime-assessment notice suffix
+        # remains: it is status metadata appended by the execution layer,
+        # not a rewrite of the agent's words). ``framing`` stays in the
+        # audit evidence for shape compatibility and now always reads
+        # "disabled": the turn path never frames.
         framing = "disabled"
-        # Keep the runtime-assessment disclosure attached to the reply even if
-        # persona framing rewrites the wording around it.
-        notice = ""
-        marker = "\n\nRuntime assessment:"
-        if marker in response:
-            response, _, tail = response.partition(marker)
-            notice = marker + tail
-        # Fast-path turns are never re-voiced: persona framing is another
-        # model call and could break an exact-reply contract.
-        if result == "completed" and self._config.persona_enabled and not fast_direct:
-            persona = self._ensure_persona()
-            if persona is not None:
-                framing_meta: dict[str, Any] = {}
-                # Persona slice (LE-8): whatever remains of the turn budget
-                # after execution; on expiry the verbatim reply stands.
-                try:
-                    response = await asyncio.wait_for(
-                        persona.frame(
-                            response,
-                            message=text,
-                            agent_name=agent.name,
-                            thread_context=thread_id is not None,
-                            evidence=framing_meta,
-                        ),
-                        timeout=_remaining_until(turn_deadline),
-                    )
-                    framing = str(framing_meta.get("framing", "verbatim"))
-                except TimeoutError:
-                    framing = "verbatim_timeout"
-                    framing_meta["framing"] = framing
-                    self._log.warning("butler.persona_framing_timeout")
-                except (ButlerAuditError, MeteredDenied, MeteredError):
-                    raise
-                except Exception as exc:  # noqa: BLE001 — framing must never fail the turn.
-                    framing = "verbatim"
-                    self._log.warning(
-                        "butler.persona_framing_failed", error_type=type(exc).__name__
-                    )
-        if notice and "Runtime assessment:" not in response:
-            response = response + notice
 
         await self._audit_append(
             agent=agent.id,
@@ -1827,9 +1793,12 @@ class ButlerService:
     def _ensure_persona(self) -> PersonaFraming | None:
         """Build the persona framer lazily, exactly once.
 
-        Unusable documents disable framing permanently (fail-open to the
-        verbatim relay — never crash the service). A missing SOUL.md, the
-        persona contract, is a deployment problem and is logged loudly.
+        Retained after §1A.3 removed framing from the turn path: the
+        turn path no longer calls this (agent output is delivered
+        verbatim), but the lazily built framer backs the ``_persona``
+        attribute other surfaces read (persona-document inventory).
+        Unusable documents disable it permanently. A missing SOUL.md,
+        the persona contract, is a deployment problem and is logged loudly.
         """
         if self._persona_disabled:
             return None

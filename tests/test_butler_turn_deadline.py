@@ -1,8 +1,9 @@
 """LE-8 single turn deadline + LE-11a failure receipts.
 
 The whole-turn budget (``ButlerConfig.timeout``) must bound context
-assembly, routing, execution wait and persona framing combined — not
-just the execution wait. Failure turns must preserve the durable task
+assembly, routing and execution wait combined — not just the execution
+wait. (Persona framing was removed from the turn path by §1A.3; the
+budget test below pins that it is never invoked.) Failure turns must preserve the durable task
 link and carry sanitized error class/status only (never exception text
 or provider bodies).
 """
@@ -223,11 +224,16 @@ async def test_deadline_expiry_returns_running_receipt_and_detached_work_complet
 
 
 @pytest.mark.asyncio
-async def test_persona_timeout_falls_back_to_verbatim_within_budget(
+async def test_turn_path_never_invokes_persona_framing_within_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """§1A.3: framing left the turn path, so a would-be slow framer is
+    never invoked — the verbatim reply returns inside the budget."""
+    framed: list[str] = []
+
     class SlowFramer:
         async def frame(self, text: str, **_kwargs: Any) -> str:
+            framed.append(text)
             await asyncio.sleep(2)
             return f"framed: {text}"
 
@@ -245,11 +251,12 @@ async def test_persona_timeout_falls_back_to_verbatim_within_budget(
     finally:
         await service.stop()
     assert elapsed < 1.2, f"persona framing escaped the turn budget: {elapsed:.2f}s"
+    assert framed == []  # the framer was never consulted
     assert turn.status == "completed"
-    assert turn.text == "raw answer", "persona timeout must fall back to the verbatim reply"
+    assert turn.text == "raw answer", "agent output must be delivered verbatim"
     handle_entries = [e for e in entries if e.action == "butler.handle_message"]
     assert handle_entries
-    assert (handle_entries[-1].evidence or {})["framing"] == "verbatim_timeout"
+    assert (handle_entries[-1].evidence or {})["framing"] == "disabled"
 
 
 @pytest.mark.asyncio

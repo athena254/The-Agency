@@ -501,6 +501,22 @@ class GatewayStore:
             ).fetchone()
             if row is not None:
                 record = self._record(row)
+                # The dedup key is scoped to the verified principal,
+                # channel and thread: a request ID presented under a
+                # different owner/platform/sender/thread/destination is
+                # not this caller's receipt (no existence oracle, no
+                # replay of another scope's events), whatever fingerprint
+                # the caller forged alongside it.
+                scoped = (
+                    record.owner_id == owner
+                    and record.platform == platform
+                    and record.sender_id == sender
+                    and record.conversation_id == conversation
+                    and record.thread_id == thread
+                    and record.destination == destination
+                )
+                if not scoped:
+                    raise AuthorizationError("not_found")
                 if record.fingerprint != digest:
                     raise AuthorizationError("conflict")
                 return record, True
