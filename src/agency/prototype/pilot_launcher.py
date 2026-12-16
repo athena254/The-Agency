@@ -541,13 +541,15 @@ def validate(
         config = _Config.model_validate_json(raw)
         if config.spending is None and any(data_dir.glob("spend.db*")):
             raise LauncherError("spending_history_requires_configuration")
-        coding_synthesized = config.coding is None
-        if coding_synthesized:
+        coding = config.coding
+        coding_synthesized = coding is None
+        if coding is None:
             # Local owner pilot only: default-enable the coding fixture inside
             # the private data dir instead of shipping a dead Coding page.
             # Explicit coding sections keep the strict _coding_path rules.
-            config = config.model_copy(update={"coding": _default_coding_config(data_dir)})
-        repo = _resolve_coding_repo(config.coding.repo, data_dir)
+            coding = _default_coding_config(data_dir)
+            config = config.model_copy(update={"coding": coding})
+        repo = _resolve_coding_repo(coding.repo, data_dir)
         if repo.exists():
             try:
                 _coding_repo_facts(repo)
