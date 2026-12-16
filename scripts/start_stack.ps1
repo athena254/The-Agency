@@ -1,0 +1,127 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Supervised start/pause for the private pilot stack (API :8000, Butler :8001, Pilot :47110).
+
+.DESCRIPTION
+    Thin glue around `python -m agency.ops.supervisor`. The Python helper owns
+    the supervised logic that is unit-tested: bounded restarts with
+    exponential backoff on unexpected exit, size/date log rotation, and the
+    stop-marker pause control. This wrapper only validates the loopback bind
+    host, builds the per-service command spec, and forwards. Ctrl+C in this
+    window also stops the stack (the supervisor terminates its children).
+
+    Logs and state default to %LOCALAPPDATA%\TheAgency\logs\stack (or
+    $env:TEMP\TheAgency\logs\stack when LOCALAPPDATA is unset); pass -LogDir
+    for a production location.
+
+.PARAMETER Stop
+    Request a clean pause/shutdown of a running stack and wait up to
+    -StopWaitSeconds for it to exit. This is the operator pause control.
+
+.PARAMETER BindHost
+    Must be loopback (127.0.0.1, ::1 or localhost); anything else is refused.
+
+.EXAMPLE
+    .\scripts\start_stack.ps1 -DataDir C:\pilot-data -ConfigPath C:\pilot-data\owner.json
+
+.EXAMPLE
+    .\scripts\start_stack.ps1 -Stop
+#>
+[CmdletBinding(DefaultParameterSetName = 'Start')]
+param(
+    [string]$BindHost = '127.0.0.1',
+    [int]$ApiPort = 8000,
+    [int]$ButlerPort = 8001,
+    [int]$PilotPort = 47110,
+    [string]$DataDir = '',
+    [string]$ConfigPath = '',
+    [string]$LogDir = '',
+    [string]$StateDir = '',
+    [string]$PythonExe = '',
+    [int]$MaxRestarts = 5,
+    [int]$MaxLogMB = 10,
+    [int]$MaxLogFiles = 7,
+    [switch]$Stop,
+    [int]$StopWaitSeconds = 30
+)
+
+$ErrorActionPreference = 'Stop'
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+
+# Loopback-only bind (mirrors agency.core.loopback; each service validates too).
+$loopbackHosts = @('127.0.0.1', '::1', 'localhost', '[::1]')
+if ($loopbackHosts -notcontains $BindHost) {
+    throw "refusing non-loopback bind host '$BindHost': loopback only (127.0.0.1, ::1, localhost)"
+}
+
+if ([string]::IsNullOrWhiteSpace($PythonExe)) {
+    $venvPython = Join-Path $RepoRoot '.venv\Scripts\python.exe'
+    if (Test-Path -LiteralPath $venvPython) {
+        $PythonExe = $venvPython
+    }
+    elseif ($env:VIRTUAL_ENV) {
+        $PythonExe = Join-Path $env:VIRTUAL_ENV 'Scripts\python.exe'
+    }
+    else {
+        $PythonExe = 'python'
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($LogDir)) {
+    $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { $env:TEMP }
+    $LogDir = Join-Path $base 'TheAgency\logs\stack'
+}
+if ([string]::IsNullOrWhiteSpace($StateDir)) {
+    $StateDir = Join-Path $LogDir 'state'
+}
+
+# Make the checkout importable without an installed package.
+$env:PYTHONPATH = Join-Path $RepoRoot 'src'
+
+if ($Stop) {
+    & $PythonExe -m agency.ops.supervisor stop --state-dir $StateDir --wait-seconds $StopWaitSeconds
+    exit $LASTEXITCODE
+}
+
+if ([string]::IsNullOrWhiteSpace($DataDir)) { throw '-DataDir is required to start the stack' }
+if ([string]::IsNullOrWhiteSpace($ConfigPath)) { throw '-ConfigPath is required to start the stack' }
+if (-not (Test-Path -LiteralPath $DataDir -PathType Container)) {
+    throw "data directory not found: $DataDir"
+}
+if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+    throw "owner config not found: $ConfigPath"
+}
+$DataDir = (Resolve-Path -LiteralPath $DataDir).Path
+$ConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path
+
+New-Item -ItemType Directory -Force -Path $LogDir, $StateDir | Out-Null
+
+$services = @(
+    [ordered]@{
+        name    = 'api'
+        command = @($PythonExe, '-m', 'uvicorn', 'agency.api.server:app',
+            '--host', $BindHost, '--port', "$ApiPort")
+    }
+    [ordered]@{
+        name    = 'butler'
+        command = @($PythonExe, '-m', 'uvicorn', 'agency.butler.server:app',
+            '--host', $BindHost, '--port', "$ButlerPort")
+    }
+    [ordered]@{
+        name    = 'pilot'
+        command = @($PythonExe, '-m', 'agency.prototype.pilot_launcher',
+            '--config', $ConfigPath, '--data-dir', $DataDir,
+            '--host', $BindHost, '--port', "$PilotPort")
+    }
+)
+
+$specPath = Join-Path $StateDir 'services.json'
+[System.IO.File]::WriteAllText($specPath, (ConvertTo-Json -InputObject $services -Depth 5))
+
+Write-Output "supervised stack: logs=$LogDir state=$StateDir bind=${BindHost}:$ApiPort/$ButlerPort/$PilotPort"
+Write-Output "pause: .\scripts\start_stack.ps1 -Stop    (or Ctrl+C in this window)"
+
+& $PythonExe -m agency.ops.supervisor run --spec $specPath --log-dir $LogDir --state-dir $StateDir `
+    --max-restarts $MaxRestarts --max-log-bytes ($MaxLogMB * 1MB) --max-log-files $MaxLogFiles
+exit $LASTEXITCODE

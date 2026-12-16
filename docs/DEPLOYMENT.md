@@ -259,12 +259,152 @@ python scripts/backup_pilot_state.py --restore <backup-dir> --target <empty-isol
   (`subsystems.provider_usage` reports `owner_spending_read`) and
   `GET /api/pilot/spending` on the running pilot instead of reading the
   databases directly.
-* **Pause:** there is no documented in-app pause control; pausing intake
-  means stopping the pilot process.
+* **Pause:** there is no in-app pause control; pausing intake means stopping
+  the pilot process. For a clean supervised pause use
+  `scripts/start_stack.ps1 -Stop` (see the monitoring section below).
 * **Logs:** the launcher writes to its stdout/stderr. Redirect them wherever
   the operator/supervisor chooses and rotate there; `pilot*.log` files under
   a session temp directory are not a documented production log path and
-  must not be relied on as one.
-* Backup-age, queue-age and provider-failure alerting are not implemented
-  by this script (see the remaining production-readiness §3 gaps); the
-  manifest `created_at` is the record an operator can check manually.
+  must not be relied on as one. The supervised runner rotates per-service
+  logs by size and UTC date.
+* **Alerting:** backup age, stuck jobs and service reachability are checked
+  by `scripts/ops_status.py` (see the monitoring section below); provider
+  failures surface through those checks and the service logs. The manifest
+  `created_at` remains the record an operator can check manually.
+
+## Monitoring, supervised startup and recovery (private pilot)
+
+Operator surface for production-readiness §3: a read-only health snapshot
+with alerts, supervised startup with a pause control, and a recovery
+checklist. Both tools are standard-library only and use loopback addresses.
+
+### Health snapshot: `scripts/ops_status.py`
+
+Read-only: SQLite files are opened with `mode=ro` and HTTP probes are GETs.
+The script adds the checkout's `src` to `sys.path` itself:
+
+```powershell
+# Human table (default) with the pilot data dir and backup root
+python scripts/ops_status.py --data-dir <data-dir> --backup-dir <backup-root>
+
+# Machine-readable JSON for a scheduler or dashboard
+python scripts/ops_status.py --data-dir <data-dir> --backup-dir <backup-root> --json
+
+# Also POST the summary to an alert webhook when not healthy
+python scripts/ops_status.py --data-dir <data-dir> --backup-dir <backup-root> --alert-webhook https://alerts.example/hook
+```
+
+Exit codes: `0` healthy, `1` warning, `2` critical.
+
+| Check | Source | Semantics |
+|---|---|---|
+| `service.api` | `http://127.0.0.1:8000/v1/health` (`--api-url`) | critical unless HTTP 200 |
+| `service.butler` | `http://127.0.0.1:8001/v1/health` (`--butler-url`) | critical unless HTTP 200 |
+| `service.pilot` | `http://127.0.0.1:47110/healthz` (`--pilot-url`) | critical unless HTTP 200 |
+| `quota` | `<data-dir>/quota.db` (`requests`, `model_attempts`) | trailing 1h/24h counts; warning at 80 % of a cap, critical at 100 % |
+| `stuck` | `<data-dir>/pilot.db` (`pilot_requests`) | critical when an ADMITTED/RUNNING row is older than `--stuck-minutes` (default 15) |
+| `threads` | `<data-dir>/pilot.db` | informational thread/message/workspace counts |
+| `disk` | data dir drive (or cwd) | critical below `--min-free-gb` (default 1 GiB), warning below 2× |
+| `backup` | newest `manifest.json` under `--backup-dir` | warning past `--max-backup-age-hours` (default 24), critical at 2× or when no manifest exists |
+| `log` | `--log-file` (optional) | warning past `--max-log-age-minutes` (default 60), critical at 2× |
+
+Unset inputs (`--data-dir`, `--backup-dir`, `--log-file`) skip their checks
+(`skipped`), never fail them.
+
+Quota caps default to the documented `PilotLimits`/`BudgetLimits` values
+(5 requests/hour, 20/day, 40 model calls/hour, 160/day). When
+`--token-file` (or `AGENCY_OWNER_TOKEN_FILE`) points at the pilot
+`owner.token`, the live caps come from `GET /api/pilot/capabilities` with a
+bearer header instead; if that is unreachable the defaults are used and an
+`auth.token` warning is reported. The token is never printed, stored in the
+snapshot, or included in alerts.
+
+The webhook payload is the secret-free summary: `status`, `exit_code`,
+`generated_at`, and `checks` entries reduced to `name`, `status` and
+`detail` for the warning/critical checks only.
+
+#### Scheduled runs (Windows Task Scheduler)
+
+Not registered by this repo; adapt the paths and register deliberately:
+
+```powershell
+$repo = 'C:\path\to\the-agency'
+$python = Join-Path $repo '.venv\Scripts\python.exe'
+$inner = "`$env:PYTHONPATH='$repo\src'; & '$python' '$repo\scripts\ops_status.py'" +
+    " --data-dir C:\pilot-data --backup-dir D:\backups\pilot" +
+    " --alert-webhook https://alerts.example/hook"
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' `
+    -Argument "-NoProfile -ExecutionPolicy Bypass -Command `"$inner`""
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) `
+    -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration ([TimeSpan]::MaxValue)
+Register-ScheduledTask -TaskName 'AgencyPilotOpsStatus' -Action $action -Trigger $trigger -WhatIf
+```
+
+Drop `-WhatIf` to register; run the task under the same low-privilege
+identity as the stack.
+
+### Supervised startup and pause control: `scripts/start_stack.ps1`
+
+Starts the three loopback services (API :8000, Butler :8001, Pilot :47110)
+under `python -m agency.ops.supervisor`:
+
+```powershell
+# Start in the foreground (Ctrl+C also stops the stack)
+.\scripts\start_stack.ps1 -DataDir <data-dir> -ConfigPath <data-dir>\owner.json
+
+# Pause / clean shutdown from another terminal
+.\scripts\start_stack.ps1 -Stop
+```
+
+* Refuses any `-BindHost` that is not loopback (`127.0.0.1`, `::1`,
+  `localhost`).
+* A service that exits unexpectedly is restarted with exponential backoff
+  (1 s doubling to 30 s) up to `-MaxRestarts` (default 5). After that it is
+  marked failed while the other services keep running, and the supervisor
+  exits `1`; a clean pause exits `0`.
+* Each service's merged stdout/stderr goes to `<LogDir>\<service>.log`,
+  rotated by size (`-MaxLogMB`, default 10) and UTC date, keeping
+  `-MaxLogFiles` (default 7) rotated files.
+* `-Stop` writes the stop marker and waits (`-StopWaitSeconds`, default 30)
+  while the supervisor terminates children gracefully (10 s grace, then
+  kill). If the supervisor itself is hung, close the window or kill it.
+* Defaults: `LogDir` = `%LOCALAPPDATA%\TheAgency\logs\stack`, `StateDir` =
+  `<LogDir>\state`. The restart/rotation/pause logic lives in
+  `src/agency/ops/supervisor.py` and is unit-tested; the PS1 wrapper only
+  validates, writes the JSON service spec and forwards.
+* The supervisor does not health-check services; verify a started stack
+  with `scripts/ops_status.py`.
+
+### Recovery checklist
+
+Ordered steps after an alert, a crash or a failed restart. Stop the stack
+first (`.\scripts\start_stack.ps1 -Stop`) unless it is already down.
+
+1. **Capture evidence before changing anything:** run
+   `python scripts/ops_status.py --data-dir <data-dir> --backup-dir <backup-root> --json`,
+   save the output, keep the stack logs (`<LogDir>`), and note the last
+   known good revision.
+2. **Diagnose from the snapshot:** `service.*` critical → read that
+   service log for the bind/port/provider error; `stuck` critical → inspect
+   `pilot_requests` state and the logs before touching rows; `quota`
+   critical → confirm real use versus stuck RUNNING rows, and never delete
+   quota rows to "fix" it; `disk` critical → free space before retrying;
+   `backup` critical → take a fresh backup now (step 3).
+3. **Take a consistent backup of current state** (stack stopped):
+   `python scripts/backup_pilot_state.py --data-dir <data-dir> --out <new-backup-dir>`.
+   A backup without `manifest.json` is not a backup.
+4. **Verify the last known good backup** by rehearsing a restore into an
+   empty isolated dir:
+   `python scripts/backup_pilot_state.py --restore <verified-backup> --target <isolated-dir>`.
+   Reopen the restored stores and compare thread/message counts with the
+   manifest before any cutover.
+5. **Roll back only after the rehearsal passes:** swap the verified backup
+   in while the stack is stopped, then follow
+   [SPEC_LOCAL_RECOVERY_V1](SPEC_LOCAL_RECOVERY_V1.md) for workflow/owner
+   recovery state (file-level restore does not reconcile it) and the
+   offline owner-recovery procedure.
+6. **Restart supervised and re-verify:**
+   `.\scripts\start_stack.ps1 -DataDir <data-dir> -ConfigPath <data-dir>\owner.json`,
+   then `python scripts/ops_status.py ...` until it exits `0`.
+7. **Record what happened** (alert, evidence, backup used, outcome) and
+   update this checklist if a step was wrong or missing.
