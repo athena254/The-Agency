@@ -431,6 +431,20 @@ class OwnerPilotStore:
             lambda conn: coding_store.read_record(self, conn, principal, task_id, workspace_id)
         )
 
+    async def coding_failure_outcome(
+        self,
+        principal: OwnerPrincipal,
+        task_id: str,
+        workspace_id: str = "",
+    ) -> dict[str, Any] | None:
+        _principal(principal)
+        _id(task_id)
+        if type(workspace_id) is not str:
+            raise PilotError("invalid_request")
+        return await self._run(
+            lambda conn: coding_store.failure_outcome(self, conn, principal, task_id, workspace_id)
+        )
+
     async def record_coding_intent(
         self,
         sequence: int,
@@ -651,6 +665,7 @@ class OwnerPilotStore:
             "invalid_request",
             "quota",
             "disabled",
+            "coding_failed",
             "audit",
             "store",
             "uncertainty",

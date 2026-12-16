@@ -292,6 +292,14 @@ async def test_known_objective_failure_is_private_and_failed_quota(
     admitted = await service.submit_coding(c.owner, payload(c))
     row = await settled(c, admitted)
     assert row.state == "FAILED"
+    assert row.error_code == "coding_failed"
+    view = await service.get_task(c.owner, row.task_id)
+    assert view.state == "FAILED" and view.error_code == "coding_failed"
+    assert view.response == (
+        "The coding task ran but did not pass its checks. "
+        "Open the Coding page receipt for its objective result."
+    )
+    assert "_" not in view.response
     saved = await service._store.get_coding_record(c.owner, row.task_id, c.workspace)
     assert saved.evidence is None  # Approved read boundary conceals private stage.
     assert saved.evidence_phase == "staged"
@@ -308,7 +316,14 @@ async def test_known_objective_failure_is_private_and_failed_quota(
             ).fetchone()[0]
             is not None
         )
-    assert (await service.get_coding_receipt(c.owner, row.task_id))["receipt"] is None
+    receipt_view = await service.get_coding_receipt(c.owner, row.task_id)
+    assert receipt_view["reason"] == "not_completed"
+    assert receipt_view["execution_state"] == "FAILED"
+    assert receipt_view["receipt"]["objective_status"] == objective
+    assert receipt_view["receipt"]["reason"] == evidence["receipt"]["reason"]
+    assert receipt_view["objective_status"] == objective
+    assert receipt_view["forge_gate"] == evidence["forge_report"]["gate"]
+    assert receipt_view["evidence_phase"] == "staged"
     assert await service._store.list_messages(c.owner, c.thread.id) == []
     with sqlite3.connect(c.root / "quota.sqlite") as conn:
         assert conn.execute("SELECT state FROM requests").fetchall() == [("FAILED",)]

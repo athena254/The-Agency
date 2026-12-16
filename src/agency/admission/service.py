@@ -90,6 +90,10 @@ _DENIAL_RESPONSES = {
         "This request could not be completed because the pilot is unavailable "
         "or stopping. Please try again later."
     ),
+    "coding_failed": (
+        "The coding task ran but did not pass its checks. "
+        "Open the Coding page receipt for its objective result."
+    ),
     "uncertainty": (
         "The outcome of this request is uncertain, so nothing was published from "
         "it. Check the thread before sending again."
@@ -752,10 +756,25 @@ class OwnerPilotService:
         saved = await self._store.get_coding_record(principal, task_id, self._workspace_id)
         self._owner(principal)
         receipt = None
+        outcome_fields: dict[str, Any] = {}
         if saved is None:
             reason = "not_requested"
         elif row.state != "COMPLETED":
             reason = "not_completed"
+            # A staged coding task that failed its objective/forge checks
+            # still has validated nonsecret outcome facts; surface them so
+            # the caller can see why it failed. The approved read boundary
+            # above still conceals the full staged evidence (patch/artifact).
+            outcome = await self._store.coding_failure_outcome(
+                principal, task_id, self._workspace_id
+            )
+            if outcome is not None:
+                receipt = outcome["receipt"]
+                outcome_fields = {
+                    "objective_status": outcome["objective_status"],
+                    "forge_gate": outcome["forge_gate"],
+                    "evidence_phase": outcome["evidence_phase"],
+                }
         elif saved.evidence_phase != "published" or saved.evidence is None:
             raise PilotError("store")
         else:
@@ -768,6 +787,7 @@ class OwnerPilotService:
             "execution_state": row.state,
             "receipt": receipt,
             "reason": reason,
+            **outcome_fields,
         }
 
     async def submit(self, principal: OwnerPrincipal, payload: OwnerTaskRequest) -> OwnerTaskView:
@@ -1058,7 +1078,7 @@ class OwnerPilotService:
                     expected="RUNNING",
                     state="FAILED",
                     phase="failed",
-                    error_code="disabled",
+                    error_code="coding_failed",
                 )
 
         hooks = SimpleNamespace(

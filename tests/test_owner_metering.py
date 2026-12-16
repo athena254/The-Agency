@@ -69,6 +69,36 @@ async def runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         await store.close()
 
 
+async def test_google_owner_binding_and_metered_model_dispatch(runtime) -> None:
+    grant = runtime["grant"]
+    binding = OwnerMeteredBinding(grant, "google", "gemini-3.5-flash-lite", "synthetic-config")
+    assert binding.provider == "google"
+    inner = LLMAdapter(
+        provider="google",
+        model="gemini-3.5-flash-lite",
+        api_key="SYNTHETIC_GOOGLE_KEY",
+        base_url="https://provider.invalid/v1beta/openai",
+        timeout=10.0,
+    )
+    model = MeteredModel(inner, binding, runtime["budget"], runtime["audit"])
+    assert await model.generate("prompt", {"owner_grant": grant}) == "answer"
+    assert len(runtime["requests"]) == 1
+    assert (
+        str(runtime["requests"][0].url) == "https://provider.invalid/v1beta/openai/chat/completions"
+    )
+    assert not await runtime["audit"].has_pending_calls()
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "pollinations", "openrouter", "OPENAI", ""])
+async def test_owner_binding_still_rejects_unknown_providers(runtime, provider: str) -> None:
+    with pytest.raises(PilotError) as caught:
+        OwnerMeteredBinding(runtime["grant"], provider, "synthetic-model", "synthetic-config")
+    assert caught.value.code == "invalid_request"
+    with pytest.raises(PilotError) as caught:
+        replace(runtime["binding"], provider=provider)
+    assert caught.value.code == "invalid_request"
+
+
 @pytest.mark.parametrize("timeout_s", [45.0001, 60.0])
 async def test_owner_timeout_cannot_exceed_45_seconds(runtime, timeout_s: float) -> None:
     with pytest.raises(ValueError, match="timeout"):
