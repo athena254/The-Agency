@@ -139,6 +139,16 @@ export function CalendarPage() {
 
   const locked = !token
 
+  const dayAccessibleName = (day: string): string => {
+    const entries = byDate.get(day) ?? []
+    const visible = [
+      `${Number(day.slice(-2))}`,
+      ...entries.slice(0, 3).map((entry) => entry.title),
+    ]
+    if (entries.length > 3) visible.push(`More (${entries.length - 3})`)
+    return `${visible.join(' ')}. ${monthYear.format(new Date(`${day}T00:00:00Z`))}, ${entries.length} entries`
+  }
+
   const clearField = (key: string) =>
     setFieldErrors((prev) => {
       const next = { ...prev }
@@ -667,19 +677,19 @@ export function CalendarPage() {
                         type="button"
                         data-cal-day={day}
                         tabIndex={focusedDate === day ? 0 : -1}
-                        aria-label={`${Number(day.slice(-2))}, ${monthYear.format(new Date(`${day}T00:00:00Z`))}, ${(byDate.get(day) ?? []).length} entries`}
+                        aria-label={dayAccessibleName(day)}
                         aria-current={day === date ? 'date' : undefined}
                         className={`flex h-full w-full flex-col items-start gap-1 rounded-control px-1 py-1 text-left hover:bg-ink-1${day === date ? ' bg-signal-dim' : ''}`}
                         onClick={() => setParam('date', day)}
                         onKeyDown={(event) => gridKeyDown(event, day)}
                         onFocus={() => setFocusOverride(day)}
                       >
-                        <span className="mc-value mc-text-xs text-text-2">{Number(day.slice(-2))}</span>
+                        <span className="mc-value mc-text-xs text-text-2">{Number(day.slice(-2))}{' '}</span>
                         {(byDate.get(day) ?? []).slice(0, 3).map((entry) => (
-                          <span key={`${entry.source}-${entry.id}`} className="w-full truncate mc-text-2xs text-text-1">{entry.title}</span>
+                          <span key={`${entry.source}-${entry.id}`} className="w-full truncate mc-text-2xs text-text-1">{entry.title}{' '}</span>
                         ))}
                         {(byDate.get(day) ?? []).length > 3 ? (
-                          <span className="mc-caption" aria-label="More entries">More ({(byDate.get(day) ?? []).length - 3})</span>
+                          <span className="mc-caption">More ({(byDate.get(day) ?? []).length - 3})</span>
                         ) : null}
                       </button>
                     </div>

@@ -40,6 +40,9 @@ const RETRY_MOBILE_PORT = RETRY_DESKTOP_PORT + 1
 const UX_DESKTOP_PORT = RETRY_MOBILE_PORT + 1
 const UX_MOBILE_PORT = UX_DESKTOP_PORT + 1
 const isolatedUX = /ux-(a11y|executor)\.spec\.ts$/
+const CORE_DESKTOP_PORT = UX_MOBILE_PORT + 1
+const CORE_MOBILE_PORT = CORE_DESKTOP_PORT + 1
+const isolatedCore = /unified-core\.spec\.ts$/
 const RUN_ID = `${process.pid}-${Date.now()}`
 const baseURL = (port: number) => `http://127.0.0.1:${port}`
 
@@ -70,14 +73,16 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: isolatedUX, use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
-    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: isolatedUX, use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
+    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
+    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
     { name: 'governed-desktop', grep: governedJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(GOVERNED_DESKTOP_PORT) } },
     { name: 'governed-mobile', grep: governedJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(GOVERNED_MOBILE_PORT) } },
     { name: 'retry-desktop', grep: retryJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(RETRY_DESKTOP_PORT) } },
     { name: 'retry-mobile', grep: retryJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(RETRY_MOBILE_PORT) } },
     { name: 'ux-desktop', testMatch: isolatedUX, use: { ...devices['Desktop Chrome'], baseURL: baseURL(UX_DESKTOP_PORT) } },
     { name: 'ux-mobile', testMatch: isolatedUX, use: { ...devices['Pixel 7'], baseURL: baseURL(UX_MOBILE_PORT) } },
+    { name: 'core-desktop', testMatch: isolatedCore, use: { ...devices['Desktop Chrome'], baseURL: baseURL(CORE_DESKTOP_PORT) } },
+    { name: 'core-mobile', testMatch: isolatedCore, use: { ...devices['Pixel 7'], baseURL: baseURL(CORE_MOBILE_PORT) } },
   ],
   webServer: [
     webServer(DESKTOP_PORT, 'desktop'),
@@ -90,5 +95,9 @@ export default defineConfig({
     // These journeys consume owner quota and seed a queued Forge job.
     webServer(UX_DESKTOP_PORT, 'ux-desktop'),
     webServer(UX_MOBILE_PORT, 'ux-mobile'),
+    // The continuity journey reads back one admitted Butler turn while other
+    // specs run; a dedicated server keeps its records and worker uncontended.
+    webServer(CORE_DESKTOP_PORT, 'core-desktop'),
+    webServer(CORE_MOBILE_PORT, 'core-mobile'),
   ],
 })

@@ -24,6 +24,11 @@ test('chat turn produces a reply or an honest error', async ({ page }) => {
   await gotoMC(page, '/ide')
   await unlock(page)
   await expect(page.getByRole('heading', { name: 'Isolated chat' })).toBeVisible()
+  // Capabilities resolve after unlock; while pending the page shows only a
+  // loading block. Wait for a terminal state before branching.
+  await expect(
+    page.getByRole('heading', { name: /Isolated chat is off/ }).or(page.getByLabel('Message the Butler')),
+  ).toBeVisible({ timeout: 20_000 })
 
   // The owner pilot hard-disables the legacy isolated-chat endpoint: the
   // honest state is an explainer with a real next action, not a dead composer.

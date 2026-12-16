@@ -447,10 +447,20 @@ test('MC-4: stale private overview data never renders after a mid-flight token s
   const marker = `MC4STALE${uniqueId()}`
   await createThreadViaApi(page, marker)
 
+  const overviewBody = async (): Promise<string> => {
+    const response = await page.request.get('/api/pilot/observe/overview', {
+      headers: { Authorization: `Bearer ${OWNER_TOKEN}` },
+    })
+    expect(response.ok()).toBeTruthy()
+    return response.text()
+  }
+
   await signInStay(page)
   await navigateViaSidebar(page, 'Dashboard', /\/mission-control\/?$/)
-  // Positive control: the marker is real private data under session A.
-  await expect(page.getByText(marker).first(), 'marker visible under its own session').toBeVisible()
+  // Positive control: the marker is real private data in the returned
+  // overview window under session A (the Dashboard renders only the newest
+  // five threads, so the window is asserted at the API, not the first screen).
+  await expect.poll(overviewBody, { timeout: 15_000 }).toContain(marker)
 
   // Hold capabilities + overview responses (ux-token pattern: hold, never
   // fabricate), then trigger an overview refetch so one is mid-flight.
@@ -531,7 +541,7 @@ test('MC-4: stale private overview data never renders after a mid-flight token s
     }, { timeout: 15_000 })
     .toBe(true)
   await navigateViaSidebar(page, 'Dashboard', /\/mission-control\/?$/)
-  await expect(page.getByText(marker).first(), 'marker legitimately visible again after re-sign-in').toBeVisible()
+  await expect.poll(overviewBody, { timeout: 15_000 }).toContain(marker)
 })
 
 /* ------------------------------------------------------------------ */

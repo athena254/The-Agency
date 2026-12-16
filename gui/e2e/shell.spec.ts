@@ -53,6 +53,8 @@ test('dashboard shows honest live data, never fabricated activity', async ({ pag
 
   // Unlock through the in-app Settings route (the bearer is memory-only, so
   // no full reload) and read the real evidence state.
+  const openNav = page.getByRole('button', { name: 'Open navigation' })
+  if (await openNav.isVisible()) await openNav.click()
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   await expect(page).toHaveURL(/\/settings$/)
   await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)

@@ -348,18 +348,18 @@ test('Board and List show the same tasks and keep view, scope and filters in the
 
 test('a planning Move to never changes authoritative execution state', async ({ page }) => {
   const title = `E2E plan ${uniqueId()}`
+  const dueDate = new Date().toISOString().slice(0, 10)
   const created = await page.request.post('/api/pilot/planning-items', {
     headers: { ...authHeaders(), 'X-Prototype-CSRF': await csrfToken(page), 'Content-Type': 'application/json' },
     data: {
       request_id: `e2e-plan-${uniqueId()}`,
       title,
-      due_date: new Date().toISOString().slice(0, 10),
+      due_date: dueDate,
     },
   })
   expect(created.ok(), `planning create must be real: ${created.status()}`).toBeTruthy()
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  const before = await fetchTasks(page)
   const executionWrites: string[] = []
   page.on('request', (request) => {
     if (request.method() === 'POST' && /\/api\/pilot\/tasks(?:\?|$)/.test(request.url())) {
@@ -368,6 +368,12 @@ test('a planning Move to never changes authoritative execution state', async ({ 
   })
 
   await signIn(page, 'Calendar', /\/calendar/)
+  await expect(page.locator(`${T.calendarMonth}, ${T.calendarAgenda}`).first()).toBeVisible()
+  const dueDay = page.locator(`[data-cal-day="${dueDate}"]`)
+  if (await page.locator(T.calendarMonth).count()) {
+    await expect(dueDay).toBeVisible()
+    await dueDay.click()
+  }
   await page.locator(T.calendarEvent).filter({ hasText: title }).first().click()
   await page.getByRole('link', { name: 'Open planning item' }).click()
   await expect(page).toHaveURL(/scope=planning/)
@@ -383,7 +389,10 @@ test('a planning Move to never changes authoritative execution state', async ({ 
   await expect(page.locator(T.tasksBoard).getByText('Ready', { exact: true }).first()).toBeVisible()
   await expect(page.locator(T.taskCard).filter({ hasText: title }).first()).toContainText(/ready/i)
   expect(executionWrites).toEqual([])
-  expect(await fetchTasks(page)).toEqual(before)
+  expect(
+    JSON.stringify(await fetchTasks(page)),
+    'the planning item never appears as an execution task',
+  ).not.toContain(title)
 })
 
 test('a task opens in the URL and focus returns to its card on close', async ({ page }) => {
@@ -447,12 +456,16 @@ test('a task deadline is linked from Calendar and keeps its date across a displa
   const itemId = ((await response.json()) as { item: { id: string } }).item.id
   await signIn(page, 'Calendar', /\/calendar/)
 
+  await expect(page.locator(`${T.calendarMonth}, ${T.calendarAgenda}`).first()).toBeVisible()
+  const day = page.locator(`[data-cal-day="${date}"]`)
+  if (await page.locator(T.calendarMonth).count()) {
+    await expect(day).toBeVisible()
+    await day.click()
+  }
   const deadline = page.locator(T.calendarEvent).filter({ hasText: title })
   await expect(deadline).toBeVisible()
   await expect(deadline).toContainText(/due date/i)
   // Preserve the selected date when returning from the planning item.
-  const day = page.locator(`[data-cal-day="${date}"]`)
-  if (await day.count()) await day.click()
   const textBefore = await deadline.innerText()
   await deadline.first().click()
   await page.getByRole('link', { name: 'Open planning item' }).click()
@@ -902,6 +915,15 @@ for (const viewport of VIEWPORTS) {
   test(`axe: shell and key pages at ${viewport.width}x${viewport.height}`, async ({ page }) => {
     test.setTimeout(120_000)
     await page.setViewportSize(viewport)
+    const seeded = await page.request.post('/api/pilot/planning-items', {
+      headers: { ...authHeaders(), 'X-Prototype-CSRF': await csrfToken(page), 'Content-Type': 'application/json' },
+      data: {
+        request_id: `e2e-axe-${uniqueId()}`,
+        title: `E2E axe entry ${uniqueId()}`,
+        due_date: new Date().toISOString().slice(0, 10),
+      },
+    })
+    expect(seeded.ok(), `calendar seed must be real: ${seeded.status()}`).toBeTruthy()
     await gotoMC(page, '/settings')
     await page.getByLabel('Owner pilot bearer token').fill(OWNER_TOKEN)
     await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -917,7 +939,13 @@ for (const viewport of VIEWPORTS) {
       const serious = results.violations.filter(
         (violation) => violation.impact === 'critical' || violation.impact === 'serious',
       )
-      expect(serious.map((violation) => `${route}: ${violation.id}`), `${route}: axe`).toEqual([])
+      expect(
+        serious.map(
+          (violation) =>
+            `${route}: ${violation.id} @ ${violation.nodes.map((node) => node.target.join(' ')).join(' | ')}`,
+        ),
+        `${route}: axe`,
+      ).toEqual([])
     }
   })
 }

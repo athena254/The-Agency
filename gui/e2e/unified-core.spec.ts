@@ -78,6 +78,7 @@ async function selectThreadInButler(page: Page, title: string): Promise<void> {
 test('a Butler message stays one durable thread and task across Pilot and Mission Control', async ({
   page,
 }) => {
+  test.setTimeout(120_000)
   const title = `E2E unified ${uniqueId()}`
   await createThreadViaApi(page, title)
   await unlock(page)
@@ -107,7 +108,7 @@ test('a Butler message stays one durable thread and task across Pilot and Missio
   await page.locator(T.threadDirectory).getByText(title, { exact: true }).first().click()
   await expect(
     page.locator(T.threadTranscript).getByText(bodyText, { exact: true }).first(),
-  ).toBeVisible({ timeout: 30_000 })
+  ).toBeVisible({ timeout: 60_000 })
 
   // The same durable task is readable from the Tasks surface; search matches ID.
   await navigateViaSidebar(page, 'Tasks', /\/tasks/)
