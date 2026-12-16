@@ -186,25 +186,27 @@ class SandboxManager:
         self, config: SandboxConfig | None = None
     ) -> DockerSandboxBackend | ProcessSandboxBackend:
         cfg = config or self._default_config
+        if cfg.backend not in (SandboxBackend.DOCKER, SandboxBackend.PROCESS):
+            raise SandboxError(
+                f"backend {cfg.backend.value!r} is not implemented; "
+                "supported backends: docker, process"
+            )
+        # An injected backend is authoritative: callers pass test doubles or a
+        # specific backend implementation and must not have it silently swapped
+        # for a real docker/process backend.
+        if self._backend is not None:
+            return self._backend
         if cfg.backend is SandboxBackend.PROCESS:
             from agency.security.sandbox.process import ProcessSandboxBackend
 
-            if self._backend is None or not isinstance(self._backend, ProcessSandboxBackend):
-                with self._lock:
-                    if self._backend is None or not isinstance(
-                        self._backend, ProcessSandboxBackend
-                    ):
-                        self._backend = ProcessSandboxBackend(command_timeout=cfg.timeout)
+            with self._lock:
+                if self._backend is None:
+                    self._backend = ProcessSandboxBackend(command_timeout=cfg.timeout)
             return self._backend
-        if cfg.backend is SandboxBackend.DOCKER:
-            if self._backend is None or not isinstance(self._backend, DockerSandboxBackend):
-                with self._lock:
-                    if self._backend is None or not isinstance(self._backend, DockerSandboxBackend):
-                        self._backend = DockerSandboxBackend()
-            return self._backend
-        raise SandboxError(
-            f"backend {cfg.backend.value!r} is not implemented; supported backends: docker, process"
-        )
+        with self._lock:
+            if self._backend is None:
+                self._backend = DockerSandboxBackend()
+        return self._backend
 
     def create_sandbox(self, agent_id: str, config: SandboxConfig | None = None) -> Sandbox:
         sandbox_id = self._new_id()
