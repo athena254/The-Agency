@@ -1728,6 +1728,43 @@ against the pilot (Google provider): **4/4 chat turns COMPLETED** in
   coding); researcher/bakery personas remain unmeasured until the next
   window (LE-16b stands: limits still not surfaced in UI).
 
+## TokenRouter DeepSeek default wired — 2026-12-16 (LE-19)
+
+User-supplied TokenRouter keys wired (values never printed/committed;
+`.env` is gitignored — verified before writing):
+
+- Model discovery against `https://api.tokenrouter.com/v1/models`
+  (173 models): the requested `deepseek/deepseek-v4.1-flash-1214` exists
+  but is paid (403 `insufficient_user_quota` on both keys). The free
+  variant `deepseek/deepseek-v4.1-flash-1214-free` works on both keys
+  (200, content `OK`); it is a reasoning model — needs max_tokens ≳500
+  to emit content (pilot max is 1024, fine). This free variant is the
+  configured default everywhere below.
+- `.env` updated (backup taken to session temp, deleted after):
+  `AGENCY_LLM_*` and `BUTLER_LLM_*` = key1 + tokenrouter +
+  deepseek-1214-free (provider `openai`); `AGENCY_FORGE_LLM_*` = key2 +
+  tokenrouter + deepseek-1214-free — Forge operations, apprentice
+  (`forge/apprentice.py` via `forge/model_config.py` mapping), and
+  blacksmith-as-forge-orchestrator all source from `AGENCY_FORGE_LLM_*`
+  by design (forge config is isolated from `AGENCY_LLM_*`).
+  `AGENCY_LLM_API_KEYS` pool untouched.
+- Pilot config switched google → openai/tokenrouter/deepseek/key1 and
+  pilot restarted (still from `ecc-google-dispatch` worktree runner):
+  health ok, adapter log confirms model/provider, capabilities
+  ready+provider_ready, coding-status configured (openai dispatch path).
+  Forge env effectiveness: `agency/config/settings.py` loads `.env`
+  into `os.environ` at startup, and the pilot restarted after the edit.
+- Live pilot turns this round DENIED `quota` at the local budget gate
+  (trailing-24h daily 20/20 exhausted; oldest slot frees 21:57Z
+  Dec 16 = 00:57 local Dec 17) — wiring verified up to the budget gate;
+  first completed DeepSeek pilot turn pending the window. Denial text
+  (LE-15) renders correctly.
+- Butler :8001 and API :8000 still run pre-switch env/code; they pick
+  up TokenRouter on next restart, planned with the LE-16a merges
+  (restarting Butler from the main checkout now would load the other
+  session's WIP `butler/service.py`).
+- All secret-bearing temp scripts/backups deleted after use.
+
 ## Routing verification live — 2026-12-16 (LE-18)
 
 Method: Butler HTTP surface (`POST /v1/message` on :8001, pre-fix code,
