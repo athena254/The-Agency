@@ -15,6 +15,13 @@ from agency.api.server import create_app as create_agency_app
 from agency.butler.server import create_app as create_butler_app
 
 
+@pytest.fixture(autouse=True)
+def _isolate_api_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A developer .env may point AGENCY_API_TOKENS at a token file, switching
+    # these routes from peer-authorization denial to token auth.
+    monkeypatch.delenv("AGENCY_API_TOKENS", raising=False)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("method", "path"),

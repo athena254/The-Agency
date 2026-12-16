@@ -18,6 +18,13 @@ from tests.test_factory_coding_service import make_service, payload, settled
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture(autouse=True)
+def _isolate_llm_max_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    # LLMAdapter.__init__ reads AGENCY_LLM_MAX_TOKENS from the environment; a
+    # developer .env value would change the fixture's frozen dispatch budget.
+    monkeypatch.delenv("AGENCY_LLM_MAX_TOKENS", raising=False)
+
+
 async def test_native_uncertain_without_report_is_unknown_and_locally_blocks(
     coding_case, monkeypatch
 ):
