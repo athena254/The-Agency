@@ -11,10 +11,18 @@ from pathlib import Path
 from agency.forge.evidence import EvidenceStore
 from agency.forge.merge_queue import MergeQueueStore
 from agency.forge.orchestration import BlacksmithOps, ForgeJob, JobState, derive_intake_scope
+from agency.forge.promotion_ledger import PromotionLedger
 from tests._fake_paths import FAKE_REPO
 from tests.test_forge_orchestration import _report
 
 CONTRACT = "c" * 64
+
+
+def _promoted(tmp_path: Path) -> PromotionLedger:
+    """Apprentice ledger promoted to A2 (standard/code requires A2)."""
+    ledger = PromotionLedger(tmp_path / "promotions.jsonl")
+    ledger.record_promotion("apprentice-1", approver="human-lead", rung="A2")
+    return ledger
 
 
 def _ops(tmp_path: Path, runner, **over) -> BlacksmithOps:
@@ -350,6 +358,8 @@ def test_submit_derives_code_scope_for_web_app_and_blocks(tmp_path: Path) -> Non
     ops = BlacksmithOps(
         str(tmp_path / "jobs.db"),
         runner=lambda *_a, **_k: calls.append(1) or _report(),
+        promotion_ledger=_promoted(tmp_path),
+        apprentice_identity="apprentice-1",
     )
     try:
         job = ops.submit(
@@ -581,7 +591,12 @@ def test_contract_digest_is_bound_to_work_order_and_evidence(tmp_path: Path) -> 
         orders.append(_a[2])
         return report
 
-    ops = _ops(tmp_path, runner)
+    ops = _ops(
+        tmp_path,
+        runner,
+        promotion_ledger=_promoted(tmp_path),
+        apprentice_identity="apprentice-1",
+    )
     try:
         ops.submit(
             "t",

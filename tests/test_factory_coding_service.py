@@ -34,6 +34,13 @@ pytestmark = pytest.mark.asyncio
 PLAN = [{"path": "m.py", "old": "x = 1\n", "new": "x = 2"}]
 
 
+@pytest.fixture(autouse=True)
+def _isolate_llm_max_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    # LLMAdapter.__init__ reads AGENCY_LLM_MAX_TOKENS from the environment; a
+    # developer .env value would change the fixture's frozen dispatch budget.
+    monkeypatch.delenv("AGENCY_LLM_MAX_TOKENS", raising=False)
+
+
 def git(repo, *args):
     return (
         subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)

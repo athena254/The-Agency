@@ -30,6 +30,13 @@ _CODING_BODY = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _isolate_llm_max_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    # LLMAdapter.__init__ reads AGENCY_LLM_MAX_TOKENS from the environment; a
+    # developer .env value would change the frozen coding dispatch budget.
+    monkeypatch.delenv("AGENCY_LLM_MAX_TOKENS", raising=False)
+
+
 @pytest.fixture
 async def plain_api(concrete):
     c = concrete

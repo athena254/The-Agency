@@ -73,7 +73,9 @@ def test_dispatch_forwards_critic_families_to_worker(tmp_path) -> None:
         "do work",
         str(tmp_path),
         route="risky",
+        role="striker",
         critic_families=("claude", "gpt"),
+        contract_sha256="a" * 64,
     )
     ops.dispatch_next()
     assert seen and seen[0].get("critic_families") == ("claude", "gpt")
@@ -126,7 +128,7 @@ def test_external_agent_fails_closed_without_second_critic(tmp_path, monkeypatch
 
     monkeypatch.setattr(ea, "build_live_critics", unavailable)
 
-    def fake_agent(cmd_list, cwd, timeout_s):
+    def fake_agent(cmd_list, cwd, timeout_s, *, env=None):
         Path(cwd, "README.md").write_text("changed\n", encoding="utf-8")
         return (0, "", "")
 
@@ -148,7 +150,7 @@ def test_holdout_runs_unseen_and_blocks_on_failure(tmp_path, monkeypatch) -> Non
     repo = _git_repo(tmp_path)
     commands: list[list[str]] = []
 
-    def fake_agent(cmd_list, cwd, timeout_s):
+    def fake_agent(cmd_list, cwd, timeout_s, *, env=None):
         commands.append(list(cmd_list))
         Path(cwd, "README.md").write_text("changed\n", encoding="utf-8")
         return (0, "", "")
@@ -192,7 +194,9 @@ def test_submit_and_dispatch_carry_holdout_scenarios(tmp_path) -> None:
         "do work",
         str(tmp_path),
         route="risky",
+        role="striker",
         holdout_scenarios=(scenario,),
+        contract_sha256="a" * 64,
     )
     assert job.holdout_scenarios == (scenario,)
     ops.dispatch_next()

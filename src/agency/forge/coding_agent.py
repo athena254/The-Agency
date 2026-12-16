@@ -426,7 +426,15 @@ def run_coding_agent(
             had_bom = text.startswith("\ufeff")
             if had_bom:
                 text = text[1:]
-            newline = "\r\n" if "\r\n" in text else "\n"
+            if "\r\n" in text:
+                newline = "\r\n"
+            elif "\n" in text:
+                newline = "\n"
+            else:
+                # No line ending in the file yet (single line or empty):
+                # honor the replacement's own ending so a CRLF payload is
+                # not silently downgraded to LF and lost for later edits.
+                newline = "\r\n" if "\r\n" in new_str else "\n"
             norm_text = text.replace("\r\n", "\n")
             norm_old = old_str.replace("\r\n", "\n").removeprefix("\ufeff")
             norm_new = new_str.replace("\r\n", "\n").removeprefix("\ufeff")

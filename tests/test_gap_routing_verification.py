@@ -298,7 +298,7 @@ def test_report_records_base_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         text=True,
     ).stdout.strip()
 
-    def fake(cmd_list, cwd, timeout_s):
+    def fake(cmd_list, cwd, timeout_s, *, env=None):
         Path(cwd, "README.md").write_text("changed\n", encoding="utf-8")
         return (0, "", "")
 

@@ -24,6 +24,13 @@ from agency.llm.metered import MeteredDenied, MeteredError, MeteredModel
 from agency.telegram.budget_store import BetaBudgetStore, BudgetLimits
 
 
+@pytest.fixture(autouse=True)
+def _isolate_llm_max_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    # LLMAdapter.__init__ reads AGENCY_LLM_MAX_TOKENS from the environment; a
+    # developer .env value would change the frozen coding dispatch budget.
+    monkeypatch.delenv("AGENCY_LLM_MAX_TOKENS", raising=False)
+
+
 @pytest.fixture
 async def runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     owner = OwnerPrincipal("synthetic-owner-private", "local", "synthetic-subject-private")
