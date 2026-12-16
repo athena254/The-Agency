@@ -11,6 +11,13 @@ from agency.butler.threads import ThreadStore
 from agency.orchestrator import AgencyOrchestrator
 
 
+@pytest.fixture(autouse=True)
+def _isolate_api_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A developer .env may point AGENCY_API_TOKENS at a token file, switching
+    # the HTTP boundary from peer-authorization denial to token auth.
+    monkeypatch.delenv("AGENCY_API_TOKENS", raising=False)
+
+
 @pytest.mark.asyncio
 async def test_thread_context_isolated_and_persistent(tmp_path):
     store_path = str(tmp_path / "threads.db")

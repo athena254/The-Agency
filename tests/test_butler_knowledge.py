@@ -214,6 +214,9 @@ async def test_http_llm_uses_configured_base_url(monkeypatch: pytest.MonkeyPatch
 @pytest.mark.asyncio
 async def test_http_llm_defaults_to_openai_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_API_KEY", "test-key")
+    # Pin the base URL empty (not merely unset): ButlerConfig also reads a
+    # developer .env file, and an explicit empty env var wins over it.
+    monkeypatch.setenv("BUTLER_LLM_BASE_URL", "")
     monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
     _FakeAsyncClient.posted.clear()
     svc = ButlerService(
