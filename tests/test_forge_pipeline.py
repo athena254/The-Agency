@@ -44,11 +44,16 @@ def test_pipeline_with_tests(tmp_path: Path):
 
 def test_pipeline_security_baseline_allows_adjudicated_finding(tmp_path: Path):
     import json
+    from datetime import UTC, datetime, timedelta
 
     from agency.forge.security_scan import finding_fingerprint, scan_changes
 
-    _write(tmp_path, "bad.py", "result = eval(user_input)\n")
-    findings = scan_changes(tmp_path, ["bad.py"]).findings
+    root = tmp_path / "repo"
+    root.mkdir()
+    # SEC007 (subprocess) is baselinable; SEC001/SEC002/SEC005/SEC006 never are.
+    _write(root, "bad.py", "import subprocess\nsubprocess.run(['ls'])\n")
+    findings = scan_changes(root, ["bad.py"]).findings
+    now = datetime.now(UTC)
     entries = [
         {
             "rule_id": f.rule_id,
@@ -56,13 +61,26 @@ def test_pipeline_security_baseline_allows_adjudicated_finding(tmp_path: Path):
             "message": f.message,
             "content_sha": f.content_sha,
             "fingerprint": finding_fingerprint(f),
+            "approver": "danny-owner",
+            "reason": "adjudicated false positive, tracked upstream",
+            "expires_at": (now + timedelta(days=30)).isoformat(),
         }
         for f in findings
     ]
+    # Custody guard (FM-2 v3): the baseline must live OUTSIDE the scan root.
     baseline = tmp_path / "baseline.json"
-    baseline.write_text(json.dumps({"version": 2, "findings": entries}), encoding="utf-8")
+    baseline.write_text(
+        json.dumps(
+            {
+                "version": 3,
+                "adjudicated_at": (now - timedelta(days=1)).isoformat(),
+                "findings": entries,
+            }
+        ),
+        encoding="utf-8",
+    )
     report = run_pipeline(
-        tmp_path,
+        root,
         ["bad.py"],
         run_review_flag=False,
         security_baseline_path=baseline,

@@ -9,6 +9,13 @@ from agency.llm.adapter import LLMAdapter
 from agency.llm.config import ProviderKind, load_config, load_named_provider
 
 
+@pytest.fixture(autouse=True)
+def _isolate_llm_max_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    # LLMAdapter.__init__ reads AGENCY_LLM_MAX_TOKENS from the environment; a
+    # developer .env value would change the frozen coding dispatch budget.
+    monkeypatch.delenv("AGENCY_LLM_MAX_TOKENS", raising=False)
+
+
 def test_google_provider_kind_exists() -> None:
     assert ProviderKind("google") is ProviderKind.GOOGLE
     assert str(ProviderKind.GOOGLE) == "google"

@@ -93,7 +93,15 @@ def test_complete_spec_dispatch_passes_spec_path_to_worker(tmp_path) -> None:
         return _report()
 
     ops = _ops(tmp_path, runner)
-    ops.submit("Risky work", "do work", str(tmp_path), route="risky", feature=FEATURE)
+    ops.submit(
+        "Risky work",
+        "do work",
+        str(tmp_path),
+        route="risky",
+        role="striker",
+        feature=FEATURE,
+        contract_sha256="a" * 64,
+    )
     finished = ops.dispatch_next()
     assert finished is not None
     assert finished.state in (JobState.PASSED, JobState.AWAITING_HUMAN)
