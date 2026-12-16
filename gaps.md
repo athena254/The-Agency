@@ -1765,6 +1765,44 @@ User-supplied TokenRouter keys wired (values never printed/committed;
   session's WIP `butler/service.py`).
 - All secret-bearing temp scripts/backups deleted after use.
 
+## Routing fix live-verified (alternate port) — 2026-12-16 (LE-20)
+
+The `ecc/routing-fix` stack (le13-fixes + routing classification fix,
+`e2e7df8`) was run as a temporary Butler instance on :8011 (same `.env`
+TokenRouter/DeepSeek wiring) and probed with the exact LE-18 matrix.
+**All previously-wrong routes now correct, all turns completed:**
+
+| Probe | Before (LE-18, :8001 old code) | After (fix branch, :8011) |
+|---|---|---|
+| Lookup Japan population | research ✓ | research ✓ |
+| Write Python reverse function | research ✗ | **coding ✓** |
+| Explain sky blue | coding ✗ (LE-13c) | **research (not coding) ✓** |
+| "Hello!" greeting | coding ✗ (zero-signal fallback) | **research/general ✓ (1.8s)** |
+| Draft landlord email | research + masked fallback body | **real draft with subject ✓** |
+| Kyoto follow-up ("which month…") | coding + failed | **research (inherited) ✓ completed** |
+| Recall ("what did I ask first?") | coding + wrong answer (LE-13a) | **research + correct Kyoto recall ✓ (LE-13a fix live)** |
+
+Notes:
+
+- Writing probe lands on research-agent via the LE-10 general→research
+  mapping (no writing domain exists in the roster) — domain reads
+  `research` either way; the deterministic intent layer (unit-tested)
+  classifies it `general`. Observable difference vs LE-18: real draft
+  instead of masked fallback.
+- Word-form arithmetic still routes research (deliberate non-change in
+  the lane; symbol-form fast path unchanged).
+- Mojibake (U+FFFD) persists in some responses ("hanami**�picnicking")
+  under both providers — provider-side encoding suspect, not the
+  Butler response path (lane report-only finding stands).
+- The production Butler (:8001), API (:8000) and pilot still run
+  pre-merge code (pilot: google-dispatch worktree incl. LE-17a fix).
+  Switch-over remains blocked on the main-checkout WIP clearing
+  (LE-16a): merge stack le13-fixes → routing-fix + google-dispatch,
+  restart all three services from merged main, then re-run this matrix
+  against :8001 as the acceptance test.
+- Test Butler instance shut down; its temp runner/probe scripts
+  deleted; no worktree artifacts left.
+
 ## Routing verification live — 2026-12-16 (LE-18)
 
 Method: Butler HTTP surface (`POST /v1/message` on :8001, pre-fix code,
