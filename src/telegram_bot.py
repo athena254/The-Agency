@@ -91,7 +91,8 @@ class TelegramBot:
     # The command menu registered with Telegram (setMyCommands).
     COMMANDS: ClassVar[list[dict[str, str]]] = [
         {"command": "start", "description": "Show welcome and command list"},
-        {"command": "status", "description": "Live system health"},
+        {"command": "status", "description": "Live system health, or /status <ref> for a task"},
+        {"command": "cancel", "description": "Cancel a task: /cancel <ref>"},
         {"command": "agents", "description": "List registered agents"},
         {"command": "research", "description": "Research a topic: /research <topic>"},
         {"command": "whoami", "description": "What this bot is"},

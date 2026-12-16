@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -28,10 +30,17 @@ logger = structlog.get_logger(__name__)
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8001"
 _DEFAULT_TIMEOUT = 120.0
+# Same bounded identifier shape the gateway enforces server-side: a
+# malformed reference from a gateway reply is never echoed into chat text.
+_REFERENCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
 class ButlerGatewayUnavailable(RuntimeError):
     """The Butler gateway is unreachable, unauthenticated, or erroring."""
+
+
+class ButlerTaskNotFound(ButlerGatewayUnavailable):
+    """The referenced task is unknown to this caller (foreign == unknown)."""
 
 
 def _resolve_base_url(base_url: str | None) -> str:
@@ -49,7 +58,8 @@ def _token_from_tokens_file(path: str) -> str:
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        scopes = ROLE_SCOPES.get(entry.get("role"), frozenset())
+        role = entry.get("role")
+        scopes = ROLE_SCOPES.get(role, frozenset()) if isinstance(role, str) else frozenset()
         custom = entry.get("scopes")
         if isinstance(custom, list):
             scopes = scopes & frozenset(s for s in custom if isinstance(s, str))
@@ -124,6 +134,9 @@ class ButlerGatewayClient:
         except httpx.HTTPError as exc:
             logger.warning("telegram_gateway_unavailable", error_type=type(exc).__name__)
             raise ButlerGatewayUnavailable("butler gateway unavailable") from None
+        if response.status_code == 404:
+            logger.warning("telegram_gateway_unavailable", status=404)
+            raise ButlerTaskNotFound("butler gateway request not found")
         if response.status_code < 200 or response.status_code >= 300:
             logger.warning("telegram_gateway_unavailable", status=response.status_code)
             raise ButlerGatewayUnavailable(f"butler gateway returned HTTP {response.status_code}")
@@ -156,7 +169,26 @@ class ButlerGatewayClient:
         data = await self._request_json("POST", "/v1/message", json=payload)
         if not isinstance(data, dict) or not isinstance(data.get("response"), str):
             raise ButlerGatewayUnavailable("butler gateway returned a malformed reply")
-        return str(data["response"])
+        text = str(data["response"])
+        reference = data.get("request_id")
+        if isinstance(reference, str) and _REFERENCE_RE.fullmatch(reference):
+            # Surface the stable reference so /status and /cancel can reuse it.
+            text = f"{text}\n\nRef: {reference}"
+        return text
+
+    async def task_status(self, request_id: str) -> dict[str, Any]:
+        """GET caller-scoped status of one task reference."""
+        data = await self._request_json("GET", f"/v1/requests/{quote(request_id, safe='')}")
+        if not isinstance(data, dict):
+            raise ButlerGatewayUnavailable("butler gateway returned a malformed status")
+        return data
+
+    async def cancel_task(self, request_id: str) -> dict[str, Any]:
+        """POST idempotent cancellation intent for one task reference."""
+        data = await self._request_json("POST", f"/v1/requests/{quote(request_id, safe='')}/cancel")
+        if not isinstance(data, dict):
+            raise ButlerGatewayUnavailable("butler gateway returned a malformed cancel receipt")
+        return data
 
     async def list_agents(self) -> list[Any]:
         data = await self._request_json("GET", "/v1/agents")
@@ -192,5 +224,6 @@ __all__ = [
     "DEFAULT_BASE_URL",
     "ButlerGatewayClient",
     "ButlerGatewayUnavailable",
+    "ButlerTaskNotFound",
     "resolve_gateway_token",
 ]

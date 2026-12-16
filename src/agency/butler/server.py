@@ -32,7 +32,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency import __version__
-from agency.api.auth import Principal, TokenRegistry, require_principal
+from agency.api.auth import Principal, TokenRegistry, principal_dependency, require_principal
 from agency.api.authority import (
     GRANT_HEADER,
     attach_fencing_commit,
@@ -218,6 +218,18 @@ class MessageResponse(BaseModel):
     status_link: str | None = None
 
 
+class TaskCancelResponse(BaseModel):
+    """Cancellation receipt for ``POST /v1/requests/{request_id}/cancel``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str
+    status_link: str
+    state: str
+    task_id: str | None = None
+    cancel_requested: bool
+
+
 class AgentResponse(BaseModel):
     """Public agent descriptor for ``GET /v1/agents``."""
 
@@ -388,6 +400,34 @@ def _get_service(request: Request) -> ButlerService:
             detail="Butler service is not initialised.",
         )
     return service
+
+
+def _get_gateway(request: Request) -> Any:
+    gateway = getattr(request.app.state, "butler_gateway", None)
+    if gateway is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Butler gateway is not initialised.",
+        )
+    return gateway
+
+
+def _gateway_binding(gateway: Any, caller_id: str) -> Any:
+    """Resolve the verified bearer caller's own binding; no self-provisioning."""
+    try:
+        return gateway.resolve("local", caller_id, caller_id)
+    except AuthorizationError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Gateway admission denied.",
+        ) from None
+
+
+def _gateway_http_error(exc: AuthorizationError) -> HTTPException:
+    """Map gateway refusals: unknown and foreign are the same 404."""
+    if exc.code == "not_found":
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.")
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Gateway admission denied.")
 
 
 @asynccontextmanager
@@ -632,6 +672,13 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             getattr(application.state, "token_registry", None) is not None
             and request.headers.get("authorization") is not None
         )
+        # Caller-scoped task status/cancel over the gateway receipt ledger:
+        # bearer-only (no grant scope exists for these routes yet).
+        is_request_route = path.startswith("/v1/requests/") and (
+            request.method == "GET" or (request.method == "POST" and path.endswith("/cancel"))
+        )
+        if is_request_route and has_bearer_auth:
+            return await call_next(request)
         if (
             request.method == "GET"
             and path == "/v1/agents"
@@ -729,6 +776,57 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             project_id=getattr(turn, "project_id", None),
             request_id=getattr(turn, "request_id", None),
         )
+
+    @application.get(
+        "/v1/requests/{request_id}",
+        tags=["butler"],
+        summary="Task status",
+    )
+    async def get_request_status(
+        request: Request,
+        request_id: str,
+        principal: Annotated[Principal, Depends(principal_dependency("tasks:read"))],
+    ) -> dict[str, Any]:
+        """Caller-scoped status of one gateway request; foreign is 404."""
+        gateway = _get_gateway(request)
+        if _CALLER_ID_RE.fullmatch(request_id) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.")
+        binding = _gateway_binding(gateway, principal.caller_id)
+        try:
+            payload: dict[str, Any] = gateway.status(binding, request_id)
+        except KeyError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Request not found."
+            ) from None
+        except AuthorizationError as exc:
+            raise _gateway_http_error(exc) from None
+        return payload
+
+    @application.post(
+        "/v1/requests/{request_id}/cancel",
+        response_model=TaskCancelResponse,
+        tags=["butler"],
+        summary="Cancel a task",
+    )
+    async def cancel_request(
+        request: Request,
+        request_id: str,
+        principal: Annotated[Principal, Depends(principal_dependency("tasks:write"))],
+    ) -> TaskCancelResponse:
+        """Record cancellation intent; repeats are idempotent, terminal is a no-op."""
+        gateway = _get_gateway(request)
+        if _CALLER_ID_RE.fullmatch(request_id) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.")
+        binding = _gateway_binding(gateway, principal.caller_id)
+        try:
+            result = gateway.cancel(binding, request_id)
+        except KeyError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Request not found."
+            ) from None
+        except AuthorizationError as exc:
+            raise _gateway_http_error(exc) from None
+        return TaskCancelResponse(**result)
 
     @application.get(
         "/v1/agents",

@@ -331,6 +331,27 @@ class ButlerGateway:
                 pass
         return status
 
+    def cancel(self, binding: PrincipalBinding, request_id: str) -> dict[str, Any]:
+        """Record cancellation intent for one caller-scoped request.
+
+        The same scope and authorization recheck as :meth:`status`: a foreign
+        request is indistinguishable from an unknown one. Terminal work is
+        reported, never rewritten. This is durable intent (future delivery or
+        workers honour it); a synchronous in-flight HTTP turn is not killed.
+        """
+        record = self._scoped_record(binding, request_id)
+        self.authorize_thread(
+            binding, thread_id=record.thread_id, destination_id=record.destination
+        )
+        record = self._store.request_cancel(request_id)
+        return {
+            "request_id": record.request_id,
+            "status_link": status_link(record.request_id),
+            "state": record.state,
+            "task_id": record.task_id,
+            "cancel_requested": record.cancel_requested,
+        }
+
     def pending_events(
         self, binding: PrincipalBinding, request_id: str, destination_id: str
     ) -> list[ProgressEvent]:
