@@ -119,7 +119,99 @@ TOOL_CAPABLE_DOMAINS = frozenset(
 )
 
 # Per-domain tool-loop budgets (general is lighter: mostly chat).
-_TOOL_ITERATIONS: dict[str, int] = {"research": 6, "general": 4, "coding": 4}
+_TOOL_ITERATIONS: dict[str, int] = {
+    "research": 6,
+    "business": 6,
+    "general": 4,
+    "coding": 4,
+}
+
+
+def _executor_llm_timeout() -> float:
+    """Model-call timeout for the executor (AGENCY_LLM_TIMEOUT, default 600s).
+
+    LLMAdapter()'s constructor default is 60s; research-style tool loops make
+    slow model/web calls that must not be cut off mid-call.
+    """
+    try:
+        return max(1.0, float(os.environ.get("AGENCY_LLM_TIMEOUT", "600")))
+    except (TypeError, ValueError):
+        return 600.0
+
+
+async def _run_tool_loop_with_retry(
+    tool_driver: Any,
+    task: str,
+    system_prompt: str,
+    ctx: Any,
+    max_iterations: int,
+    log: Any,
+) -> Any:
+    """Run the tool loop, retrying once after an llm_error (transient provider failure)."""
+    result = await tool_driver.run(
+        task=task,
+        system_prompt=system_prompt,
+        ctx=ctx,
+        max_tool_iterations=max_iterations,
+    )
+    if result.status == "llm_error":
+        log.warning(
+            "tool_loop_llm_error",
+            llm_calls=result.llm_calls,
+            tool_calls=len(result.steps),
+        )
+        await asyncio.sleep(2.0)
+        result = await tool_driver.run(
+            task=task,
+            system_prompt=system_prompt,
+            ctx=ctx,
+            max_tool_iterations=max_iterations,
+        )
+        if result.status == "llm_error":
+            log.error(
+                "tool_loop_llm_error_retry_failed",
+                llm_calls=result.llm_calls,
+                tool_calls=len(result.steps),
+            )
+    return result
+
+
+def _partial_tool_answer(result: Any) -> str:
+    """Build an honest partial answer from tool steps/evidence when the model fails."""
+    steps = getattr(result, "steps", None) or []
+    tools: list[str] = []
+    for step in steps:
+        name = getattr(step, "tool", "") or ""
+        if name and name not in tools:
+            tools.append(name)
+    evidence = getattr(result, "evidence", None) or {}
+    urls: list[str] = []
+    raw_urls = evidence.get("urls") if isinstance(evidence, dict) else None
+    if isinstance(raw_urls, str):
+        raw_urls = [raw_urls]
+    if isinstance(raw_urls, list):
+        for item in raw_urls:
+            if isinstance(item, str) and item.startswith("http") and item not in urls:
+                urls.append(item)
+            elif isinstance(item, dict):
+                for key in ("url", "link", "source"):
+                    value = item.get(key)
+                    if (
+                        isinstance(value, str)
+                        and value.startswith("http")
+                        and value not in urls
+                    ):
+                        urls.append(value)
+                        break
+    lines = ["I couldn't finish this research: the model kept failing after the tool loop."]
+    lines.append(
+        f"Tool calls completed: {len(steps)}."
+        + (f" Tools used: {', '.join(tools)}." if tools else "")
+    )
+    if urls:
+        lines.append("Sources gathered:\n" + "\n".join(f"- {url}" for url in urls[:10]))
+    lines.append("Nothing above is a finished answer. Please retry or narrow the request.")
+    return "\n\n".join(lines)
 
 # Builtin tools every allowlisted agent keeps, on top of its declared needs
 # (PLAN_TOOL_PROVISIONING §3.5; owner decision §8.3 fixes the default
@@ -439,9 +531,9 @@ class AgencyOrchestrator:
 
                 self._llm_adapter = LLMAdapter(config=_LC(**llm_config))
             else:
-                self._llm_adapter = LLMAdapter()
+            self._llm_adapter = LLMAdapter(timeout=_executor_llm_timeout())
         else:
-            self._llm_adapter = LLMAdapter()
+                self._llm_adapter = LLMAdapter(timeout=_executor_llm_timeout())
 
         # Kernel
         self._identity_registry = AgentRegistry()
@@ -2334,11 +2426,13 @@ class AgencyOrchestrator:
                 assignment=assignment if isinstance(assignment, Mapping) else None,
             )
             _tool_started = datetime.now(UTC)
-            loop_result = await tool_driver.run(
+            loop_result = await _run_tool_loop_with_retry(
+                tool_driver=tool_driver,
                 task=description,
                 system_prompt=system_prompt,
                 ctx=tool_ctx,
-                max_tool_iterations=_TOOL_ITERATIONS.get(agent_domain or "", 4),
+                max_iterations=_TOOL_ITERATIONS.get(agent_domain or "", 4),
+                log=self._log,
             )
             _tool_latency_ms = int((datetime.now(UTC) - _tool_started).total_seconds() * 1000)
             skill_tool_steps = [
@@ -2352,14 +2446,18 @@ class AgencyOrchestrator:
                 for step in loop_result.steps
                 if getattr(step, "tool", None) == "agency_skill"
             ]
-            # The driver puts provider exception bodies into llm_error's answer.
-            # There is no model artifact to present on that path.
-            output = (
-                "" if loop_result.status == "llm_error" else render_output(loop_result.final_answer)
-            )
-            status = (
-                "completed" if loop_result.status == "completed" and output.strip() else "failed"
-            )
+            if loop_result.status == "llm_error":
+                # Keep the partial tool evidence/sources instead of dropping
+                # the whole answer; the retry has already been attempted.
+                output = _partial_tool_answer(loop_result)
+                status = "failed"
+            else:
+                output = render_output(loop_result.final_answer)
+                status = (
+                    "completed"
+                    if loop_result.status == "completed" and output.strip()
+                    else "failed"
+                )
             assessments.append(
                 unchecked_subtask(
                     "tool_loop",
