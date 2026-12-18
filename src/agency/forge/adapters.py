@@ -4,6 +4,11 @@ One small interface (:meth:`ProductAdapter.prepare_dependencies`) hides the
 language- and platform-specific work of making dependencies visible in an
 isolated worktree. Nothing here installs packages, uses the network, or
 modifies a scheduler.
+
+Dependency preparation only: runtime start commands and endpoints are not an
+adapter concern. They live in ``agency.forge.runtime_specs`` and are injected
+into ``agency.forge.runtime_verify`` by the orchestrator, so ``spec_for`` is
+not imported here.
 """
 
 from __future__ import annotations
@@ -13,7 +18,6 @@ import subprocess
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-SUPPORTED_LANGUAGES: tuple[str, ...] = ("node", "python")
 MAX_NOTE_CHARS = 200
 MAX_LANGUAGE_CHARS = 32
 LINK_TIMEOUT_SECONDS = 30

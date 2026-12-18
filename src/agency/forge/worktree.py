@@ -68,7 +68,6 @@ def create_worktree(
     if not repo.is_dir():
         raise WorktreeError(f"repo root not a directory: {repo}")
     branch = _validate_branch(branch)
-    base_ref = _validate_branch(base_ref.replace("origin/", "")) if False else base_ref
     # base_ref is allowed to contain slashes (origin/main); validate loosely
     if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/\-]{0,120}$", base_ref):
         raise WorktreeError(f"invalid base ref: {base_ref!r}")

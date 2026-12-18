@@ -137,9 +137,6 @@ class EvidenceStore:
         self.close()
 
 
-EvidenceReportStore = EvidenceStore
-
-
 def _dir_size(path: Path) -> int:
     total = 0
     for p in path.rglob("*"):
@@ -340,7 +337,3 @@ def capture_evidence(
         gate=gate,
         caveats=CAVEATS,
     )
-
-
-run_evidence = capture_evidence
-evidence_capture = capture_evidence

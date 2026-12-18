@@ -15,7 +15,6 @@ MAX_FILE_BYTES = 1_000_000
 MAX_WAVES = 20
 MAX_TASKS_PER_WAVE = 50
 MAX_TASK_CHARS = 200
-MAX_FEATURE_CHARS = 64
 
 BoundedTask = Annotated[str, Field(min_length=1, max_length=MAX_TASK_CHARS)]
 

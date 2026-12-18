@@ -18,9 +18,13 @@
 | [CLI defaults](../../src/agency/cli/main.py#L1141), [pilot data directory](../../src/agency/prototype/pilot_launcher.py#L983) and [Butler configuration](../../src/agency/butler/config.py#L97) can point to different databases. MCP reported zero jobs. | Verify the resolved deployment explicitly. The empty queue gives no coding quality estimate. |
 | [Pipeline](../../src/agency/forge/pipeline.py#L138) permits PASS without all checks running. | Preserve optional diagnostics and require positive evidence for mandatory build and release checks. |
 
-Previous targeted run, **237 passed and 3 failed across 19 files**. This is historical evidence, not a current release verdict. Start by reproducing F01. No production benchmark or live end-to-end delivery has been established.
+**F01 verified on local main `16fb805`** — The three failures from the earlier 19-file run now pass. The pipeline fixture uses an external version 3 baseline and the fencing fixtures use promoted workers. The focused run included malformed-baseline and unpromoted-worker denials (10 passed). Keep the F01 commands below for regression checks.
+
+**F02 is partial in the working tree.** The orchestrator now uses transactional submission and job-specific dispatch. Continue with [Flash task 02](2026-12-16-flash-production.md) for pending work recovery and owner isolation. F05 still needs an authorized end-to-end demonstration.
 
 ## Instructions for the implementing agent
+
+The [unified terminal plan](2026-12-17-unified-agency-forge-tui.md) consumes these contracts in T07–T10. Keep submission, dispatch, review and delivery distinct. Reuse the server ledger and authorization checks across the web and terminal clients.
 
 Take one ID at a time, in order. Each bullet is a separate test-first change. Run from the repository root. Use temporary databases, fake providers, fixture credentials and offline repositories. Never edit real promotion records, trust a user-supplied digest, relax gates or use production data to get a green test.
 
@@ -112,6 +116,8 @@ Create `tests/test_agency_forge_tenants.py` and extend `docs/forge-qualification
 
 ## Regression and completion
 
+**Windows cleanup** — The timeout failure at `16fb805` passed in the local fix run. Repeat `tests/test_forge_external_agent.py::test_agent_timeout_kills_process_tree` and the block below on the release candidate.
+
 Run this block after the focused tests. It includes the original 19 files plus new Agency–Forge tests. Run additional tests touched by the task and the [full release matrix](2026-12-16-production-readiness.md) before promotion.
 
 ```powershell
@@ -134,6 +140,6 @@ git diff --check
 
 Require zero unexpected failures, inspect skips and retain evidence against the tested revision. For rollback disable new intake, preserve the ledgers and reconcile in-flight operations before retrying. Never erase jobs or overwrite approval history.
 
-**First agent prompt**
+**Next coding task**
 
-> Read gaps.md and docs/plans/2026-12-16-forge-agency-integration.md. Implement F01 only. Show the baseline, diagnosis, minimal fix and verification. Preserve the authorization gates. Update the handoff with evidence and stop before F02.
+> Read gaps.md and the Flash runbook. Verify the local changes with task 01 and continue F02 with task 02. Preserve authorization gates. Record the regression results and stop before F03.

@@ -1,4 +1,12 @@
-"""Build a real runtime gate: start the product and poll its endpoints."""
+"""Build a real runtime gate: start the product and poll its endpoints.
+
+``agency.forge.runtime_specs`` is deliberately not imported here: this module
+is the mechanism that runs an *injected* command, while the orchestrator
+resolves per-product defaults (``external_agent``) and the ``forge verify``
+CLI takes explicit values. Keeping policy out also keeps the fail-closed
+contract: no command or endpoints means FAIL, never a silently started
+default server.
+"""
 
 from __future__ import annotations
 

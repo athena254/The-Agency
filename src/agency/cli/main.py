@@ -1543,7 +1543,13 @@ def forge_run(
     """Run a bounded number of Blacksmith dispatchers in parallel."""
     from agency.forge.concurrency import run_queue
     from agency.forge.env_config import load_env_file
-    from agency.forge.orchestration import BlacksmithOps, make_blacksmith_ops
+    from agency.forge.load_harness import (
+        Admission,
+        cap_concurrency,
+        format_load_report,
+        run_load_probe,
+    )
+    from agency.forge.orchestration import BlacksmithOps, JobState, make_blacksmith_ops
 
     if env_file:
         console.print(f"Loaded {len(load_env_file(env_file))} env keys (values hidden).")
@@ -1556,7 +1562,34 @@ def forge_run(
             heartbeat_interval_s=heartbeat_interval,
         )
 
-    jobs = run_queue(factory, limit=limit, max_jobs=max_jobs)
+    # Snapshot the dispatchable depth (read-only; no job is claimed) and offer
+    # one synthetic job per configured worker slot to the load harness. When
+    # it advises backpressure, cap concurrency instead of starting more
+    # workers than the queue can absorb.
+    probe_ops = factory()
+    try:
+        by_state = probe_ops.status().by_state
+    finally:
+        probe_ops.close()
+    remaining = by_state.get(JobState.QUEUED.value, 0) + by_state.get(JobState.FAILED.value, 0)
+
+    def admit(_job: object) -> Admission:
+        nonlocal remaining
+        if remaining <= 0:
+            return Admission(accepted=False)
+        remaining -= 1
+        return Admission(accepted=True)
+
+    report = run_load_probe(admit, max_jobs=limit)
+    effective_limit = cap_concurrency(limit, report)
+    if effective_limit != limit:
+        console.print(format_load_report(report))
+        console.print(
+            f"backpressure {report.backpressure.value}: "
+            f"concurrency capped {limit} -> {effective_limit}"
+        )
+
+    jobs = run_queue(factory, limit=effective_limit, max_jobs=max_jobs)
     if not jobs:
         console.print("No queued jobs to run.")
         return

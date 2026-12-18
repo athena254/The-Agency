@@ -60,9 +60,6 @@ class HoldoutScenarioResult(BaseModel):
     stderr: str = ""
 
 
-ScenarioResult = HoldoutScenarioResult
-
-
 class HoldoutScenario(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -132,9 +129,6 @@ class HoldoutStore:
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
-
-
-HoldoutReportStore = HoldoutStore
 
 
 def _dir_size(path: Path) -> int:
@@ -300,7 +294,3 @@ def run_holdout(
         scenarios=tuple(results),
         caveats=CAVEATS,
     )
-
-
-run_holdout_scenarios = run_holdout
-holdout_run = run_holdout

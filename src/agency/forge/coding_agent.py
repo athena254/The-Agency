@@ -226,20 +226,6 @@ def _ensure_parent_dirs(worktree_path: Path, parts: list[str]) -> str | None:
     return None
 
 
-def _validate_path(raw: str) -> str | None:
-    """Return rejection reason or None if path is acceptable."""
-    reason = _rejects_for_name(raw)
-    if reason is not None:
-        return reason
-    normalized = raw.replace("\\", "/")
-    parts = [p for p in normalized.split("/") if p not in ("", ".")]
-    if not parts:
-        return "invalid_relative_path"
-    candidate_reason = None
-    # symlink/escape checked later against root
-    return candidate_reason
-
-
 def _resolve_edits(edits: object) -> list[object]:
     if edits is None:
         return []

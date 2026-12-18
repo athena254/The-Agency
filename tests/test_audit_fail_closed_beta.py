@@ -92,10 +92,11 @@ async def test_forge_task_also_fails_closed_on_beta_audit_failure(
     monkeypatch.setattr(beta_log, "append_beta", _append_fails)
 
     class FakeOps:
-        def submit(self, *_args: object, **_kwargs: object) -> SimpleNamespace:
-            return SimpleNamespace(job_id="job-1")
+        def submit_once(self, **_kwargs: object) -> tuple[SimpleNamespace, bool]:
+            return SimpleNamespace(job_id="job-1"), False
 
-        def dispatch_next(self) -> SimpleNamespace:
+        def dispatch_submitted(self, job_id: str) -> SimpleNamespace:
+            assert job_id == "job-1"
             return SimpleNamespace(
                 job_id="job-1",
                 state=JobState.PASSED,

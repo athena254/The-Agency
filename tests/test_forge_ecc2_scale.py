@@ -35,6 +35,7 @@ from agency.forge.load_harness import (
     Backpressure,
     LoadReport,
     SyntheticJob,
+    cap_concurrency,
     run_load_probe,
 )
 
@@ -175,6 +176,46 @@ def test_load_report_is_frozen() -> None:
     assert isinstance(report, LoadReport)
     with pytest.raises(ValidationError):
         report.submitted = 99
+
+
+def test_cap_concurrency_keeps_limit_without_backpressure() -> None:
+    clock = _Clock()
+    admit, _ = _admitter(clock, [0.01], lambda _: True)
+    report = run_load_probe(admit, max_jobs=4, clock=clock)
+
+    assert report.backpressure is Backpressure.NONE
+    assert cap_concurrency(8, report) == 8
+
+
+def test_cap_concurrency_halves_limit_on_throttle() -> None:
+    clock = _Clock()
+    admit, _ = _admitter(clock, [1.5], lambda _: True)
+    report = run_load_probe(admit, max_jobs=4, clock=clock)
+
+    assert report.backpressure is Backpressure.THROTTLE
+    assert cap_concurrency(8, report) == 4
+    assert cap_concurrency(1, report) == 1
+
+
+def test_cap_concurrency_caps_to_admitted_on_shed_load() -> None:
+    clock = _Clock()
+    admit, _ = _admitter(clock, [0.01], lambda i: i < 3)
+    report = run_load_probe(admit, max_jobs=10, clock=clock)
+
+    assert report.backpressure is Backpressure.SHED_LOAD
+    assert cap_concurrency(8, report) == 3
+    # Never raises a configured limit, even when the probe admitted more.
+    assert cap_concurrency(2, report) == 2
+
+
+def test_cap_concurrency_holds_at_least_one_worker() -> None:
+    clock = _Clock()
+    admit, _ = _admitter(clock, [0.01], lambda _: False)
+    report = run_load_probe(admit, max_jobs=4, clock=clock)
+
+    assert report.backpressure is Backpressure.SHED_LOAD
+    assert cap_concurrency(8, report) == 1
+    assert cap_concurrency(0, report) == 0
 
 
 # ---------------------------------------------------------------------------

@@ -865,7 +865,7 @@ class BlacksmithOps:
         # (no silent truncation), aligned with submit().
         normalized_contract = _strict_contract_sha256(contract_sha256)
         normalized_test_paths, normalized_ids = _strict_contract_fields(test_paths, acceptance_ids)
-        with self._conn:
+        with self._transaction():
             row = self._conn.execute(
                 "SELECT job_id, fingerprint FROM forge_request_keys WHERE request_key = ?",
                 (request_key,),
@@ -1412,6 +1412,19 @@ class BlacksmithOps:
         job, dependency_blocked = self._select_dispatchable()
         if job is None:
             return dependency_blocked
+        return self._dispatch_job(job)
+
+    def dispatch_submitted(self, job_id: str) -> ForgeJob:
+        """Claim only this standalone job. Replays observe the ledger, never retry."""
+        job = self.get(job_id)
+        if job.container or job.depends_on or job.parent_job_id:
+            raise ValueError("dependent jobs require the queue scheduler")
+        if job.state is JobState.QUEUED:
+            self._dispatch_job(job)
+        # Another consumer may have won the claim or advanced the lease.
+        return self.get(job_id)
+
+    def _dispatch_job(self, job: ForgeJob) -> ForgeJob | None:
         # Policy refusal surfaces before the contract gate: a job the
         # assignment policy would refuse outright (wrong runner, risky
         # apprentice class, unpromoted rung) should say so, not hide behind

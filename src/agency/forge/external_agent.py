@@ -46,6 +46,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency.core.sqlite_store import open_store
+from agency.core.windows_job import WindowsJob
 from agency.forge.apprentice_policy import APPRENTICE_ROLE, enforce_apprentice_policy
 from agency.forge.critic_providers import CriticUnavailableError, build_live_critics
 from agency.forge.diff_budget import DiffBudgetReport, FileChange, check_diff_budget
@@ -373,6 +374,10 @@ def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
             )
         except (OSError, subprocess.SubprocessError):
             pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
         return
     import signal
 
@@ -414,15 +419,23 @@ def _run_agent(
                 return 127, "", f"failed to launch agent: {fallback_exc}"
 
         timed_out = False
+        job = WindowsJob()
         try:
-            proc.wait(timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            _kill_process_tree(proc)
+            assigned = job.assign(proc)
             try:
-                proc.wait(timeout=KILL_GRACE_TIMEOUT_S)
+                proc.wait(timeout=timeout_s)
             except subprocess.TimeoutExpired:
-                pass
+                timed_out = True
+                if assigned:
+                    job.close()
+                else:
+                    _kill_process_tree(proc)
+                try:
+                    proc.wait(timeout=KILL_GRACE_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            job.close()
         stdout_file.flush()
         stderr_file.flush()
         stdout_size = os.fstat(stdout_file.fileno()).st_size

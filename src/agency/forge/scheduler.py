@@ -288,11 +288,7 @@ def generate_schedule(config: SchedulerConfig | dict[str, Any]) -> ScheduleBundl
 DEFAULT_MISSED_POLICY = "skip"
 DEFAULT_GRACE_S = 3600
 TARGET_KINDS: frozenset[str] = frozenset({"forge_job_template", "briefing", "ci_ingest"})
-SCHEDULE_STATES: frozenset[str] = frozenset({"active", "paused", "cancelled"})
 MISSED_POLICIES: frozenset[str] = frozenset({"skip", "run_once"})
-OCCURRENCE_STATES: frozenset[str] = frozenset(
-    {"pending", "claimed", "running", "done", "missed", "failed"}
-)
 _MAX_SLOTS_PER_TICK = 10000
 
 _DURABLE_SCHEMA = """
@@ -949,7 +945,3 @@ class DurableScheduler:
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
-
-
-#: Alias matching the forge store naming pattern (SchedulerStore & friends).
-ForgeSchedulerStore = DurableScheduler

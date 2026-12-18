@@ -195,6 +195,25 @@ def format_load_report(report: LoadReport) -> str:
     return "\n".join(lines)
 
 
+def cap_concurrency(limit: int, report: LoadReport) -> int:
+    """Worker concurrency after enforcing a load report's recommendation.
+
+    Backpressure can only lower the caller's limit, never raise it:
+
+    * ``SHED_LOAD`` -> the number of jobs the probe actually admitted
+      (at least 1): start only the workers the system could accept.
+    * ``THROTTLE`` -> half the limit (at least 1): reduce the submission rate.
+    * ``NONE`` -> the limit unchanged.
+    """
+    if limit <= 0:
+        return 0
+    if report.backpressure is Backpressure.SHED_LOAD:
+        return max(1, min(limit, report.accepted))
+    if report.backpressure is Backpressure.THROTTLE:
+        return max(1, limit // 2)
+    return limit
+
+
 __all__ = [
     "MAX_JOBS",
     "Admission",
@@ -203,6 +222,7 @@ __all__ = [
     "Clock",
     "LoadReport",
     "SyntheticJob",
+    "cap_concurrency",
     "format_load_report",
     "run_load_probe",
 ]

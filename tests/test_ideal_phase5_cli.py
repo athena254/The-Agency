@@ -79,3 +79,52 @@ def test_slo_cli_clean_metrics_do_not_halt(tmp_path) -> None:
     result = RUNNER.invoke(app, ["forge", "slo", "--metrics", str(metrics)])
     assert result.exit_code == 0, result.output
     assert "halt=False" in result.output
+
+
+def _wire_forge_run(monkeypatch, by_state: dict[str, int]) -> dict[str, int]:
+    from agency.forge.orchestration import BlacksmithStatus
+
+    captured: dict[str, int] = {}
+
+    class _Ops:
+        def status(self) -> BlacksmithStatus:
+            return BlacksmithStatus(total=sum(by_state.values()), by_state=by_state)
+
+        def close(self) -> None:
+            return None
+
+    def fake_run_queue(factory, *, limit: int, max_jobs: int) -> list[object]:
+        captured["limit"] = limit
+        captured["max_jobs"] = max_jobs
+        return []
+
+    monkeypatch.setattr("agency.forge.orchestration.make_blacksmith_ops", lambda *a, **k: _Ops())
+    monkeypatch.setattr("agency.forge.concurrency.run_queue", fake_run_queue)
+    return captured
+
+
+def test_forge_run_caps_concurrency_under_backpressure(monkeypatch, tmp_path) -> None:
+    captured = _wire_forge_run(monkeypatch, {})
+
+    result = RUNNER.invoke(
+        app,
+        ["forge", "run", "--db", str(tmp_path / "jobs.db"), "--limit", "4", "--max-jobs", "5"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured == {"limit": 1, "max_jobs": 5}
+    assert "concurrency capped 4 -> 1" in result.output
+    assert "synthetic load" in result.output.lower()
+
+
+def test_forge_run_keeps_concurrency_when_queue_is_deep(monkeypatch, tmp_path) -> None:
+    captured = _wire_forge_run(monkeypatch, {"QUEUED": 9})
+
+    result = RUNNER.invoke(
+        app,
+        ["forge", "run", "--db", str(tmp_path / "jobs.db"), "--limit", "4", "--max-jobs", "5"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured == {"limit": 4, "max_jobs": 5}
+    assert "capped" not in result.output
