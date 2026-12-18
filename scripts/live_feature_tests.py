@@ -381,16 +381,28 @@ def make_tests() -> list[tuple[str, str, str, str, str, str, str, Callable[[Runn
         "Butler router empty or lattice store down (butler/server.py:345).", lt12)
 
     def lt13(r: Runner, res: Result) -> None:
-        st, ms, b, t = r.req("GET", r.ctx.args.butler_base, "/v1/agents", headers=r.api_headers())
+        if not r.ctx.api_token:
+            res.status = "NOT-EXPOSED"
+            res.actual = "no API token file loaded"
+            return
+        if not r.ctx.butler_health:
+            lt12(r, res)
+        expected = r.ctx.butler_health.get("agents")
+        st, ms, rows, _ = r.req("GET", r.ctx.args.butler_base, "/v1/agents", headers=r.api_headers())
         res.ms = ms
-        res.status = "PASS" if st == 503 else "FAIL"
-        res.actual = f"bearer status={st} ms={ms} body={r.ctx.clip(t, 300)}"
-        res.notes = ("Handler exists (butler/server.py:324 list_agents) but middleware "
-                     "(butler/server.py:260-273) only passes /v1/health + /v1/message -> dead route live.")
+        count = len(rows) if isinstance(rows, list) else -1
+        redacted = count > 0 and all(
+            isinstance(row, dict) and set(row) == {"id", "name", "domain"}
+            and all(isinstance(value, str) and value.strip() for value in row.values())
+            for row in rows
+        )
+        unique = redacted and len({row["id"] for row in rows}) == count
+        res.status = "PASS" if st == 200 and unique and count == expected else "FAIL"
+        res.actual = f"bearer status={st} rows={count} health={expected} redacted={redacted} unique={unique}"
 
-    add("LT-13", "Butler gateway", "NEG", "Butler agents list unreachable (dead route)",
-        "GET :8001/v1/agents (Bearer)", "503 peer-authorization-unavailable (characterization)",
-        "If 200: gate changed. If PASS: 308-agent roster cannot be enumerated via this server (bug).", lt13)
+    add("LT-13", "Butler gateway", "RO", "Butler bearer roster is redacted",
+        "GET :8001/v1/agents (Bearer)", "200, unique id/name/domain rows matching Butler health",
+        "Roster unavailable, inconsistent or exposes peer-only fields.", lt13)
 
     def lt14(r: Runner, res: Result) -> None:
         st, ms, b, t = r.req("POST", r.ctx.args.butler_base, "/v1/message",
@@ -514,7 +526,6 @@ def make_tests() -> list[tuple[str, str, str, str, str, str, str, Callable[[Runn
     def lt23(r: Runner, res: Result) -> None:
         st, ms, b, t = r.req("GET", r.ctx.args.pilot_base, "/api/pilot/coding-status", headers=r.pilot_headers())
         res.ms = ms
-        avail = b.get("available") if isinstance(b, dict) else None
         # Characterize: either configured, or honestly locked. FAIL only on malformed.
         ok = st == 200 and isinstance(b, dict) and "available" in b
         res.status = "PASS" if ok else "FAIL"
@@ -1000,23 +1011,18 @@ def make_tests() -> list[tuple[str, str, str, str, str, str, str, Callable[[Runn
                 r.ctx.butler_health = b; lat = b.get("lattice", {}); butler_agents = int(b.get("agents", -1))
         lattice_agents = int(lat.get("agent_count", -1)) if isinstance(lat, dict) else -1
         pilot_total = r.ctx.pilot_agents_total
-        inflated = lattice_agents > 2 * max(butler_agents, 1) if butler_agents > 0 else False
-        ok = toml_count == pilot_total and 0 <= (butler_agents - pilot_total) <= 10 and not inflated
+        ok = (toml_count == pilot_total > 0 and 0 <= (butler_agents - pilot_total) <= 10
+              and 0 < lattice_agents <= 2 * butler_agents)
         res.status = "PASS" if ok else "FAIL"
         res.actual = (f"agents_toml={toml_count} pilot_agents={pilot_total} butler_health={butler_agents} "
                       f"lattice_agent_nodes={lattice_agents} lattice_nodes={lat.get('node_count')} "
                       f"lattice_tasks={lat.get('task_count')} edges={lat.get('edge_count')}")
-        res.notes = ("308 = 303 manifest + 5 default-domain seeds (butler/service.py:256,373 "
-                     "order: defaults before manifest sync). Lattice agent_count counts NODES "
-                     "(lattice/backends/sqlite.py:1494). Dedupe now attempted at the lattice "
-                     "layer (register_agent/create_node keyed by canonical agent_id, "
-                     "lattice/api.py) with restart-stable seed ids "
-                     "(default_agent_blueprint_id), so the count must stop growing across "
-                     "restarts; historical duplicates remain until "
-                     "scripts/dedupe_lattice_agents.py --apply (dry-run by default).")
+        res.notes = ("Butler includes default seeds. Lattice counts persistent agent nodes, "
+                     "including historical identities. Review scripts/dedupe_lattice_agents.py "
+                     "in dry-run mode on a backup before planning any cleanup.")
 
-    add("LT-48", "Consistency (agent populations)", "RO", "Agent population consistency 303/308/11905",
-        "local agents.toml vs LT-24 vs LT-12 lattice", "toml==pilot; butler-pilot in [0,10]; lattice not inflated >2x",
+    add("LT-48", "Consistency (agent populations)", "RO", "Agent population consistency",
+        "local agents.toml vs LT-24 vs LT-12 lattice", "toml==pilot>0; butler-pilot in [0,10]; 0<lattice<=2x Butler",
         "Rosters disagree unexplained, or lattice duplicate-node inflation (see notes).", lt48)
 
     def lt49(r: Runner, res: Result) -> None:

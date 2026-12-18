@@ -18,6 +18,7 @@ from agency.kernel.identity import Agent, Capability, TrustLevel
 from agency.kernel.policies import ActionClass, Permission, PolicyEngine
 from agency.kernel.registry import AgentRegistry
 from agency.kernel.tasks import TaskManager
+from agency.lattice.config import reset_config as reset_lattice_config
 from agency.memory.factory import build_memory_backend
 from agency.memory.service.item_store import MemoryStore
 from agency.memory.service.lifecycle import TieredMemoryEngine
@@ -70,6 +71,11 @@ def _hermetic_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     monkeypatch.setenv("AGENCY_EVIDENCE_DB_PATH", str(tmp_path / "evidence.db"))
     monkeypatch.setenv("AGENCY_AUDIT_DB_PATH", str(tmp_path / "audit.db"))
     monkeypatch.setenv("AGENCY_SKILL_DB_PATH", str(tmp_path / "skills.db"))
+    # The orchestrator registers agents on startup. Never append test identities
+    # to the operator's Lattice, even when a previous test cached its config.
+    monkeypatch.setenv("LATTICE_BACKEND", "sqlite")
+    monkeypatch.setenv("LATTICE_SQLITE_PATH", str(tmp_path / "lattice.db"))
+    reset_lattice_config()
 
 
 # ------------------------------------------------------------------ #

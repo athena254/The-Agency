@@ -80,8 +80,14 @@ async def test_apply_rewires_edges_deletes_duplicates_and_is_idempotent(
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     import dedupe_lattice_agents as dedupe
 
-    canonical = await _seed_legacy_style(lattice, "ephemeral-0", "coding")
-    duplicate = await _seed_legacy_style(lattice, "ephemeral-1", "coding")
+    first = await _seed_legacy_style(lattice, "ephemeral-0", "coding")
+    second = await _seed_legacy_style(lattice, "ephemeral-1", "coding")
+    # Windows can give consecutive inserts the same timestamp. The defined
+    # tie-break is the node ID, independent of registration order.
+    nodes = [await lattice.get_node(node_id) for node_id in (first, second)]
+    canonical, duplicate = [
+        node["id"] for node in sorted(nodes, key=lambda n: (n["created_at"], n["id"]))
+    ]
     task_id = await lattice.create_node(NodeType.TASK, {"status": "open", "title": "t"})
     await lattice.add_edge(task_id, duplicate, "depends_on", {"w": 1})
     await lattice.add_edge(task_id, canonical, "depends_on", {"w": 1})
