@@ -63,7 +63,15 @@ function CommandBlock({ children }: { children: ReactNode }) {
 function GrantGate() {
   const govGrant = useAuth((s) => s.govGrant)
   const setGovGrant = useAuth((s) => s.setGovGrant)
+  const session = useAuth((s) => s.sessionId)
   const [draft, setDraft] = useState('')
+
+  // A lock (new session) or an applied/cleared grant empties the pasted
+  // grant preview: the header value is never left on screen without its
+  // authority.
+  useEffect(() => {
+    setDraft('')
+  }, [session, govGrant])
 
   return (
     <Panel variant="section">

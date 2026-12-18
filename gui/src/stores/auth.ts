@@ -12,6 +12,18 @@ export class PilotError extends Error {
   }
 }
 
+/**
+ * A response that belonged to an authority state which no longer exists.
+ * Callers must treat it like a cancellation: never render its data, notice or
+ * error under the new scope.
+ */
+export class ScopeChangedError extends Error {
+  constructor() {
+    super('The session scope changed before this response arrived; the response was discarded.')
+    this.name = 'AbortError'
+  }
+}
+
 interface AuthState {
   /** Owner bearer token for the /api/pilot surface. Kept in memory only. */
   ownerToken: string | null
@@ -45,6 +57,13 @@ interface AuthState {
   setPrincipalId: (id: string | null) => void
   setHumanId: (id: string | null) => void
   setWorkspaceId: (id: string | null) => void
+  /**
+   * Deliberate "Lock all": clear every in-memory authority (owner token,
+   * governance grant, human workspace identity) and start a new cache
+   * generation. The caller is responsible for closing the server-side
+   * human session and reporting a failure to do so.
+   */
+  lockAll: () => void
 }
 
 function newSessionId(): string {
@@ -52,6 +71,11 @@ function newSessionId(): string {
     return crypto.randomUUID()
   }
   return `session-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+/** Fresh private-cache generation; the old session's keys are never read again. */
+function rotatedSession() {
+  return { sessionId: newSessionId(), principalId: null }
 }
 
 export const useAuth = create<AuthState>((set) => ({
@@ -72,29 +96,52 @@ export const useAuth = create<AuthState>((set) => ({
             // A new (or cleared) token starts unverified until a
             // capabilities fetch succeeds with it.
             tokenVerified: false,
-            sessionId: newSessionId(),
-            principalId: null,
-            humanId: null,
-            workspaceId: null,
+            // The grant is a separate authority minted for a specific owner;
+            // it never survives an owner-token change.
+            govGrant: null,
+            // The human workspace session rides its own cookie and is a
+            // separate authority: an owner-token change rotates the private
+            // cache scope but does not pretend to sign the human out.
+            ...rotatedSession(),
           },
     ),
   setTokenVerified: (verified) => set((state) => (state.tokenVerified === verified ? state : { tokenVerified: verified })),
   setGovGrant: (grant) => set({ govGrant: grant }),
   setAuthNotice: (notice) => set({ authNotice: notice }),
   setPrincipalId: (principalId) => set({ principalId }),
-  setHumanId: (humanId) => set({ humanId }),
+  setHumanId: (humanId) =>
+    set((state) => {
+      if (state.humanId === humanId) return state
+      // A different human is a different private scope: rotate the session
+      // and drop the previous workspace selection with it.
+      return { humanId, workspaceId: null, ...rotatedSession() }
+    }),
   setWorkspaceId: (workspaceId) => set({ workspaceId }),
+  lockAll: () =>
+    set({
+      ownerToken: null,
+      tokenVerified: false,
+      govGrant: null,
+      authNotice: null,
+      humanId: null,
+      workspaceId: null,
+      ...rotatedSession(),
+    }),
 }))
 
 /**
   Pilot requests carry the owner bearer plus the CSRF token from /api/session.
   The token is held in memory and never persisted to disk or logs.
+
+  A response that arrives after the owner identity generation changed (lock,
+  clear, a newer unlock) is discarded with ScopeChangedError instead of being
+  handed to the caller, so a late read or write can never revive old content.
 */
 export async function pilotRequest<T>(
   path: string,
   options: { method?: string; body?: unknown; csrf?: string | null; signal?: AbortSignal } = {},
 ): Promise<T> {
-  const { ownerToken } = useAuth.getState()
+  const { ownerToken, sessionId } = useAuth.getState()
   if (!ownerToken) throw new Error('No owner token configured. Add it in Settings.')
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -112,6 +159,7 @@ export async function pilotRequest<T>(
     signal: options.signal,
   })
   const text = await res.text()
+  if (useAuth.getState().sessionId !== sessionId) throw new ScopeChangedError()
   if (!res.ok) throw new PilotError(res.status, text)
   return (text ? JSON.parse(text) : undefined) as T
 }

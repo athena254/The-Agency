@@ -6,7 +6,7 @@
 
 **Stack** — React, TypeScript, React Router, TanStack Query, Zustand, existing Tailwind tokens, FastAPI, SQLite, pytest, Node tests and Playwright with axe. No new state framework or second chat backend.
 
-**Status** — Proposed, 16 December 2026, reviewed against `7cb971a`. Start with the [browser audit and screenshots](mission-control-audit-2026-12-16/audit.md) and [backend operation map](mission-control-audit-2026-12-16/api.md). Read [gaps.md](../../gaps.md) before coding.
+**Status** — In progress on 16 December 2026. The [browser audit](mission-control-audit-2026-12-16/audit.md) and [backend operation map](mission-control-audit-2026-12-16/api.md) describe the original baseline at `7cb971a`. See [gaps.md](../../gaps.md) for the work committed in `fc88037` and `16fb805`. U04 is partial. Do U05 next, then finish U04. Keep both entries until parity and cutover are verified.
 
 ## Product decision
 
@@ -280,6 +280,6 @@ Use a fresh PowerShell session for these temporary environment overrides. The ne
 | U13 · Usability | Phone and desktop evidence, keyboard, screen-reader and accessibility results, measured data-loading behavior. |
 | U14 · Cutover | Old links tested, owner walkthrough accepted, rollback demonstrated. [Production gates](2026-12-16-production-readiness.md) still apply. |
 
-**Prompt for the first coding agent**
+**Next coding task**
 
-> Read gaps.md, docs/plans/2026-12-16-unified-mission-control.md and its audit and API map. Implement U01 only. Use disposable fixtures. Document baseline failures, show the new coverage test working and update the progress log. Do not touch live data, change the default UI or deploy. Stop before U02.
+> Read gaps.md and U04–U05. Implement U05 with disposable fixtures. Begin with unified-access.spec.ts covering scope switches and Lock all. Verify that private data stays cleared when requests finish late. Keep the workspace shell disabled, record the results and leave the remaining U04 work for the next task.

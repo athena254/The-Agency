@@ -1,8 +1,7 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Copy, Eye, EyeOff, Plus } from 'lucide-react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { takeMcRoute } from '../lib/lastRoute'
+import { Copy, Plus } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, isAuthRequired, type HealthResponse } from '../api/client'
 import { fetchCapabilities, fetchToolStatus, useCsrf } from '../api/pilot'
 import { fetchObserveRuntime } from '../api/observe'
@@ -42,6 +41,7 @@ import {
 } from '../api/conversation'
 import { useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
+import { UnlockPanel } from './Locked'
 import { formatDateTime } from '../lib/format'
 import {
   Badge,
@@ -188,18 +188,13 @@ const SUBSYSTEMS: SubsystemRow[] = [
 
 export function SettingsPage() {
   const scope = useScope()
-  const { ownerToken, tokenVerified, setTokenVerified, setOwnerToken, setAuthNotice, workspaceId, setWorkspaceId, humanId, setHumanId } = useAuth()
+  const { ownerToken, tokenVerified, workspaceId, setWorkspaceId, humanId, setHumanId, govGrant, authNotice } = useAuth()
   const queryClient = useQueryClient()
-  const [draft, setDraft] = useState(ownerToken ?? '')
-  // Token presence alone is not verification (MC-P1a): start verified only
-  // when the shared auth state says a capabilities fetch already succeeded.
-  const [verifyState, setVerifyState] = useState<'idle' | 'verifying' | 'verified' | 'rejected'>(
-    ownerToken && tokenVerified ? 'verified' : 'idle',
-  )
-  const [visible, setVisible] = useState(false)
+  // Bumped on Lock all: remounts the unlock panel so no pasted bearer,
+  // rejection notice or verification state survives the lock.
+  const [lockGeneration, setLockGeneration] = useState(0)
   const csrf = useCsrf()
   const [params, setParams] = useSearchParams()
-  const navigate = useNavigate()
   const workspace = workspaceId ?? params.get('workspace') ?? ''
   const [workspaceDraft, setWorkspaceDraft] = useState<string | null>(null)
   const [connectionsOpen, setConnectionsOpen] = useState(false)
@@ -211,7 +206,6 @@ export function SettingsPage() {
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
-  const [tokenError, setTokenError] = useState<string | null>(null)
   const [connectionFieldErrors, setConnectionFieldErrors] = useState<FieldErrors>({})
   const clearConnectionField = (key: string) =>
     setConnectionFieldErrors((prev) => {
@@ -247,6 +241,23 @@ export function SettingsPage() {
       setCopied(false)
     },
   })
+
+  // A scope change (workspace switch, human sign-in/out, lock) drops every
+  // workspace-scoped selection, preview and draft before the next paint, so a
+  // record or minted secret from the previous scope can never render in the
+  // new one.
+  useLayoutEffect(() => {
+    setSelectedResource(null)
+    setMinted(null)
+    setCopied(false)
+    setWorkspaceDraft(null)
+    setConnectionWorkspaceDraft(null)
+    setMemberDraft('')
+    setMemberError(null)
+  }, [scope.session, scope.workspace])
+
+  /** True while the session captured before an await is still the live one. */
+  const stillCurrent = (session: string) => useAuth.getState().sessionId === session
 
   // Workspace context rides the human cookie session (conversation.ts), not
   // the owner bearer: agent-connections CRUD below stays on the owner token.
@@ -517,10 +528,18 @@ export function SettingsPage() {
   const submitHumanSignIn = async (event: FormEvent) => {
     event.preventDefault()
     if (humanBusy || !humanDraft.trim() || !secretDraft) return
+    const sessionAtStart = useAuth.getState().sessionId
     setHumanBusy(true)
     setHumanError(null)
     try {
       const session = await signInHuman(humanDraft.trim(), secretDraft)
+      // A lock or identity switch while the sign-in was in flight wins: do
+      // not revive a session the person already dismissed. The server cookie
+      // was just created, so close it again instead of leaving it active.
+      if (!stillCurrent(sessionAtStart)) {
+        void signOutHuman().catch(() => {})
+        return
+      }
       // The secret is never stored; only non-secret identifiers are kept.
       setSecretDraft('')
       setHumanId(session.human_id)
@@ -542,6 +561,7 @@ export function SettingsPage() {
         // Signed in; the workspace section surfaces the directory failure.
       }
     } catch (error) {
+      if (!stillCurrent(sessionAtStart)) return
       setHumanError(
         isWorkspaceAuthFailure(error)
           ? 'Sign-in was rejected. Check the human ID and secret, then try again.'
@@ -578,15 +598,17 @@ export function SettingsPage() {
   const submitAddMember = async (event: FormEvent) => {
     event.preventDefault()
     if (memberBusy || !memberDraft.trim() || !workspace) return
+    const session = useAuth.getState().sessionId
     setMemberBusy(true)
     setMemberError(null)
     try {
       await addWorkspaceMember(workspace, memberDraft.trim(), memberRole)
+      if (!stillCurrent(session)) return
       setMemberDraft('')
       void context.refetch()
       void membersQuery.refetch()
     } catch (error) {
-      setMemberError(workspaceErrorReason(error))
+      if (stillCurrent(session)) setMemberError(workspaceErrorReason(error))
     } finally {
       setMemberBusy(false)
     }
@@ -594,60 +616,52 @@ export function SettingsPage() {
 
   const submitRemoveMember = async (memberHumanId: string) => {
     if (memberBusy || !workspace) return
+    const session = useAuth.getState().sessionId
     setMemberBusy(true)
     setMemberError(null)
     try {
       await removeWorkspaceMember(workspace, memberHumanId)
+      if (!stillCurrent(session)) return
       void context.refetch()
       void membersQuery.refetch()
     } catch (error) {
-      setMemberError(workspaceErrorReason(error))
+      if (stillCurrent(session)) setMemberError(workspaceErrorReason(error))
     } finally {
       setMemberBusy(false)
     }
   }
 
-  const verifyToken = async (event: FormEvent) => {
-    event.preventDefault()
-    if (verifyState === 'verifying') return
-    const candidate = draft.trim()
-    if (!candidate) {
-      setOwnerToken(null)
-      setDraft('')
-      setAuthNotice(null)
-      setVerifyState('idle')
-      return
-    }
-    const previousToken = ownerToken
-    const previousVerified = tokenVerified
-    setAuthNotice(null)
-    setVerifyState('verifying')
-    // fetchCapabilities reads the in-memory bearer from the auth store, so the
-    // candidate is installed for the read; a rejection restores the previous
-    // token and never leaves an unverified value connected.
-    setOwnerToken(candidate)
+  /**
+   * U05 deliberate lock: clear every in-memory authority, drop private
+   * caches, selections, previews and drafts, and close the human server
+   * session (or say that it could not be closed). Pending server-side jobs
+   * are untouched.
+   */
+  const lockEverything = async () => {
+    const human = useAuth.getState().humanId
+    useAuth.getState().lockAll()
+    setLockGeneration((value) => value + 1)
+    setHumanDraft('')
+    setSecretDraft('')
+    setHumanError(null)
+    setActionError(null)
+    setFormError(null)
+    setConnectionsOpen(false)
+    setRevokeTarget(null)
+    setParams((previous) => {
+      const next = new URLSearchParams(previous)
+      next.delete('workspace')
+      return next
+    })
+    await queryClient.cancelQueries()
+    dropWorkspaceQueries()
+    if (!human) return
     try {
-      await fetchCapabilities(csrf)
-      setTokenVerified(true)
-      setVerifyState('verified')
-      // Fresh unlock after a reload: return to the route the owner was on
-      // (path only, kept in sessionStorage). Re-verifying an existing token
-      // stays here so Settings work is not interrupted.
-      if (!previousToken) {
-        const destination = takeMcRoute()
-        if (destination) navigate(destination)
-      }
-    } catch (error) {
-      setOwnerToken(previousToken)
-      // Restore-on-failure: the previous token keeps its verified state.
-      setTokenVerified(Boolean(previousToken) && previousVerified)
-      setVerifyState('rejected')
-      const parsed = parseFieldErrors(error)
-      setTokenError(
-        parsed.token ?? parsed.bearer ?? parsed.owner_token ??
-          'Token rejected — check the pasted value and try again.',
+      await signOutHuman()
+    } catch {
+      useAuth.getState().setAuthNotice(
+        `Locked this browser as ${human}, but the workspace server session could not be closed. It may stay active until it expires.`,
       )
-      window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('owner-token-form')))
     }
   }
 
@@ -660,6 +674,7 @@ export function SettingsPage() {
   const createConnection = async (event: FormEvent) => {
     event.preventDefault()
     if (busy || !instanceName.trim() || !connectorType.trim()) return
+    const session = useAuth.getState().sessionId
     setBusy(true)
     setFormError(null)
     setActionError(null)
@@ -685,6 +700,7 @@ export function SettingsPage() {
         workspace_id: connectionWorkspace.trim(),
         allowed_work_types: allowed,
       })
+      if (!stillCurrent(session)) return
       showSecret(result.secret, `${result.connection?.instance_name ?? instanceName.trim()} — credential`)
       setInstanceName('')
       setConnectorType('')
@@ -693,6 +709,7 @@ export function SettingsPage() {
       setConnectionsOpen(false)
       void connections.refetch()
     } catch (error) {
+      if (!stillCurrent(session)) return
       setFormError(failureLabel(error))
       const parsed = parseFieldErrors(error)
       const mapped: FieldErrors = {}
@@ -719,14 +736,16 @@ export function SettingsPage() {
 
   const rotateConnection = async (row: AgentConnection) => {
     if (busy) return
+    const session = useAuth.getState().sessionId
     setBusy(true)
     setActionError(null)
     try {
       const result = await rotateAgentConnection(csrf, { id: row.id, version: row.version })
+      if (!stillCurrent(session)) return
       showSecret(result.secret, `${row.instance_name} — rotated credential`)
       void connections.refetch()
     } catch (error) {
-      setActionError(failureLabel(error))
+      if (stillCurrent(session)) setActionError(failureLabel(error))
     } finally {
       setBusy(false)
     }
@@ -734,6 +753,7 @@ export function SettingsPage() {
 
   const togglePause = async (row: AgentConnection) => {
     if (busy) return
+    const session = useAuth.getState().sessionId
     setBusy(true)
     setActionError(null)
     try {
@@ -741,9 +761,10 @@ export function SettingsPage() {
         version: row.version,
         status: row.credential_status.toLowerCase() === 'paused' ? 'active' : 'paused',
       })
+      if (!stillCurrent(session)) return
       void connections.refetch()
     } catch (error) {
-      setActionError(failureLabel(error))
+      if (stillCurrent(session)) setActionError(failureLabel(error))
     } finally {
       setBusy(false)
     }
@@ -751,14 +772,16 @@ export function SettingsPage() {
 
   const confirmRevoke = async () => {
     if (!revokeTarget || busy) return
+    const session = useAuth.getState().sessionId
     setBusy(true)
     setActionError(null)
     try {
       await revokeAgentConnection(csrf, revokeTarget.id)
+      if (!stillCurrent(session)) return
       setRevokeTarget(null)
       void connections.refetch()
     } catch (error) {
-      setActionError(failureLabel(error))
+      if (stillCurrent(session)) setActionError(failureLabel(error))
     } finally {
       setBusy(false)
     }
@@ -784,70 +807,37 @@ export function SettingsPage() {
           The bearer authorizes the owner-pilot surface. It is held in memory for this session only —
           never written to disk, logs or the repository.
         </p>
-        <form id="owner-token-form" className="flex flex-wrap items-start gap-2" onSubmit={(event) => void verifyToken(event)}>
-          <div className="relative min-w-0 flex-1 basis-52">
-            <label htmlFor="mc-owner-token" className="sr-only">Owner pilot bearer token</label>
-            <input
-              id="mc-owner-token"
-              className="mc-input pr-14"
-              type={visible ? 'text' : 'password'}
-              value={draft}
-              {...fieldErrorProps('mc-owner-token-error', tokenError)}
-              onChange={(e) => {
-                setDraft(e.target.value)
-                setTokenError(null)
-              }}
-              placeholder="paste owner token"
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <FieldError id="mc-owner-token-error" message={tokenError} />
-            <button
-              type="button"
-              className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-control text-text-3 hover:text-text-1"
-              onClick={() => setVisible((value) => !value)}
-              aria-label={visible ? 'Hide token' : 'Show token'}
-            >
-              {visible ? <EyeOff size={14} /> : <Eye size={14} />}
-            </button>
+        <UnlockPanel key={lockGeneration} />
+      </Panel>
+
+      <Panel variant="section" aria-label="Access and lock">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="mc-section-title">Access and lock</h3>
+            <p className="mc-caption mt-1">
+              Owner token, governance grant and the human workspace session are separate authorities.
+            </p>
           </div>
-          <button type="submit" className="mc-btn mc-btn-primary flex-none" disabled={verifyState === 'verifying'}>
-            Save
+          <button type="button" className="mc-btn mc-btn-danger min-h-11" onClick={() => void lockEverything()}>
+            Lock all
           </button>
-          {ownerToken ? (
-            <button type="button" className="mc-btn mc-btn-danger flex-none" onClick={() => {
-              setOwnerToken(null)
-              setTokenVerified(false)
-              setDraft('')
-              setAuthNotice(null)
-              setVerifyState('idle')
-            }}>
-              Clear
-            </button>
-          ) : null}
-        </form>
-        <div className="mt-2 flex items-center gap-2 text-xs" aria-live="polite">
-          <span className={`mc-status-dot ${verifyState === 'verified' ? 'bg-green' : 'bg-amber'}`} />
-          <span className="text-text-3">
-            {verifyState === 'verified'
-              ? 'Token set for this session'
-              : verifyState === 'verifying'
-                ? 'Verifying…'
-                : verifyState === 'rejected'
-                  ? 'Token rejected'
-                  : ownerToken
-                    ? 'Token set — not verified yet'
-                    : 'No token set'}
-          </span>
-          <span className="mc-caption">Mode: {capabilities.data?.mode ?? 'not reported'}</span>
         </div>
-        <details className="mt-2 text-xs text-text-3">
-          <summary className="cursor-pointer">How verification works</summary>
-          <p className="mt-1 leading-relaxed">
-            The token is checked with an authenticated read of the owner capabilities surface before
-            the connected badge appears. It stays in memory for this session only.
-          </p>
-        </details>
+        <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-3">
+          <Row
+            label="Owner token"
+            value={ownerToken ? (tokenVerified ? 'Verified for this session' : 'Set, not verified yet') : 'None'}
+          />
+          <Row label="Governance grant" value={govGrant ? 'Set for this session' : 'None'} />
+          <Row label="Human workspace session" value={humanId ? `Signed in as ${humanId}` : 'None'} />
+        </dl>
+        <p className="mc-caption mt-2">
+          Lock all clears the owner token and governance grant from this tab, drops cached private
+          results, selections, previews and drafts, and signs out the human workspace session.
+          Pending work on the server keeps running; only this browser loses access.
+        </p>
+        {authNotice ? (
+          <div className="mt-2"><Notice tone="warning">{authNotice}</Notice></div>
+        ) : null}
       </Panel>
 
       <section className="mc-panel px-5 py-4" aria-label="Human workspace sign-in" id="human-workspace-signin">

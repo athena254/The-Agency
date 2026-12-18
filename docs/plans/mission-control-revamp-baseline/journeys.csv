@@ -1,0 +1,193 @@
+Project,Spec,Line,Journey,Full run
+desktop,a11y.spec.ts,13,axe: no critical violations on /,passed
+mobile,a11y.spec.ts,13,axe: no critical violations on /,passed
+desktop,a11y.spec.ts,13,axe: no critical violations on /agents,passed
+mobile,a11y.spec.ts,13,axe: no critical violations on /agents,passed
+desktop,a11y.spec.ts,13,axe: no critical violations on /ide,passed
+mobile,a11y.spec.ts,13,axe: no critical violations on /ide,passed
+desktop,a11y.spec.ts,13,axe: no critical violations on /settings,passed
+mobile,a11y.spec.ts,13,axe: no critical violations on /settings,passed
+desktop,a11y.spec.ts,13,axe: no critical violations on /inventories,passed
+mobile,a11y.spec.ts,13,axe: no critical violations on /inventories,passed
+desktop,butler.spec.ts,93,"Butler launches from Dashboard, Forge, Agents and a route error",passed
+mobile,butler.spec.ts,93,"Butler launches from Dashboard, Forge, Agents and a route error",passed
+desktop,butler.spec.ts,106,"draft and selected thread survive navigation, minimize and return",passed
+mobile,butler.spec.ts,106,"draft and selected thread survive navigation, minimize and return",passed
+desktop,butler.spec.ts,136,a real echo-provider task yields one receipt and one canonical message after reload,passed
+mobile,butler.spec.ts,136,a real echo-provider task yields one receipt and one canonical message after reload,passed
+desktop,butler.spec.ts,198,disconnected pilot surface reports the outage without claiming success,passed
+mobile,butler.spec.ts,198,disconnected pilot surface reports the outage without claiming success,passed
+desktop,butler.spec.ts,208,a 401 from the pilot surface opens the sign-in gate,passed
+mobile,butler.spec.ts,208,a 401 from the pilot surface opens the sign-in gate,passed
+desktop,butler.spec.ts,268,desktop Escape only minimizes from inside Butler and returns focus to the launcher,passed
+mobile,butler.spec.ts,268,desktop Escape only minimizes from inside Butler and returns focus to the launcher,passed
+desktop,butler.spec.ts,293,the mobile sheet fills the viewport and keeps the composer above a virtual keyboard,passed
+mobile,butler.spec.ts,293,the mobile sheet fills the viewport and keeps the composer above a virtual keyboard,passed
+desktop,butler.spec.ts,322,opening a thread full page never creates a second composer,passed
+mobile,butler.spec.ts,322,opening a thread full page never creates a second composer,passed
+desktop,butler.spec.ts,339,"new conversation opens as one modal dialog, focuses its heading, and Escape returns focus",passed
+mobile,butler.spec.ts,339,"new conversation opens as one modal dialog, focuses its heading, and Escape returns focus",passed
+desktop,butler.spec.ts,371,a 409 conflict preserves the draft and Retry resubmits the same text,passed
+mobile,butler.spec.ts,371,a 409 conflict preserves the draft and Retry resubmits the same text,passed
+desktop,butler.spec.ts,413,"DENIED turns render plain-English notices, never the raw error code",passed
+mobile,butler.spec.ts,413,"DENIED turns render plain-English notices, never the raw error code",passed
+desktop,butler.spec.ts,504,"a calculator receipt renders as a typed card, never the stored prompt",passed
+mobile,butler.spec.ts,504,"a calculator receipt renders as a typed card, never the stored prompt",passed
+desktop,butler.spec.ts,600,"owner bubbles are attributed to their author, never to a handler",passed
+mobile,butler.spec.ts,600,"owner bubbles are attributed to their author, never to a handler",passed
+desktop,butler.spec.ts,684,a long thread opens on its newest window and prepends older messages above it,passed
+mobile,butler.spec.ts,684,a long thread opens on its newest window and prepends older messages above it,passed
+retry-desktop,butler.spec.ts,224,retry after an ambiguous response reuses the exact request ID and body,passed
+retry-mobile,butler.spec.ts,224,retry after an ambiguous response reuses the exact request ID and body,passed
+desktop,channels.spec.ts,20,"verified channel thread appears, loads via channel messages, and relays sends",passed
+mobile,channels.spec.ts,20,"verified channel thread appears, loads via channel messages, and relays sends",passed
+desktop,collaboration.spec.ts,198,"Research and Coding turns are named, ordered and linked in the run record",passed
+mobile,collaboration.spec.ts,198,"Research and Coding turns are named, ordered and linked in the run record",passed
+desktop,collaboration.spec.ts,276,attempted and repeated handoffs are refused with a persisted reason,passed
+mobile,collaboration.spec.ts,276,attempted and repeated handoffs are refused with a persisted reason,passed
+desktop,collaboration.spec.ts,319,Stop run acknowledges the request and no later turns are published,passed
+mobile,collaboration.spec.ts,319,Stop run acknowledges the request and no later turns are published,passed
+desktop,collaboration.spec.ts,343,reload during a run recovers the same server-backed run by ID,passed
+mobile,collaboration.spec.ts,343,reload during a run recovers the same server-backed run by ID,passed
+desktop,collaboration.spec.ts,378,participant turns never include a private thread marker from outside the run,passed
+mobile,collaboration.spec.ts,378,participant turns never include a private thread marker from outside the run,passed
+governed-desktop,collaboration.spec.ts,441,Butler → Coding → Frontend → Subagent keeps governed evidence across reload and expiry,passed
+governed-mobile,collaboration.spec.ts,441,Butler → Coding → Frontend → Subagent keeps governed evidence across reload and expiry,passed
+desktop,governance.spec.ts,20,"empty proposals render as a grant state, not an outage, though /v1/health does not exist",passed
+mobile,governance.spec.ts,20,"empty proposals render as a grant state, not an outage, though /v1/health does not exist",passed
+desktop,governance.spec.ts,45,"a refused grant renders as denied, not as an outage",passed
+mobile,governance.spec.ts,45,"a refused grant renders as denied, not as an outage",passed
+desktop,ide.spec.ts,23,chat turn produces a reply or an honest error,passed
+mobile,ide.spec.ts,23,chat turn produces a reply or an honest error,passed
+desktop,memory.spec.ts,52,"a real proposal can be found by exact ID, inspected, withdrawn and verified absent",passed
+mobile,memory.spec.ts,52,"a real proposal can be found by exact ID, inspected, withdrawn and verified absent",passed
+desktop,operate.spec.ts,317,"Board and List show the same tasks and keep view, scope and filters in the URL",passed
+mobile,operate.spec.ts,317,"Board and List show the same tasks and keep view, scope and filters in the URL",passed
+desktop,operate.spec.ts,349,a planning Move to never changes authoritative execution state,passed
+mobile,operate.spec.ts,349,a planning Move to never changes authoritative execution state,passed
+desktop,operate.spec.ts,389,a task opens in the URL and focus returns to its card on close,passed
+mobile,operate.spec.ts,389,a task opens in the URL and focus returns to its card on close,passed
+desktop,operate.spec.ts,405,"calendar owner events support create, edit and confirmed delete",passed
+mobile,operate.spec.ts,405,"calendar owner events support create, edit and confirmed delete",passed
+desktop,operate.spec.ts,439,a task deadline is linked from Calendar and keeps its date across a display-zone change,passed
+mobile,operate.spec.ts,439,a task deadline is linked from Calendar and keeps its date across a display-zone change,passed
+desktop,operate.spec.ts,471,generated schedule artifacts never appear as confirmed booked runs,passed
+mobile,operate.spec.ts,471,generated schedule artifacts never appear as confirmed booked runs,passed
+desktop,operate.spec.ts,492,agents table reports lifecycle and activity states and only offers Message when eligible,passed
+mobile,operate.spec.ts,492,agents table reports lifecycle and activity states and only offers Message when eligible,passed
+desktop,operate.spec.ts,553,"Forge fixture submits and dispatches a named job without conflating verify, approval and ship",passed
+mobile,operate.spec.ts,553,"Forge fixture submits and dispatches a named job without conflating verify, approval and ship",passed
+desktop,operate.spec.ts,821,Lattice keeps governance authority distinct from the owner bearer,passed
+mobile,operate.spec.ts,821,Lattice keeps governance authority distinct from the owner bearer,passed
+desktop,operate.spec.ts,845,Inventories page renders each registry kind honestly from the API,passed
+mobile,operate.spec.ts,845,Inventories page renders each registry kind honestly from the API,passed
+desktop,operate.spec.ts,876,Settings capability table shows honest states and never displays the bearer,passed
+mobile,operate.spec.ts,876,Settings capability table shows honest states and never displays the bearer,passed
+desktop,operate.spec.ts,902,axe: shell and key pages at 1440x900,failed
+mobile,operate.spec.ts,902,axe: shell and key pages at 1440x900,failed
+desktop,operate.spec.ts,902,axe: shell and key pages at 1024x768,failed
+mobile,operate.spec.ts,902,axe: shell and key pages at 1024x768,failed
+desktop,operate.spec.ts,902,axe: shell and key pages at 390x844,passed
+mobile,operate.spec.ts,902,axe: shell and key pages at 390x844,passed
+desktop,operate.spec.ts,902,axe: shell and key pages at 320x720,passed
+mobile,operate.spec.ts,902,axe: shell and key pages at 320x720,passed
+desktop,operate.spec.ts,925,keyboard-only navigation keeps focus visible and Escape restores the trigger,passed
+mobile,operate.spec.ts,925,keyboard-only navigation keeps focus visible and Escape restores the trigger,passed
+desktop,operate.spec.ts,950,reduced motion removes Butler animation and 200% zoom keeps the shell usable,passed
+mobile,operate.spec.ts,950,reduced motion removes Butler animation and 200% zoom keeps the shell usable,passed
+desktop,operate.spec.ts,1011,"touch targets are at least 44px and status is carried by text, not colour alone",passed
+mobile,operate.spec.ts,1011,"touch targets are at least 44px and status is carried by text, not colour alone",passed
+desktop,operate.spec.ts,1035,"Repository Map shows an honest graph state and keeps job, attempt and view in the URL",passed
+mobile,operate.spec.ts,1035,"Repository Map shows an honest graph state and keeps job, attempt and view in the URL",passed
+desktop,operate.spec.ts,1068,Repository Map search filters results and detail labels inferred edges and source references,passed
+mobile,operate.spec.ts,1068,Repository Map search filters results and detail labels inferred edges and source references,passed
+desktop,operate.spec.ts,1112,"Repository Map deep link survives refresh and back, and switching scope drops a stale node",passed
+mobile,operate.spec.ts,1112,"Repository Map deep link survives refresh and back, and switching scope drops a stale node",passed
+desktop,operate.spec.ts,1159,Repository Map reports an unauthorized read without showing graph data,passed
+mobile,operate.spec.ts,1159,Repository Map reports an unauthorized read without showing graph data,passed
+desktop,operate.spec.ts,1177,Repository Map keyboard access and 1440px reflow,passed
+mobile,operate.spec.ts,1177,Repository Map keyboard access and 1440px reflow,passed
+desktop,operate.spec.ts,1177,Repository Map keyboard access and 320px reflow,passed
+mobile,operate.spec.ts,1177,Repository Map keyboard access and 320px reflow,passed
+desktop,operate.spec.ts,1266,Repository Map switches between List and Graph without clearing filters or the deep link,passed
+mobile,operate.spec.ts,1266,Repository Map switches between List and Graph without clearing filters or the deep link,passed
+desktop,operate.spec.ts,1296,Repository Map clicking a graph node changes the deep link and expands the neighborhood,passed
+mobile,operate.spec.ts,1296,Repository Map clicking a graph node changes the deep link and expands the neighborhood,passed
+desktop,operate.spec.ts,1316,Repository Map keyboard Enter on a graph node selects the same neighborhood,passed
+mobile,operate.spec.ts,1316,Repository Map keyboard Enter on a graph node selects the same neighborhood,passed
+desktop,operate.spec.ts,1336,Repository Map graph labels an inferred edge from the recorded neighborhood,passed
+mobile,operate.spec.ts,1336,Repository Map graph labels an inferred edge from the recorded neighborhood,passed
+desktop,operate.spec.ts,1356,Repository Map graph pan and zoom controls are keyboard reachable and change the transform,passed
+mobile,operate.spec.ts,1356,Repository Map graph pan and zoom controls are keyboard reachable and change the transform,passed
+desktop,operate.spec.ts,1376,Repository Map graph fits 320px and passes WCAG 2.1/2.2 axe tags,passed
+mobile,operate.spec.ts,1376,Repository Map graph fits 320px and passes WCAG 2.1/2.2 axe tags,passed
+desktop,operate.spec.ts,1412,Repository Map graph drops a stale node on attempt change and survives refresh,passed
+mobile,operate.spec.ts,1412,Repository Map graph drops a stale node on attempt change and survives refresh,passed
+desktop,pages.spec.ts,24,read-only registry surfaces declare their gates,passed
+mobile,pages.spec.ts,24,read-only registry surfaces declare their gates,passed
+desktop,pages.spec.ts,37,Lattice shows real ballot governance; Forge is an owner workspace,passed
+mobile,pages.spec.ts,37,Lattice shows real ballot governance; Forge is an owner workspace,failed
+desktop,pages.spec.ts,87,agents directory renders the roster table,passed
+mobile,pages.spec.ts,87,agents directory renders the roster table,passed
+desktop,pages.spec.ts,93,settings shows the runtime section with real health rows,passed
+mobile,pages.spec.ts,93,settings shows the runtime section with real health rows,passed
+desktop,responsive.spec.ts,28,"main pane has no horizontal overflow at 390px on observability, forge and settings",passed
+mobile,responsive.spec.ts,28,"main pane has no horizontal overflow at 390px on observability, forge and settings",passed
+desktop,responsive.spec.ts,58,mobile topbar keeps a short auth status label next to the dot,passed
+mobile,responsive.spec.ts,58,mobile topbar keeps a short auth status label next to the dot,passed
+desktop,responsive.spec.ts,71,owner-token form wraps instead of overflowing at 320px,passed
+mobile,responsive.spec.ts,71,owner-token form wraps instead of overflowing at 320px,passed
+desktop,revamp-a11y.spec.ts,199,"toggle group (Forge job groups): pressed options, one tab stop, arrows move focus+selection, Home/End jump",passed
+mobile,revamp-a11y.spec.ts,199,"toggle group (Forge job groups): pressed options, one tab stop, arrows move focus+selection, Home/End jump",passed
+desktop,revamp-a11y.spec.ts,212,"toggle group (Memory filters): pressed options, one tab stop, arrows move focus+selection, Home/End jump",passed
+mobile,revamp-a11y.spec.ts,212,"toggle group (Memory filters): pressed options, one tab stop, arrows move focus+selection, Home/End jump",passed
+desktop,revamp-a11y.spec.ts,238,dialog trap: ThreadVisibility dialog traps Tab and Escape restores the trigger,skipped
+mobile,revamp-a11y.spec.ts,238,dialog trap: ThreadVisibility dialog traps Tab and Escape restores the trigger,skipped
+desktop,revamp-a11y.spec.ts,274,dialog trap: StartCollaboration dialog traps Tab and Escape restores the trigger,passed
+mobile,revamp-a11y.spec.ts,274,dialog trap: StartCollaboration dialog traps Tab and Escape restores the trigger,passed
+desktop,revamp-a11y.spec.ts,301,dialog trap: Settings minted-secret dialog traps Tab and Escape restores its trigger,passed
+mobile,revamp-a11y.spec.ts,301,dialog trap: Settings minted-secret dialog traps Tab and Escape restores its trigger,passed
+desktop,revamp-a11y.spec.ts,356,"route change moves focus to main/h1 and sets ""<Page> — Mission Control"" title",passed
+mobile,revamp-a11y.spec.ts,356,"route change moves focus to main/h1 and sets ""<Page> — Mission Control"" title",passed
+desktop,revamp-a11y.spec.ts,393,"field error (Settings token): invalid submit sets aria-invalid, describedby error text, focus on field",passed
+mobile,revamp-a11y.spec.ts,393,"field error (Settings token): invalid submit sets aria-invalid, describedby error text, focus on field",passed
+desktop,revamp-a11y.spec.ts,407,"field error (Calendar event): missing title sets aria-invalid, describedby error text, focus on field",passed
+mobile,revamp-a11y.spec.ts,407,"field error (Calendar event): missing title sets aria-invalid, describedby error text, focus on field",passed
+desktop,revamp-a11y.spec.ts,441,MC-4: stale private overview data never renders after a mid-flight token switch,failed
+mobile,revamp-a11y.spec.ts,441,MC-4: stale private overview data never renders after a mid-flight token switch,failed
+desktop,revamp-a11y.spec.ts,549,pending-not-empty: delayed Dashboard queries show loading (never EmptyState/unavailable) in all four panels,passed
+mobile,revamp-a11y.spec.ts,549,pending-not-empty: delayed Dashboard queries show loading (never EmptyState/unavailable) in all four panels,passed
+desktop,revamp-a11y.spec.ts,622,drawer regression pin: Shift+Tab wrap already covered by ux-a11y.spec.ts (mobile drawer traps focus),skipped
+mobile,revamp-a11y.spec.ts,622,drawer regression pin: Shift+Tab wrap already covered by ux-a11y.spec.ts (mobile drawer traps focus),skipped
+desktop,shell.spec.ts,11,console stays clean apart from intentional workspace sign-in probes,passed
+mobile,shell.spec.ts,11,console stays clean apart from intentional workspace sign-in probes,passed
+desktop,shell.spec.ts,23,skip link is the first tab stop,passed
+mobile,shell.spec.ts,23,skip link is the first tab stop,passed
+desktop,shell.spec.ts,29,unknown routes render the real 404 page,passed
+mobile,shell.spec.ts,29,unknown routes render the real 404 page,passed
+desktop,shell.spec.ts,38,"dashboard shows honest live data, never fabricated activity",passed
+mobile,shell.spec.ts,38,"dashboard shows honest live data, never fabricated activity",failed
+desktop,unified-core.spec.ts,78,a Butler message stays one durable thread and task across Pilot and Mission Control,failed
+mobile,unified-core.spec.ts,78,a Butler message stays one durable thread and task across Pilot and Mission Control,failed
+desktop,unified-navigation.spec.ts,39,every registry path resolves to its page and the sidebar lists the same set,passed
+mobile,unified-navigation.spec.ts,39,every registry path resolves to its page and the sidebar lists the same set,passed
+desktop,unified-navigation.spec.ts,64,old deep link /tasks?task=… renders the Tasks page without a redirect loop,passed
+mobile,unified-navigation.spec.ts,64,old deep link /tasks?task=… renders the Tasks page without a redirect loop,passed
+desktop,ux-token.spec.ts,18,a valid token reports connected only after capabilities accepts it,passed
+mobile,ux-token.spec.ts,18,a valid token reports connected only after capabilities accepts it,passed
+desktop,ux-token.spec.ts,46,a bad token is rejected and never shows the connected badge,passed
+mobile,ux-token.spec.ts,46,a bad token is rejected and never shows the connected badge,passed
+desktop,ux-token.spec.ts,55,Enter in the token field submits verification,passed
+mobile,ux-token.spec.ts,55,Enter in the token field submits verification,passed
+desktop,workspaces.spec.ts,14,"human workspace sign-in loads directory, members and resources; sign-out gates again",passed
+mobile,workspaces.spec.ts,14,"human workspace sign-in loads directory, members and resources; sign-out gates again",passed
+desktop,workspaces.spec.ts,58,wrong human secret is rejected without exposing a session,passed
+mobile,workspaces.spec.ts,58,wrong human secret is rejected without exposing a session,passed
+ux-desktop,ux-a11y.spec.ts,93,destructive confirm focuses Cancel and restores the trigger on Escape,passed
+ux-mobile,ux-a11y.spec.ts,93,destructive confirm focuses Cancel and restores the trigger on Escape,passed
+ux-desktop,ux-a11y.spec.ts,111,a terminal cancelled task does not claim Stop requested,passed
+ux-mobile,ux-a11y.spec.ts,111,a terminal cancelled task does not claim Stop requested,passed
+ux-desktop,ux-a11y.spec.ts,145,"mobile drawer traps focus, inerts background, and Escape returns focus to the trigger",passed
+ux-mobile,ux-a11y.spec.ts,145,"mobile drawer traps focus, inerts background, and Escape returns focus to the trigger",passed
+ux-desktop,ux-executor.spec.ts,78,the requested recipient and the actual executor stay distinct labels,passed
+ux-mobile,ux-executor.spec.ts,78,the requested recipient and the actual executor stay distinct labels,passed

@@ -1,6 +1,6 @@
 /* Shared React Query hooks for every Butler surface (panel + full page). */
 
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   fetchAgentCandidates,
@@ -49,11 +49,20 @@ export function useScopeGuard() {
   const queryClient = useQueryClient()
   const previous = useRef<Scope | null>(null)
 
-  useEffect(() => {
+  // Layout effect: the old selection, draft and cached results are dropped
+  // before the browser paints the new scope, never one frame after it.
+  useLayoutEffect(() => {
     const old = previous.current
     if (old && (old.session !== scope.session || old.workspace !== scope.workspace)) {
-      void queryClient.cancelQueries({ queryKey: ['mc', old.session] })
-      queryClient.removeQueries({ queryKey: ['mc', old.session] })
+      // A new session (lock, clear, different human) evicts everything it
+      // loaded; a workspace switch evicts only the workspace left behind so
+      // the newly selected workspace's in-flight reads survive.
+      const stalePrefix =
+        old.session !== scope.session
+          ? ['mc', old.session]
+          : ['mc', old.session, old.workspace]
+      void queryClient.cancelQueries({ queryKey: stalePrefix })
+      queryClient.removeQueries({ queryKey: stalePrefix })
       useButler.getState().clearAll()
     }
     previous.current = scope

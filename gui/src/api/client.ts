@@ -13,7 +13,7 @@
   simply ignored. The token never leaves this module's callers' headers.
 */
 
-import { useAuth } from '../stores/auth'
+import { ScopeChangedError, useAuth } from '../stores/auth'
 
 export class ApiError extends Error {
   status: number
@@ -44,6 +44,10 @@ function authHeaders(): Record<string, string> {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // A response is only valid for the scope it was started in. Locking or
+  // switching scope while it is in flight discards it instead of returning
+  // old-scope data to the caller.
+  const scope = currentCacheScope()
   // Spread init first: its headers must merge with (never replace) the owner
   // bearer, otherwise a POST would go out unauthenticated.
   const res = await fetch(path, {
@@ -51,6 +55,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { Accept: 'application/json', ...authHeaders(), ...(init?.headers ?? {}) },
   })
   const text = await res.text()
+  if (currentCacheScope() !== scope) throw new ScopeChangedError()
   if (!res.ok) throw new ApiError(res.status, text)
   if (!text) return undefined as T
   try {
