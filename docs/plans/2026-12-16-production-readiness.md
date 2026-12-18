@@ -6,7 +6,13 @@
 
 **Stack** — Python, FastAPI/Uvicorn, SQLite, Telegram long polling, browser UI and internal agent workers.
 
-## Consolidated baseline on 16 December 2026
+## Release decision at `16fb805` on 16 December 2026
+
+**NO-GO.** [LE-24 and the current handoff](../../gaps.md) supersede the earlier remediation list. Butler queues work when a worker is unavailable and directs Forge turns to the gateway. Telegram uses the gateway client. Request status and cancellation are scoped to the caller. Verify that cancellation actually stops active work and that retries preserve the original receipt.
+
+For §1B, trace Pilot's local `AgencyOrchestrator` and `ButlerService` construction in `src/agency/prototype/pilot_launcher.py`. Compare its user-task path with Telegram and external clients before claiming one gateway. Check specialist eligibility and ranking separately. For §1C, both launcher tree pins still differ. Follow §1C.4 before polling. The earlier service probes and test counts below apply only to their original revision. Sections 2–5 remain release gates.
+
+## Historical baseline on 16 December 2026
 
 Verified main 1347daf, one registered worktree, clean before this assessment, 140 commits ahead of the local origin/main reference. No fetch performed. [LE-22](../../gaps.md) records the completed Codex, recall, routing and Google provider integration and service restarts. Retire the prior merge checklist. Preserve this single checkout and use disposable test data for qualification.
 
