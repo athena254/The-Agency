@@ -9,6 +9,7 @@ import pytest
 
 from agency.butler.threads import ThreadStore
 from agency.gateway.bridge import ButlerGateway, ForgeDraft
+from agency.gateway.channel_keys import channel_key
 from agency.gateway.contract import AuthorizationError, EventKind, GatewayStore
 from agency.kernel.identity import Agent
 
@@ -182,6 +183,59 @@ async def test_timeout_is_recorded_as_uncertain_with_a_status_link(env) -> None:
 
 
 @pytest.mark.asyncio
+async def test_queued_turn_keeps_task_id_progress_and_cancel_across_reopen(env) -> None:  # type: ignore[no-untyped-def]
+    """Queued work is durable progress, not uncertainty.
+
+    The receipt and its replay retain the task ID, the ledger shows queued
+    progress (never a blocked event), and a cancellation request is accepted
+    and survives reopening SQLite. This records intent only: it is not proof
+    the worker was actually stopped.
+    """
+    gateway, store, _threads, thread, _butler = env
+    queued_butler = EchoButler(status="queued")
+    gateway._butler = queued_butler  # type: ignore[assignment]
+    binding = gateway.resolve("local", "owner-1", "local")
+    request_id = "req-queued"
+    receipt = await gateway.admit_turn(
+        binding=binding, **{**_admit_kwargs(thread.id), "request_id": request_id}
+    )
+    assert receipt.state == "queued"
+    assert receipt.task_id == "task-1"
+    assert receipt.replayed is False
+    events = store.events_since(request_id)
+    assert [event.kind for event in events] == [EventKind.ACKNOWLEDGED, EventKind.PROGRESS]
+    assert events[-1].task_id == "task-1"
+
+    replay = await gateway.admit_turn(
+        binding=binding, **{**_admit_kwargs(thread.id), "request_id": request_id}
+    )
+    assert replay.replayed is True
+    assert replay.state == "queued"
+    assert replay.task_id == "task-1"
+    assert len(queued_butler.calls) == 1  # a replay creates no second turn
+
+    cancelled = gateway.cancel(binding, request_id)
+    assert cancelled == {
+        "request_id": request_id,
+        "status_link": "gateway://request/req-queued",
+        "state": "queued",
+        "task_id": "task-1",
+        "cancel_requested": True,
+    }
+
+    store.close()
+    reopened = GatewayStore(store.db_path)
+    try:
+        record = reopened.get_request(request_id)
+        assert record is not None
+        assert record.state == "queued"
+        assert record.task_id == "task-1"
+        assert record.cancel_requested is True
+    finally:
+        reopened.close()
+
+
+@pytest.mark.asyncio
 async def test_weather_tool_draft_queues_exactly_once_after_owner_approval(env) -> None:  # type: ignore[no-untyped-def]
     gateway, store, _threads, thread, _butler = env
     binding = gateway.resolve("local", "owner-1", "local")
@@ -214,6 +268,113 @@ async def test_weather_tool_draft_queues_exactly_once_after_owner_approval(env) 
     replay = gateway.submit_approved_draft(binding, draft, forge, request_id=request_id)
     assert replay["replayed"] is True
     assert len(forge.calls) == 1  # a bounced connection does not queue twice
+
+
+def _configure_two_bots(env):  # type: ignore[no-untyped-def]
+    """Two Telegram installations sharing the owner, account, thread and update."""
+    gateway, store, _threads, thread, _butler = env
+    store.bind_account("owner-1", "telegram", "42", "bot-a")
+    store.bind_account("owner-1", "telegram", "42", "bot-b")
+    store.grant_thread_access("owner-1", thread.id, "42", write=True)
+    store.allow_destination("owner-1", thread.id, "telegram", "42")
+    return (
+        gateway.resolve("telegram", "42", "bot-a"),
+        gateway.resolve("telegram", "42", "bot-b"),
+    )
+
+
+def _update_key(bot: str) -> str:
+    """The native update ID is identical; only the installation differs."""
+    return channel_key(b"fixture", "request", "o1", "telegram", bot, "42", "42", "root", "7")
+
+
+def _telegram_kwargs(thread_id: str, request_id: str) -> dict[str, Any]:
+    return {
+        "request_id": request_id,
+        "fingerprint": "fp-update-7",
+        "message": "what did I tell you?",
+        "thread_id": thread_id,
+        "destination_id": "42",
+        "conversation_id": "42",
+    }
+
+
+@pytest.mark.asyncio
+async def test_two_installations_share_identity_but_not_keys_or_receipts(env) -> None:  # type: ignore[no-untyped-def]
+    """Same owner, account, thread and update: the bot is the discriminator."""
+    gateway, store, _threads, thread, butler = env
+    binding_a, binding_b = _configure_two_bots(env)
+    request_a, request_b = _update_key("bot-a"), _update_key("bot-b")
+    assert request_a == _update_key("bot-a")
+    assert request_a != request_b
+    assert len(request_a) <= 128
+
+    receipt = await gateway.admit_turn(binding=binding_a, **_telegram_kwargs(thread.id, request_a))
+    assert receipt.replayed is False
+    assert len(butler.calls) == 1
+
+    # Cross-installation replay is indistinguishable from an unknown request.
+    with pytest.raises(AuthorizationError) as replay:
+        await gateway.admit_turn(binding=binding_b, **_telegram_kwargs(thread.id, request_a))
+    assert replay.value.code == "not_found"
+    assert len(butler.calls) == 1
+
+    with pytest.raises(AuthorizationError):
+        gateway.status(binding_b, request_a)
+    with pytest.raises(AuthorizationError):
+        gateway.cancel(binding_b, request_a)
+    assert store.get_request(request_a).cancel_requested is False
+    with pytest.raises(AuthorizationError):
+        gateway.acknowledge_delivery(binding_b, request_a, "42", 1)
+    assert store.last_acknowledged(request_a, "42") == 0
+
+    draft = gateway.draft_forge_work(request_a, "build me a weather tool", thread.id)
+    decision = next(
+        event for event in store.events_since(request_a) if event.kind is EventKind.DECISION_NEEDED
+    )
+    with pytest.raises(AuthorizationError):
+        gateway.approve_draft(binding_b, request_a, decision.sequence)
+    stored = next(
+        event for event in store.events_since(request_a) if event.sequence == decision.sequence
+    )
+    assert stored.published is False
+
+    gateway.approve_draft(binding_a, request_a, decision.sequence)
+    forge = FakeForgeGateway()
+    with pytest.raises(AuthorizationError):
+        gateway.submit_approved_draft(binding_b, draft, forge, request_id=request_a)
+    assert forge.calls == []
+    accepted = gateway.submit_approved_draft(binding_a, draft, forge, request_id=request_a)
+    assert accepted["replayed"] is False
+    assert len(forge.calls) == 1
+
+    # The second installation's own update is a separate receipt and turn.
+    receipt_b = await gateway.admit_turn(
+        binding=binding_b, **_telegram_kwargs(thread.id, request_b)
+    )
+    assert receipt_b.replayed is False
+    assert receipt_b.request_id == request_b
+    assert len(butler.calls) == 2
+    assert store.get_request(request_a).installation_id == "bot-a"
+    assert store.get_request(request_b).installation_id == "bot-b"
+
+
+@pytest.mark.asyncio
+async def test_revoked_binding_denies_a_cached_binding_object(env) -> None:  # type: ignore[no-untyped-def]
+    gateway, store, _threads, thread, butler = env
+    binding_a, _binding_b = _configure_two_bots(env)
+    request_a = _update_key("bot-a")
+    await gateway.admit_turn(binding=binding_a, **_telegram_kwargs(thread.id, request_a))
+    assert store.revoke_binding("telegram", "42", "bot-a") is True
+
+    # The cached object still says active=True; the store is the authority.
+    assert binding_a.active is True
+    with pytest.raises(AuthorizationError) as stale:
+        await gateway.admit_turn(binding=binding_a, **_telegram_kwargs(thread.id, "req-retry-1"))
+    assert stale.value.code == "unbound_principal"
+    with pytest.raises(AuthorizationError):
+        gateway.status(binding_a, request_a)
+    assert len(butler.calls) == 1
 
 
 @pytest.mark.asyncio

@@ -12,15 +12,19 @@ import hashlib
 import json
 import re
 import time
+import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from agency.gateway.channel_ingress import recheck_channel_scope
 from agency.gateway.contract import (
+    DEFAULT_LEASE_SECONDS,
     AuthorizationError,
     EventKind,
     GatewayStore,
     PrincipalBinding,
     ProgressEvent,
+    RequestRecord,
     render_events,
     status_link,
 )
@@ -158,6 +162,19 @@ class ButlerGateway:
             raise AuthorizationError("unbound_principal")
         return binding
 
+    def _recheck_binding(self, binding: PrincipalBinding) -> PrincipalBinding:
+        """Re-resolve the principal now: a cached object cannot outlive revocation."""
+        current = self._store.resolve_principal(
+            binding.platform, binding.account_id, binding.installation_id
+        )
+        if (
+            current is None
+            or current.owner_id != binding.owner_id
+            or current.installation_id != binding.installation_id
+        ):
+            raise AuthorizationError("unbound_principal")
+        return current
+
     def authorize_thread(
         self,
         binding: PrincipalBinding,
@@ -167,6 +184,7 @@ class ButlerGateway:
         write: bool = False,
     ) -> str:
         """Owner-check the real thread and destination before any model call."""
+        self._recheck_binding(binding)
         # ThreadStore.get_thread is owner-scoped: unknown and wrong-owner IDs
         # both raise KeyError, so no existence oracle is exposed.
         self._threads.get_thread(binding.owner_id, thread_id)
@@ -183,6 +201,55 @@ class ButlerGateway:
     # One admitted turn
     # ------------------------------------------------------------------ #
 
+    def _authorize_and_admit(
+        self,
+        binding: PrincipalBinding,
+        *,
+        request_id: str,
+        thread_id: str,
+        destination_id: str,
+        conversation_id: str,
+        fingerprint: str,
+    ) -> tuple[RequestRecord, bool]:
+        """Shared authorization and persistence for one turn.
+
+        Verifies the principal and the thread/destination before anything is
+        written, then admits exactly one durable request; a replay returns the
+        original record instead of a second job.
+        """
+        self.authorize_thread(
+            binding, thread_id=thread_id, destination_id=destination_id, write=True
+        )
+        # ThreadStore lookups are owner-scoped: the project label comes from
+        # the stored thread, never from message text or model output.
+        project_id = getattr(
+            self._threads.get_thread(binding.owner_id, thread_id), "workspace_id", ""
+        )
+        return self._store.admit_request(
+            request_id=request_id,
+            fingerprint=fingerprint,
+            owner_id=binding.owner_id,
+            platform=binding.platform,
+            sender_id=binding.account_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            destination_id=destination_id,
+            project_id=project_id,
+            installation_id=binding.installation_id,
+        )
+
+    def _recover_abandoned(self, record: RequestRecord) -> RequestRecord:
+        """Settle a crashed turn only when its claim lease has expired.
+
+        The retry path never re-executes: an abandoned ``running`` row becomes
+        a terminal, audited ``uncertain`` (see
+        :meth:`GatewayStore.recover_expired_lease`). A live claim is left
+        untouched.
+        """
+        if record.state == "running" and self._store.recover_expired_lease(record.request_id):
+            return self._store.get_request(record.request_id) or record
+        return record
+
     async def admit_turn(
         self,
         *,
@@ -196,29 +263,30 @@ class ButlerGateway:
         audience: str = "private",
         commands_enabled: bool = False,
     ) -> TurnReceipt:
-        """Admit and run one turn; a replay never creates a second job."""
-        self.authorize_thread(
-            binding, thread_id=thread_id, destination_id=destination_id, write=True
-        )
-        # ThreadStore lookups are owner-scoped: the project label comes from
-        # the stored thread, never from message text or model output.
-        project_id = getattr(
-            self._threads.get_thread(binding.owner_id, thread_id), "workspace_id", ""
-        )
+        """Admit and run one turn; a replay never creates a second job.
+
+        The thread is mandatory and owner-authorized here: a channel
+        conversation is scoped to exactly one thread, so its history and
+        memory can never widen to the sender's global memory.
+        """
+        if not isinstance(thread_id, str) or not thread_id.strip():
+            raise AuthorizationError("thread_not_allowed")
         started = time.monotonic()
-        record, replayed = self._store.admit_request(
+        record, replayed = self._authorize_and_admit(
+            binding,
             request_id=request_id,
-            fingerprint=fingerprint,
-            owner_id=binding.owner_id,
-            platform=binding.platform,
-            sender_id=binding.account_id,
-            conversation_id=conversation_id,
             thread_id=thread_id,
             destination_id=destination_id,
-            project_id=project_id,
+            conversation_id=conversation_id,
+            fingerprint=fingerprint,
         )
         if replayed:
             self._store.record_turn_metrics(request_id, repeated_submission=True)
+            record = self._recover_abandoned(record)
+            if record.cancel_requested and record.task_id is None and record.state == "admitted":
+                # Nothing was ever submitted for this request, so the
+                # cancellation is final: a retry must never execute it.
+                record = self._store.update_request(request_id, state="cancelled")
             events = self._store.events_since(request_id, shared=audience == "shared")
             return TurnReceipt(
                 request_id=request_id,
@@ -229,6 +297,32 @@ class ButlerGateway:
                 task_id=record.task_id,
                 events=tuple(events),
                 replayed=True,
+            )
+
+        lease_owner = f"bridge:{uuid.uuid4().hex}"
+        if (
+            self._store.claim_request(
+                request_id, lease_owner=lease_owner, lease_seconds=DEFAULT_LEASE_SECONDS
+            )
+            is None
+        ):
+            # A cancellation (or another writer) won the claim: never execute.
+            current = self._store.get_request(request_id)
+            if current is None:
+                raise AuthorizationError("not_found")
+            record = self._recover_abandoned(current)
+            if record.cancel_requested and record.state == "admitted":
+                record = self._store.update_request(request_id, state="cancelled")
+            events = self._store.events_since(request_id, shared=audience == "shared")
+            return TurnReceipt(
+                request_id=request_id,
+                status_link=status_link(request_id),
+                state=record.state,
+                reply_text=render_events(events),
+                agent_id=None,
+                task_id=record.task_id,
+                events=tuple(events),
+                replayed=False,
             )
 
         self._store.append_event(
@@ -242,24 +336,42 @@ class ButlerGateway:
             "request_id": request_id,
         }
         # Exactly one route and one execute. Authorization already happened.
-        turn = await self._butler.handle_message_turn(
-            message,
-            binding.owner_id,
-            context,
-            commands_enabled=commands_enabled,
-        )
+        try:
+            turn = await self._butler.handle_message_turn(
+                message,
+                binding.owner_id,
+                context,
+                commands_enabled=commands_enabled,
+            )
+        except BaseException:
+            # The claim is over with no known outcome; keep the ledger honest.
+            self._store.update_request(request_id, state="uncertain")
+            raise
         state = {
             "completed": "completed",
             "timeout": "uncertain",  # the dispatcher may still be running
             "failed": "failed",
             "command": "completed",
+            "queued": "queued",  # durable submission, still cancellable
+            # 05: a channel turn that could not run anything, and one whose
+            # worker confirmed cancellation, are not "uncertain".
+            "unavailable": "failed",
+            "cancelled": "cancelled",
         }.get(turn.status, "uncertain")
         kind = {
             "completed": EventKind.RESULT,
             "timeout": EventKind.UNCERTAIN,
             "failed": EventKind.BLOCKED,
             "command": EventKind.RESULT,
-        }[turn.status if turn.status in {"completed", "timeout", "failed", "command"} else "failed"]
+            "queued": EventKind.PROGRESS,
+            "unavailable": EventKind.BLOCKED,
+            "cancelled": EventKind.PROGRESS,
+        }[
+            turn.status
+            if turn.status
+            in {"completed", "timeout", "failed", "command", "queued", "unavailable", "cancelled"}
+            else "failed"
+        ]
         # Shared contexts receive only approved/published facts.
         published = audience != "shared"
         event = self._store.append_event(
@@ -297,20 +409,42 @@ class ButlerGateway:
     ) -> Any:
         """Fetch a request only inside the caller's verified scope.
 
-        Retrieval rechecks authorization at read time: the record must
-        belong to this binding's owner, platform and account (and, when
-        given, destination), otherwise it is indistinguishable from an
-        unknown request.
+        Retrieval rechecks authorization at read time: the principal must
+        still be bound, and the record must belong to this binding's owner,
+        platform, account, installation (and, when given, destination),
+        otherwise it is indistinguishable from an unknown request. A legacy
+        record with no verified installation is never claimed by one.
         """
+        self._recheck_binding(binding)
         record = self._store.get_request(request_id)
         if (
             record is None
             or record.owner_id != binding.owner_id
             or record.platform != binding.platform
             or record.sender_id != binding.account_id
+            or record.installation_id != binding.installation_id
             or (destination_id is not None and record.destination != destination_id)
         ):
             raise AuthorizationError("not_found")
+        if (
+            self._store.connection.execute(
+                "SELECT 1 FROM channel_destination_coordinates WHERE destination = ?",
+                (record.destination,),
+            ).fetchone()
+            is not None
+        ):
+            # A channel-originated record re-resolves its installation,
+            # sender and original conversation (topic) now, not only the
+            # fields cached on the row. Local/legacy records keep the scope
+            # checks above.
+            recheck_channel_scope(
+                self._store,
+                record,
+                org=None,
+                provider=binding.platform,
+                installation=binding.installation_id,
+                owner_id=binding.owner_id,
+            )
         return record
 
     def status(self, binding: PrincipalBinding, request_id: str) -> dict[str, Any]:
@@ -381,6 +515,7 @@ class ButlerGateway:
         use_active: bool = False,
     ) -> str:
         """Deterministic authorized continuation: native reply, explicit, active."""
+        self._recheck_binding(binding)
         candidates = [value for value in (native_reply_thread_id, explicit_thread_id) if value]
         if not candidates and use_active:
             active = self._threads.get_active_thread(binding.owner_id)
@@ -420,9 +555,7 @@ class ButlerGateway:
 
     def approve_draft(self, binding: PrincipalBinding, request_id: str, sequence: int) -> None:
         """Explicit owner decision publishes one draft for submission."""
-        record = self._store.get_request(request_id)
-        if record is None or record.owner_id != binding.owner_id:
-            raise AuthorizationError("not_found")
+        self._scoped_record(binding, request_id)
         self._store.publish_event(request_id, sequence)
 
     def submit_approved_draft(
@@ -438,9 +571,7 @@ class ButlerGateway:
         The existing Forge receipt makes a bounced connection replay-safe.
         This method never calls dispatch and never signals release.
         """
-        record = self._store.get_request(request_id)
-        if record is None or record.owner_id != binding.owner_id:
-            raise AuthorizationError("not_found")
+        self._scoped_record(binding, request_id)
         events = self._store.events_since(request_id)
         if not any(event.kind is EventKind.DECISION_NEEDED and event.published for event in events):
             raise AuthorizationError("thread_not_allowed")

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -474,3 +475,142 @@ def test_http_wired_cross_principal_same_request_id_denied_without_leak(wired_ht
     assert "gateway" in replay.json()["response"].lower()
     results = [e for e in store.events_since("req-boundary-1") if e.kind is EventKind.RESULT]
     assert len(results) == 1
+
+
+# --------------------------------------------------------------------------- #
+# Worker crash: the claim lease is the only evidence of a live owner (A.5)
+# --------------------------------------------------------------------------- #
+
+
+def _admit_without_running(gateway: ButlerGateway, thread_id: str, request_id: str = "req-1"):  # type: ignore[no-untyped-def]
+    """The admission half of a turn, with no execution yet."""
+    binding = gateway.resolve("local", "owner-1", "local")
+    return gateway._authorize_and_admit(
+        binding,
+        request_id=request_id,
+        thread_id=thread_id,
+        destination_id="local-owner",
+        conversation_id="local-owner",
+        fingerprint="fp-content-1",
+    )
+
+
+def _claim_then_die(
+    store: GatewayStore, request_id: str = "req-1", *, lease_seconds: float = 60.0
+) -> None:
+    """The claim half of a turn: the process dies before settling the row."""
+    claimed = store.claim_request(request_id, lease_owner="worker-1", lease_seconds=lease_seconds)
+    assert claimed is not None and claimed.state == "running"
+
+
+def _expire_lease(store: GatewayStore, request_id: str = "req-1") -> None:
+    """Time passes: the crashed claimer's lease is now stale."""
+    with store.transaction() as conn:
+        conn.execute(
+            "UPDATE gateway_requests SET lease_expires_at = ? WHERE request_id = ?",
+            ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), request_id),
+        )
+
+
+@pytest.mark.asyncio
+async def test_gateway_crashed_turn_recovers_to_audited_uncertain_without_execution(
+    boundary_env,
+) -> None:  # type: ignore[no-untyped-def]
+    """A row left ``running`` by a dead worker is finalized honestly on retry.
+
+    The gateway cannot prove whether the worker submitted anything before it
+    died, so recovery is a terminal, audited uncertainty - never a second
+    execution and never a rewrite of the recorded task evidence.
+    """
+    gateway, store, _threads, thread1, _t2, butler = boundary_env
+    _admit_without_running(gateway, thread1.id)
+    _claim_then_die(store)
+    _expire_lease(store)
+    binding = gateway.resolve("local", "owner-1", "local")
+
+    receipt = await gateway.admit_turn(binding=binding, **_admit(thread1.id, "local-owner"))
+    assert receipt.replayed is True
+    assert receipt.state == "uncertain"
+    assert butler.calls == []  # recovery never re-runs the work
+
+    record = store.get_request("req-1")
+    assert record is not None
+    assert record.state == "uncertain"
+    assert record.lease_owner is None and record.lease_expires_at is None
+    audits = [event for event in store.events_since("req-1") if event.kind is EventKind.UNCERTAIN]
+    assert len(audits) == 1
+
+    # A second retry observes the terminal state: no new audit, no execution.
+    again = await gateway.admit_turn(binding=binding, **_admit(thread1.id, "local-owner"))
+    assert again.state == "uncertain"
+    assert len([e for e in store.events_since("req-1") if e.kind is EventKind.UNCERTAIN]) == 1
+    assert butler.calls == []
+
+
+@pytest.mark.asyncio
+async def test_gateway_replay_never_recovers_a_live_claim(boundary_env) -> None:  # type: ignore[no-untyped-def]
+    """A fresh lease means an owner may still be working: leave it alone."""
+    gateway, store, _threads, thread1, _t2, butler = boundary_env
+    _admit_without_running(gateway, thread1.id)
+    _claim_then_die(store)  # fresh lease
+    binding = gateway.resolve("local", "owner-1", "local")
+
+    receipt = await gateway.admit_turn(binding=binding, **_admit(thread1.id, "local-owner"))
+    assert receipt.replayed is True
+    assert receipt.state == "running"
+    record = store.get_request("req-1")
+    assert record is not None and record.state == "running"
+    assert record.lease_owner == "worker-1"
+    assert butler.calls == []  # a live claim is never executed twice
+
+
+@pytest.mark.asyncio
+async def test_gateway_foreign_replay_cannot_recover_another_owners_turn(
+    boundary_env,
+) -> None:  # type: ignore[no-untyped-def]
+    """Recovery runs only inside the verified scope: a foreign retry is
+    indistinguishable from an unknown request and changes nothing."""
+    gateway, store, _threads, thread1, thread2, _butler = boundary_env
+    _admit_without_running(gateway, thread1.id)
+    _claim_then_die(store)
+    _expire_lease(store)
+    binding2 = gateway.resolve("local", "owner-2", "local")
+
+    with pytest.raises(AuthorizationError) as denied:
+        await gateway.admit_turn(binding=binding2, **_admit(thread2.id, "local-owner-2"))
+    assert denied.value.code == "not_found"
+    record = store.get_request("req-1")
+    assert record is not None and record.state == "running"
+
+
+def test_gateway_expired_lease_sweep_is_bounded_idempotent_and_preserves_evidence(
+    boundary_env,
+) -> None:  # type: ignore[no-untyped-def]
+    gateway, store, _threads, thread1, _t2, _butler = boundary_env
+    for request_id in ("req-expired", "req-fresh", "req-done"):
+        _admit_without_running(gateway, thread1.id, request_id)
+    _claim_then_die(store, "req-expired")
+    store.update_request("req-expired", state="running", task_id="task-7")
+    _expire_lease(store, "req-expired")
+    _claim_then_die(store, "req-fresh")
+    store.update_request("req-done", state="completed", task_id="task-9")
+
+    assert store.recover_expired_requests(limit=1) == ["req-expired"]  # bounded
+    recovered = store.get_request("req-expired")
+    assert recovered is not None
+    assert (recovered.state, recovered.task_id) == ("uncertain", "task-7")
+    assert store.get_request("req-fresh").state == "running"  # never stolen
+    assert store.get_request("req-done").state == "completed"  # never rewritten
+    assert store.recover_expired_requests() == []  # idempotent
+    audits = [e for e in store.events_since("req-expired") if e.kind is EventKind.UNCERTAIN]
+    assert len(audits) == 1
+
+
+def test_gateway_claim_requires_a_bounded_lease(boundary_env) -> None:  # type: ignore[no-untyped-def]
+    gateway, store, _threads, thread1, _t2, _butler = boundary_env
+    _admit_without_running(gateway, thread1.id)
+    with pytest.raises(ValueError):
+        store.claim_request("req-1", lease_owner="worker-1", lease_seconds=0)
+    with pytest.raises(ValueError):
+        store.claim_request("req-1", lease_owner="", lease_seconds=60.0)
+    assert store.get_request("req-1").state == "admitted"

@@ -8,6 +8,8 @@
 
 ## Start here
 
+**Review at `16fb805`** — Start with 01. The gateway already resolves principals by platform, account and installation in `src/agency/gateway/contract.py`. Reuse that binding. The planned `channel_keys.py` and `test_channel_keys.py` are absent. Prove that the same update replayed on one bot keeps its key while another bot gets a different key. Existing Telegram gateway and cancellation support leaves the two-bot isolation trial in 09 open.
+
 Give a smaller coding agent **one numbered task per session**. Begin with 01. Read [the production plan](2026-12-16-production-readiness.md), [AGENTS.md](../../AGENTS.md) and [known gaps](../../gaps.md). Work from the repository root. Use temporary databases, fake credentials, fake clocks and mock transports. Keep new entry points off by default. Never start a bot, send a message, change verified tree hashes, or use the owner's data during implementation.
 
 **First demonstration** — Two simulated Telegram bots receive the same user's “What did I tell you?” The personal bot remembers a dentist appointment and replies warmly. The work bot knows only the sprint deadline and answers in short bullets. Both use the same Butler and specialist. Open agency tui with a third, technical profile. Verify it knows neither private fact and can switch between two authorized terminal profiles without leaking history. Restart, repeat and inspect the actual model inputs and destinations. Changing the work tone must preserve the work history. Revoking the work binding must block a pending work reply. Stop after task 09 for review.
@@ -164,6 +166,8 @@ Modify **G**`profiles.py`, **B**`service.py` and `src/agency/orchestrator.py`. C
 * Test a spy at the final provider boundary sees the chosen sentence, including after queued execution. Check forged tone fields fail. The worker's exact Unicode output, code, links and artifacts survive. Butler may format protocol receipts and escape transport syntax. It must never run a rewriting model. Mark untested specialist paths unsupported.
 
 ### 07A — Make agency tui a Butler client first
+
+Follow the [unified terminal plan](2026-12-17-unified-agency-forge-tui.md) for the shell and launchers. T03–T05 implement the terminal work in 07A–07B. Preserve legacy Forge behavior during this phase. Only T13 switches the default after acceptance.
 
 Modify `src/agency/cli/main.py`, `src/agency/tui/agency_app.py`, `src/agency/tui/base.py` and **B**`server.py`. Create `src/agency/tui/butler_client.py` and `test_channel_tui.py`. This is the first interactive checkpoint and needs no messaging account.
 

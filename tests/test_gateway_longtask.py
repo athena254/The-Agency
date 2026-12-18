@@ -212,6 +212,7 @@ def _admit_pending(
         conversation_id=destination,
         thread_id=thread_id,
         destination_id=destination,
+        installation_id="local",
     )
 
 
@@ -265,6 +266,203 @@ async def test_cancel_rechecks_thread_access(bridge_env) -> None:  # type: ignor
     with pytest.raises(AuthorizationError):
         gateway.cancel(binding, "req-1")
     assert store.get_request("req-1").cancel_requested is False
+
+
+# --------------------------------------------------------------------------- #
+# Cancellation lifecycle: before claim, during work, after completion, restart
+# --------------------------------------------------------------------------- #
+
+
+class CancellingButler:
+    """A worker whose in-flight turn observes a cancellation request.
+
+    It records what status the ledger shows before and after the cancel,
+    then finishes its work anyway: this bridge has no way to stop an
+    already-running turn, so the test can only require that the recorded
+    facts stay truthful.
+    """
+
+    def __init__(self, store: GatewayStore, request_id: str) -> None:
+        self._store = store
+        self._request_id = request_id
+        self.calls = 0
+        self.observed: dict[str, Any] = {}
+        self.agent = Agent(id="worker-1", name="worker", domain="work")
+
+    async def handle_message_turn(
+        self, message: str, sender: str, context: dict[str, Any], **kwargs: Any
+    ) -> _FakeTurn:
+        self.calls += 1
+        before = self._store.status(self._request_id)
+        self._store.request_cancel(self._request_id)
+        during = self._store.status(self._request_id)
+        self.observed = {
+            "before_state": before["state"],
+            "before_cancel": before["cancel_requested"],
+            "during_state": during["state"],
+            "during_cancel": during["cancel_requested"],
+        }
+        return _FakeTurn(f"echo:{message}", "completed", self.agent, "task-1", context["thread_id"])
+
+
+def _standalone_bridge(tmp_path: Path):  # type: ignore[no-untyped-def]
+    """An owner-configured bridge over real SQLite files (no pytest fixture)."""
+    threads = ThreadStore(str(tmp_path / "threads.db"))
+    store = GatewayStore(str(tmp_path / "gateway.db"))
+    butler = EchoButler()
+    gateway = ButlerGateway(store, butler, threads)  # type: ignore[arg-type]
+    workspace = threads.create_workspace("owner-1", "Personal")
+    thread = threads.create_thread("owner-1", workspace.id, "Owner thread")
+    gateway.configure_local_owner("owner-1", thread.id, "local-owner")
+    return gateway, store, threads, thread, butler
+
+
+@pytest.mark.asyncio
+async def test_pre_cancel_refuses_the_claim_and_never_executes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel that lands before the claim always wins: no worker call."""
+    gateway, store, threads, thread, butler = _standalone_bridge(tmp_path)
+
+    # Deterministic race: the cancel lands between the INSERT and the claim.
+    original_admit = store.admit_request
+
+    def admit_then_cancel(**kwargs: Any) -> Any:
+        record, replayed = original_admit(**kwargs)
+        if not replayed:
+            store.request_cancel(record.request_id)
+        return record, replayed
+
+    monkeypatch.setattr(store, "admit_request", admit_then_cancel)
+    try:
+        binding = gateway.resolve("local", "owner-1", "local")
+        receipt = await gateway.admit_turn(
+            binding=binding, **_admit_kwargs(thread.id, "local-owner")
+        )
+        record = store.get_request("req-1")
+    finally:
+        store.close()
+        threads.close()
+
+    assert butler.calls == []  # no execution after pre-cancel
+    assert receipt.state == "cancelled"
+    assert record is not None
+    assert record.state == "cancelled" and record.cancel_requested is True
+
+
+@pytest.mark.asyncio
+async def test_cancel_before_claim_is_durable_and_retry_never_executes(tmp_path: Path) -> None:
+    """Intent survives restart; the dispatcher retry claims nothing."""
+    gateway, store, threads, thread, butler = _standalone_bridge(tmp_path)
+    binding = gateway.resolve("local", "owner-1", "local")
+    _admit_pending(store, thread.id)
+    first_cancel = gateway.cancel(binding, "req-1")
+    assert first_cancel["state"] == "admitted"
+    store.close()
+
+    reopened = GatewayStore(str(tmp_path / "gateway.db"))
+    try:
+        restarted = ButlerGateway(reopened, butler, threads)  # type: ignore[arg-type]
+        binding = restarted.resolve("local", "owner-1", "local")
+        replay = await restarted.admit_turn(
+            binding=binding, **_admit_kwargs(thread.id, "local-owner")
+        )
+        record = reopened.get_request("req-1")
+        again = restarted.cancel(binding, "req-1")
+        pending = restarted.pending_events(binding, "req-1", "local-owner")
+    finally:
+        reopened.close()
+        threads.close()
+
+    assert butler.calls == []  # a pre-cancelled retry never runs
+    assert replay.replayed is True and replay.state == "cancelled"
+    assert record is not None
+    assert record.state == "cancelled" and record.cancel_requested is True
+    assert again["state"] == "cancelled" and again["cancel_requested"] is True
+    assert [event.text for event in pending] == ["Cancellation requested."]  # no duplicate
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_work_is_truthful_and_does_not_stop_the_worker(
+    bridge_env,
+) -> None:  # type: ignore[no-untyped-def]
+    """In-flight status is running; the request is durable; work is not stopped."""
+    gateway, store, thread1, _thread2, _butler = bridge_env
+    binding = gateway.resolve("local", "owner-1", "local")
+    worker = CancellingButler(store, "req-1")
+    gateway._butler = worker  # type: ignore[assignment]
+
+    receipt = await gateway.admit_turn(binding=binding, **_admit_kwargs(thread1.id, "local-owner"))
+
+    assert worker.observed == {
+        "before_state": "running",
+        "before_cancel": False,
+        "during_state": "running",
+        "during_cancel": True,
+    }
+    assert worker.calls == 1
+    # The turn finished before it could be stopped: report that, don't pretend.
+    assert receipt.state == "completed"
+    record = store.get_request("req-1")
+    assert record is not None
+    assert record.state == "completed" and record.cancel_requested is True
+    status = store.status("req-1")
+    assert status["state"] == "completed" and status["cancel_requested"] is True
+
+    replay = await gateway.admit_turn(binding=binding, **_admit_kwargs(thread1.id, "local-owner"))
+    assert replay.replayed is True and worker.calls == 1  # no repeat work
+
+
+@pytest.mark.asyncio
+async def test_completed_request_survives_restart_and_cancel_is_terminal(bridge_env) -> None:  # type: ignore[no-untyped-def]
+    gateway, store, thread1, _thread2, butler = bridge_env
+    binding = gateway.resolve("local", "owner-1", "local")
+    await gateway.admit_turn(binding=binding, **_admit_kwargs(thread1.id, "local-owner"))
+    db_path = store.db_path
+    store.close()
+
+    reopened = GatewayStore(db_path)
+    try:
+        restarted = ButlerGateway(reopened, butler, gateway._threads)  # type: ignore[arg-type]
+        binding = restarted.resolve("local", "owner-1", "local")
+        assert restarted.status(binding, "req-1")["state"] == "completed"
+        result = restarted.cancel(binding, "req-1")
+        assert result["state"] == "completed" and result["cancel_requested"] is False
+        replay = await restarted.admit_turn(
+            binding=binding, **_admit_kwargs(thread1.id, "local-owner")
+        )
+        assert replay.replayed is True and replay.state == "completed"
+        assert len(butler.calls) == 1  # terminal replay never executes again
+    finally:
+        reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_delivery_retry_resumes_without_repeating_work_or_charge(bridge_env) -> None:  # type: ignore[no-untyped-def]
+    gateway, store, thread1, _thread2, butler = bridge_env
+    binding = gateway.resolve("local", "owner-1", "local")
+    await gateway.admit_turn(binding=binding, **_admit_kwargs(thread1.id, "local-owner"))
+
+    assert [
+        event.sequence for event in gateway.pending_events(binding, "req-1", "local-owner")
+    ] == [
+        1,
+        2,
+    ]
+    gateway.acknowledge_delivery(binding, "req-1", "local-owner", 1)
+    retry = gateway.pending_events(binding, "req-1", "local-owner")
+    assert [event.sequence for event in retry] == [2]  # acknowledged events never resend
+    gateway.acknowledge_delivery(binding, "req-1", "local-owner", 2)
+    assert gateway.pending_events(binding, "req-1", "local-owner") == []
+
+    latency = store.status("req-1")["metrics"]["one_turn_latency_s"]
+    assert latency is not None
+    replay = await gateway.admit_turn(binding=binding, **_admit_kwargs(thread1.id, "local-owner"))
+    assert replay.replayed is True and len(butler.calls) == 1  # one execution only
+    metrics = store.status("req-1")["metrics"]
+    assert metrics["repeated_submissions"] == 1  # the retry is counted, not re-run
+    assert metrics["one_turn_latency_s"] == latency  # and never re-charged
+    assert [event.sequence for event in store.events_since("req-1")] == [1, 2]
 
 
 # --------------------------------------------------------------------------- #
@@ -360,6 +558,7 @@ def test_http_status_and_cancel_are_scoped_to_the_bearer(http_env) -> None:  # t
         conversation_id="danny",
         thread_id=body["thread_id"],
         destination_id="danny",
+        installation_id="danny",
     )
     assert _get(client, OWNER_TOKEN, "req-long-2").json()["cancel_requested"] is False
     open_cancel = _cancel(client, OWNER_TOKEN, "req-long-2")

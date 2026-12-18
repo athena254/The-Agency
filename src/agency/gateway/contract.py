@@ -11,11 +11,15 @@ stored authorizations, never from message text or model output.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import Any
 
@@ -29,20 +33,40 @@ __all__ = [
     "TurnMetrics",
     "render_events",
     "status_link",
+    "turn_fingerprint",
 ]
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _PLATFORMS = frozenset({"local", "telegram", "slack", "whatsapp", "discord"})
 _REQUEST_STATES = frozenset(
-    {"admitted", "running", "blocked", "decision_needed", "completed", "failed", "uncertain"}
+    {
+        "admitted",
+        "queued",
+        "running",
+        "blocked",
+        "decision_needed",
+        "completed",
+        "failed",
+        "uncertain",
+        "cancelled",
+    }
 )
 # A cancelled request only records intent while it can still change outcome:
 # terminal work reports its terminal state instead of pretending to cancel.
-_TERMINAL_STATES = frozenset({"completed", "failed", "uncertain"})
+# ``cancelled`` is terminal only when it is certain no worker ever started;
+# once work has run the real outcome is recorded instead.
+_TERMINAL_STATES = frozenset({"completed", "failed", "uncertain", "cancelled"})
 _MAX_EVENT_TEXT = 2000
+_MAX_TASK_TEXT = 65536
 _MAX_EVIDENCE_IDS = 8
 _MAX_STATUS_EVIDENCE_IDS = 32
 _MAX_STATUS_FAILURES = 8
+# A claimed request is owned for this long before another process may treat
+# the row as abandoned. Recovery is terminal (never a re-execution), so a
+# generous bound only delays the truthful uncertain state, never duplicates
+# work; callers may pass a shorter lease explicitly.
+DEFAULT_LEASE_SECONDS = 900.0
+_MAX_LEASE_SECONDS = 86400.0
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS gateway_bindings (
@@ -84,6 +108,10 @@ CREATE TABLE IF NOT EXISTS gateway_requests (
     task_id         TEXT,
     project_id      TEXT NOT NULL DEFAULT '',
     cancel_requested INTEGER NOT NULL DEFAULT 0,
+    installation_id TEXT NOT NULL DEFAULT '',
+    lease_owner     TEXT,
+    lease_expires_at TEXT,
+    attempt         INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL
 );
@@ -122,11 +150,78 @@ CREATE TABLE IF NOT EXISTS gateway_drafts (
     draft_json TEXT NOT NULL,
     sequence   INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS channel_profiles (
+    org         TEXT NOT NULL,
+    id          TEXT NOT NULL,
+    version     INTEGER NOT NULL,
+    tone        TEXT NOT NULL,
+    purpose     TEXT NOT NULL,
+    workspace   TEXT NOT NULL,
+    agents_json TEXT NOT NULL,
+    PRIMARY KEY (org, id, version)
+);
+CREATE TABLE IF NOT EXISTS channel_routes (
+    route_key   TEXT PRIMARY KEY,
+    org         TEXT NOT NULL,
+    profile_id  TEXT NOT NULL,
+    version     INTEGER NOT NULL,
+    owner_id    TEXT NOT NULL,
+    thread_id   TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    active      INTEGER NOT NULL,
+    generation  INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_routes_active_thread
+    ON channel_routes(thread_id) WHERE active = 1;
+CREATE TABLE IF NOT EXISTS channel_destination_coordinates (
+    destination  TEXT PRIMARY KEY,
+    org          TEXT NOT NULL,
+    provider     TEXT NOT NULL,
+    installation TEXT NOT NULL,
+    account      TEXT NOT NULL,
+    chat         TEXT NOT NULL,
+    topic        TEXT NOT NULL,
+    audience     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS channel_workspace_threads (
+    org       TEXT NOT NULL,
+    workspace TEXT NOT NULL,
+    owner_id  TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    PRIMARY KEY (org, workspace, owner_id, thread_id)
+);
+CREATE TABLE IF NOT EXISTS channel_account_proofs (
+    org          TEXT NOT NULL,
+    provider     TEXT NOT NULL,
+    installation TEXT NOT NULL,
+    account_key  TEXT NOT NULL,
+    owner_id     TEXT NOT NULL,
+    approved_by  TEXT NOT NULL,
+    PRIMARY KEY (org, provider, installation, account_key)
+);
+CREATE TABLE IF NOT EXISTS channel_inbox (
+    request_id      TEXT PRIMARY KEY,
+    route_key       TEXT NOT NULL,
+    generation      INTEGER NOT NULL,
+    profile_version INTEGER NOT NULL,
+    event_key       TEXT NOT NULL,
+    task_text       TEXT NOT NULL,
+    deadline        TEXT NOT NULL,
+    state           TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
 """
 
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _lease_deadline(lease_seconds: float) -> str:
+    if type(lease_seconds) not in (int, float) or not 0 < lease_seconds <= _MAX_LEASE_SECONDS:
+        raise ValueError("lease_seconds out of range")
+    return (datetime.now(UTC) + timedelta(seconds=lease_seconds)).isoformat()
 
 
 def _require_id(value: str, name: str) -> str:
@@ -211,6 +306,10 @@ class RequestRecord:
     created_at: str
     updated_at: str
     cancel_requested: bool = False
+    installation_id: str = ""
+    lease_owner: str | None = None
+    lease_expires_at: str | None = None
+    attempt: int = 0
 
 
 @dataclass(frozen=True)
@@ -245,6 +344,16 @@ def status_link(request_id: str) -> str:
     return f"gateway://request/{_require_id(request_id, 'request_id')}"
 
 
+def turn_fingerprint(owner_id: str, thread_id: str, message: str) -> str:
+    """Content fingerprint for one owner turn (the gateway dedupe key).
+
+    Every entry that shares an admission ledger must compute this identically
+    for the same turn: a repeated request ID with a different fingerprint is a
+    conflict, never a second job.
+    """
+    return hashlib.sha256(f"{owner_id}\n{thread_id}\n{message}".encode()).hexdigest()
+
+
 def render_events(events: list[ProgressEvent], *, limit: int = 20, max_chars: int = 2000) -> str:
     """Bounded adapter rendering: no traces, no unbounded private output."""
     if not 1 <= limit <= 50 or not 100 <= max_chars <= 10000:
@@ -258,6 +367,9 @@ class GatewayStore:
 
     def __init__(self, db_path: str) -> None:
         self._db_path = db_path
+        # Threads may share this store's single connection; one write unit at
+        # a time keeps transactions from interleaving (RLock: nested writes).
+        self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
@@ -275,11 +387,60 @@ class GatewayStore:
                 "ALTER TABLE gateway_requests ADD COLUMN"
                 " cancel_requested INTEGER NOT NULL DEFAULT 0"
             )
+        if "installation_id" not in columns:
+            # Old rows keep ``''``: their installation was never verified, so
+            # they stay preserved but cannot be claimed by any installation.
+            self._conn.execute(
+                "ALTER TABLE gateway_requests ADD COLUMN installation_id TEXT NOT NULL DEFAULT ''"
+            )
+        if "lease_owner" not in columns:
+            self._conn.execute("ALTER TABLE gateway_requests ADD COLUMN lease_owner TEXT")
+        if "lease_expires_at" not in columns:
+            self._conn.execute("ALTER TABLE gateway_requests ADD COLUMN lease_expires_at TEXT")
+        if "attempt" not in columns:
+            self._conn.execute(
+                "ALTER TABLE gateway_requests ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0"
+            )
         self._conn.commit()
 
     @property
     def db_path(self) -> str:
         return self._db_path
+
+    @property
+    def connection(self) -> sqlite3.Connection:
+        """The store's connection, for same-package modules sharing this schema."""
+        return self._connection()
+
+    @contextmanager
+    def _write(self) -> Iterator[sqlite3.Connection]:
+        """One write unit: a transaction at top level, a savepoint when nested.
+
+        Composes the existing write methods into a caller-owned transaction
+        without letting an inner ``with conn`` commit it early. The store lock
+        serializes threads sharing the single connection.
+        """
+        with self._lock:
+            conn = self._connection()
+            if conn.in_transaction:
+                conn.execute("SAVEPOINT gateway_write")
+                try:
+                    yield conn
+                except BaseException:
+                    conn.execute("ROLLBACK TO gateway_write")
+                    conn.execute("RELEASE gateway_write")
+                    raise
+                else:
+                    conn.execute("RELEASE gateway_write")
+            else:
+                with conn:
+                    yield conn
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """One transaction spanning several tables; nested store writes savepoint."""
+        with self._write() as conn:
+            yield conn
 
     def close(self) -> None:
         if self._conn is not None:
@@ -304,8 +465,7 @@ class GatewayStore:
         account = _require_id(account_id, "account_id")
         installation = _require_id(installation_id, "installation_id")
         now = _now()
-        conn = self._connection()
-        with conn:
+        with self._write() as conn:
             conn.execute(
                 "UPDATE gateway_bindings SET active = 0, revoked_at = ?"
                 " WHERE platform = ? AND account_id = ? AND installation_id = ? AND active = 1",
@@ -372,8 +532,7 @@ class GatewayStore:
     def grant_thread_access(
         self, owner_id: str, thread_id: str, principal_id: str, *, write: bool = False
     ) -> None:
-        conn = self._connection()
-        with conn:
+        with self._write() as conn:
             conn.execute(
                 "INSERT INTO gateway_thread_access"
                 " (owner_id, thread_id, principal_id, can_read, can_write)"
@@ -413,8 +572,7 @@ class GatewayStore:
     ) -> None:
         if audience not in {"private", "shared"}:
             raise ValueError("audience must be private or shared")
-        conn = self._connection()
-        with conn:
+        with self._write() as conn:
             conn.execute(
                 "INSERT INTO gateway_thread_destinations"
                 " (owner_id, thread_id, platform, destination_id, audience)"
@@ -488,11 +646,15 @@ class GatewayStore:
         thread_id: str,
         destination_id: str,
         project_id: str = "",
+        installation_id: str = "",
     ) -> tuple[RequestRecord, bool]:
         """Insert one request or return the existing one (replay-safe).
 
         A repeated request ID with a different fingerprint is a conflict, not
         a second job. Callers derive the ID from the native message/update ID.
+        The dedup key includes the verified installation, so two bots that
+        share an owner, account, thread and native update never share a
+        receipt; an unattributed legacy row (``''``) is denied, not guessed.
         """
         request = _require_id(request_id, "request_id")
         digest = _require_id(fingerprint, "fingerprint")
@@ -503,6 +665,9 @@ class GatewayStore:
         thread = _require_id(thread_id, "thread_id")
         destination = _require_id(destination_id, "destination_id")
         project = "" if project_id == "" else _require_id(project_id, "project_id")
+        installation = (
+            "" if installation_id == "" else _require_id(installation_id, "installation_id")
+        )
         now = _now()
         conn = self._connection()
         with conn:
@@ -510,31 +675,23 @@ class GatewayStore:
                 "SELECT * FROM gateway_requests WHERE request_id = ?", (request,)
             ).fetchone()
             if row is not None:
-                record = self._record(row)
-                # The dedup key is scoped to the verified principal,
-                # channel and thread: a request ID presented under a
-                # different owner/platform/sender/thread/destination is
-                # not this caller's receipt (no existence oracle, no
-                # replay of another scope's events), whatever fingerprint
-                # the caller forged alongside it.
-                scoped = (
-                    record.owner_id == owner
-                    and record.platform == platform
-                    and record.sender_id == sender
-                    and record.conversation_id == conversation
-                    and record.thread_id == thread
-                    and record.destination == destination
+                return self._replay_scoped(
+                    self._record(row),
+                    digest=digest,
+                    owner_id=owner,
+                    platform=platform,
+                    sender_id=sender,
+                    conversation_id=conversation,
+                    thread_id=thread,
+                    destination_id=destination,
+                    installation_id=installation,
                 )
-                if not scoped:
-                    raise AuthorizationError("not_found")
-                if record.fingerprint != digest:
-                    raise AuthorizationError("conflict")
-                return record, True
             conn.execute(
                 "INSERT INTO gateway_requests"
                 " (request_id, fingerprint, owner_id, platform, sender_id, conversation_id,"
-                "  thread_id, destination, state, task_id, project_id, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'admitted', NULL, ?, ?, ?)",
+                "  thread_id, destination, state, task_id, project_id, installation_id,"
+                "  created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'admitted', NULL, ?, ?, ?, ?)",
                 (
                     request,
                     digest,
@@ -545,10 +702,159 @@ class GatewayStore:
                     thread,
                     destination,
                     project,
+                    installation,
                     now,
                     now,
                 ),
             )
+        fresh = self.get_request(request)
+        assert fresh is not None
+        return fresh, False
+
+    @staticmethod
+    def _replay_scoped(
+        record: RequestRecord,
+        *,
+        digest: str,
+        owner_id: str,
+        platform: str,
+        sender_id: str,
+        conversation_id: str,
+        thread_id: str,
+        destination_id: str,
+        installation_id: str,
+    ) -> tuple[RequestRecord, bool]:
+        """The original receipt, only for the same verified scope and content.
+
+        The dedup key is scoped to the verified principal, installation,
+        channel and thread: a request ID presented under a different
+        owner/platform/sender/installation/thread/destination is not this
+        caller's receipt (no existence oracle, no replay of another scope's
+        events), whatever fingerprint the caller forged alongside it.
+        """
+        scoped = (
+            record.owner_id == owner_id
+            and record.platform == platform
+            and record.sender_id == sender_id
+            and record.conversation_id == conversation_id
+            and record.thread_id == thread_id
+            and record.destination == destination_id
+            and record.installation_id == installation_id
+        )
+        if not scoped:
+            raise AuthorizationError("not_found")
+        if record.fingerprint != digest:
+            raise AuthorizationError("conflict")
+        return record, True
+
+    def admit_inbox_request(
+        self,
+        *,
+        request_id: str,
+        fingerprint: str,
+        owner_id: str,
+        platform: str,
+        sender_id: str,
+        conversation_id: str,
+        thread_id: str,
+        destination_id: str,
+        installation_id: str,
+        route_key: str,
+        generation: int,
+        profile_version: int,
+        event_key: str,
+        task_text: str,
+        deadline: str,
+        project_id: str = "",
+    ) -> tuple[RequestRecord, bool]:
+        """Atomically record one channel request, its acknowledgement and inbox row.
+
+        All three rows commit together or not at all. The inbox row is unique
+        per request ID and keeps the resolved route identity, the provider
+        event, the protected task text, the deadline and the state. Replaying
+        the same request key with the same content fingerprint returns the
+        original record; changed content is a conflict; another scope is
+        indistinguishable from an unknown request.
+        """
+        request = _require_id(request_id, "request_id")
+        digest = _require_id(fingerprint, "fingerprint")
+        owner = _require_id(owner_id, "owner_id")
+        platform = _require_platform(platform)
+        sender = _require_id(sender_id, "sender_id")
+        conversation = _require_id(conversation_id, "conversation_id")
+        thread = _require_id(thread_id, "thread_id")
+        destination = _require_id(destination_id, "destination_id")
+        installation = _require_id(installation_id, "installation_id")
+        route = _require_id(route_key, "route_key")
+        event = _require_id(event_key, "event_key")
+        if type(generation) is not int or generation < 0:
+            raise ValueError("generation must be a non-negative int.")
+        if type(profile_version) is not int or profile_version < 1:
+            raise ValueError("profile_version must be a positive int.")
+        task = _require_text(task_text, "task_text", _MAX_TASK_TEXT)
+        # The deadline is a stored fact for later workers, never parsed text.
+        expires = _require_text(deadline, "deadline", 64)
+        project = "" if project_id == "" else _require_id(project_id, "project_id")
+        scope = {
+            "digest": digest,
+            "owner_id": owner,
+            "platform": platform,
+            "sender_id": sender,
+            "conversation_id": conversation,
+            "thread_id": thread,
+            "destination_id": destination,
+            "installation_id": installation,
+        }
+        now = _now()
+        try:
+            with self._write() as conn:
+                row = conn.execute(
+                    "SELECT * FROM gateway_requests WHERE request_id = ?", (request,)
+                ).fetchone()
+                if row is not None:
+                    return self._replay_scoped(self._record(row), **scope)
+                conn.execute(
+                    "INSERT INTO gateway_requests"
+                    " (request_id, fingerprint, owner_id, platform, sender_id, conversation_id,"
+                    "  thread_id, destination, state, task_id, project_id, installation_id,"
+                    "  created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'admitted', NULL, ?, ?, ?, ?)",
+                    (
+                        request,
+                        digest,
+                        owner,
+                        platform,
+                        sender,
+                        conversation,
+                        thread,
+                        destination,
+                        project,
+                        installation,
+                        now,
+                        now,
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO gateway_events"
+                    " (request_id, sequence, kind, text, published, task_id, evidence_ids,"
+                    "  created_at)"
+                    " VALUES (?, 1, ?, 'Request admitted.', 1, NULL, '[]', ?)",
+                    (request, EventKind.ACKNOWLEDGED.value, now),
+                )
+                conn.execute(
+                    "INSERT INTO channel_inbox"
+                    " (request_id, route_key, generation, profile_version, event_key, task_text,"
+                    "  deadline, state, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, 'admitted', ?, ?)",
+                    (request, route, generation, profile_version, event, task, expires, now, now),
+                )
+        except sqlite3.IntegrityError:
+            # Another connection won the same key between read and insert:
+            # replay against the winner instead of surfacing a storage error.
+            existing = self.get_request(request)
+            if existing is None:
+                raise
+            return self._replay_scoped(existing, **scope)
         fresh = self.get_request(request)
         assert fresh is not None
         return fresh, False
@@ -575,18 +881,138 @@ class GatewayStore:
     ) -> RequestRecord:
         if state not in _REQUEST_STATES:
             raise ValueError("unknown request state")
+        request = _require_id(request_id, "request_id")
+        now = _now()
+        assignments = "state = ?, task_id = COALESCE(?, task_id), updated_at = ?"
+        params: list[Any] = [state, task_id, now]
+        if state != "running":
+            # A settled request is no longer owned by a claimer: clear the
+            # lease so crash recovery never touches a terminal or queued row.
+            assignments += ", lease_owner = NULL, lease_expires_at = NULL"
+        with self._write() as conn:
+            cursor = conn.execute(
+                f"UPDATE gateway_requests SET {assignments} WHERE request_id = ?",
+                (*params, request),
+            )
+            if cursor.rowcount:
+                # The inbox is the same request's intake record: keep its
+                # state truthful instead of leaving a stale admission value.
+                conn.execute(
+                    "UPDATE channel_inbox SET state = ?, updated_at = ? WHERE request_id = ?",
+                    (state, now, request),
+                )
+        if cursor.rowcount == 0:
+            raise AuthorizationError("not_found")
+        record = self.get_request(request)
+        assert record is not None
+        return record
+
+    def claim_request(
+        self,
+        request_id: str,
+        *,
+        lease_owner: str,
+        lease_seconds: float = DEFAULT_LEASE_SECONDS,
+    ) -> RequestRecord | None:
+        """Atomically claim one admitted request for execution under a lease.
+
+        Returns the claimed record (state ``running``, lease stamped) or
+        ``None`` when the claim lost: the request is not admitted any more, or
+        a cancellation landed first. The flag check and the state write are
+        one conditional UPDATE, so a worker that loses the claim must not
+        execute. The lease is the only evidence of a live owner after a
+        crash; :meth:`recover_expired_lease` is its counterpart.
+        """
+        request = _require_id(request_id, "request_id")
+        owner = _require_id(lease_owner, "lease_owner")
+        expires = _lease_deadline(lease_seconds)
         conn = self._connection()
         with conn:
             cursor = conn.execute(
-                "UPDATE gateway_requests SET state = ?,"
-                " task_id = COALESCE(?, task_id), updated_at = ? WHERE request_id = ?",
-                (state, task_id, _now(), _require_id(request_id, "request_id")),
+                "UPDATE gateway_requests SET state = 'running', lease_owner = ?,"
+                " lease_expires_at = ?, attempt = attempt + 1, updated_at = ?"
+                " WHERE request_id = ? AND state = 'admitted' AND cancel_requested = 0",
+                (owner, expires, _now(), request),
             )
-        if cursor.rowcount == 0:
-            raise AuthorizationError("not_found")
-        record = self.get_request(request_id)
-        assert record is not None
-        return record
+        if cursor.rowcount != 1:
+            return None
+        return self.get_request(request)
+
+    def recover_expired_lease(self, request_id: str) -> bool:
+        """Finalize one running request whose claim lease expired.
+
+        Crash recovery, never retry: the gateway cannot prove whether the
+        dead worker submitted anything, so re-executing could duplicate work
+        and charges. The row becomes a terminal, audited ``uncertain`` (task
+        evidence preserved, no rewrite of anything terminal); an operator
+        reviews it. Returns True only when this call did the recovery, so
+        concurrent callers recover exactly once.
+        """
+        request = _require_id(request_id, "request_id")
+        now = _now()
+        with self._write() as conn:
+            row = conn.execute(
+                "SELECT state, lease_expires_at FROM gateway_requests WHERE request_id = ?",
+                (request,),
+            ).fetchone()
+            if (
+                row is None
+                or row["state"] != "running"
+                or row["lease_expires_at"] is None
+                or str(row["lease_expires_at"]) > now
+            ):
+                return False
+            cursor = conn.execute(
+                "UPDATE gateway_requests SET state = 'uncertain', lease_owner = NULL,"
+                " lease_expires_at = NULL, updated_at = ?"
+                " WHERE request_id = ? AND state = 'running' AND lease_expires_at = ?",
+                (now, request, row["lease_expires_at"]),
+            )
+            if cursor.rowcount != 1:
+                return False
+            # The audit row commits with the state change: a recovered
+            # request is never terminal without its recorded reason.
+            self._insert_event(
+                conn,
+                request,
+                kind=EventKind.UNCERTAIN,
+                text="Claim lease expired with no live owner; the outcome is uncertain.",
+                # Fail closed: no human approved this fact for a shared
+                # audience, so it stays in the owner's private scope.
+                published=False,
+                task_id=None,
+                evidence_ids=(),
+            )
+            conn.execute(
+                "UPDATE channel_inbox SET state = 'uncertain', updated_at = ? WHERE request_id = ?",
+                (now, request),
+            )
+        return True
+
+    def recover_expired_requests(self, limit: int = 20) -> list[str]:
+        """Bounded sweep: recover at most ``limit`` abandoned running rows.
+
+        Returns the request IDs this call actually recovered. Rows without a
+        lease are left alone: they belong to an older claim or to the channel
+        inbox lifecycle, which reconciles them from its own lease.
+        """
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit out of range")
+        rows = (
+            self._connection()
+            .execute(
+                "SELECT request_id FROM gateway_requests"
+                " WHERE state = 'running' AND lease_expires_at IS NOT NULL"
+                " AND lease_expires_at <= ? ORDER BY lease_expires_at LIMIT ?",
+                (_now(), limit),
+            )
+            .fetchall()
+        )
+        return [
+            str(row["request_id"])
+            for row in rows
+            if self.recover_expired_lease(str(row["request_id"]))
+        ]
 
     def list_owner_requests(self, owner_id: str, limit: int = 20) -> list[RequestRecord]:
         if not 1 <= limit <= 100:
@@ -610,12 +1036,13 @@ class GatewayStore:
         Terminal requests report their terminal state unchanged.
         """
         request = _require_id(request_id, "request_id")
+        placeholders = ", ".join("?" for _ in _TERMINAL_STATES)
         conn = self._connection()
         with conn:
             cursor = conn.execute(
                 "UPDATE gateway_requests SET cancel_requested = 1, updated_at = ?"
                 " WHERE request_id = ? AND cancel_requested = 0"
-                " AND state NOT IN (?, ?, ?)",
+                f" AND state NOT IN ({placeholders})",
                 (_now(), request, *_TERMINAL_STATES),
             )
         if cursor.rowcount == 1:
@@ -650,7 +1077,7 @@ class GatewayStore:
         evidence = tuple(_require_id(value, "evidence_id") for value in evidence_ids)
         if len(evidence) > _MAX_EVIDENCE_IDS:
             raise ValueError("too many evidence IDs")
-        now = _now()
+        body = _require_text(text, "text", _MAX_EVENT_TEXT)
         conn = self._connection()
         with conn:
             if (
@@ -660,36 +1087,51 @@ class GatewayStore:
                 is None
             ):
                 raise AuthorizationError("not_found")
-            row = conn.execute(
-                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM gateway_events WHERE request_id = ?",
-                (request,),
-            ).fetchone()
-            sequence = int(row[0])
-            conn.execute(
-                "INSERT INTO gateway_events"
-                " (request_id, sequence, kind, text, published, task_id, evidence_ids, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    request,
-                    sequence,
-                    kind.value,
-                    _require_text(text, "text", _MAX_EVENT_TEXT),
-                    int(published),
-                    task_id,
-                    json.dumps(evidence),
-                    now,
-                ),
+            return self._insert_event(
+                conn,
+                request,
+                kind=kind,
+                text=body,
+                published=published,
+                task_id=task_id,
+                evidence_ids=evidence,
             )
-        return ProgressEvent(
-            request,
-            sequence,
-            kind,
-            text.strip()[:_MAX_EVENT_TEXT],
-            published,
-            task_id,
-            evidence,
-            now,
+
+    def _insert_event(
+        self,
+        conn: sqlite3.Connection,
+        request: str,
+        *,
+        kind: EventKind,
+        text: str,
+        published: bool,
+        task_id: str | None,
+        evidence_ids: tuple[str, ...],
+    ) -> ProgressEvent:
+        """Insert one sequenced event on the caller's transaction."""
+        now = _now()
+        row = conn.execute(
+            "SELECT COALESCE(MAX(sequence), 0) + 1 FROM gateway_events WHERE request_id = ?",
+            (request,),
+        ).fetchone()
+        sequence = int(row[0])
+        body = text.strip()[:_MAX_EVENT_TEXT]
+        conn.execute(
+            "INSERT INTO gateway_events"
+            " (request_id, sequence, kind, text, published, task_id, evidence_ids, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                request,
+                sequence,
+                kind.value,
+                body,
+                int(published),
+                task_id,
+                json.dumps(evidence_ids),
+                now,
+            ),
         )
+        return ProgressEvent(request, sequence, kind, body, published, task_id, evidence_ids, now)
 
     def events_since(
         self, request_id: str, after_sequence: int = 0, *, shared: bool = False

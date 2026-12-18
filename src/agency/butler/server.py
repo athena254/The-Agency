@@ -45,10 +45,19 @@ from agency.api.authority import (
 from agency.butler.commands import ThreadCommands
 from agency.butler.config import ButlerConfig, resolve_butler_llm_config
 from agency.butler.service import ButlerService
-from agency.gateway.contract import AuthorizationError
+from agency.gateway.channel_ingress import (
+    ChannelRequestPayload,
+    InstallationAuthError,
+    InstallationCredential,
+    InstallationRegistry,
+    intake_channel_request,
+    read_channel_request,
+)
+from agency.gateway.channel_jobs import ChannelJobConsumer
+from agency.gateway.contract import AuthorizationError, GatewayStore
 from agency.kernel.task_store import TaskStore
 from agency.kernel.tasks import TaskManager
-from agency.orchestrator import AgencyOrchestrator
+from agency.orchestrator import AgencyOrchestrator, service_tool_config
 
 
 def _database_path(env_var: str, default: str) -> str:
@@ -228,6 +237,18 @@ class TaskCancelResponse(BaseModel):
     state: str
     task_id: str | None = None
     cancel_requested: bool
+
+
+class ChannelRequestResponse(BaseModel):
+    """Receipt for one durably admitted channel request (opaque reference only)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str
+    status_link: str
+    state: str
+    thread_id: str
+    replayed: bool
 
 
 class AgentResponse(BaseModel):
@@ -430,6 +451,46 @@ def _gateway_http_error(exc: AuthorizationError) -> HTTPException:
     return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Gateway admission denied.")
 
 
+def _channel_credential(request: Request) -> InstallationCredential:
+    """Authenticate the dedicated installation credential, never an owner token."""
+    registry = getattr(request.app.state, "channel_installation_registry", None)
+    if not isinstance(registry, InstallationRegistry):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Channel ingress is not initialised.",
+        )
+    try:
+        return registry.authenticate(request.headers.get("authorization"))
+    except InstallationAuthError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing installation credential.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from None
+
+
+def _channel_context(request: Request) -> tuple[GatewayStore, bytes]:
+    """The gateway ledger and key secret the private ingress writes through."""
+    store = getattr(request.app.state, "butler_gateway_store", None)
+    secret = getattr(request.app.state, "channel_secret", None)
+    if not isinstance(store, GatewayStore) or not isinstance(secret, bytes) or not secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Channel ingress is not initialised.",
+        )
+    return store, secret
+
+
+def _channel_http_error(exc: AuthorizationError) -> HTTPException:
+    """Map intake refusals: every denied binding is one indistinguishable 403."""
+    if exc.code == "conflict":
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Channel request conflicts with an earlier submission.",
+        )
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Channel admission denied.")
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Build the orchestrator + ButlerService on startup; stop them on shutdown."""
@@ -456,12 +517,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     .strip()
                     .lower()
                     in {"1", "true", "yes", "on"},
-                    "tools_enable_optin_external": os.environ.get(
-                        "AGENCY_TOOLS_ENABLE_OPTIN_EXTERNAL", ""
-                    )
-                    .strip()
-                    .lower()
-                    in {"1", "true", "yes", "on"},
+                    **service_tool_config(),
                 },
             )
             application.state.orchestrator = orchestrator
@@ -489,6 +545,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             is_prompt_published=governed_prompts.is_published,
             prompt_resolver=governed_prompts,
         )
+        if isinstance(orchestrator, AgencyOrchestrator):
+            orchestrator.attach_tool_factory(governed_factory)
         llm = _build_llm_callable(config)
         service = ButlerService(
             config=config,
@@ -576,9 +634,32 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         # Server-owned queue consumer: chat turns flow through the shared
         # dispatcher (library ButlerService callers stay inline).
         await orchestrator.start_dispatcher()
+    # One supervised channel-job consumer in the private Butler lifespan:
+    # only when the channel ingress (store + key secret) is configured AND
+    # the dispatcher above is actually consuming the queue. It claims inbox
+    # rows atomically and runs each once through the dispatcher - never as
+    # a fire-and-forget HTTP background task.
+    channel_consumer: ChannelJobConsumer | None = None
+    channel_store = getattr(application.state, "butler_gateway_store", None)
+    channel_secret = getattr(application.state, "channel_secret", None)
+    if (
+        isinstance(channel_store, GatewayStore)
+        and isinstance(channel_secret, bytes)
+        and channel_secret
+        and getattr(getattr(service, "orchestrator", None), "has_dispatcher", False)
+    ):
+        channel_consumer = ChannelJobConsumer(channel_store, service)
+        await channel_consumer.start()
+        application.state.channel_job_consumer = channel_consumer
     try:
         yield
     finally:
+        if channel_consumer is not None:
+            try:
+                await channel_consumer.stop()
+            except Exception:
+                log.exception("butler.channel_consumer_stop_failed")
+            application.state.channel_job_consumer = None
         try:
             await service.stop()
         except Exception:
@@ -632,6 +713,12 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
     # Owner-issued bearer tokens (agency.api.auth). ``None`` keeps /v1/message
     # at 503 — the default-deny posture is unchanged.
     application.state.token_registry = TokenRegistry.from_env()
+    # Dedicated channel installation credentials and the ingress key secret.
+    # Both unset by default, so the private channel routes stay 503 until an
+    # operator provisions them; they are never owner bearer tokens.
+    application.state.channel_installation_registry = InstallationRegistry.from_env()
+    _channel_secret = os.environ.get("BUTLER_CHANNEL_SECRET", "").strip()
+    application.state.channel_secret = _channel_secret.encode() if _channel_secret else None
     application.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -672,6 +759,17 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             getattr(application.state, "token_registry", None) is not None
             and request.headers.get("authorization") is not None
         )
+        # Private channel ingress: a dedicated installation credential (never
+        # an owner bearer) authenticates at the route; off unless configured.
+        is_channel_route = (path == "/v1/channel/requests" and request.method == "POST") or (
+            path.startswith("/v1/channel/requests/") and request.method == "GET"
+        )
+        if (
+            is_channel_route
+            and getattr(application.state, "channel_installation_registry", None) is not None
+            and request.headers.get("authorization") is not None
+        ):
+            return await call_next(request)
         # Caller-scoped task status/cancel over the gateway receipt ledger:
         # bearer-only (no grant scope exists for these routes yet).
         is_request_route = path.startswith("/v1/requests/") and (
@@ -827,6 +925,72 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
         except AuthorizationError as exc:
             raise _gateway_http_error(exc) from None
         return TaskCancelResponse(**result)
+
+    @application.post(
+        "/v1/channel/requests",
+        response_model=ChannelRequestResponse,
+        status_code=status.HTTP_202_ACCEPTED,
+        tags=["channel"],
+        summary="Admit a verified channel request",
+    )
+    async def post_channel_request(
+        payload: ChannelRequestPayload,
+        request: Request,
+        credential: Annotated[InstallationCredential, Depends(_channel_credential)],
+    ) -> ChannelRequestResponse:
+        """Trusted-connector intake: route and principal are resolved server-side.
+
+        The connector supplies only provider-verified fields; the installation
+        and org come from its credential, and the owner, thread and destination
+        from the operator-bound route. It never calls the local self-binding
+        handler, never grants access and never accepts an owner override.
+        """
+        service = _get_service(request)
+        if len(payload.text) > service.config.max_message_length:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"message exceeds {service.config.max_message_length} chars.",
+            )
+        store, secret = _channel_context(request)
+        try:
+            receipt = intake_channel_request(
+                store, secret=secret, credential=credential, payload=payload
+            )
+        except AuthorizationError as exc:
+            raise _channel_http_error(exc) from None
+        log.info(
+            "butler.channel.request",
+            provider=credential.provider,
+            installation=credential.installation,
+            request_id=receipt.request_id,
+            replayed=receipt.replayed,
+        )
+        return ChannelRequestResponse(
+            request_id=receipt.request_id,
+            status_link=receipt.status_link,
+            state=receipt.state,
+            thread_id=receipt.thread_id,
+            replayed=receipt.replayed,
+        )
+
+    @application.get(
+        "/v1/channel/requests/{request_id}",
+        tags=["channel"],
+        summary="Channel request status",
+    )
+    async def get_channel_request(
+        request: Request,
+        request_id: str,
+        credential: Annotated[InstallationCredential, Depends(_channel_credential)],
+    ) -> dict[str, Any]:
+        """Status inside the presenting installation's scope; foreign is 404."""
+        store, _secret = _channel_context(request)
+        try:
+            return read_channel_request(store, credential=credential, request_id=request_id)
+        except AuthorizationError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Request not found."
+            ) from None
 
     @application.get(
         "/v1/agents",

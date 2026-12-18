@@ -322,6 +322,7 @@ def _admit_record(store: GatewayStore, request_id: str) -> None:
         conversation_id="local-owner",
         thread_id="thread-1",
         destination_id="local-owner",
+        installation_id="local",
     )
 
 

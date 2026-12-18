@@ -55,6 +55,14 @@ from agency.agents.factory_coding import (
 from agency.butler.service import ButlerService
 from agency.butler.threads import ThreadStore
 from agency.factory.coding_models import CodingBinding, CodingEdit, FactoryCodingRequest
+from agency.gateway.contract import (
+    DEFAULT_LEASE_SECONDS,
+    AuthorizationError,
+    EventKind,
+    GatewayStore,
+    RequestRecord,
+    turn_fingerprint,
+)
 from agency.kernel.audit import AuditEntry, BetaAuditLog
 from agency.llm.adapter import LLMAdapter
 from agency.llm.config import LLMConfig
@@ -110,6 +118,35 @@ _DENIAL_RESPONSES = {
     "media": "This request uses a format that is not supported and was not run.",
     "audit": "A required record could not be saved, so this request was not completed.",
     "store": "The pilot store is unavailable, so this request was not completed.",
+}
+
+# Owner admission state -> shared gateway request state (and back for replay).
+_GATEWAY_STATE = {
+    "ADMITTED": "admitted",
+    "RUNNING": "running",
+    "COMPLETED": "completed",
+    "FAILED": "failed",
+    "DENIED": "failed",
+    "CANCELLED": "cancelled",
+    "UNCERTAIN": "uncertain",
+}
+_GATEWAY_VIEW_STATE = {
+    "admitted": "ADMITTED",
+    "queued": "ADMITTED",
+    "running": "RUNNING",
+    "blocked": "FAILED",
+    "decision_needed": "RUNNING",
+    "completed": "COMPLETED",
+    "failed": "FAILED",
+    "uncertain": "UNCERTAIN",
+    "cancelled": "CANCELLED",
+}
+# The event kind a settled owner outcome publishes on the shared ledger.
+_GATEWAY_EVENT = {
+    "completed": EventKind.RESULT,
+    "failed": EventKind.BLOCKED,
+    "uncertain": EventKind.UNCERTAIN,
+    "cancelled": EventKind.UNCERTAIN,
 }
 
 
@@ -236,6 +273,11 @@ class OwnerPilotService:
         self._last_execution_task: asyncio.Task[BaseException | None] | None = None
         self._last_lease: RequestLease | None = None
         self._operations: set[asyncio.Task[Any]] = set()
+        # Optional shared admission ledger (gateway.db). When attached, every
+        # owner turn is admitted there first, so Pilot and the authenticated
+        # HTTP/Telegram entries dedupe on one request record.
+        self._gateway_store: GatewayStore | None = None
+        self._gateway_turns: dict[str, str] = {}
 
     # Compatibility views for existing callers/tests that read the most
     # recent execution/lease; the service itself tracks them per task.
@@ -318,6 +360,164 @@ class OwnerPilotService:
         if self._workspace_id and self._workspace_id != workspace:
             raise PilotError("forbidden")
         self._workspace_id = workspace
+
+    def attach_gateway(self, store: GatewayStore) -> None:
+        """Admit owner turns through the one shared gateway ledger.
+
+        The gateway ledger (``gateway.db``) is the admission authority shared
+        with the authenticated HTTP and Telegram entries; the owner store
+        keeps the execution record (budget lease, grant, verification). Must
+        be attached before the service starts.
+        """
+        if type(store) is not GatewayStore:
+            raise PilotError("invalid_request")
+        if self._ready or self._closed:
+            raise PilotError("disabled")
+        self._gateway_store = store
+
+    def _gateway_admit(
+        self, principal: OwnerPrincipal, values: dict[str, Any]
+    ) -> tuple[RequestRecord | None, bool]:
+        """Admit and claim one turn in the shared ledger.
+
+        Returns the gateway record (or ``None`` when no ledger is attached)
+        and whether this entry owns the execution. The local owner binding is
+        provisioned exactly as the authenticated HTTP entry does it
+        (platform/account/installation/destination = the verified owner), so
+        both entries resolve the same request record for the same ID.
+        """
+        store = self._gateway_store
+        if store is None:
+            return None, True
+        owner, thread_id = principal.owner_id, values["thread_id"]
+        try:
+            self._butler.thread_store.get_thread(owner, thread_id)
+        except KeyError:
+            raise PilotError("not_found") from None
+        store.bind_account(owner, "local", owner, owner)
+        store.grant_thread_access(owner, thread_id, owner, write=True)
+        store.allow_destination(owner, thread_id, "local", owner)
+        store.authorize_thread(
+            owner_id=owner,
+            thread_id=thread_id,
+            principal_id=owner,
+            platform="local",
+            destination_id=owner,
+            write=True,
+        )
+        try:
+            record, replayed = store.admit_request(
+                request_id=values["request_id"],
+                fingerprint=turn_fingerprint(owner, thread_id, values["message"]),
+                owner_id=owner,
+                platform="local",
+                sender_id=owner,
+                conversation_id=owner,
+                thread_id=thread_id,
+                destination_id=owner,
+                installation_id=owner,
+            )
+        except AuthorizationError as exc:
+            raise PilotError("conflict" if exc.code == "conflict" else "not_found") from None
+        if replayed:
+            return record, False
+        claimed = store.claim_request(
+            record.request_id,
+            lease_owner=f"admission:{uuid4().hex}",
+            lease_seconds=DEFAULT_LEASE_SECONDS,
+        )
+        if claimed is None:
+            # A cancellation (or another writer) won the claim: never execute.
+            current = store.get_request(record.request_id)
+            assert current is not None
+            if current.cancel_requested and current.state == "admitted":
+                current = store.update_request(record.request_id, state="cancelled")
+            return current, False
+        store.append_event(
+            record.request_id,
+            kind=EventKind.ACKNOWLEDGED,
+            text="Request admitted.",
+            published=True,
+        )
+        return claimed, True
+
+    def _gateway_view(self, record: RequestRecord) -> OwnerTaskView:
+        """A replay receipt for a request admitted by another private entry."""
+        store = self._gateway_store
+        # A crashed owner leaves the shared row running past its lease:
+        # finalize it honestly (audited uncertain) instead of reporting a
+        # forever-running receipt. A live claim is left untouched.
+        if (
+            store is not None
+            and record.state == "running"
+            and store.recover_expired_lease(record.request_id)
+        ):
+            record = store.get_request(record.request_id) or record
+        if record.task_id is None:
+            if record.state == "uncertain":
+                raise PilotError("uncertainty", uncertain=True)
+            # Still owned elsewhere with no settled owner task: nothing to
+            # report on this surface, and never a second execution.
+            raise PilotError("conflict")
+        events = store.events_since(record.request_id) if store is not None else []
+        response = next(
+            (
+                event.text
+                for event in reversed(events)
+                if event.kind in (EventKind.RESULT, EventKind.PARTIAL)
+            ),
+            None,
+        )
+        return OwnerTaskView(
+            request_id=record.request_id,
+            task_id=record.task_id,
+            thread_id=record.thread_id,
+            state=cast(_State, _GATEWAY_VIEW_STATE[record.state]),
+            replayed=True,
+            cancel_requested=record.cancel_requested,
+            response=response,
+            assessment=None,
+            error_code=None,
+            uncertain=record.state == "uncertain",
+            usage=PilotUsage(model_attempts=0, tool_attempts=0),
+            created_at=record.created_at,
+            updated_at=record.updated_at,
+        )
+
+    def _record_gateway_outcome(
+        self,
+        request_id: str,
+        *,
+        task_id: str | None,
+        state: str,
+        text: str | None,
+    ) -> None:
+        """Write one settled owner outcome to the shared ledger.
+
+        Best effort: the owner store already holds the durable outcome, so a
+        ledger write failure blocks further admission instead of masking the
+        turn's real result.
+        """
+        store = self._gateway_store
+        if store is None:
+            return
+        try:
+            kind = _GATEWAY_EVENT.get(state)
+            if kind is not None and text:
+                store.append_event(
+                    request_id, kind=kind, text=text, published=True, task_id=task_id
+                )
+            store.update_request(request_id, state=state, task_id=task_id)
+        except (AuthorizationError, ValueError):
+            # The record is gone or terminal already: the admission stands.
+            return
+        except Exception:  # noqa: BLE001 -- never reopen dispatch on a ledger fault
+            self._blocked = True
+
+    def _settle_gateway(self, row: Any, state: str, text: str | None) -> None:
+        request_id = self._gateway_turns.pop(row.task_id or "", None)
+        if request_id is not None:
+            self._record_gateway_outcome(request_id, task_id=row.task_id, state=state, text=text)
 
     async def start(self) -> None:
         await self._retain(self._start())
@@ -637,6 +837,12 @@ class OwnerPilotService:
         async with self._gate:
             await self._scope(principal)
             row = await self._store.request_cancel(principal, task_id, request_id)
+            if self._gateway_store is not None:
+                try:
+                    self._gateway_store.request_cancel(row.request_id)
+                except AuthorizationError:
+                    # A pre-gateway owner request has no shared ledger row.
+                    pass
             execution = self._executions.get(task_id)
             if execution is not None:
                 lease = self._leases.get(task_id)
@@ -831,12 +1037,43 @@ class OwnerPilotService:
                 raise PilotError("conflict")
             if await self._admission_uncertain(principal):
                 raise PilotError("uncertainty", uncertain=True)
-            row = await self._store.admit(
-                principal,
-                values["request_id"],
-                operation="turn",
-                payload={"thread_id": values["thread_id"], "message": values["message"]},
-            )
+            record, execute = self._gateway_admit(principal, values)
+            if record is not None and not execute:
+                # Admitted by another private entry (or cancelled before the
+                # claim): return its receipt, never a second turn.
+                return self._gateway_view(record)
+            try:
+                row = await self._store.admit(
+                    principal,
+                    values["request_id"],
+                    operation="turn",
+                    payload={"thread_id": values["thread_id"], "message": values["message"]},
+                )
+            except PilotError as exc:
+                if record is not None:
+                    self._record_gateway_outcome(
+                        record.request_id,
+                        task_id=None,
+                        state="uncertain" if exc.uncertain else "failed",
+                        text=_DENIAL_RESPONSES.get(exc.code, _GENERIC_DENIAL_RESPONSE),
+                    )
+                raise
+            if record is not None:
+                if row.replayed:
+                    # A pre-gateway owner record: the ledger adopts its receipt.
+                    self._record_gateway_outcome(
+                        record.request_id,
+                        task_id=row.task_id,
+                        state=_GATEWAY_STATE.get(row.state, "uncertain"),
+                        text=None,
+                    )
+                else:
+                    self._gateway_turns[row.task_id or ""] = record.request_id
+                    gateway_store = self._gateway_store
+                    if gateway_store is not None:
+                        gateway_store.update_request(
+                            record.request_id, state="running", task_id=row.task_id
+                        )
             if not row.replayed:
                 self._spawn_execution(principal, row)
             return self._view(row)
@@ -844,6 +1081,7 @@ class OwnerPilotService:
     async def _execute(
         self, principal: OwnerPrincipal, row: AdmissionRecord
     ) -> BaseException | None:
+        gateway_outcome: tuple[str, str | None] | None = None
         try:
             async with asyncio.timeout(max(0.0, row.created_at + 120.0 - time.time())):
                 # Per-thread lock first (same-thread turns run in submission
@@ -852,7 +1090,9 @@ class OwnerPilotService:
                 # execution itself stays serialized while admission queues.
                 thread_lock = self._thread_locks.setdefault(row.thread_id or "", asyncio.Lock())
                 async with thread_lock, self._execution_lock:
-                    await self._perform(principal, row)
+                    text = await self._perform(principal, row)
+            if text is not None:
+                gateway_outcome = ("completed", text)
         except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 -- retain real outcome
             if isinstance(exc, NativeCodingUncertain):
                 self._blocked = True
@@ -928,6 +1168,10 @@ class OwnerPilotService:
                         phase="uncertain" if uncertain else "failed",
                         error_code=code,
                     )
+                    gateway_outcome = (
+                        _GATEWAY_STATE.get(state, "uncertain"),
+                        _DENIAL_RESPONSES.get(code, _GENERIC_DENIAL_RESPONSE),
+                    )
             except (Exception, asyncio.CancelledError):  # noqa: BLE001 -- uncertainty cannot reopen dispatch
                 # A failed disposition must block dispatch until explicit recovery.
                 self._blocked = True
@@ -936,6 +1180,8 @@ class OwnerPilotService:
             lease = self._leases.pop(row.task_id or "", None)
             if lease is not None:
                 self._budget.revoke(lease)
+            if gateway_outcome is not None:
+                self._settle_gateway(row, *gateway_outcome)
         return None
 
     async def _perform_coding(self, principal: OwnerPrincipal, saved: CodingRecord) -> None:
@@ -1092,12 +1338,12 @@ class OwnerPilotService:
             hooks=cast(NativeCodingHooks, hooks),
         )
 
-    async def _perform(self, principal: OwnerPrincipal, row: AdmissionRecord) -> None:
+    async def _perform(self, principal: OwnerPrincipal, row: AdmissionRecord) -> str | None:
         assert row.task_id is not None and row.thread_id is not None
         coding = await self._store.get_coding_record(principal, row.task_id, self._workspace_id)
         if coding is not None:
             await self._perform_coding(principal, coding)
-            return
+            return None
         try:
             expression = admitted_expression(row.input_json, row.input_digest, row.thread_id)
         except (ValueError, UnicodeError, RecursionError):
@@ -1232,3 +1478,4 @@ class OwnerPilotService:
             await self._store.commit_turn(
                 row.sequence, text=reply.text, assessment=report, verification=verification
             )
+        return reply.text

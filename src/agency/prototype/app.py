@@ -530,11 +530,14 @@ def create_app(
     authenticator: OwnerAuthenticator | None = None,
     forge_db: str | Path | None = None,
     forge_repo: str | Path | None = None,
+    gateway_store: GatewayStore | None = None,
 ) -> FastAPI:
     """Build the local prototype FastAPI application.
 
     ``butler`` may be injected (tests, or a pre-built service). When ``None``,
-    startup builds the default real :class:`ButlerService`.
+    startup builds the default real :class:`ButlerService`. ``gateway_store``
+    overrides the gateway ledger the Pilot admits through (default: the store
+    composed beside the Forge DB, when one is configured).
     """
     application = FastAPI(
         title="Agency Prototype API",
@@ -569,6 +572,16 @@ def create_app(
     application.state.butler_gateway = None
     application.state.butler_gateway_store = None
     _wire_butler_forge_gateway(application)
+    if type(pilot) is OwnerPilotService:
+        # One admission ledger for every private entry: the Pilot admits
+        # through the same GatewayStore the authenticated HTTP/Telegram
+        # entries use. An injected store is caller-owned (never closed here).
+        if gateway_store is not None:
+            if type(gateway_store) is not GatewayStore:
+                raise TypeError("gateway_store must be a GatewayStore")
+            pilot.attach_gateway(gateway_store)
+        elif application.state.butler_gateway_store is not None:
+            pilot.attach_gateway(application.state.butler_gateway_store)
     try:
         application.state.forge_repository_map_enabled = load_repository_map_config().enabled
     except RepositoryMapConfigError:

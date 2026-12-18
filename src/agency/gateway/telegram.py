@@ -31,6 +31,15 @@ class TelegramAdapter(WebhookAdapter):
         )
 
     @staticmethod
+    def _required_id(container: dict[str, Any]) -> str | None:
+        """A provider ID as text, or None when it is absent or blank."""
+        value = container.get("id")
+        if value is None or isinstance(value, bool):
+            return None
+        text = str(value).strip()
+        return text or None
+
+    @staticmethod
     def _default_normalize(raw: dict[str, Any]) -> InboundMessage | None:
         message = raw.get("message") if isinstance(raw, dict) else None
         if not isinstance(message, dict):
@@ -41,10 +50,15 @@ class TelegramAdapter(WebhookAdapter):
         raw_chat, raw_sender = message.get("chat"), message.get("from")
         chat: dict[str, Any] = raw_chat if isinstance(raw_chat, dict) else {}
         sender: dict[str, Any] = raw_sender if isinstance(raw_sender, dict) else {}
+        sender_id = TelegramAdapter._required_id(sender)
+        channel_id = TelegramAdapter._required_id(chat)
+        if sender_id is None or channel_id is None:
+            # A missing provider ID is not an identity: never substitute "unknown".
+            return None
         return InboundMessage(
             platform="telegram",
-            sender_id=str(sender.get("id", "unknown")),
-            channel_id=str(chat.get("id", "unknown")),
+            sender_id=sender_id,
+            channel_id=channel_id,
             text=text.strip(),
             raw=raw,
             metadata={"update_id": raw.get("update_id")},

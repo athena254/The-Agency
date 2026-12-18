@@ -195,6 +195,26 @@ class ButlerReply:
 
 
 @dataclass(frozen=True)
+class ChannelTurnScope:
+    """Server-only execution scope for one channel job.
+
+    Built by the channel job consumer from the resolved route, profile and
+    gateway ledger - never from message text or connector payload. It is not
+    an identity grant: it narrows what this turn may do and lets the consumer
+    persist dispatch state and observe cancellation.
+
+    A scoped turn is bound to one thread: context assembles local-only
+    (committed thread history and its rolling summary), shared-memory
+    topical recall is skipped, and memory is never written outside the
+    thread namespace.
+    """
+
+    allowed_domains: frozenset[str]
+    cancel_check: Callable[[], bool] | None = None
+    on_submitted: Callable[[str], None] | None = None
+
+
+@dataclass(frozen=True)
 class ButlerTurn:
     """One routed turn with the agent that actually executed it.
 
@@ -782,6 +802,7 @@ class ButlerService:
         memory_enabled: bool = True,
         beta_principal: BetaPrincipal | None = None,
         commands_enabled: bool = False,
+        channel_scope: ChannelTurnScope | None = None,
     ) -> ButlerTurn:
         """Validate and execute one turn; return typed, honest metadata.
 
@@ -797,6 +818,12 @@ class ButlerService:
             raise TypeError("beta_principal must be a BetaPrincipal")
         if beta_principal is not None:
             raise RuntimeError("beta execution disabled: policy, budget and audit gates missing")
+        if channel_scope is not None:
+            if not isinstance(channel_scope, ChannelTurnScope):
+                raise TypeError("channel_scope must be a ChannelTurnScope")
+            # A channel turn never runs thread commands (they create and
+            # mutate owner state) whatever the transport asked for.
+            commands_enabled = False
         await self._ensure_started()
         # LE-8: the whole-turn reply deadline clock starts here, right
         # after startup. Audit appends below stay outside every slice.
@@ -876,12 +903,52 @@ class ButlerService:
             if active is not None:
                 thread_id = active.id
 
+        if channel_scope is not None and thread_id is None:
+            # A channel turn is server-only scoped to one bound thread: with
+            # no thread there is no demonstrable memory isolation (sender-
+            # global recall and writes would leak across conversations), so
+            # the turn is refused before routing or any memory access.
+            await self._audit_append(
+                agent=None,
+                action="butler.channel_scope",
+                result="thread_required",
+                target=None,
+                evidence={"message_length": len(text)},
+            )
+            return self._unavailable_turn(
+                sender,
+                None,
+                request_id,
+                "This channel request is not bound to a conversation thread.",
+            )
+
         # B-3 Forge intents are deterministic and pre-empt routing/execution.
         # Butler performs no Forge work itself (plan §1B row 2): drafting,
         # approval and release live on the gateway surface, so the turn only
         # states that and points the requester there.
         forge_domain = self._router.detect_domain(text)
         if forge_domain in (FORGE_DRAFT_DOMAIN, FORGE_RELEASE_DOMAIN):
+            if channel_scope is not None:
+                # Inline Forge is disabled for channel turns: the gateway
+                # surface owns drafting, approval and release.
+                await self._audit_append(
+                    agent=None,
+                    action="butler.forge_draft"
+                    if forge_domain == FORGE_DRAFT_DOMAIN
+                    else "butler.forge_release",
+                    result="channel_unavailable",
+                    target=thread_id,
+                    evidence={
+                        "message_length": len(text),
+                        "duration_s": (datetime.now(UTC) - started).total_seconds(),
+                    },
+                )
+                return self._unavailable_turn(
+                    sender,
+                    thread_id,
+                    request_id,
+                    "Forge is not available on this channel: use the Forge gateway surface.",
+                )
             forge_turn = await self._forge_gateway_directive(
                 sender, text, thread_id, forge_domain, started
             )
@@ -904,16 +971,30 @@ class ButlerService:
         )
         if engine is not None:
             # One source per turn: layered thread context only — sender-global
-            # memory is never blended into a thread's prompt.
+            # memory is never blended into a thread's prompt. A channel turn is
+            # server-only scoped: it assembles local-only (committed thread
+            # history and its rolling summary), so shared-memory topical recall
+            # can never reach another thread's or the sender's global memory.
             assert thread_id is not None  # engine is non-None only with a thread.
             try:
                 assembled = await asyncio.wait_for(
-                    engine.assemble(sender, thread_id, text),
+                    engine.assemble(sender, thread_id, text, local_only=channel_scope is not None),
                     timeout=_remaining_until(context_deadline),
                 )
                 memory_context = assembled.render()
             except TimeoutError:
                 self._log.warning("butler.context_timeout", layer="thread")
+                memory_context = ""
+            except Exception as exc:
+                if channel_scope is None:
+                    raise
+                # A channel turn degrades to empty history: an unavailable
+                # engine never reopens a broader recall path.
+                self._log.warning(
+                    "butler.context_unavailable",
+                    layer="thread",
+                    error_type=type(exc).__name__,
+                )
                 memory_context = ""
         elif memory_enabled:
             try:
@@ -967,6 +1048,13 @@ class ButlerService:
             )
             self._log.warning("butler.no_eligible_agent", excluded=len(exc.reason.excluded))
             response = "Sorry, no eligible agent is available to handle that request right now."
+            if channel_scope is not None:
+                return self._unavailable_turn(
+                    sender,
+                    thread_id,
+                    request_id,
+                    "No eligible specialist is available on this channel.",
+                )
             self._persist_forge_turn(sender, thread_id, text, response)
             return ButlerTurn(
                 text=response,
@@ -1011,6 +1099,39 @@ class ButlerService:
             ),
         )
 
+        if channel_scope is not None:
+            # Recheck the route's specialist list before anything is
+            # dispatched: the profile is the channel's authority, the router
+            # roster is not.
+            if agent.domain.strip().lower() not in channel_scope.allowed_domains:
+                await self._audit_append(
+                    agent=agent.id,
+                    action="butler.channel_scope",
+                    result="specialist_not_allowed",
+                    target=agent.id,
+                    evidence={"message_length": len(text)},
+                )
+                return self._unavailable_turn(
+                    sender,
+                    thread_id,
+                    request_id,
+                    "The assigned specialist is not allowed on this channel.",
+                )
+            if not getattr(self._orchestrator, "has_dispatcher", False):
+                await self._audit_append(
+                    agent=agent.id,
+                    action="butler.channel_scope",
+                    result="dispatcher_unavailable",
+                    target=agent.id,
+                    evidence={"message_length": len(text)},
+                )
+                return self._unavailable_turn(
+                    sender,
+                    thread_id,
+                    request_id,
+                    "Channel execution is unavailable: no dispatcher is running.",
+                )
+
         # Execution slice (LE-8): the remainder of the whole-turn budget
         # after context and routing. The deadline governs waiting only.
         # The durable task keeps running after a timeout, so the receipt
@@ -1020,9 +1141,12 @@ class ButlerService:
         receipt_state = "failed"
         error_class: str | None = None
         error_status: int | None = None
-        execution = asyncio.create_task(
-            self._execute_result(agent, text, merged, task_holder=task_holder)
-        )
+        exec_kwargs: dict[str, Any] = {"task_holder": task_holder}
+        if channel_scope is not None:
+            # Only a channel turn gets the scope: legacy doubles and embedders
+            # that override _execute_result with the old signature stay valid.
+            exec_kwargs["channel_scope"] = channel_scope
+        execution = asyncio.create_task(self._execute_result(agent, text, merged, **exec_kwargs))
         execution.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
         try:
             # LE-13b (fix-2): ``_execute_result`` returns the execution status
@@ -1045,6 +1169,9 @@ class ButlerService:
                 # submission, report the durable queue link explicitly.
                 result = "queued"
                 receipt_state = "queued"
+            elif exec_status == "cancelled":
+                result = "cancelled"
+                receipt_state = "cancelled"
             else:
                 result = "failed"
                 receipt_state = "failed"
@@ -1120,7 +1247,7 @@ class ButlerService:
         elif thread_id is not None:
             self.thread_store.append_message(sender, thread_id, "user", text)
             self.thread_store.append_message(sender, thread_id, "assistant", response)
-        elif memory_enabled:
+        elif memory_enabled and (channel_scope is None or thread_id is not None):
             await self._store_turn(sender, agent, text, response)
         return ButlerTurn(
             text=response,
@@ -1429,6 +1556,21 @@ class ButlerService:
             task_id=None,
             thread_id=thread_id,
             receipt_state="completed",
+        )
+
+    def _unavailable_turn(
+        self, sender: str, thread_id: str | None, request_id: str | None, text: str
+    ) -> ButlerTurn:
+        """A truthful "nothing ran" receipt: no agent, no task, no fallback."""
+        return ButlerTurn(
+            text=text,
+            status="unavailable",
+            agent=None,
+            task_id=None,
+            thread_id=thread_id,
+            receipt_state="failed",
+            request_id=request_id,
+            project_id=self._thread_project_id(sender, thread_id),
         )
 
     def _thread_project_id(self, sender: str, thread_id: str | None) -> str | None:
@@ -1810,6 +1952,7 @@ class ButlerService:
         beta_principal: BetaPrincipal | None = None,
         *,
         task_holder: dict[str, str] | None = None,
+        channel_scope: ChannelTurnScope | None = None,
     ) -> tuple[str, str | None, str, str | None, int | None]:
         """Run a turn and return output, durable task ID and execution status.
 
@@ -1856,13 +1999,22 @@ class ButlerService:
             # Publish the link before waiting so a reply-deadline timeout can
             # still return a stable receipt.
             task_holder["task_id"] = task.task_id
+        if channel_scope is not None and channel_scope.on_submitted is not None:
+            # Durable dispatch state (submitted + task key) before any wait:
+            # a restart reconciles this task instead of submitting again.
+            channel_scope.on_submitted(task.task_id)
         # ``has_dispatcher`` is looked up defensively: test double orchestrators
         # (and older embedders) predate the queue consumer.
         if getattr(self._orchestrator, "has_dispatcher", False):
             # One execution authority: the dispatcher claims and runs the task
             # (bounded by the caller's turn timeout); this coroutine just
             # awaits the terminal state and reads the stored result payload.
-            if turn_deadline is not None:
+            cancelled = False
+            if channel_scope is not None:
+                final, cancelled = await self._await_channel_task(
+                    task.task_id, turn_deadline, channel_scope
+                )
+            elif turn_deadline is not None:
                 final = await self._orchestrator.wait_task_result(
                     task.task_id, timeout=_remaining_until(turn_deadline)
                 )
@@ -1917,6 +2069,13 @@ class ButlerService:
                     else "ButlerExecutionError"
                 )
                 error_status = raw_error_status if type(raw_error_status) is int else None
+            if cancelled:
+                # The worker confirmed the stop: report cancellation rather
+                # than the failure status the cancelled runner left behind.
+                status_value = "cancelled"
+                output = "Cancelled."
+                error_class = None
+                error_status = None
         else:
             # No worker/dispatcher is running: the task was persisted above
             # but this gateway turn never executes it (plan §1B row 2). Keep
@@ -1940,6 +2099,75 @@ class ButlerService:
             "butler.executed", agent_id=agent.id, task_id=task.task_id, status=status_value
         )
         return output, task.task_id, status_value, error_class, error_status
+
+    async def _await_channel_task(
+        self, task_id: str, turn_deadline: float | None, channel_scope: ChannelTurnScope
+    ) -> tuple[Any, bool]:
+        """Wait for one dispatched channel task, honouring cancellation.
+
+        Returns ``(final_task, cancelled)``. ``cancelled`` is True only when
+        the worker was actually stopped (never merely because a cancel was
+        requested): a late completion keeps its truthful status.
+        """
+        while True:
+            if channel_scope.cancel_check is not None and channel_scope.cancel_check():
+                stopped = await self._stop_channel_task(task_id)
+                final = await self._observe_terminal(task_id, turn_deadline)
+                if final is None:
+                    raise RuntimeError("channel task outcome unavailable")
+                cancelled = bool(
+                    stopped and final is not None and final.status is not TaskStatus.COMPLETED
+                )
+                return final, cancelled
+            slice_s = 0.25 if turn_deadline is None else min(0.25, _remaining_until(turn_deadline))
+            try:
+                return await asyncio.wait_for(
+                    self._orchestrator.wait_task_result(task_id), timeout=slice_s
+                ), False
+            except TimeoutError:
+                if turn_deadline is not None and time.monotonic() >= turn_deadline:
+                    raise
+
+    async def _stop_channel_task(self, task_id: str) -> bool:
+        """Stop a dispatched channel task; True only when it cannot produce a result.
+
+        A live runner owned by this process's dispatcher is cancelled (the
+        executor fences its own terminal write); a still-pending task is
+        terminalized so no worker can claim it later. A task owned by another
+        process, or one already finished, returns False: its outcome is
+        observed, never claimed.
+        """
+        dispatcher = getattr(self._orchestrator, "_dispatcher", None)
+        in_flight = getattr(dispatcher, "_in_flight", None)
+        running = in_flight.get(task_id) if isinstance(in_flight, dict) else None
+        if running is not None and not running.done():
+            running.cancel()
+            return True
+        manager = getattr(self._orchestrator, "_task_manager", None)
+        task = await manager.get_task(task_id) if manager is not None else None
+        if manager is not None and task is not None and task.status is TaskStatus.PENDING:
+            await manager.update_status(
+                task_id, TaskStatus.FAILED, error="cancelled before execution"
+            )
+            return True
+        return False
+
+    async def _observe_terminal(self, task_id: str, turn_deadline: float | None) -> Any:
+        """Read the task until it is terminal (bounded by the turn deadline)."""
+        manager = getattr(self._orchestrator, "_task_manager", None)
+        if manager is None:
+            return None
+        while True:
+            task = await manager.get_task(task_id)
+            if task is None or task.status in (
+                TaskStatus.COMPLETED,
+                TaskStatus.FAILED,
+                TaskStatus.BLOCKED,
+            ):
+                return task
+            if turn_deadline is not None and time.monotonic() >= turn_deadline:
+                return task
+            await asyncio.sleep(0.05)
 
     # ------------------------------------------------------------------ #
     # LLM routing
@@ -2179,5 +2407,6 @@ __all__ = [
     "ButlerReply",
     "ButlerService",
     "ButlerTurn",
+    "ChannelTurnScope",
     "LLMCallable",
 ]

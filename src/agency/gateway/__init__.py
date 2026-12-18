@@ -28,12 +28,17 @@ class InboundMessage:
 
 @dataclass
 class OutboundMessage:
-    """A normalized outbound reply."""
+    """A normalized outbound reply.
+
+    ``installation`` names the bot/workspace/business number the reply must
+    leave through; empty keeps the legacy single-adapter-per-platform call.
+    """
 
     platform: str
     channel_id: str
     text: str
     metadata: dict[str, Any] = field(default_factory=dict)
+    installation: str = ""
 
 
 MessageHandler = Callable[[InboundMessage], Awaitable[OutboundMessage | None]]
@@ -54,21 +59,50 @@ class GatewayAdapter(Protocol):
 
 
 class GatewayRouter:
-    """Holds adapters and routes inbound messages to one handler."""
+    """Holds adapters keyed by (platform, installation) and routes messages.
+
+    One platform can host several installations (two Telegram bots, a Slack
+    workspace and its app), so an adapter is addressed by the pair. Legacy
+    calls that name only a platform keep working while exactly one adapter is
+    registered for it; with more than one, the platform-only call is
+    ambiguous and is rejected instead of guessing.
+    """
 
     def __init__(self, handler: MessageHandler) -> None:
         self._handler = handler
-        self._adapters: dict[str, GatewayAdapter] = {}
+        self._adapters: dict[tuple[str, str], GatewayAdapter] = {}
 
-    def register(self, adapter: GatewayAdapter) -> None:
-        self._adapters[adapter.platform] = adapter
+    def register(self, adapter: GatewayAdapter, installation: str | None = None) -> None:
+        """Register one adapter for its (platform, installation) identity.
 
-    def get(self, platform: str) -> GatewayAdapter | None:
-        return self._adapters.get(platform)
+        The installation comes from the explicit argument or the adapter's
+        own ``installation`` attribute. A duplicate installation-scoped
+        registration is rejected; an unscoped legacy registration keeps the
+        historical replace-the-single-adapter behavior.
+        """
+        if installation is None:
+            installation = getattr(adapter, "installation", "") or ""
+        if not isinstance(installation, str):
+            raise TypeError("installation must be a string")
+        key = (adapter.platform, installation)
+        if key in self._adapters and installation:
+            raise ValueError(
+                f"duplicate adapter registration for {adapter.platform}/{installation}"
+            )
+        self._adapters[key] = adapter
+
+    def get(self, platform: str, installation: str | None = None) -> GatewayAdapter | None:
+        """Resolve one adapter; platform-only lookup must be unambiguous."""
+        if installation is not None:
+            return self._adapters.get((platform, installation))
+        matches = [adapter for (name, _), adapter in self._adapters.items() if name == platform]
+        if len(matches) > 1:
+            raise ValueError(f"ambiguous adapter for platform {platform}")
+        return matches[0] if matches else None
 
     @property
     def platforms(self) -> list[str]:
-        return sorted(self._adapters)
+        return sorted({platform for platform, _ in self._adapters})
 
     async def start_all(self) -> None:
         for adapter in self._adapters.values():
@@ -78,8 +112,10 @@ class GatewayRouter:
         for adapter in self._adapters.values():
             await adapter.stop()
 
-    async def handle_raw(self, platform: str, raw: dict[str, Any]) -> OutboundMessage | None:
-        adapter = self._adapters.get(platform)
+    async def handle_raw(
+        self, platform: str, raw: dict[str, Any], installation: str | None = None
+    ) -> OutboundMessage | None:
+        adapter = self.get(platform, installation)
         if adapter is None:
             return None
         inbound = adapter.normalize(raw)
@@ -91,6 +127,6 @@ class GatewayRouter:
         return reply
 
     async def send(self, message: OutboundMessage) -> None:
-        adapter = self._adapters.get(message.platform)
+        adapter = self.get(message.platform, message.installation or None)
         if adapter is not None:
             await adapter.send(message)

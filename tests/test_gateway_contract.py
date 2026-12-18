@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from agency.gateway.contract import (
@@ -143,6 +145,60 @@ def test_events_are_sequenced_resumable_and_publish_gated(store: GatewayStore) -
     assert [event.sequence for event in store.events_since("req-1", 1)] == [2, 3]
     assert store.publish_event("req-1", 2).published is True
     assert [event.sequence for event in store.events_since("req-1", shared=True)] == [2, 3]
+
+
+def test_installation_identity_is_an_additive_migration(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "CREATE TABLE gateway_requests ("
+        " request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,"
+        " owner_id TEXT NOT NULL, platform TEXT NOT NULL, sender_id TEXT NOT NULL,"
+        " conversation_id TEXT NOT NULL, thread_id TEXT NOT NULL, destination TEXT NOT NULL,"
+        " state TEXT NOT NULL, task_id TEXT, project_id TEXT NOT NULL DEFAULT '',"
+        " cancel_requested INTEGER NOT NULL DEFAULT 0,"
+        " created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "INSERT INTO gateway_requests VALUES ('legacy-req','fp','owner-1','local','owner-1',"
+        "'local','thread-1','local','admitted',NULL,'',0,'2026-01-01','2026-01-01')"
+    )
+    conn.commit()
+    conn.close()
+
+    store = GatewayStore(str(db_path))
+    try:
+        legacy = store.get_request("legacy-req")
+        assert legacy is not None
+        assert legacy.installation_id == ""  # old records are preserved unchanged
+
+        common = {
+            "request_id": "legacy-req",
+            "fingerprint": "fp",
+            "owner_id": "owner-1",
+            "platform": "local",
+            "sender_id": "owner-1",
+            "conversation_id": "local",
+            "thread_id": "thread-1",
+            "destination_id": "local",
+        }
+        # An installation cannot claim a record with no verified installation.
+        with pytest.raises(AuthorizationError) as ambiguous:
+            store.admit_request(**common, installation_id="local")
+        assert ambiguous.value.code == "not_found"
+
+        # New records carry the installation and replay only inside it.
+        fresh = {**common, "request_id": "req-new", "fingerprint": "fp-new"}
+        record, replayed = store.admit_request(**fresh, installation_id="local")
+        assert replayed is False
+        assert record.installation_id == "local"
+        same, replayed = store.admit_request(**fresh, installation_id="local")
+        assert replayed is True
+        assert same.request_id == "req-new"
+        with pytest.raises(AuthorizationError):
+            store.admit_request(**fresh, installation_id="bot-b")
+    finally:
+        store.close()
 
 
 def test_render_events_is_bounded_and_has_no_hidden_trace(store: GatewayStore) -> None:
