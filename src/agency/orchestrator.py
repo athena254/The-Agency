@@ -10,6 +10,7 @@ Every component is injected or created with defaults. No global state.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -61,7 +62,7 @@ from agency.factory.skill_profile import (
     ProfileResolutionError,
     evaluate_skill_call,
 )
-from agency.forge.orchestration import BlacksmithOps, JobState
+from agency.forge.orchestration import BlacksmithOps, ForgeJob, JobState
 from agency.kernel.audit import AuditEntry, AuditLog, BetaAuditLog
 from agency.kernel.delegation_policy import (
     DelegationContext,
@@ -106,13 +107,27 @@ from agency.skills.executor import (
 )
 from agency.skills.registry import SkillRegistry
 from agency.skills.tool import SkillInvokeTool
-from agency.tools.base import BetaPrincipal, ToolContext
+from agency.tools.base import ALLOWED_TOOLS_RESOLVER_KEY, BetaPrincipal, ToolContext
 from agency.tools.builtin import register_all as register_builtin_tools
 from agency.tools.builtin.delegate import DelegateTaskTool
 from agency.tools.driver import ToolDriver
 from agency.tools.registry import ToolRegistry
 
 logger = structlog.get_logger(__name__)
+
+
+def service_tool_config() -> dict[str, bool]:
+    """Use the same utility and external-tool policy on both queue consumers."""
+    enabled = {"1", "true", "yes", "on"}
+    return {
+        "tools_enable_utilities": os.getenv("AGENCY_TOOLS_ENABLE_UTILITIES", "1").strip().lower()
+        in enabled,
+        "tools_enable_optin_external": os.getenv("AGENCY_TOOLS_ENABLE_OPTIN_EXTERNAL", "")
+        .strip()
+        .lower()
+        in enabled,
+    }
+
 
 TOOL_CAPABLE_DOMAINS = frozenset(
     {"research", "general", "personal", "work", "business", "security", "coding"}
@@ -233,6 +248,26 @@ _TOOL_ORCHESTRATOR_SEAMS = frozenset({"agency_skill", "list_agents", "delegate_t
 _CAPABILITY_ASSIGNMENT_KEY = "_capability_assignment"
 
 _DEFAULT_MEMORY_DB = "data/memory.db"
+
+# Forge job observation (F02): the Agency reads only the job its request key
+# linked and waits for it asynchronously, bounded by this deadline. A job still
+# pending at the deadline stays pending: the durable request key replays to the
+# same job after task-lease recovery, so a restart resumes observation instead
+# of abandoning or re-running the work.
+DEFAULT_FORGE_OBSERVE_TIMEOUT_S = 30.0
+FORGE_OBSERVE_POLL_S = 0.25
+_FORGE_PENDING_STATES = frozenset({JobState.QUEUED, JobState.DISPATCHED})
+
+
+def _float_setting(config_value: Any, *, default: float, minimum: float) -> float:
+    """Resolve a float setting: explicit config > default (fail to default)."""
+
+    if config_value is None or (isinstance(config_value, str) and not config_value.strip()):
+        return default
+    try:
+        return max(minimum, float(config_value))
+    except (TypeError, ValueError):
+        return default
 
 
 def _int_setting(
@@ -505,6 +540,7 @@ class AgencyOrchestrator:
         self._config = config or {}
         self._blacksmith_ops = blacksmith_ops
         self._factory = factory
+        self._tool_factory = self._config.get("agent_factory") or factory
         self._tool_specs = tool_specs
         # Resource-side grant fencing (gaps.md #18): commits a fencing token
         # bound to (grant digest, task id) around the consequential execution
@@ -531,9 +567,9 @@ class AgencyOrchestrator:
 
                 self._llm_adapter = LLMAdapter(config=_LC(**llm_config))
             else:
-            self._llm_adapter = LLMAdapter(timeout=_executor_llm_timeout())
-        else:
                 self._llm_adapter = LLMAdapter(timeout=_executor_llm_timeout())
+        else:
+            self._llm_adapter = LLMAdapter(timeout=_executor_llm_timeout())
 
         # Kernel
         self._identity_registry = AgentRegistry()
@@ -571,6 +607,11 @@ class AgencyOrchestrator:
             os.environ.get("AGENCY_MAX_DELEGATION_DEPTH"),
             default=2,
             minimum=1,
+        )
+        self._forge_observe_timeout = _float_setting(
+            self._config.get("forge_observe_timeout"),
+            default=DEFAULT_FORGE_OBSERVE_TIMEOUT_S,
+            minimum=0.0,
         )
         self._dispatcher: TaskDispatcher | None = None
         self._task_locks: dict[str, asyncio.Lock] = {}
@@ -748,6 +789,12 @@ class AgencyOrchestrator:
             from agency.tools.builtin import register_opt_in_local_tools
 
             register_opt_in_local_tools(registry)
+        elif self._config.get("tools_enable_utilities") is True:
+            # No filesystem, process, network or worktree access in this pair.
+            from agency.tools.builtin import CalculatorTool, UtcTimeTool
+
+            registry.register(CalculatorTool())
+            registry.register(UtcTimeTool())
         if self._config.get("tools_enable_optin_external") is True:
             from agency.tools.builtin import register_opt_in_external_tools
 
@@ -1163,6 +1210,10 @@ class AgencyOrchestrator:
         metadata: dict[str, Any] = {}
         if allowed_tools is not None:
             metadata["allowed_tools"] = frozenset(allowed_tools)
+            # Per-call re-resolution: the driver narrows this snapshot before
+            # every tool call of the task, so a revocation, a non-ACTIVE
+            # blueprint, or a deregistered agent binds the running task too.
+            metadata[ALLOWED_TOOLS_RESOLVER_KEY] = lambda: self._resolve_allowed_tools(agent_id)
         if isinstance(assignment, Mapping):
             metadata[_CAPABILITY_ASSIGNMENT_KEY] = dict(assignment)
         return ToolContext(
@@ -1176,6 +1227,11 @@ class AgencyOrchestrator:
             beta_principal=beta_principal,
         )
 
+    def attach_tool_factory(self, factory: Any) -> None:
+        """Borrow the serving factory for live blueprint reads only."""
+        self._tool_factory = factory
+        self._tool_allowlist_cache.clear()
+
     def _resolve_allowed_tools(self, agent_id: str) -> frozenset[str] | None:
         """Resolve the agent's tool allowlist; None keeps legacy-open behavior.
 
@@ -1187,14 +1243,16 @@ class AgencyOrchestrator:
         factory agent degrades to a smaller explicit set instead of none.
         The per-agent cache is advisory and never raises.
         """
-        cached = self._tool_allowlist_cache.get(agent_id)
-        if cached is not None:
-            return cached
         try:
             agent = self._identity_registry.get(agent_id)
-        except Exception:  # noqa: BLE001 — resolution is best-effort
-            return None
-        if agent is None or agent.revoked or agent.metadata.get("factory") != "agent-factory-v1":
+        except Exception:  # noqa: BLE001 - no authority on registry failure
+            return frozenset()
+        if agent is None:
+            # A deregistered factory agent must not regain the legacy-open path.
+            return frozenset() if agent_id in self._tool_allowlist_cache else None
+        if agent.revoked:
+            return frozenset()
+        if agent.metadata.get("factory") != "agent-factory-v1":
             return None
         names: set[str] = set(_TOOL_ALWAYS_ON | _TOOL_ORCHESTRATOR_SEAMS)
         with suppress(Exception):  # the default profile is advisory
@@ -1202,7 +1260,7 @@ class AgencyOrchestrator:
 
             names.update(default_requirements())
         with suppress(Exception):  # blueprint lookup is advisory
-            factory = self._config.get("agent_factory")
+            factory = self._tool_factory
             blueprint_id = agent.metadata.get("blueprint_id")
             blueprint_version = agent.metadata.get("blueprint_version")
             if (
@@ -1210,7 +1268,13 @@ class AgencyOrchestrator:
                 and isinstance(blueprint_id, str)
                 and isinstance(blueprint_version, str)
             ):
-                names.update(factory.get(blueprint_id, blueprint_version).tool_requirements)
+                bp = factory.get(blueprint_id, blueprint_version)
+                if bp.runtime_agent_id != agent_id or bp.status.value != "ACTIVE":
+                    return frozenset()
+                names.update(bp.tool_requirements)
+        cached = self._tool_allowlist_cache.get(agent_id)
+        if cached is not None and cached == names:
+            return cached
         allowed = frozenset(names)
         with suppress(Exception):  # cache is best-effort
             self._tool_allowlist_cache[agent_id] = allowed
@@ -2194,10 +2258,26 @@ class AgencyOrchestrator:
         assert ops is not None
         repo = str(self._config["forge_repo"])
         test_paths = tuple(str(p) for p in self._config.get("forge_test_paths", ()))
-        ops.submit(task.title, description, repo, test_paths=test_paths)
-        done = ops.dispatch_next()
-        if done is None:
-            reason = "forge job was not dispatched; claim fenced or queue empty"
+        # The server-issued task id is stable across lease recovery. Bind the
+        # assignment and stored request context to it so a changed replay fails.
+        payload = json.dumps(
+            [task.created_by, task.title, task.input, repo, test_paths],
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        try:
+            submitted, _ = ops.submit_once(
+                request_key="agency:" + hashlib.sha256(task_id.encode()).hexdigest(),
+                fingerprint=hashlib.sha256(payload.encode()).hexdigest(),
+                title=task.title,
+                task=description,
+                repo=repo,
+                test_paths=test_paths,
+                role="apprentice",
+                job_class="standard",
+            )
+        except ValueError:
+            reason = "forge submission rejected: invalid request or conflicting replay"
             await self._task_manager.update_status(
                 task_id,
                 TaskStatus.FAILED,
@@ -2208,8 +2288,55 @@ class AgencyOrchestrator:
                 task_id=task_id,
                 status=ExecutionStatus.FAILED,
                 output=reason,
-                error="forge_not_dispatched",
+                error="forge_submission_rejected",
                 attempts=0,
+                duration_s=0.0,
+            )
+        done = ops.dispatch_submitted(submitted.job_id)
+        if done.job_id != submitted.job_id:
+            # A controller may only ever hand back the job this task linked.
+            # Another job's report, artifact or failure is never attached here,
+            # and its identifiers never reach this task's record.
+            reason = "forge controller returned an unrelated job; result withheld"
+            self._log.warning(
+                "forge.job_mismatch",
+                task_id=task_id,
+                linked_job_id=submitted.job_id,
+                returned_job_id=done.job_id,
+            )
+            with suppress(ValueError):
+                await self._task_manager.update_status(
+                    task_id,
+                    TaskStatus.FAILED,
+                    error="forge_job_mismatch",
+                    expected_lease_owner=expected_lease_owner,
+                    expected_lease_gen=expected_lease_gen,
+                )
+            return ExecutionResult(
+                task_id=task_id,
+                status=ExecutionStatus.FAILED,
+                output=reason,
+                error="forge_job_mismatch",
+                attempts=done.attempts,
+                duration_s=0.0,
+            )
+        if done.state in _FORGE_PENDING_STATES:
+            done = await self._observe_forge_job(ops, submitted.job_id, done)
+        if done.state in _FORGE_PENDING_STATES:
+            # Bounded observation expired. The task stays RUNNING: its lease
+            # expires, recovery requeues it, and the durable request key
+            # replays to this same job, so a restart resumes observation.
+            self._log.info(
+                "forge.job_pending",
+                task_id=task_id,
+                job_id=done.job_id,
+                state=done.state.value,
+            )
+            return ExecutionResult(
+                task_id=task_id,
+                status=ExecutionStatus.RUNNING,
+                output=f"forge job {done.job_id}: {done.state.value}",
+                attempts=done.attempts,
                 duration_s=0.0,
             )
         passed = done.state in (JobState.PASSED, JobState.AWAITING_HUMAN)
@@ -2255,6 +2382,23 @@ class AgencyOrchestrator:
             attempts=done.attempts,
             duration_s=0.0,
         )
+
+    async def _observe_forge_job(self, ops: BlacksmithOps, job_id: str, job: ForgeJob) -> ForgeJob:
+        """Poll the one linked job until it settles or the deadline expires.
+
+        The ledger is the source of truth (never queue order), and async
+        sleeps keep the event loop free while another controller owns the
+        claim. Bounded so a claimed job cannot pin this worker slot forever.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._forge_observe_timeout
+        while job.state in _FORGE_PENDING_STATES:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            await asyncio.sleep(min(FORGE_OBSERVE_POLL_S, remaining))
+            job = ops.get(job_id)
+        return job
 
     async def _append_execution_audit(self, entry: AuditEntry) -> bool:
         """Append one execution audit entry, failing closed for beta sinks.

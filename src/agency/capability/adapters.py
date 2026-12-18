@@ -191,6 +191,10 @@ class ToolCapabilityAdapter(_BaseAdapter):
     capability_type = CapabilityType.TOOL_ADAPTER
     version = "1.0.0"
 
+    def _ledger_value(self, method: str, name: str) -> Any:
+        lookup = getattr(self._registry, method, None)
+        return lookup(name) if callable(lookup) else None
+
     def list_refs(self) -> list[CapabilityRef]:
         return [
             CapabilityRef(self.capability_type, spec.name, self.version)
@@ -205,6 +209,14 @@ class ToolCapabilityAdapter(_BaseAdapter):
             raise CapabilityNotFoundError(f"unknown capability: {(capability_id, version)!r}.")
         spec = specs[0]
         try:
+            # Bind the contract to the artifact the revision ledger says is
+            # active: a same-name/different-digest tool must never project the
+            # same provenance as its predecessor.
+            active_digest = self._ledger_value("active_digest", capability_id)
+            recorded = self._ledger_value("active_provenance", capability_id)
+            recorded = recorded if isinstance(recorded, dict) else {}
+            manifest_name = recorded.get("manifest_name")
+            source = recorded.get("source")
             contract = CapabilityContract(
                 1,
                 CapabilityRef(self.capability_type, capability_id, version),
@@ -215,12 +227,20 @@ class ToolCapabilityAdapter(_BaseAdapter):
                 copy.deepcopy(spec.parameters),
                 None,
                 (),
-                None,
+                active_digest,
                 (),
                 (),
-                ProvenanceRef("agency_native", source_id="tool_registry"),
+                ProvenanceRef(
+                    "agency_native",
+                    source_id=str(manifest_name) if manifest_name else "tool_registry",
+                    source_digest=active_digest,
+                    upstream_url=str(source) if source else None,
+                ),
                 "",
-                {"risk": _native_status(spec.risk)},
+                {
+                    "risk": _native_status(spec.risk),
+                    "manifest_version": recorded.get("manifest_version"),
+                },
             )
             return _finalize(contract, self._attestation_lookup, apply_attestation=False)
         except Exception as exc:

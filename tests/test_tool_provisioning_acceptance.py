@@ -148,9 +148,14 @@ def chain() -> dict[str, Any]:
         registry.register(_MemoryStub())
         spy = _RealBuildSpy()
         initial = resolve(REQUIREMENTS, registry=registry, build_specs=BUILD_SPECS)
-        final = provision_and_build(
-            REQUIREMENTS, registry=registry, build_specs=BUILD_SPECS, build_tool_fn=spy
-        )
+        # Module setup runs before conftest's per-test environment isolation.
+        # Pin Forge's offline provider before it can pick up a live reviewer.
+        with pytest.MonkeyPatch.context() as env:
+            env.setenv("AGENCY_FORGE_REVIEW_PROVIDER", "agency")
+            env.setenv("AGENCY_FORGE_LLM_PROVIDER", "echo")
+            final = provision_and_build(
+                REQUIREMENTS, registry=registry, build_specs=BUILD_SPECS, build_tool_fn=spy
+            )
         composed = compose_system_prompt(
             [(AVAILABILITY_PROMPT_ID, "1.0.0")],
             resolver=prompts,

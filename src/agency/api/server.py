@@ -84,6 +84,9 @@ from agency.evidence.store.store import EvidenceStore
 from agency.factory.prompts import PromptRegistry
 from agency.factory.requested_agent import RequestedAgentRequest, RequestedAgentService
 from agency.factory.service import AgentFactory
+from agency.ide.api import router as ide_router
+from agency.ide.service import IdeService, repositories_from_env
+from agency.ide.store import IdeStore
 from agency.kernel.registry import AgentRegistry
 from agency.kernel.task_store import TaskStore
 from agency.kernel.tasks import TaskManager
@@ -92,7 +95,7 @@ from agency.memory.factory import build_memory_backend
 from agency.memory.service.adapter import AMSMemoryAdapter
 from agency.memory.service.lifecycle import TieredMemoryEngine
 from agency.memory.service.retrieval import RetrievalEngine
-from agency.orchestrator import AgencyOrchestrator
+from agency.orchestrator import AgencyOrchestrator, service_tool_config
 from agency.risk.engine.engine import RiskEngine
 from agency.risk.engine.models import RiskCategory, RiskModel
 from agency.skills.registry import SkillRegistry, SkillStatus
@@ -103,8 +106,10 @@ log = structlog.get_logger(__name__)
 
 # Paths served to authenticated callers (see agency.api.auth). The middleware
 # below refuses to route them when no token file is configured (fail closed);
-# fine-grained auth + scopes are enforced by the router dependencies.
-ENABLED_AUTHED_PREFIXES = ("/v1/tasks", "/v1/agent-requests")
+# fine-grained auth + scopes are enforced by the router dependencies. The IDE
+# router (``/api/pilot/ide``) authenticates every request itself through the
+# same owner-token registry, so it is routed here without extra middleware.
+ENABLED_AUTHED_PREFIXES = ("/v1/tasks", "/v1/agent-requests", "/api/pilot/ide")
 
 # Requested-agent entrypoint policy (gaps.md #6). The authorizer mirrors the
 # orchestrator's ``factory_self_improve_authorizer`` config-key pattern (an
@@ -368,6 +373,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     prompts_registry: PromptRegistry | None = None
     attestation_store: AttestationStore | None = None
     workflow_registry: WorkflowRegistry | None = None
+    ide_store: IdeStore | None = None
     primary: BaseException | None = None
     state_names = (
         "task_store",
@@ -391,6 +397,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         "capability_index",
         "attestation_store",
         "workflow_registry",
+        "ide_store",
+        "ide_service",
         "agent_intake_finality_verifier",
     )
     for name in state_names:
@@ -429,6 +437,14 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         memory_lifecycle.start_periodic()
         application.state.memory_retrieval = RetrievalEngine(memory_store)
 
+        # IDE session surface: one durable store per process and the scoped
+        # repository allowlist from host configuration. The owner-only router
+        # (mounted in create_app) resolves this service from app.state; worker
+        # adapters (native/ACP/PTY) attach in later slices of the IDE plan.
+        ide_store = IdeStore(_database_path("AGENCY_IDE_DB", "data/ide.db"))
+        application.state.ide_store = ide_store
+        application.state.ide_service = IdeService(ide_store, repositories=repositories_from_env())
+
         # Record ownership before exposing the borrowed handle or running hooks.
         lease = await acquire_lattice()
         application.state.lattice = lease.lattice
@@ -449,12 +465,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 .strip()
                 .lower()
                 in {"1", "true", "yes", "on"},
-                "tools_enable_optin_external": os.environ.get(
-                    "AGENCY_TOOLS_ENABLE_OPTIN_EXTERNAL", ""
-                )
-                .strip()
-                .lower()
-                in {"1", "true", "yes", "on"},
+                **service_tool_config(),
             },
         )
         application.state.orchestrator = orchestrator
@@ -582,6 +593,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         try:
             requested_service = getattr(application.state, "requested_agent_service", None)
             if requested_service is not None:
+                if isinstance(orchestrator, AgencyOrchestrator):
+                    orchestrator.attach_tool_factory(requested_service._factory)
                 skills_registry = requested_service._skill_registry
                 prompts_registry = requested_service._prompt_registry
             else:
@@ -666,6 +679,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 closers.append(memory_store.close)
             if task_store is not None:
                 closers.append(task_store.close)
+            if ide_store is not None:
+                ide_store_to_close = ide_store
+
+                async def close_ide_store() -> None:
+                    ide_store_to_close.close()
+
+                closers.append(close_ide_store)
 
             async def close_capability_registries() -> None:
                 if skills_registry is not None:
@@ -797,6 +817,9 @@ def create_app(*, bind_host: str = "127.0.0.1") -> FastAPI:
     application.include_router(bridges_router.router, prefix="/v1/bridges")
     application.include_router(governance_router.router)
     application.include_router(governance_router.ballot_router)
+    # Owner-only IDE session surface (authenticated per request by its own
+    # dependency; see agency.ide.api).
+    application.include_router(ide_router)
 
     @application.post(
         "/v1/agent-requests",

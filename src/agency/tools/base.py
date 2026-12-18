@@ -76,6 +76,9 @@ class BetaPrincipal:
             raise ValueError(f"invalid private_chat {self.private_chat!r}: must be a bool")
 
 
+ALLOWED_TOOLS_RESOLVER_KEY = "allowed_tools_resolver"
+
+
 @dataclass
 class ToolContext:
     """Per-call context injected by the executor; never global."""
@@ -208,6 +211,7 @@ class BetaToolPolicy:
 
 
 __all__ = [
+    "ALLOWED_TOOLS_RESOLVER_KEY",
     "BetaPrincipal",
     "BetaToolPolicy",
     "Tool",

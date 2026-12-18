@@ -187,3 +187,78 @@ async def test_butler_lifespan_bootstraps_manifest_agents_into_kernel(
             a.domain == "research" and a.metadata.get("factory") == "agent-factory-v1"
             for a in kernel.list_agents()
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("utilities_env", "expect_utilities"), [("1", True), ("0", False)])
+async def test_api_and_butler_lifespans_agree_on_tools_and_claim_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _isolated_lattice: Any,
+    utilities_env: str,
+    expect_utilities: bool,
+) -> None:
+    """Both real lifespans on one factory/task/prompt store: same tools, one claim."""
+    from agency.api import server as api_module
+    from agency.butler import server as butler_module
+    from agency.orchestrator import AgencyOrchestrator, service_tool_config
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AGENCY_TASKS_DB", str(tmp_path / "tasks.db"))
+    monkeypatch.setenv("AGENCY_MEMORY_DB", ":memory:")
+    monkeypatch.setenv("AGENCY_FACTORY_DB", str(tmp_path / "factory.db"))
+    monkeypatch.setenv("AGENCY_PROMPTS_DB", str(tmp_path / "prompts.db"))
+    monkeypatch.setenv("AGENCY_SKILL_DB_PATH", str(tmp_path / "skills.db"))
+    monkeypatch.setenv("AGENCY_WORKFLOWS_DB", str(tmp_path / "workflows.db"))
+    monkeypatch.setenv("AGENCY_AGENT_REQUEST_APPROVER", "parity-governor")
+    monkeypatch.setenv("AGENCY_AGENT_REQUEST_DOMAINS", "research")
+    monkeypatch.setenv("AGENCY_TOOLS_ENABLE_UTILITIES", utilities_env)
+    monkeypatch.setenv("AGENCY_LLM_PROVIDER", "echo")  # offline: no live provider call
+    monkeypatch.delenv("AGENCY_TOOLS_ENABLE_OPTIN_EXTERNAL", raising=False)
+
+    executions: list[tuple[int, str]] = []
+    original_execute = AgencyOrchestrator.execute_task
+
+    async def recording(self, *args, **kwargs):
+        claimed = args[0] if args else kwargs["task_id"]
+        # The dispatcher hands the claimed Task object, not the id string.
+        executions.append((id(self), getattr(claimed, "task_id", claimed)))
+        return await original_execute(self, *args, **kwargs)
+
+    monkeypatch.setattr(AgencyOrchestrator, "execute_task", recording)
+
+    api_app = api_module.create_app()
+    butler_app = butler_module.create_app()
+    butler_app.state.orchestrator = AgencyOrchestrator(
+        config=service_tool_config(),
+        memory_db_path=":memory:",
+        skill_db_path=str(tmp_path / "butler-skills.db"),
+    )
+    async with api_module.lifespan(api_app), butler_module.lifespan(butler_app):
+        api_orch = api_app.state.orchestrator
+        butler_orch = butler_app.state.orchestrator
+        butler_orch._build_tool_layer()  # idempotent; the API one started already
+        research = next(
+            a
+            for a in api_app.state.agent_registry.list_agents()
+            if a.domain == "research" and a.metadata.get("factory") == "agent-factory-v1"
+        )
+        api_tools = api_orch._tool_context(research.id, "parity").metadata["allowed_tools"]
+        butler_tools = butler_orch._tool_context(research.id, "parity").metadata["allowed_tools"]
+        assert api_tools is not None
+        assert api_tools == butler_tools
+        assert {"memory_query", "memory_write"} <= api_tools
+        api_specs = {s.name for s in api_orch._tool_registry.list_specs(api_tools)}
+        butler_specs = {s.name for s in butler_orch._tool_registry.list_specs(butler_tools)}
+        assert api_specs == butler_specs
+        assert ("calculator" in api_specs) is expect_utilities
+        assert ("utc_time" in api_specs) is expect_utilities
+
+        task = await api_orch.submit_task(
+            "Parity claim", "execute exactly once", agent_id=research.id
+        )
+        final = await api_orch.wait_task_result(task.task_id, timeout=120)
+        assert final.status.value in {"completed", "failed"}
+        claimants = [owner for owner, task_id in executions if task_id == task.task_id]
+        assert len(claimants) == 1
+        assert claimants[0] in {id(api_orch), id(butler_orch)}

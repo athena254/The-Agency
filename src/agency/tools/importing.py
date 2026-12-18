@@ -365,6 +365,16 @@ def _is_live(registry: Any, name: str) -> bool:
         return False
 
 
+def _active_digest(registry: Any, name: str) -> str | None:
+    lookup = getattr(registry, "active_digest", None)
+    if not callable(lookup):
+        return None
+    try:
+        return lookup(name)
+    except Exception:  # noqa: BLE001 - an unreadable ledger never proves a replay
+        return None
+
+
 def import_tool(
     manifest_path: str | Path,
     *,
@@ -543,6 +553,18 @@ def import_tool(
                 "review": review_summary,
             }
             if result.replayed and _is_live(registry, entry.name):
+                if _active_digest(registry, entry.name) != result.digest:
+                    return ToolImportResult(
+                        name=manifest.name,
+                        state="DIGEST_CONFLICT",
+                        report_ids=tuple(report_ids_list),
+                        review=verdict,
+                        detail=(
+                            f"idempotent replay for {entry.name} is unproven: the active "
+                            "artifact digest does not match the fetched implementation; "
+                            "import stays quarantined"
+                        ),
+                    )
                 registered.append(f"{entry.name} (idempotent replay; provenance preserved)")
                 continue
             record = getattr(registry, "record_provenance", None)

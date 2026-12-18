@@ -439,8 +439,11 @@ async def test_observe_does_not_relax_the_closed_v1_boundary(api):
     assert c["requests"] == []
 
 
-async def test_observe_isolated_from_the_business_app():
+async def test_observe_isolated_from_the_business_app(monkeypatch: pytest.MonkeyPatch):
     """The business app factory must not grow the observability surface."""
+    # Importing server constructs an app too. Pin the no-token case before
+    # either factory call so neither reads the developer's credential file.
+    monkeypatch.setenv("AGENCY_API_TOKENS", "")
     from agency.api import server
 
     app = server.create_app()

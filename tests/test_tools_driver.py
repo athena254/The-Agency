@@ -8,8 +8,14 @@ from typing import Any
 import pytest
 
 from agency.llm.metered import MeteredError
-from agency.tools.base import BetaPrincipal, ToolContext, ToolResult, ToolSpec
-from agency.tools.driver import ToolDriver, _extract_json
+from agency.tools.base import (
+    ALLOWED_TOOLS_RESOLVER_KEY,
+    BetaPrincipal,
+    ToolContext,
+    ToolResult,
+    ToolSpec,
+)
+from agency.tools.driver import ToolDriver, _extract_json, _refresh_allowed_tools
 
 
 def make_ctx(task_id: str = "task-1") -> ToolContext:
@@ -520,3 +526,35 @@ def test_extract_json_nested_and_first_wins() -> None:
     parsed = _extract_json('{"action": {"name": "t", "args": {"a": {"b": 1}}}}')
     assert parsed == {"action": {"name": "t", "args": {"a": {"b": 1}}}}
     assert _extract_json("not json {oops") is None
+
+
+# --- per-call allowlist refresh ---
+
+
+def test_refresh_allowed_tools_fails_closed_when_resolver_raises() -> None:
+    def resolver() -> frozenset[str]:
+        raise RuntimeError("registry down")
+
+    ctx = make_ctx()
+    ctx.metadata["allowed_tools"] = frozenset({"web_search"})
+    ctx.metadata[ALLOWED_TOOLS_RESOLVER_KEY] = resolver
+    _refresh_allowed_tools(ctx)
+    assert ctx.metadata["allowed_tools"] == frozenset()
+
+
+def test_refresh_allowed_tools_none_result_keeps_snapshot() -> None:
+    ctx = make_ctx()
+    snapshot = frozenset({"web_search", "calculator"})
+    ctx.metadata["allowed_tools"] = snapshot
+    ctx.metadata[ALLOWED_TOOLS_RESOLVER_KEY] = lambda: None
+    _refresh_allowed_tools(ctx)
+    assert ctx.metadata["allowed_tools"] == snapshot
+
+
+def test_refresh_allowed_tools_never_widens_past_snapshot() -> None:
+    superset = frozenset({"web_search", "sandbox_exec"})
+    ctx = make_ctx()
+    ctx.metadata["allowed_tools"] = frozenset({"web_search"})
+    ctx.metadata[ALLOWED_TOOLS_RESOLVER_KEY] = lambda: superset
+    _refresh_allowed_tools(ctx)
+    assert ctx.metadata["allowed_tools"] == frozenset({"web_search"})

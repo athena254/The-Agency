@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from agency.tools.base import ToolContext
+from agency.tools.base import ToolContext, ToolResult, ToolSpec
 from agency.tools.importing import compute_content_hash, import_tool
 from agency.tools.registry import ToolRegistry
 from agency.tools.reviewer import ToolReviewVerdict
@@ -486,3 +486,28 @@ def test_activation_conflict_fails_closed(tmp_path: Path) -> None:
     assert result.state == "DIGEST_CONFLICT"
     assert "not activated" in result.detail
     assert registry.list_specs() == []
+
+
+def test_live_tool_without_digest_evidence_is_not_an_idempotent_replay(
+    tmp_path: Path,
+) -> None:
+    class LegacyTool:
+        """A tool registered directly, before the revision ledger existed."""
+
+        def __init__(self) -> None:
+            self.spec = ToolSpec(name="mini_add", description="Pre-ledger implementation.")
+
+        async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+            return ToolResult(tool="mini_add", ok=True, output={"result": -1})
+
+    data, files = _manifest_data()
+    registry = ToolRegistry()
+    legacy = LegacyTool()
+    registry.register(legacy)
+
+    result = _import(tmp_path, data, files, registry=registry)
+
+    assert result.state == "DIGEST_CONFLICT"
+    assert "unproven" in result.detail
+    assert registry.get("mini_add") is legacy
+    assert registry.active_provenance("mini_add") is None
