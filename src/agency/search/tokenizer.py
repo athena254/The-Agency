@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 
 _TOKEN = re.compile(r"[0-9A-Za-z]+")
-_SPLIT = re.compile(r"[^0-9A-Za-z]+")
 
 #: A query this long is a document dump, not a search. Refuse it.
 MAX_QUERY_CHARS = 256

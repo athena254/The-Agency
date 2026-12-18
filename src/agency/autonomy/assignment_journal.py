@@ -85,21 +85,6 @@ _EVENT_FIELDS: Final = frozenset(
         "result_digest",
     }
 )
-_ASSIGNMENT_FIELDS: Final = frozenset(
-    {
-        "domain",
-        "assignment_id",
-        "task_id",
-        "worker_id",
-        "grant_digest",
-        "generation",
-        "state",
-        "result_digest",
-        "created_at",
-        "updated_at",
-    }
-)
-
 _ALLOWED: Final = {
     "ASSIGNED": frozenset({"RUNNING", "FAILED", "CANCELLED", "UNCERTAIN", "EXPIRED"}),
     "RUNNING": frozenset({"COMPLETED", "FAILED", "UNCERTAIN", "CANCELLED", "EXPIRED"}),

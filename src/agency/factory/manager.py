@@ -107,15 +107,6 @@ def format_version(value: tuple[int, int, int]) -> str:
     return f"{value[0]}.{value[1]}.{value[2]}"
 
 
-def _newer(a: str, b: str) -> bool:
-    if not a or not b:
-        return False
-    try:
-        return datetime.fromisoformat(a) > datetime.fromisoformat(b)
-    except ValueError:
-        return False
-
-
 _TOML_BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _TOML_FIELDS = ("name", "version", "domain", "prompt_id", "path")
 
@@ -222,10 +213,6 @@ class AgentManager:
 
     def remove(self, agent_id: str) -> None:
         self.save([agent for agent in self.load() if agent.id != agent_id])
-
-
-def _json_safe(payload: Any) -> str:
-    return json.dumps(payload, sort_keys=True, ensure_ascii=False)
 
 
 def _now() -> str:

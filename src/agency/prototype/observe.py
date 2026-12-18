@@ -49,7 +49,6 @@ PEER_AUTHORITY = "unavailable"
 
 # A read-only surface must still bound what it returns.
 _LIMIT = Annotated[int, Field(ge=1, le=100)]
-_MAX_IDS = 200
 _SKILL_LIMIT = 200
 
 
@@ -185,13 +184,6 @@ class MemoryView(ObserveMode):
     reason: str | None = None
 
 
-class EvidenceEntryView(_Wire):
-    id: str
-    level: str
-    source_agent: str | None
-    timestamp: str | None
-
-
 class FindingView(_Wire):
     id: str
     target: str
@@ -292,13 +284,6 @@ class OwnerTaskView(_Wire):
     tool_attempts: int
     created_at: str | None
     updated_at: str | None
-
-
-class OwnerTasksView(ObserveMode):
-    tasks: list[OwnerTaskView]
-    total: int
-    by_state: dict[str, int]
-    uncertain: int
 
 
 class SkillView(_Wire):

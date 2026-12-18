@@ -159,7 +159,6 @@ _PARENT_ROLE: dict[Role, Role] = {
     Role.STRIKER: Role.BLACKSMITH,
     Role.APPRENTICE: Role.BLACKSMITH,
 }
-_SINGLETON_ROLES = frozenset({Role.BUTLER, Role.DOMAIN, Role.BLACKSMITH})
 
 
 def validate_agent_role(

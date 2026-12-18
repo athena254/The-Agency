@@ -372,30 +372,6 @@ def _routes(router: Any) -> Any:
             yield route
 
 
-def _advertise_live_subsystems(app: FastAPI) -> None:
-    for route in _routes(app):
-        if getattr(route, "path", None) != "/api/pilot/capabilities":
-            continue
-        original = getattr(route, "endpoint", None)
-        if not callable(original):
-            continue
-
-        async def capabilities(request: Request, _original: Any = original) -> JSONResponse:
-            response = await _original(request)
-            if not isinstance(response, Response):
-                return JSONResponse(content=response.model_dump(mode="json"))
-            body = json.loads(bytes(response.body))
-            subsystems = body.setdefault("subsystems", {})
-            subsystems["planning"] = {"available": True, "reason": "owner_planning_read"}
-            subsystems["calendar"] = {"available": True, "reason": "owner_calendar_read"}
-            subsystems["forge"] = {"available": True, "reason": "forge_database"}
-            subsystems["forge_dispatch"] = {"available": True, "reason": "forge_gateway"}
-            return JSONResponse(content=body, status_code=response.status_code)
-
-        route.endpoint = capabilities
-        return
-
-
 def create_e2e_app() -> FastAPI:
     directory = _data_dir()
     database = directory / "owner.db"

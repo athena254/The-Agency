@@ -36,7 +36,6 @@ DB_ATTR = "agent_intake_db"
 DISPATCHER_ATTR = "agent_intake_dispatcher"
 DEFAULT_DB = "data/agent_intake.sqlite3"
 
-WORK_TYPES = ("research", "marketing", "coding", "software_build")
 STATES = (
     "received",
     "needs_review",
@@ -54,7 +53,6 @@ RESOURCE_KINDS = ("project", "repository", "task", "thread", "forge_job")
 _TERMINAL = frozenset({"completed", "failed", "cancelled", "declined", "uncertain"})
 _CREDENTIAL_RE = re.compile(r"agi_[A-Za-z0-9_-]{32,128}\Z")
 _ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
-_REQUEST_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 _MAX_BODY = 32768
 _MAX_LIMIT = 100
 _DEFAULT_LIMIT = 50

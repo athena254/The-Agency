@@ -59,7 +59,6 @@ logger = structlog.get_logger(__name__)
 APPROVE_PERMISSION = "agent.approve"
 CLASSIFY_PERMISSION = "agent.classify"
 RECOVER_PERMISSION = "agent.recover"
-PARENT_ROLES = frozenset({Role.SPECIALIZED, Role.SUBAGENT, Role.STRIKER, Role.APPRENTICE})
 SINGLETON_ROLES = frozenset({Role.BUTLER, Role.BLACKSMITH})
 
 _VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")

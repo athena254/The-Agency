@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from typing import Any, Literal
+from typing import Any
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -38,16 +38,6 @@ class ProposeAgentRequest(BaseModel):
     capabilities: list[str] = Field(default_factory=list, description="Agent capabilities.")
     quorum: float = Field(default=0.66, ge=0.0, le=1.0, description="Quorum threshold.")
     ttl: int = Field(default=3600, gt=0, description="Proposal TTL in seconds.")
-
-
-class VoteRequest(BaseModel):
-    """Legacy unsigned vote body. Kept so old clients get a clear 400."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    proposal_id: str = Field(min_length=1)
-    decision: Literal["approve", "deny", "abstain"] = "abstain"
-    evidence: list[str] = Field(default_factory=list)
 
 
 class BallotRequest(BaseModel):

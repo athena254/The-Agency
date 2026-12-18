@@ -28,6 +28,17 @@ def ensure_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
+def _normalize_tags(value: list[str]) -> list[str]:
+    """Strip, lowercase, and dedupe tags while preserving first-seen order."""
+
+    seen: dict[str, None] = {}
+    for tag in value:
+        cleaned = tag.strip().lower()
+        if cleaned:
+            seen.setdefault(cleaned, None)
+    return list(seen)
+
+
 class MemoryTier(str, Enum):
     """The five tiers of the Agency Memory Service lifecycle.
 
@@ -96,13 +107,8 @@ class MemoryItem(BaseModel):
 
     @field_validator("tags")
     @classmethod
-    def _normalize_tags(cls, value: list[str]) -> list[str]:
-        seen: dict[str, None] = {}
-        for tag in value:
-            cleaned = tag.strip().lower()
-            if cleaned:
-                seen.setdefault(cleaned, None)
-        return list(seen)
+    def _clean_tags(cls, value: list[str]) -> list[str]:
+        return _normalize_tags(value)
 
 
 class MemoryQuery(BaseModel):
@@ -121,10 +127,5 @@ class MemoryQuery(BaseModel):
 
     @field_validator("tags")
     @classmethod
-    def _normalize_tags(cls, value: list[str]) -> list[str]:
-        seen: dict[str, None] = {}
-        for tag in value:
-            cleaned = tag.strip().lower()
-            if cleaned:
-                seen.setdefault(cleaned, None)
-        return list(seen)
+    def _clean_tags(cls, value: list[str]) -> list[str]:
+        return _normalize_tags(value)

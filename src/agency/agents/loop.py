@@ -21,7 +21,6 @@ from datetime import UTC, datetime
 from enum import Enum
 from threading import RLock
 from typing import Any
-from uuid import uuid4
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
@@ -320,11 +319,6 @@ class AgentLoop:
 
     def __repr__(self) -> str:
         return f"AgentLoop(task={self._task!r}, steps={len(self._history)})"
-
-
-def new_loop_id() -> str:
-    """Generate a loop/run identifier."""
-    return str(uuid4())
 
 
 __all__ = [

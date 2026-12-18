@@ -31,5 +31,3 @@ __all__ = [
     "Severity",
     "VerificationState",
 ]
-
-level_manager = EvidenceLevelManager()

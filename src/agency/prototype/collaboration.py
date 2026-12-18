@@ -26,9 +26,6 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _PAGE = 50
 _MAX_EVENTS = 100
 _KINDS = frozenset({"butler", "direct", "group"})
-_STATES = frozenset(
-    {"queued", "running", "completed", "failed", "blocked", "cancelled", "uncertain"}
-)
 _TERMINAL = frozenset({"completed", "failed", "blocked", "cancelled", "uncertain"})
 _RUN_SCOPE_TOOLS = frozenset({"calculator", "utc_time", "web_search"})
 log = structlog.get_logger(__name__)

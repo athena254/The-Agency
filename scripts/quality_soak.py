@@ -148,14 +148,6 @@ def parse_worker_log(path: Path) -> list[tuple[str, dict[str, str]]]:
     return events
 
 
-def count_event(events: list[tuple[str, dict[str, str]]], name: str) -> int:
-    return sum(1 for event, _ in events if event == name)
-
-
-def event_values(events: list[tuple[str, dict[str, str]]], name: str, key: str) -> list[str]:
-    return [pairs.get(key, "") for event, pairs in events if event == name and pairs.get(key)]
-
-
 @dataclass
 class WorkerStats:
     role: str

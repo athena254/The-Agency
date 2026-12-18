@@ -133,7 +133,6 @@ _ROLE_ACTIONS: dict[str, frozenset[str]] = {
     "Operator": frozenset({VIEW, SUBMIT_WORK, MANAGE_WORK, SHARE_RESOURCE}),
     "Viewer": frozenset({VIEW}),
 }
-_EXPLICIT_ACTIONS: frozenset[str] = frozenset({FORGE_SHIP, PEER_GOVERNANCE, AGENT_INTAKE})
 
 _Id = Annotated[str, Field(min_length=1, max_length=128)]
 _HumanId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", max_length=128)]

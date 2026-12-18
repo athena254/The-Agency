@@ -99,3 +99,6 @@ reports/restart/
 
 # Ephemeral per-restart service pid files
 pids/
+
+# Local runtime channel binding store (SQLite beside forge_jobs.db)
+/channel_bindings.db

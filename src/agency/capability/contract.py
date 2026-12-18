@@ -14,7 +14,6 @@ _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _SOURCE_KINDS = frozenset(
     {"agency_native", "human_authored", "generated_candidate", "reviewed_import"}
 )
-_PLACEHOLDER_DIGEST = "sha256:" + "0" * 64
 
 
 class CapabilityError(ValueError):

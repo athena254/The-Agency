@@ -70,9 +70,7 @@ async def test_owner_before_assistant_when_timestamps_tie_and_ids_invert(api):
     # not change; this is the exact tie-break the transcript must not redo.
     connection = sqlite3.connect(c["store"]._db_path)
     try:
-        connection.execute(
-            "UPDATE thread_messages SET id=? WHERE id=?", ("f" * 32, user["id"])
-        )
+        connection.execute("UPDATE thread_messages SET id=? WHERE id=?", ("f" * 32, user["id"]))
         connection.execute(
             "UPDATE thread_messages SET id=? WHERE id=?", ("0" * 32, assistant["id"])
         )
@@ -131,9 +129,7 @@ async def test_marker_looking_message_without_receipt_stays_plain(api):
 
     view = (await client.get(f"/api/pilot/tasks/{result['task_id']}/verification")).json()
     assert view["receipt"] is None
-    owner_row = next(
-        row for row in await read_messages(client, thread_id) if row["role"] == "user"
-    )
+    owner_row = next(row for row in await read_messages(client, thread_id) if row["role"] == "user")
     assert owner_row["content"] == marker
 
 
