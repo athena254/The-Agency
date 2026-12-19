@@ -45,6 +45,13 @@ from agency.api.authority import (
 from agency.butler.commands import ThreadCommands
 from agency.butler.config import ButlerConfig, resolve_butler_llm_config
 from agency.butler.service import ButlerService
+from agency.gateway.channel_controls import (
+    inspect_installation,
+    inspect_installations,
+    pause_route,
+    resume_route,
+    revoke_installation,
+)
 from agency.gateway.channel_ingress import (
     ChannelRequestPayload,
     InstallationAuthError,
@@ -55,6 +62,7 @@ from agency.gateway.channel_ingress import (
 )
 from agency.gateway.channel_jobs import ChannelJobConsumer
 from agency.gateway.contract import AuthorizationError, GatewayStore
+from agency.gateway.profiles import KNOWN_PROVIDERS
 from agency.kernel.task_store import TaskStore
 from agency.kernel.tasks import TaskManager
 from agency.orchestrator import AgencyOrchestrator, service_tool_config
@@ -546,6 +554,38 @@ def _channel_http_error(exc: AuthorizationError) -> HTTPException:
     return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Channel admission denied.")
 
 
+def _owned_installation(
+    store: GatewayStore, principal: Principal, provider: str, installation: str
+) -> dict[str, Any]:
+    """One installation view inside the caller's owner scope; foreign is 404."""
+    if provider not in KNOWN_PROVIDERS or _CALLER_ID_RE.fullmatch(installation) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Channel installation not found."
+        )
+    view = inspect_installation(
+        store, owner_id=principal.caller_id, provider=provider, installation=installation
+    )
+    if view is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Channel installation not found."
+        )
+    return view
+
+
+def _channel_control_error(exc: AuthorizationError) -> HTTPException:
+    """Map owner-control refusals: unknown/foreign 404, non-resumable 409."""
+    if exc.code == "not_found":
+        return HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Channel resource not found."
+        )
+    if exc.code == "conflict":
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Channel route cannot be resumed; recheck the installation and bindings.",
+        )
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Channel control denied.")
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Build the orchestrator + ButlerService on startup; stop them on shutdown."""
@@ -824,6 +864,16 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             and getattr(application.state, "channel_installation_registry", None) is not None
             and request.headers.get("authorization") is not None
         ):
+            return await call_next(request)
+        # Owner channel controls: the owner bearer (never an installation
+        # credential) is verified at the route; the middleware only admits a
+        # presented bearer when the registry is configured.
+        is_channel_control_route = (
+            (path == "/v1/channel/installations" and request.method == "GET")
+            or (path.startswith("/v1/channel/installations/") and request.method in ("GET", "POST"))
+            or (path.startswith("/v1/channel/routes/") and request.method == "POST")
+        )
+        if is_channel_control_route and has_bearer_auth:
             return await call_next(request)
         # Caller-scoped task status/cancel over the gateway receipt ledger:
         # bearer-only (no grant scope exists for these routes yet).
@@ -1151,6 +1201,109 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Request not found."
             ) from None
+
+    # ------------------------------------------------------------------ #
+    # Owner channel controls: the owner bearer (TokenRegistry), scoped to
+    # the caller's own installations and routes. A connector credential is
+    # never accepted here and an owner bearer is never accepted at ingress.
+    # ------------------------------------------------------------------ #
+
+    @application.get(
+        "/v1/channel/installations",
+        tags=["channel"],
+        summary="Inspect the caller's channel installations",
+    )
+    async def list_channel_installations(
+        request: Request,
+        principal: Annotated[Principal, Depends(principal_dependency("tasks:read"))],
+    ) -> dict[str, Any]:
+        """Redacted state of the caller's own installations and routes."""
+        store, _secret = _channel_context(request)
+        return {"installations": inspect_installations(store, owner_id=principal.caller_id)}
+
+    @application.get(
+        "/v1/channel/installations/{provider}/{installation}",
+        tags=["channel"],
+        summary="Inspect one channel installation",
+    )
+    async def get_channel_installation(
+        request: Request,
+        provider: str,
+        installation: str,
+        principal: Annotated[Principal, Depends(principal_dependency("tasks:read"))],
+    ) -> dict[str, Any]:
+        """One installation inside the caller's owner scope; foreign is 404."""
+        store, _secret = _channel_context(request)
+        return {"installation": _owned_installation(store, principal, provider, installation)}
+
+    @application.post(
+        "/v1/channel/routes/{route_key}/pause",
+        tags=["channel"],
+        summary="Pause a channel route",
+    )
+    async def pause_channel_route(
+        request: Request,
+        route_key: str,
+        principal: Annotated[Principal, Depends(principal_dependency("tasks:admin"))],
+    ) -> dict[str, Any]:
+        """Deactivate one owned route; pending delivery is invalidated."""
+        store, _secret = _channel_context(request)
+        if _CALLER_ID_RE.fullmatch(route_key) is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Channel resource not found."
+            )
+        try:
+            route = pause_route(store, route_key, owner_id=principal.caller_id)
+        except AuthorizationError as exc:
+            raise _channel_control_error(exc) from None
+        return {"route": route}
+
+    @application.post(
+        "/v1/channel/routes/{route_key}/resume",
+        tags=["channel"],
+        summary="Resume a channel route",
+    )
+    async def resume_channel_route(
+        request: Request,
+        route_key: str,
+        principal: Annotated[Principal, Depends(principal_dependency("tasks:admin"))],
+    ) -> dict[str, Any]:
+        """Reactivate one owned route after the full ingress recheck."""
+        store, secret = _channel_context(request)
+        if _CALLER_ID_RE.fullmatch(route_key) is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Channel resource not found."
+            )
+        try:
+            route = resume_route(store, secret, route_key, owner_id=principal.caller_id)
+        except AuthorizationError as exc:
+            raise _channel_control_error(exc) from None
+        return {"route": route}
+
+    @application.post(
+        "/v1/channel/installations/{provider}/{installation}/revoke",
+        tags=["channel"],
+        summary="Revoke a channel installation",
+    )
+    async def revoke_channel_installation(
+        request: Request,
+        provider: str,
+        installation: str,
+        principal: Annotated[Principal, Depends(principal_dependency("tasks:admin"))],
+    ) -> dict[str, Any]:
+        """Revoke one owned installation's bindings and routes; foreign is 404."""
+        store, _secret = _channel_context(request)
+        if provider not in KNOWN_PROVIDERS or _CALLER_ID_RE.fullmatch(installation) is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Channel installation not found."
+            )
+        try:
+            view = revoke_installation(
+                store, owner_id=principal.caller_id, provider=provider, installation=installation
+            )
+        except AuthorizationError as exc:
+            raise _channel_control_error(exc) from None
+        return {"installation": view}
 
     @application.get(
         "/v1/agents",
