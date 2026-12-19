@@ -43,6 +43,9 @@ class FakeForgeGateway:
         self.calls: list[dict[str, Any]] = []
         self.dispatch_calls = 0
 
+    def get(self, job_id: str) -> dict[str, Any]:
+        return {"job_id": job_id, "state": "QUEUED"}
+
     def submit(
         self,
         *,

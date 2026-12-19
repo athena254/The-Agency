@@ -1183,7 +1183,11 @@ class GatewayStore:
         return events[0]
 
     def ack_delivery(self, request_id: str, destination_id: str, sequence: int) -> None:
-        """Persist the last event a destination confirmed, for resumable output."""
+        """Persist the last event a destination confirmed, for resumable output.
+
+        The acknowledgement only moves forward: a stale or repeated ack for an
+        already-delivered event never rewinds the stream into re-delivery.
+        """
         if type(sequence) is not int or sequence < 0:
             raise ValueError("sequence must be a non-negative int")
         conn = self._connection()
@@ -1192,7 +1196,8 @@ class GatewayStore:
                 "INSERT INTO gateway_delivery_acks (request_id, destination, sequence, at)"
                 " VALUES (?, ?, ?, ?)"
                 " ON CONFLICT(request_id, destination) DO UPDATE SET"
-                " sequence = excluded.sequence, at = excluded.at",
+                " sequence = MAX(excluded.sequence, gateway_delivery_acks.sequence),"
+                " at = excluded.at",
                 (
                     _require_id(request_id, "request_id"),
                     _require_id(destination_id, "destination_id"),

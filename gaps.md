@@ -5,6 +5,15 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 
 ## Coding agent handoff — 16 December 2026
 
+**2026-12-20 - F06 delivery slice: progress, cancellation and delivery for a Forge-backed turn**
+
+* Status: PASS for the local slice; release stays NO-GO. Branch `f06-delivery`, based on `main` `9e259cf`.
+* Changed paths: `src/agency/gateway/bridge.py`, `src/agency/gateway/contract.py`, `src/agency/butler/service.py` (2-line wiring), `tests/test_gateway_longtask.py`, `tests/test_gateway_bridge.py`, `gaps.md`.
+* What changed (smallest slice over existing pieces): a queued Forge job now keeps its gateway request non-terminal (`queued`), so a cancellation request can be recorded while Forge owns the work; a cancel that lands before submission wins (`ValueError`, zero jobs). Replayed submission and status reads project the live Forge job (`ForgeGateway.get`) instead of a hardcoded QUEUED receipt, recording one progress event per real state change in one transaction (QUEUED/DISPATCHED/BLOCKED/FAILED/UNCERTAIN/PASSED/AWAITING_HUMAN; unknown -> uncertain; PASSED and AWAITING_HUMAN never mean shipped, AWAITING_HUMAN is the only approval-pending state). Once cancelled, delivery suppresses RESULT/PARTIAL events while the ledger keeps them. Delivery acks only move forward, so a stale ack never re-delivers.
+* Reused, not rewritten: Forge `submit_once` receipt (one job per request), gateway claim/lease and terminal-state rules, channel-path cancellation (production 05), Forge records API for per-attempt report/digest binding.
+* Verification (isolated pytest configuration, PYTHONPATH pinned to this worktree): `tests/test_gateway_longtask.py test_gateway_bridge.py test_gateway_contract.py test_butler_gateway_http.py test_butler_gateway_boundary.py test_butler_forge_draft.py test_channel_jobs.py test_channel_receipts.py` -> **158 passed**, exit 0. 13 of them are the new F06 tests: order/no-duplicate delivery, cancel-once + late result never delivered + no second job, retry resumes without repeat work/charge, live-state replay (QUEUED -> BLOCKED), cancel-before-submit, projection matrix. Ruff check/format and mypy on the changed files -> clean.
+* Remaining risk: the queued Forge job itself is not stopped (Forge has no job-cancel; a late worker result is suppressed from delivery but stays in the ledger and status); in-process cancel-vs-submit is a best-effort check, not a cross-process lock; no live qualification.
+
 **2026-12-19 - F04 status: admission extracted, worker selection verified**
 
 * `816d273` extracts the shared server-side submission admission into `agency/forge/admission.py` (scope derivation, docs-vs-code trust split, owner/acceptance/test paths, server-side contract digest with constant-time compare, server-derived criteria). `ForgeGateway.submit` maps `AdmissionError` to the unchanged `PilotError("invalid_request")` and keeps F02's idempotent mapping. 11 unit tests; the 86-test adjacent Forge suite passes.

@@ -30,10 +30,11 @@ from agency.butler.config import ButlerConfig
 from agency.butler.server import create_app
 from agency.butler.service import ButlerService
 from agency.butler.threads import ThreadStore
-from agency.gateway.bridge import ButlerGateway
+from agency.gateway.bridge import ButlerGateway, project_forge_job
 from agency.gateway.contract import AuthorizationError, EventKind, GatewayStore
 from agency.kernel.identity import Agent
 from agency.orchestrator import AgencyOrchestrator
+from agency.prototype.forge_api import ForgeGateway
 from agency.telegram.config import TelegramConfig
 from agency.telegram.gateway_client import (
     ButlerGatewayClient,
@@ -899,3 +900,252 @@ async def test_failed_part_send_is_uncertain_and_never_reruns_the_job() -> None:
     # One execution: the failed delivery never re-runs the gateway job.
     assert gateway.handle_message.await_count == 1
     await handler.close()
+
+
+# --------------------------------------------------------------------------- #
+# Forge-backed turn: progress, cancellation and delivery (F06)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def forge_env(tmp_path: Path):  # type: ignore[no-untyped-def]
+    """A real Butler gateway over a real Forge ledger (no worker dispatch)."""
+    threads = ThreadStore(str(tmp_path / "threads.db"))
+    store = GatewayStore(str(tmp_path / "gateway.db"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    forge = ForgeGateway(tmp_path / "forge.db", repo)
+    service = ButlerService(
+        config=ButlerConfig(),
+        orchestrator=AgencyOrchestrator(memory_db_path=":memory:"),
+        thread_store=threads,
+    )
+    butler = EchoButler()
+    gateway = ButlerGateway(store, butler, threads)  # type: ignore[arg-type]
+    service.attach_forge_gateway(gateway, forge)
+    workspace = threads.create_workspace("owner-1", "Personal")
+    thread = threads.create_thread("owner-1", workspace.id, "Weather tool")
+    gateway.configure_local_owner("owner-1", thread.id, "local-owner")
+    binding = gateway.resolve("local", "owner-1", "local")
+    try:
+        yield gateway, store, forge, butler, service, binding, thread
+    finally:
+        forge.close()
+        store.close()
+        threads.close()
+
+
+def _forge_turn_kwargs(thread_id: str, request_id: str = "req-forge") -> dict[str, Any]:
+    return {
+        "message": "build me a weather tool",
+        "request_id": request_id,
+        "fingerprint": f"fp-{request_id}",
+        "thread_id": thread_id,
+        "destination_id": "local-owner",
+        "conversation_id": "local-owner",
+    }
+
+
+async def _queue_forge_turn(env: Any, request_id: str = "req-forge") -> str:
+    """One Butler turn, an owner-approved draft and a queued Forge job."""
+    gateway, _store, _forge, _butler, service, binding, thread = env
+    await gateway.admit_turn(
+        binding=binding, **_forge_turn_kwargs(thread.id, request_id=request_id)
+    )
+    service.begin_forge_draft(binding, request_id, "build me a weather tool", thread.id)
+    result = service.confirm_forge_draft(binding, request_id)
+    return str(result["job"]["job_id"])
+
+
+@pytest.mark.asyncio
+async def test_forge_progress_events_deliver_in_order_without_duplicates(forge_env) -> None:  # type: ignore[no-untyped-def]
+    gateway, store, _forge, _butler, service, binding, _thread = forge_env
+    await _queue_forge_turn(forge_env)
+
+    first = gateway.pending_events(binding, "req-forge", "local-owner")
+    second = gateway.pending_events(binding, "req-forge", "local-owner")
+    sequences = [event.sequence for event in first]
+    assert sequences == [1, 2, 3, 4]
+    assert [event.sequence for event in second] == sequences  # a retry re-reads, never duplicates
+    assert sequences == sorted(set(sequences))
+    assert [event.kind for event in first] == [
+        EventKind.ACKNOWLEDGED,
+        EventKind.RESULT,
+        EventKind.DECISION_NEEDED,
+        EventKind.PROGRESS,
+    ]
+
+    gateway.acknowledge_delivery(binding, "req-forge", "local-owner", 2)
+    assert [e.sequence for e in gateway.pending_events(binding, "req-forge", "local-owner")] == [
+        3,
+        4,
+    ]
+    # A stale ack for an already-delivered event never rewinds the stream.
+    gateway.acknowledge_delivery(binding, "req-forge", "local-owner", 1)
+    assert [e.sequence for e in gateway.pending_events(binding, "req-forge", "local-owner")] == [
+        3,
+        4,
+    ]
+
+    # The submission replay appends nothing: the queued event is recorded once.
+    replay = service.confirm_forge_draft(binding, "req-forge")
+    assert replay["replayed"] is True
+    assert [event.sequence for event in store.events_since("req-forge")] == [1, 2, 3, 4]
+
+
+@pytest.mark.asyncio
+async def test_forge_cancel_is_honoured_once_and_a_late_result_is_never_delivered(
+    forge_env,
+) -> None:  # type: ignore[no-untyped-def]
+    gateway, store, forge, _butler, service, binding, _thread = forge_env
+    await _queue_forge_turn(forge_env)
+
+    first = gateway.cancel(binding, "req-forge")
+    second = gateway.cancel(binding, "req-forge")
+    assert first == second
+    assert first["cancel_requested"] is True
+    assert first["state"] == "queued"  # Forge still owns the work; only intent is recorded
+    notes = [e for e in store.events_since("req-forge") if e.text == "Cancellation requested."]
+    assert len(notes) == 1
+
+    # The worker finishes anyway: the ledger keeps the fact, delivery never sends it.
+    late = store.append_event(
+        "req-forge", kind=EventKind.RESULT, text="weather tool built", published=True
+    )
+    pending = gateway.pending_events(binding, "req-forge", "local-owner")
+    assert late.sequence not in [event.sequence for event in pending]
+    assert [event.sequence for event in pending] == sorted(event.sequence for event in pending)
+    assert pending[-1].text == "Cancellation requested."
+    assert store.events_since("req-forge")[-1].kind is EventKind.RESULT  # suppressed, not erased
+
+    status = gateway.status(binding, "req-forge")
+    assert status["cancel_requested"] is True
+    assert status["state"] == "queued"
+
+    # A replay after cancel queues nothing new.
+    replay = service.confirm_forge_draft(binding, "req-forge")
+    assert replay["replayed"] is True
+    jobs, _has_more = forge.list_jobs(None, 10)
+    assert len(jobs) == 1
+
+
+@pytest.mark.asyncio
+async def test_forge_cancel_before_submission_wins_and_queues_nothing(forge_env) -> None:  # type: ignore[no-untyped-def]
+    gateway, store, forge, _butler, service, binding, thread = forge_env
+    gateway._butler = EchoButler(status="queued")  # type: ignore[assignment]
+    await gateway.admit_turn(binding=binding, **_forge_turn_kwargs(thread.id))
+    service.begin_forge_draft(binding, "req-forge", "build me a weather tool", thread.id)
+    cancelled = gateway.cancel(binding, "req-forge")
+    assert cancelled["cancel_requested"] is True
+
+    with pytest.raises(ValueError, match="cancelled"):
+        service.confirm_forge_draft(binding, "req-forge")
+    jobs, _has_more = forge.list_jobs(None, 10)
+    assert jobs == []
+    assert not any(
+        event.text.startswith("Forge job queued:") for event in store.events_since("req-forge")
+    )
+
+
+@pytest.mark.asyncio
+async def test_forge_delivery_retry_resumes_without_repeating_work_or_charge(forge_env) -> None:  # type: ignore[no-untyped-def]
+    gateway, store, forge, butler, service, binding, thread = forge_env
+    await _queue_forge_turn(forge_env)
+    latency = store.status("req-forge")["metrics"]["one_turn_latency_s"]
+
+    pending = gateway.pending_events(binding, "req-forge", "local-owner")
+    gateway.acknowledge_delivery(binding, "req-forge", "local-owner", pending[1].sequence)
+    resumed = gateway.pending_events(binding, "req-forge", "local-owner")
+    assert [event.sequence for event in resumed] == [
+        event.sequence for event in pending if event.sequence > pending[1].sequence
+    ]
+
+    # The retried update and the retried submission are replays: one
+    # execution and one job, never a second charge.
+    replay_turn = await gateway.admit_turn(binding=binding, **_forge_turn_kwargs(thread.id))
+    assert replay_turn.replayed is True
+    replay_submit = service.confirm_forge_draft(binding, "req-forge")
+    assert replay_submit["replayed"] is True
+    assert len(butler.calls) == 1
+    jobs, _has_more = forge.list_jobs(None, 10)
+    assert len(jobs) == 1
+
+    metrics = store.status("req-forge")["metrics"]
+    assert metrics["repeated_submissions"] == 1  # the retry is counted, not re-run
+    assert metrics["one_turn_latency_s"] == latency  # and never re-charged
+
+
+@pytest.mark.asyncio
+async def test_forge_status_reads_the_live_job_state_instead_of_a_queued_receipt(
+    forge_env, striker_on_path: None
+) -> None:  # type: ignore[no-untyped-def]
+    gateway, store, forge, _butler, service, binding, _thread = forge_env
+    job_id = await _queue_forge_turn(forge_env)
+
+    status = gateway.status(binding, "req-forge")
+    assert status["state"] == "queued"
+    assert status["forge"] == {
+        "job_id": job_id,
+        "state": "QUEUED",
+        "requester_state": "queued",
+        "approval_pending": False,
+        "shipped": False,
+    }
+
+    # A code job with no approved contract blocks before any worker runs.
+    forge._ops.dispatch_next()
+    assert store.status("req-forge")["state"] == "queued"  # the stored receipt is stale...
+    projected = gateway.status(binding, "req-forge")  # ...the read reconciles it
+    assert projected["forge"]["state"] == "BLOCKED"
+    assert projected["forge"]["requester_state"] == "blocked"
+    assert projected["state"] == "blocked"
+    progress = [
+        event.text
+        for event in store.events_since("req-forge")
+        if event.text.startswith(f"Forge job {job_id}: ")
+    ]
+    assert progress == [f"Forge job {job_id}: BLOCKED."]
+
+    gateway.status(binding, "req-forge")  # a second read observes no change
+    assert (
+        len(
+            [
+                event
+                for event in store.events_since("req-forge")
+                if event.text.startswith(f"Forge job {job_id}: ")
+            ]
+        )
+        == 1
+    )
+
+    replay = service.confirm_forge_draft(binding, "req-forge")
+    assert replay["replayed"] is True
+    assert replay["job"]["state"] == "BLOCKED"  # live, never a hardcoded QUEUED
+    assert replay["requester"]["requester_state"] == "blocked"
+
+
+@pytest.mark.parametrize(
+    "state,requester_state",
+    [
+        ("QUEUED", "queued"),
+        ("DISPATCHED", "running"),
+        ("BLOCKED", "blocked"),
+        ("FAILED", "failed"),
+        ("UNCERTAIN", "uncertain"),
+        ("PASSED", "passed"),
+        ("AWAITING_HUMAN", "approval_pending"),
+    ],
+)
+def test_forge_job_projection_is_accurate_and_never_reports_a_ship(
+    state: str, requester_state: str
+) -> None:
+    view = project_forge_job({"job_id": "job-1", "state": state})
+    assert view["requester_state"] == requester_state
+    assert view["approval_pending"] is (state == "AWAITING_HUMAN")
+    assert view["shipped"] is False  # a gate pass or approval is never a delivery
+
+
+def test_unknown_forge_state_is_uncertain_not_a_pass() -> None:
+    view = project_forge_job({"job_id": "job-1", "state": "SOMETHING_NEW"})
+    assert view["requester_state"] == "uncertain"
+    assert view["shipped"] is False

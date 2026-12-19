@@ -438,6 +438,8 @@ class ButlerService:
         self._forge_gateway = forge_gateway
         if forge_job_gateway is not None:
             self._forge_job_gateway = forge_job_gateway
+            # Status reads project the live job state through the same surface.
+            forge_gateway.attach_forge_jobs(forge_job_gateway)
 
     def _forge_draft_entry(self, binding: PrincipalBinding, request_id: str) -> Any:
         """The remembered draft, or its durable restart mirror (or None)."""
