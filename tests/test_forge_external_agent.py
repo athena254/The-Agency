@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from agency.forge import external_agent as ea
+from agency.forge.collaboration import QualityMeasurement, measure_worker_quality
 from agency.forge.external_agent import (
     ExternalAgentReport,
     emit_report_json,
@@ -18,6 +19,7 @@ from agency.forge.external_agent import (
     run_external_agent,
     write_report_json,
 )
+from agency.forge.handoff import HandoffEnvelope, make_handoff
 
 
 def _git_repo(tmp_path: Path, extra_files: dict[str, str] | None = None) -> Path:
@@ -540,3 +542,173 @@ sys.exit(1)
     assert "sk-abcdefghijklmnop123456" not in report.failure_detail
     assert "hunter2secret" not in report.failure_detail
     assert "[redacted]" in report.failure_detail
+
+
+# --------------------------------------------------------------------------- #
+# F08 collaboration: attributed handoffs + artifact-derived quality
+# --------------------------------------------------------------------------- #
+
+
+def _collaboration(
+    report: ExternalAgentReport, *, worker: str = "striker", reviewer: str = "forge-reviewer"
+) -> tuple[HandoffEnvelope, ...]:
+    """One relayed feature request: Butler -> research -> Blacksmith -> worker -> reviewer."""
+    tests_gate = report.tests.gate if report.tests is not None else "NOT_RUN"
+    return (
+        make_handoff(
+            task_id="F08-request",
+            from_="butler",
+            to="research-specialist",
+            spec_ref="docs/spec.md",
+            producer="butler",
+            acceptance=("feature request is testable",),
+            artifacts=("docs/spec.md",),
+            budget={"turns": 1},
+            evidence=("owner request",),
+            status="accepted",
+        ),
+        make_handoff(
+            task_id="F08-requirements",
+            parent_id="F08-request",
+            from_="research-specialist",
+            to="blacksmith",
+            spec_ref="docs/spec.md",
+            producer="research-specialist",
+            acceptance=("requirements are explicit",),
+            artifacts=("docs/requirements.md",),
+            budget={"turns": 2},
+            evidence=("F08-request",),
+            status="accepted",
+        ),
+        make_handoff(
+            task_id="F08-work-order",
+            parent_id="F08-requirements",
+            from_="blacksmith",
+            to=worker,
+            spec_ref="docs/spec.md",
+            producer="blacksmith",
+            acceptance=("the named tests pass",),
+            artifacts=("tests/test_calc.py",),
+            budget={"tools": 20},
+            evidence=("F08-requirements",),
+            status="ready",
+        ),
+        make_handoff(
+            task_id="F08-review",
+            parent_id="F08-work-order",
+            from_=worker,
+            to=reviewer,
+            spec_ref="docs/spec.md",
+            producer=worker,
+            acceptance=("the diff is reviewed against the work order",),
+            artifacts=report.changed_paths,
+            budget={"rounds": 1},
+            evidence=(f"external_agent_report:{report.report_id}", f"tests_gate:{tests_gate}"),
+            status="accepted" if report.gate == "PASS" else "rejected",
+        ),
+    )
+
+
+def _buggy_calc_repo(tmp_path: Path) -> Path:
+    return _git_repo(
+        tmp_path,
+        extra_files={
+            "calc.py": "def add(a, b):\n    return a - b\n",
+            "tests/test_calc.py": (
+                "from calc import add\n\n\ndef test_add() -> None:\n    assert add(2, 3) == 5\n"
+            ),
+        },
+    )
+
+
+def test_collaboration_measures_quality_from_artifacts_not_a_self_report(tmp_path):
+    repo = _buggy_calc_repo(tmp_path)
+    agent = _write_agent(
+        tmp_path,
+        """from pathlib import Path
+Path("calc.py").write_text("def add(a, b):" + chr(10) + "    return a + b" + chr(10))
+print("QUALITY SCORE: 5/5 - self-reported, not evidence")
+""",
+    )
+
+    report = run_external_agent(
+        str(repo),
+        [sys.executable, str(agent)],
+        "fix add",
+        worktree_root=tmp_path / "wt-measure",
+        run_tests_flag=True,
+        test_paths=["tests/test_calc.py"],
+        run_review_flag=False,
+        cleanup=True,
+    )
+    assert report.gate == "PASS"
+    assert report.tests is not None and report.tests.gate == "PASS"
+
+    chain = _collaboration(report)
+    measurement = measure_worker_quality(
+        report,
+        task_id="F08-measure",
+        worker="striker",
+        reviewer="forge-reviewer",
+        messages=chain,
+    )
+
+    assert measurement.changed_paths == ("calc.py",)
+    assert measurement.tests_gate == "PASS"
+    assert measurement.tests_returncode == 0
+    assert measurement.first_pass_ok is True
+    assert measurement.source == "artifacts"
+    assert measurement.handoff_task_ids == tuple(message.task_id for message in chain)
+    assert f"external_agent_report:{report.report_id}" in measurement.evidence
+    assert "cost" in measurement.untested
+    # The worker's own score is never part of a measurement.
+    assert "score" not in QualityMeasurement.model_fields
+    assert "5/5" not in measurement.model_dump_json()
+
+
+def test_collaboration_records_failed_worker_and_refuses_self_review(tmp_path):
+    repo = _buggy_calc_repo(tmp_path)
+    agent = _write_agent(
+        tmp_path,
+        """from pathlib import Path
+Path("calc.py").write_text("def add(a, b):" + chr(10) + "    return a * b" + chr(10))
+""",
+    )
+
+    report = run_external_agent(
+        str(repo),
+        [sys.executable, str(agent)],
+        "fix add",
+        worktree_root=tmp_path / "wt-reject",
+        run_tests_flag=True,
+        test_paths=["tests/test_calc.py"],
+        run_review_flag=False,
+        cleanup=True,
+    )
+    assert report.gate == "FAIL"
+    assert report.tests is not None and report.tests.gate == "FAIL"
+
+    chain = _collaboration(report)
+    assert chain[-1].status == "rejected"
+
+    measurement = measure_worker_quality(
+        report,
+        task_id="F08-measure",
+        worker="striker",
+        reviewer="forge-reviewer",
+        messages=chain,
+    )
+    assert measurement.worker_gate == "FAIL"
+    assert measurement.tests_gate == "FAIL"
+    assert measurement.first_pass_ok is False
+
+    with pytest.raises(ValueError, match="own release"):
+        measure_worker_quality(report, task_id="F08", worker="striker", reviewer="Striker")
+    with pytest.raises(ValueError, match="last handoff"):
+        measure_worker_quality(
+            report,
+            task_id="F08",
+            worker="blacksmith",
+            reviewer="striker",
+            messages=chain,
+        )

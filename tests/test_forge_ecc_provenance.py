@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from agency.forge.collaboration import exchange_findings
 from agency.forge.handoff import (
     MAX_BUDGET_KEYS,
     HandoffEnvelope,
@@ -230,6 +231,100 @@ def test_validate_handoff_rejects_invalid_raw_mapping() -> None:
 def test_validate_handoff_is_fail_closed_on_ambiguous_input() -> None:
     assert validate_handoff(None).ok is False  # type: ignore[arg-type]
     assert validate_handoff("not-an-envelope").ok is False  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------------- #
+# collaboration: attributed relay of bounded handoffs
+# --------------------------------------------------------------------------- #
+
+
+def _relay() -> tuple[HandoffEnvelope, ...]:
+    """One feature request relayed research -> blacksmith -> striker -> reviewer."""
+    return (
+        make_handoff(
+            task_id="F08-request",
+            from_="butler",
+            to="research-specialist",
+            spec_ref="docs/spec.md",
+            producer="butler",
+            acceptance=("feature request is testable",),
+            artifacts=("docs/spec.md",),
+            budget={"turns": 1},
+            evidence=("owner request",),
+            status="accepted",
+        ),
+        make_handoff(
+            task_id="F08-requirements",
+            parent_id="F08-request",
+            from_="research-specialist",
+            to="blacksmith",
+            spec_ref="docs/spec.md",
+            producer="research-specialist",
+            acceptance=("requirements are explicit",),
+            artifacts=("docs/requirements.md",),
+            budget={"turns": 2},
+            evidence=("F08-request",),
+            status="accepted",
+        ),
+        make_handoff(
+            task_id="F08-work-order",
+            parent_id="F08-requirements",
+            from_="blacksmith",
+            to="striker",
+            spec_ref="docs/spec.md",
+            producer="blacksmith",
+            acceptance=("tests pass",),
+            artifacts=("tests/test_feature.py",),
+            budget={"tools": 20},
+            evidence=("F08-requirements",),
+            status="ready",
+        ),
+        make_handoff(
+            task_id="F08-review",
+            parent_id="F08-work-order",
+            from_="striker",
+            to="forge-reviewer",
+            spec_ref="docs/spec.md",
+            producer="striker",
+            acceptance=("diff reviewed",),
+            artifacts=("src/feature.py",),
+            budget={"rounds": 1},
+            evidence=("external_agent_report:r-1",),
+            status="ready",
+        ),
+    )
+
+
+def test_exchange_is_a_bounded_attributed_relay() -> None:
+    chain = _relay()
+    assert exchange_findings(chain) == ()
+    for message in chain:
+        assert message.task_id and message.from_ and message.to and message.producer
+        assert message.acceptance and message.artifacts and message.budget
+
+
+def test_exchange_rejects_broken_relay() -> None:
+    chain = list(_relay())
+    chain[2] = chain[2].model_copy(update={"from_": "intruder"})
+    assert "1:broken_relay" in exchange_findings(chain)
+
+
+def test_exchange_rejects_self_approval() -> None:
+    chain = list(_relay())
+    chain[3] = chain[3].model_copy(update={"to": "striker"})
+    findings = exchange_findings(chain)
+    assert "3:self_handoff" in findings
+    assert "self_approval" in findings
+
+
+def test_exchange_surfaces_invalid_message_with_index() -> None:
+    chain = list(_relay())
+    chain[1] = chain[1].model_copy(update={"acceptance": ()})
+    assert "1:no_acceptance" in exchange_findings(chain)
+
+
+def test_exchange_rejects_empty_relay() -> None:
+    assert exchange_findings(()) == ("no_messages",)
 
 
 # --------------------------------------------------------------------------- #
