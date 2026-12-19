@@ -5,6 +5,9 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
+import agency.forge.ship as ship_mod
 from agency.forge.ship import ship_branch
 from agency.forge.smoke import smoke_app
 from agency.forge.worktree import create_worktree
@@ -175,6 +178,85 @@ def test_ship_default_proof_path(tmp_path: Path):
     report = ship_branch(wt, "main", pipeline_gate="PASS", smoke_gate="PASS", approved=True)
     assert report.merged is True
     assert Path(report.proof_path).is_file()
+
+
+def test_ship_modified_artifact_after_review_blocks_even_with_pass_gates(tmp_path: Path):
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    wt = _make_worktree(repo, tmp_path)
+    reviewed_sha = _git_out(wt, "rev-parse", "HEAD")
+    # The build changes after review: one more commit in the worktree.
+    (wt / "late.txt").write_text("late\n", encoding="utf-8")
+    _git(wt, "add", ".")
+    _git(wt, "commit", "-m", "late change after review")
+
+    report = ship_branch(
+        wt,
+        "main",
+        pipeline_gate="PASS",
+        smoke_gate="PASS",
+        approved=True,
+        expected_sha=reviewed_sha,
+        proof_log=tmp_path / "proof.jsonl",
+    )
+    assert report.gate == "FAIL"
+    assert report.merged is False
+    assert any(r.startswith("expected_sha_mismatch:") for r in report.blocked_reasons)
+    assert _git_out(repo, "rev-parse", "--verify", "refs/heads/feature-x")
+    assert not (repo / "feature.txt").exists()
+
+
+def test_ship_rechecks_artifact_binding_before_merge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    wt = _make_worktree(repo, tmp_path)
+    head = _git_out(wt, "rev-parse", "HEAD")
+    real_git = ship_mod._git
+    state = {"head_reads": 0}
+
+    def traced_git(repo_path: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+        if args[:2] == ["rev-parse", "HEAD"]:
+            state["head_reads"] += 1
+            if state["head_reads"] >= 2:
+                return subprocess.CompletedProcess(args, 0, "0" * 40 + "\n", "")
+        return real_git(repo_path, args)
+
+    monkeypatch.setattr(ship_mod, "_git", traced_git)
+    report = ship_branch(
+        wt,
+        "main",
+        pipeline_gate="PASS",
+        smoke_gate="PASS",
+        approved=True,
+        expected_sha=head,
+        proof_log=tmp_path / "proof.jsonl",
+    )
+    assert state["head_reads"] >= 2
+    assert report.gate == "FAIL"
+    assert report.merged is False
+    assert any(r.startswith("expected_sha_mismatch_on_merge:") for r in report.blocked_reasons)
+    assert _git_out(repo, "rev-parse", "--verify", "refs/heads/feature-x")
+
+
+def test_ship_matching_expected_sha_still_merges(tmp_path: Path):
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    wt = _make_worktree(repo, tmp_path)
+    head = _git_out(wt, "rev-parse", "HEAD")
+    report = ship_branch(
+        wt,
+        "main",
+        pipeline_gate="PASS",
+        smoke_gate="PASS",
+        approved=True,
+        expected_sha=head,
+        proof_log=tmp_path / "proof.jsonl",
+    )
+    assert report.gate == "PASS"
+    assert report.merged is True
+    assert report.expected_sha == head
 
 
 def test_ship_fail_gate_never_merges_even_with_approval(tmp_path: Path):

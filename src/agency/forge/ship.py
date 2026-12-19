@@ -49,6 +49,7 @@ class ShipReport(BaseModel):
     target_branch: str
     gate: ShipGate
     merged: bool = False
+    expected_sha: str = ""
     blocked_reasons: tuple[str, ...] = ()
     stdout: str = ""
     stderr: str = ""
@@ -143,6 +144,7 @@ def ship_branch(
     proof_log: str | Path | None = None,
     changed_paths: tuple[str, ...] = (),
     approvals: object = None,
+    expected_sha: str = "",
     repo_root: str | Path | None = None,
     **kwargs: Any,
 ) -> ShipReport:
@@ -195,6 +197,15 @@ def ship_branch(
     source_branch = _current_branch(wt) if wt.is_dir() else ""
     if source_branch and source_branch == target_branch:
         blocked.append("source_branch_equals_target_branch")
+
+    # Artifact binding (F07): an approved/reviewed build is identified by its
+    # commit sha. A build modified after review never promotes, even when the
+    # pipeline and smoke reports still say PASS.
+    expected_sha = str(expected_sha or kwargs.get("expected_sha", "") or "").strip()
+    if expected_sha:
+        head_sha = _git(wt, ["rev-parse", "HEAD"]).stdout.strip() if wt.is_dir() else ""
+        if head_sha != expected_sha:
+            blocked.append(f"expected_sha_mismatch:{expected_sha}!={head_sha}")
 
     # R-6 shadow (default off): log the would-grant decision only. The
     # named-human ship approval above stays required either way.
@@ -251,6 +262,13 @@ def ship_branch(
             # or entangle the user's working tree.
             blocked.append("main_repo_dirty")
 
+    # Re-check the artifact binding immediately before any ref moves: the
+    # worktree can change between plan and execute.
+    if not blocked and expected_sha:
+        rechecked = _git(wt, ["rev-parse", "HEAD"]).stdout.strip()
+        if rechecked != expected_sha:
+            blocked.append(f"expected_sha_mismatch_on_merge:{expected_sha}!={rechecked}")
+
     if not blocked:
         if target_checkout is not None and target_checkout.resolve() == main_repo.resolve():
             # Merge in the owning main repo: checkout target, ff-only merge.
@@ -289,6 +307,7 @@ def ship_branch(
             "worktree_root": str(wt),
             "pipeline_gate": pg,
             "smoke_gate": sg,
+            "expected_sha": expected_sha,
             "merged": True,
         }
         # Clean up linked worktree first (branch ref survives), then branch.
@@ -328,6 +347,7 @@ def ship_branch(
         target_branch=target_branch,
         gate=gate,
         merged=merged,
+        expected_sha=expected_sha,
         gate_attestation=attestation,
         blocked_reasons=tuple(blocked),
         stdout="\n".join(p for p in stdout_parts if p).strip(),
