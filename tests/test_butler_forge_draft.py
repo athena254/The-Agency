@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncGenerator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ from agency.butler.service import ButlerService
 from agency.butler.threads import ThreadStore
 from agency.forge.orchestration import JobState
 from agency.gateway.bridge import ButlerGateway, ForgeDraft
-from agency.gateway.contract import EventKind, GatewayStore
+from agency.gateway.contract import AuthorizationError, EventKind, GatewayStore
 from agency.orchestrator import AgencyOrchestrator
 from agency.prototype.forge_api import ForgeGateway
 
@@ -712,6 +713,148 @@ async def test_bare_yes_with_open_drafts_requests_clarification(
             assert not any(e.kind is EventKind.DECISION_NEEDED and e.published for e in events)
         jobs, _has_more = forge.list_jobs(None, 10)
         assert jobs == []
+    finally:
+        await svc.stop()
+        forge.close()
+        store.close()
+        threads.close()
+
+
+# ------------------------------------------------------------------ #
+# Decision guards: expired, cross-thread, revoked, foreign owner
+# ------------------------------------------------------------------ #
+
+
+@pytest.mark.asyncio
+async def test_decide_refuses_an_expired_draft_before_recording(tmp_path: Path) -> None:
+    svc, _gateway, store, forge, threads, binding = await _wired(tmp_path)
+    try:
+        _admit_record(store, "req-expiry")
+        state = svc.begin_forge_draft(
+            binding,
+            "req-expiry",
+            "build me a weather tool",
+            "thread-1",
+            expires_at=datetime.now(UTC) - timedelta(minutes=1),
+        )
+        # The expiry is durable: an empty in-memory cache (a restart) still
+        # refuses, so it can only come from the stored snapshot.
+        svc._forge_drafts.clear()
+        before = store.events_since("req-expiry")
+        for decision in ("approve", "reject"):
+            with pytest.raises(ValueError, match="expired"):
+                svc.decide_forge_draft(
+                    binding,
+                    "req-expiry",
+                    decision=decision,
+                    revision=state["revision"],
+                    expected_digest=state["digest"],
+                )
+        assert store.events_since("req-expiry") == before
+        assert not any(e.kind is EventKind.DECISION_NEEDED and e.published for e in before)
+        jobs, _has_more = forge.list_jobs(None, 10)
+        assert jobs == []
+    finally:
+        await svc.stop()
+        forge.close()
+        store.close()
+        threads.close()
+
+
+@pytest.mark.asyncio
+async def test_decide_refuses_a_cross_thread_decision(tmp_path: Path) -> None:
+    svc, _gateway, store, forge, threads, binding = await _wired(tmp_path)
+    try:
+        _admit_record(store, "req-thread")
+        workspace = threads.create_workspace("owner-1", "Threads")
+        origin = threads.create_thread("owner-1", workspace.id, "Origin")
+        other = threads.create_thread("owner-1", workspace.id, "Other")
+        state = svc.begin_forge_draft(binding, "req-thread", "build me a weather tool", origin.id)
+        # The thread is durable too: a restart still refuses a foreign thread.
+        svc._forge_drafts.clear()
+        before = store.events_since("req-thread")
+        with pytest.raises(ValueError, match="thread"):
+            svc.decide_forge_draft(
+                binding,
+                "req-thread",
+                decision="reject",
+                revision=state["revision"],
+                expected_digest=state["digest"],
+                thread_id=other.id,
+            )
+        assert store.events_since("req-thread") == before
+        # The thread the draft was created in is accepted.
+        rejected = svc.decide_forge_draft(
+            binding,
+            "req-thread",
+            decision="reject",
+            revision=state["revision"],
+            expected_digest=state["digest"],
+            thread_id=origin.id,
+        )
+        assert rejected["rejected"] is True
+    finally:
+        await svc.stop()
+        forge.close()
+        store.close()
+        threads.close()
+
+
+@pytest.mark.asyncio
+async def test_decide_refuses_a_revoked_binding_before_recording(tmp_path: Path) -> None:
+    svc, _gateway, store, forge, threads, binding = await _wired(tmp_path)
+    try:
+        _admit_record(store, "req-revoked")
+        state = svc.begin_forge_draft(binding, "req-revoked", "build me a weather tool", "thread-1")
+        assert store.revoke_binding("local", "owner-1", "local") is True
+        before = store.events_since("req-revoked")
+        for decision in ("reject", "approve"):
+            with pytest.raises(AuthorizationError):
+                svc.decide_forge_draft(
+                    binding,
+                    "req-revoked",
+                    decision=decision,
+                    revision=state["revision"],
+                    expected_digest=state["digest"],
+                )
+        # Neither a rejection note nor an approval was recorded.
+        assert store.events_since("req-revoked") == before
+        jobs, _has_more = forge.list_jobs(None, 10)
+        assert jobs == []
+    finally:
+        await svc.stop()
+        forge.close()
+        store.close()
+        threads.close()
+
+
+@pytest.mark.asyncio
+async def test_decide_refuses_a_different_owner_principal(tmp_path: Path) -> None:
+    svc, gateway, store, forge, threads, binding = await _wired(tmp_path)
+    try:
+        _admit_record(store, "req-owner")
+        state = svc.begin_forge_draft(binding, "req-owner", "build me a weather tool", "thread-1")
+        store.bind_account("owner-2", "local", "owner-2", "local")
+        stranger = gateway.resolve("local", "owner-2", "local")
+        before = store.events_since("req-owner")
+        with pytest.raises(KeyError):
+            svc.decide_forge_draft(
+                stranger,
+                "req-owner",
+                decision="reject",
+                revision=state["revision"],
+                expected_digest=state["digest"],
+            )
+        assert store.events_since("req-owner") == before
+        # The stranger's attempt left the owner's draft intact and decidable.
+        rejected = svc.decide_forge_draft(
+            binding,
+            "req-owner",
+            decision="reject",
+            revision=state["revision"],
+            expected_digest=state["digest"],
+        )
+        assert rejected["rejected"] is True
     finally:
         await svc.stop()
         forge.close()

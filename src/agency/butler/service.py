@@ -208,6 +208,34 @@ class ButlerReply:
 
 
 @dataclass(frozen=True)
+class _RememberedForgeDraft:
+    """One owner's draft snapshot plus the facts a decision must check.
+
+    ``thread_id`` is the thread the draft was created in and ``expires_at``
+    its optional UTC expiry; both survive a restart in the durable mirror.
+    """
+
+    draft: ForgeDraft
+    sequence: int
+    thread_id: str = ""
+    expires_at: datetime | None = None
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Normalize a datetime; a naive value is UTC by contract."""
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def _parse_expires_at(value: Any) -> datetime | None:
+    """Parse a snapshot's optional ISO expiry (an invalid one is an unknown draft)."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError("expires_at must be an ISO timestamp")
+    return _as_utc(datetime.fromisoformat(value))
+
+
+@dataclass(frozen=True)
 class ChannelTurnScope:
     """Server-only execution scope for one channel job.
 
@@ -354,7 +382,7 @@ class ButlerService:
         # never a snapshot bound to a different decision event.
         self._forge_gateway = forge_gateway
         self._forge_job_gateway = forge_job_gateway
-        self._forge_drafts: dict[tuple[str, str], tuple[ForgeDraft, int]] = {}
+        self._forge_drafts: dict[tuple[str, str], _RememberedForgeDraft] = {}
         self._started = False
         self._seeded = False
         self._orchestrator_active = False
@@ -439,7 +467,9 @@ class ButlerService:
         if forge_job_gateway is not None:
             self._forge_job_gateway = forge_job_gateway
 
-    def _forge_draft_entry(self, binding: PrincipalBinding, request_id: str) -> Any:
+    def _forge_draft_entry(
+        self, binding: PrincipalBinding, request_id: str
+    ) -> _RememberedForgeDraft | None:
         """The remembered draft, or its durable restart mirror (or None)."""
         entry = self._forge_drafts.get((binding.owner_id, request_id))
         if entry is not None:
@@ -461,10 +491,17 @@ class ButlerService:
                 acceptance=tuple(str(v) for v in data["acceptance"]),
                 decision=str(data["decision"]),
             )
+            thread_id = data.get("thread_id")
+            entry = _RememberedForgeDraft(
+                draft=draft,
+                sequence=int(sequence),
+                thread_id=thread_id if isinstance(thread_id, str) else "",
+                expires_at=_parse_expires_at(data.get("expires_at")),
+            )
         except Exception:  # noqa: BLE001 - a corrupt row is an unknown draft.
             return None
-        self._forge_drafts[(binding.owner_id, request_id)] = (draft, int(sequence))
-        return draft, int(sequence)
+        self._forge_drafts[(binding.owner_id, request_id)] = entry
+        return entry
 
     def reject_forge_draft(
         self, binding: PrincipalBinding, request_id: str, *, revision: int
@@ -479,7 +516,7 @@ class ButlerService:
         entry = self._forge_draft_entry(binding, request_id)
         if entry is None:
             raise ValueError(f"unknown forge draft for request {request_id!r}")
-        _draft, sequence = entry
+        sequence = entry.sequence
         if int(revision) != sequence:
             raise ValueError(f"revision {revision} is not the current draft revision {sequence}")
         from agency.gateway.contract import EventKind
@@ -496,18 +533,28 @@ class ButlerService:
         return {"request_id": request_id, "rejected": True, "revision": sequence}
 
     def begin_forge_draft(
-        self, binding: PrincipalBinding, request_id: str, message: str, thread_id: str = ""
+        self,
+        binding: PrincipalBinding,
+        request_id: str,
+        message: str,
+        thread_id: str = "",
+        *,
+        expires_at: datetime | None = None,
     ) -> dict[str, Any]:
         """Draft a work order through the gateway and remember it durably.
 
         The draft grants no scope and queues nothing; it only opens a
-        revision for the owner to inspect and decide.
+        revision for the owner to inspect and decide. ``thread_id`` and the
+        optional ``expires_at`` (UTC, normalized) are recorded in the
+        durable snapshot so a later decision from another thread or after
+        expiry is refused.
         """
         if self._forge_gateway is None:
             raise RuntimeError("forge gateway not configured")
         from agency.gateway.contract import EventKind
 
         draft = self._forge_gateway.draft_forge_work(request_id, message, thread_id)
+        expiry = _as_utc(expires_at) if expires_at is not None else None
         store = getattr(self._forge_gateway, "_store", None)
         sequence = 1
         if store is not None:
@@ -526,11 +573,15 @@ class ButlerService:
                         "assumptions": list(draft.assumptions),
                         "acceptance": list(draft.acceptance),
                         "decision": draft.decision,
+                        "thread_id": thread_id,
+                        "expires_at": expiry.isoformat() if expiry is not None else None,
                     }
                 ),
                 sequence,
             )
-        self._forge_drafts[(binding.owner_id, request_id)] = (draft, sequence)
+        self._forge_drafts[(binding.owner_id, request_id)] = _RememberedForgeDraft(
+            draft=draft, sequence=sequence, thread_id=thread_id, expires_at=expiry
+        )
         return {
             "request_id": request_id,
             "revision": sequence,
@@ -546,7 +597,7 @@ class ButlerService:
         entry = self._forge_draft_entry(binding, request_id)
         if entry is None:
             return None
-        draft, sequence = entry
+        draft, sequence = entry.draft, entry.sequence
         return {
             "request_id": request_id,
             "revision": sequence,
@@ -563,13 +614,18 @@ class ButlerService:
         decision: str,
         revision: int,
         expected_digest: str,
+        thread_id: str | None = None,
     ) -> dict[str, Any]:
         """Authenticated decision on one exact draft revision.
 
-        The revision and fingerprint must match the current draft, so an
-        expired, altered or cross-revision decision is refused before
-        anything is recorded. Approving queues at most one job; a build
-        approval never authorizes publication.
+        Only the owner principal that created the draft can load it, and the
+        binding is re-resolved and the request scoped before anything is
+        recorded (a revoked binding cannot even reject). A decision made
+        after the snapshot's expiry, or naming a different thread than the
+        one the draft was created in, is refused. The revision and
+        fingerprint must match the current draft, so an altered or
+        cross-revision decision is refused too. Approving queues at most one
+        job; a build approval never authorizes publication.
         """
         import hmac
 
@@ -578,7 +634,18 @@ class ButlerService:
         entry = self._forge_draft_entry(binding, request_id)
         if entry is None:
             raise KeyError(request_id)
-        draft, sequence = entry
+        if self._forge_gateway is None:
+            raise RuntimeError("forge gateway not configured")
+        # Resolve the binding and scope the request now (the same
+        # _scoped_record path approve_draft uses): a revoked or foreign
+        # binding is refused before any decision - rejection included - is
+        # recorded.
+        self._forge_gateway._scoped_record(binding, request_id)
+        if entry.expires_at is not None and datetime.now(UTC) >= entry.expires_at:
+            raise ValueError("draft has expired; create a fresh revision")
+        if thread_id is not None and thread_id != entry.thread_id:
+            raise ValueError("decision thread does not match the draft thread")
+        draft, sequence = entry.draft, entry.sequence
         if int(revision) != sequence:
             raise ValueError(f"revision {revision} is not the current draft revision {sequence}")
         if not hmac.compare_digest(str(expected_digest), draft.fingerprint()):
@@ -603,7 +670,7 @@ class ButlerService:
         entry = self._forge_draft_entry(binding, request_id)
         if entry is None:
             raise ValueError(f"unknown forge draft for request {request_id!r}")
-        draft, sequence = entry
+        draft, sequence = entry.draft, entry.sequence
         from agency.gateway.contract import EventKind
 
         store = getattr(self._forge_gateway, "_store", None)
