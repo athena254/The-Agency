@@ -13,6 +13,7 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -39,6 +40,7 @@ __all__ = [
     "ButlerGateway",
     "ForgeDraft",
     "TurnReceipt",
+    "project_forge_job",
 ]
 
 _MAX_FORGE_TEXT = 8000
@@ -47,6 +49,42 @@ _MAX_FORGE_TEXT = 8000
 _CODE_PRODUCT_RE = re.compile(
     r"\b(?:tool|app|application|project|dashboard|website|service|cli)\b", re.IGNORECASE
 )
+_QUEUED_JOB_PREFIX = "Forge job queued: "
+# What a requester may understand of one Forge job state. A gate pass is not
+# a delivery: PASSED and AWAITING_HUMAN both wait on a separate human ship
+# decision, and nothing on this surface ever reports it as shipped.
+_FORGE_REQUESTER_STATES: dict[str, str] = {
+    "QUEUED": "queued",
+    "DISPATCHED": "running",
+    "BLOCKED": "blocked",
+    "FAILED": "failed",
+    "UNCERTAIN": "uncertain",
+    "PASSED": "passed",
+    "AWAITING_HUMAN": "approval_pending",
+}
+# The coarse gateway request state that mirrors the Forge job. A settled gate
+# is a decision for a human, never a completed request.
+_FORGE_REQUEST_STATES: dict[str, str] = {
+    "QUEUED": "queued",
+    "DISPATCHED": "running",
+    "BLOCKED": "blocked",
+    "FAILED": "failed",
+    "UNCERTAIN": "uncertain",
+    "PASSED": "decision_needed",
+    "AWAITING_HUMAN": "decision_needed",
+}
+
+
+def project_forge_job(job: Mapping[str, Any]) -> dict[str, Any]:
+    """Requester view of one Forge job; an unknown state is never a pass."""
+    state = str(job.get("state") or "").strip().upper()
+    return {
+        "job_id": str(job.get("job_id") or ""),
+        "state": state or "UNKNOWN",
+        "requester_state": _FORGE_REQUESTER_STATES.get(state, "uncertain"),
+        "approval_pending": state == "AWAITING_HUMAN",
+        "shipped": False,
+    }
 
 
 @dataclass(frozen=True)
@@ -136,6 +174,13 @@ class ButlerGateway:
         self._store = store
         self._butler = butler
         self._threads = thread_store
+        # The Forge job surface is bound by the same wiring that binds the
+        # draft surface; without it a receipt simply stays at its last fact.
+        self._forge_jobs: Any = None
+
+    def attach_forge_jobs(self, forge_gateway: Any) -> None:
+        """Bind the Forge job read surface used to project live progress."""
+        self._forge_jobs = forge_gateway
 
     # ------------------------------------------------------------------ #
     # Owner configuration (explicit; never derived from message content)
@@ -447,6 +492,59 @@ class ButlerGateway:
             )
         return record
 
+    def _queued_forge_job_id(self, request_id: str) -> str | None:
+        """The latest Forge job this request queued, from the durable ledger."""
+        for event in reversed(self._store.events_since(request_id)):
+            if event.kind is EventKind.PROGRESS and event.text.startswith(_QUEUED_JOB_PREFIX):
+                return event.evidence_ids[0] if event.evidence_ids else None
+        return None
+
+    def _live_forge_job(self, job_id: str) -> dict[str, Any] | None:
+        forge = self._forge_jobs
+        if forge is None:
+            return None
+        try:
+            live: dict[str, Any] = forge.get(job_id)
+        except KeyError:
+            # The job row is gone; the stored gateway receipt is the record.
+            return None
+        return live
+
+    def _reconcile_forge(
+        self, request_id: str, job: Mapping[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """Read the linked Forge job live and record each state change once.
+
+        The gateway request is the requester's receipt for work Forge owns, so
+        a read projects the real job state instead of a permanently queued
+        one. One transaction makes the check-then-record idempotent: a
+        concurrent read observes the recorded state and appends nothing.
+        """
+        job_id = self._queued_forge_job_id(request_id)
+        if job_id is None:
+            return None
+        if job is None:
+            job = self._live_forge_job(job_id)
+        if job is None:
+            return None
+        projected = project_forge_job(job)
+        target = _FORGE_REQUEST_STATES.get(projected["state"])
+        if target is None:
+            return projected
+        with self._store.transaction():
+            record = self._store.get_request(request_id)
+            if record is None or record.state == target:
+                return projected
+            self._store.append_event(
+                request_id,
+                kind=EventKind.PROGRESS,
+                text=f"Forge job {projected['job_id']}: {projected['state']}.",
+                published=False,
+                evidence_ids=(projected["job_id"],) if projected["job_id"] else (),
+            )
+            self._store.update_request(request_id, state=target)
+        return projected
+
     def status(self, binding: PrincipalBinding, request_id: str) -> dict[str, Any]:
         record = self._scoped_record(binding, request_id)
         # Recheck thread/destination authorization now, not only at
@@ -454,7 +552,10 @@ class ButlerGateway:
         self.authorize_thread(
             binding, thread_id=record.thread_id, destination_id=record.destination
         )
+        projected = self._reconcile_forge(request_id)
         status = self._store.status(request_id)
+        if projected is not None:
+            status["forge"] = projected
         if not status["project_id"]:
             # Older requests predate the project column: resolve the stored
             # thread (owner-scoped) rather than trusting any caller input.
@@ -489,7 +590,12 @@ class ButlerGateway:
     def pending_events(
         self, binding: PrincipalBinding, request_id: str, destination_id: str
     ) -> list[ProgressEvent]:
-        """Unacknowledged events for an authorized destination, bounded by adapter."""
+        """Unacknowledged events for an authorized destination, bounded by adapter.
+
+        A cancelled request never delivers an outcome: a result recorded after
+        (or left unacknowledged when) the cancel landed stays in the ledger for
+        the owner but is not sent. Progress and decision events still are.
+        """
         record = self._scoped_record(binding, request_id, destination_id)
         audience = self.authorize_thread(
             binding,
@@ -497,7 +603,12 @@ class ButlerGateway:
             destination_id=destination_id,
         )
         after = self._store.last_acknowledged(request_id, destination_id)
-        return self._store.events_since(request_id, after, shared=audience == "shared")
+        events = self._store.events_since(request_id, after, shared=audience == "shared")
+        if record.cancel_requested:
+            events = [
+                event for event in events if event.kind not in (EventKind.RESULT, EventKind.PARTIAL)
+            ]
+        return events
 
     def acknowledge_delivery(
         self, binding: PrincipalBinding, request_id: str, destination_id: str, sequence: int
@@ -572,6 +683,7 @@ class ButlerGateway:
         This method never calls dispatch and never signals release.
         """
         self._scoped_record(binding, request_id)
+        self.attach_forge_jobs(forge_gateway)
         events = self._store.events_since(request_id)
         if not any(event.kind is EventKind.DECISION_NEEDED and event.published for event in events):
             raise AuthorizationError("thread_not_allowed")
@@ -581,17 +693,26 @@ class ButlerGateway:
             (
                 event
                 for event in events
-                if event.kind is EventKind.PROGRESS and event.text.startswith("Forge job queued:")
+                if event.kind is EventKind.PROGRESS and event.text.startswith(_QUEUED_JOB_PREFIX)
             ),
             None,
         )
         if queued is not None:
             job_id = queued.evidence_ids[0] if queued.evidence_ids else ""
+            # Replay reports the live job state, never a permanently queued
+            # receipt: the Forge ledger is the source of truth.
+            job = self._live_forge_job(job_id) or {"job_id": job_id, "state": "QUEUED"}
+            requester = self._reconcile_forge(request_id, job) or project_forge_job(job)
             return {
-                "job": {"job_id": job_id, "state": "QUEUED"},
+                "job": job,
+                "requester": requester,
                 "replayed": True,
                 "status_link": status_link(request_id),
             }
+        record = self._store.get_request(request_id)
+        if record is not None and record.cancel_requested:
+            # A cancel that landed before Forge was asked always wins.
+            raise ValueError("request was cancelled; nothing was queued")
         from agency.prototype.forge_api import ForgeJobRequest
 
         payload = ForgeJobRequest.model_validate(draft.payload())
@@ -602,11 +723,26 @@ class ButlerGateway:
             scope=payload.scope,
             approving_owner=binding.owner_id,
         )
-        self._store.append_event(
-            request_id,
-            kind=EventKind.PROGRESS,
-            text=f"Forge job queued: {job['job_id']}",
-            published=False,
-            evidence_ids=(str(job["job_id"]),),
-        )
-        return {"job": job, "replayed": replayed, "status_link": status_link(request_id)}
+        # One transaction: two racing submissions of the same request share
+        # Forge's submit-once job, and the queued receipt is recorded once.
+        with self._store.transaction():
+            if not any(
+                event.kind is EventKind.PROGRESS and event.text.startswith(_QUEUED_JOB_PREFIX)
+                for event in self._store.events_since(request_id)
+            ):
+                self._store.append_event(
+                    request_id,
+                    kind=EventKind.PROGRESS,
+                    text=f"{_QUEUED_JOB_PREFIX}{job['job_id']}",
+                    published=False,
+                    evidence_ids=(str(job["job_id"]),),
+                )
+            # Forge owns the work now: the request is not terminal, so a
+            # cancellation request can still be recorded while it is queued.
+            self._store.update_request(request_id, state="queued")
+        return {
+            "job": job,
+            "requester": project_forge_job(job),
+            "replayed": replayed,
+            "status_link": status_link(request_id),
+        }
