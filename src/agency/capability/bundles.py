@@ -433,12 +433,22 @@ class CapabilityBundleRegistry:
         ).fetchone()
         if row is None:
             raise KeyError(f"unknown bundle version: {(bundle_id, version)!r}.")
+        definition = json.loads(str(row[3]))
+        digest = str(row[4])
+        # The digest column is the approved identity of the definition: a
+        # stored definition that no longer hashes to it is tampered/corrupt
+        # and must never be read back as an installed bundle.
+        if canonical_sha256(definition) != digest:
+            raise ValueError(
+                f"bundle digest mismatch for {(bundle_id, version)!r}: "
+                "stored definition is not the approved artifact."
+            )
         return CapabilityBundle(
             bundle_id=str(row[0]),
             version=str(row[1]),
             name=str(row[2]),
-            definition=json.loads(str(row[3])),
-            digest=str(row[4]),
+            definition=definition,
+            digest=digest,
             status=BundleStatus(str(row[5])),
             creator=str(row[6]),
             approver=row[7],
