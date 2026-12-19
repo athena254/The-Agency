@@ -68,6 +68,27 @@ def test_retry_note_only_when_failure_tail_present():
     assert "AssertionError: expected 200" in retried
 
 
+def test_each_worker_role_renders_only_its_own_approved_profile():
+    # One internal Apprentice fixture and one external Striker fixture: the
+    # rendered attempt carries exactly its role's approved profile, never the
+    # other worker's.
+    apprentice = render_work_order(_order(role="apprentice", attempt=1))
+    striker = render_work_order(_order(role="striker", attempt=1))
+    assert "PROFILE: forge-apprentice@1.0.0 (role=apprentice" in apprentice
+    assert "forge-striker@" not in apprentice
+    assert "PROFILE: forge-striker@1.0.0 (role=striker" in striker
+    assert "forge-apprentice@" not in striker
+
+
+def test_retry_attempt_keeps_only_its_own_profile():
+    retried = render_work_order(
+        _order(role="apprentice", attempt=2, max_attempts=3, failure_tail="tests=FAIL")
+    )
+    assert "attempt 2 of 3" in retried
+    assert "PROFILE: forge-apprentice@1.0.0" in retried
+    assert "forge-striker@" not in retried
+
+
 def test_task_bounded_and_required():
 
     with pytest.raises(ValidationError):

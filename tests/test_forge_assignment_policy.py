@@ -60,6 +60,33 @@ def test_apprentice_requires_internal_runner() -> None:
     assert wrong.code == "wrong_runner"
 
 
+_WORKER_FIXTURES = (("apprentice", RUNNER_INTERNAL), ("striker", RUNNER_EXTERNAL))
+
+
+@pytest.mark.parametrize(("role", "runner"), _WORKER_FIXTURES)
+def test_each_worker_fixture_admits_only_its_own_connector(role: str, runner: str) -> None:
+    own = validate_forge_assignment(role=role, runner_kind=runner, job_class="trivial")
+    assert own.admitted is True
+    other = RUNNER_EXTERNAL if runner == RUNNER_INTERNAL else RUNNER_INTERNAL
+    swapped = validate_forge_assignment(role=role, runner_kind=other, job_class="trivial")
+    assert swapped.admitted is False
+    assert swapped.code == "wrong_runner"
+
+
+@pytest.mark.parametrize(("role", "runner"), _WORKER_FIXTURES)
+def test_missing_worker_refused_for_both_fixtures(role: str, runner: str) -> None:
+    decision = validate_forge_assignment(
+        role=role,
+        runner_kind=runner,
+        job_class="trivial",
+        worker_available=False,
+        worker_reason="no approved worker",
+    )
+    assert decision.admitted is False
+    assert decision.code == "worker_unavailable"
+    assert "no approved worker" in decision.reason
+
+
 def test_unavailable_worker_refused_before_launch() -> None:
     decision = validate_forge_assignment(
         role="apprentice",
