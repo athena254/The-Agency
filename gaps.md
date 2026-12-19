@@ -5,6 +5,14 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 
 ## Coding agent handoff — 16 December 2026
 
+**2026-12-19 - Production 05 (cancellation) and F07 slices - verified on main**
+
+* Status: PASS for the local matrix below; release stays NO-GO pending the live owner gates. Revision: `main` after `44a625b` plus two F07 fixes (`6993885`, `2f0f8ad`).
+* Production 05 recheck (the audit predates this work): worker cancellation is implemented in the channel path - `butler/service.py::_await_channel_task` checks the durable `cancel_requested` flag, `_stop_channel_task` cancels the in-flight dispatcher runner (or terminalizes a still-pending task) and `cancelled` is reported only after the worker confirms it stopped. `tests/test_gateway_longtask.py tests/test_channel_jobs.py tests/test_durable_channels.py tests/test_telegram_gateway_plan1c.py` -> **86 passed in 32.38s**, exit 0. Covered: pre-claim cancel never executes, during-work cancel is durable and truthful, late completion is suppressed but truthful, terminal cancel survives restart, delivery retry repeats no work or charge.
+* F07 slice 1: a requested test run that ends SKIP is a skipped mandatory check - the pipeline gate now requires an executed PASS (`6993885`). `tests/test_forge_pipeline.py` + release binding + smoke ship -> 26 passed.
+* F07 slice 2: `ship_branch` accepts the reviewed artifact sha (`expected_sha`), blocks on mismatch and re-checks it immediately before the target ref moves, so a build modified after approval never ships even when old reports say PASS (`2f0f8ad`). Same three-file run -> 29 passed; ruff and mypy clean.
+* Still open: live owner gates, LT-48 roster cleanup (owner review), F07 missing-evidence reporting and independent release approval, cost metering at the worker seam.
+
 **17 December · Agent tools and production** — Start at A0 in the [Flash finish plan](docs/plans/2026-12-17-flash-agent-finish.md). Local base `2428119`, uncommitted. The seven-file pytest command in A5 passed 82 tests. Ruff lint and formatting passed. The five default agent domains executed real bounded calculator and UTC calls with scripted model responses. API and Butler use shared utility settings and consult the available factory for tool requirements. Runtime changes still need restart and live qualification. Test isolation fixes cover provisioning, observability and Lattice. LT-13 now checks the actual redacted roster. LT-48 remains open. No database cleanup performed.
 
 **NO-GO** — The broader Python run was in progress with a failure when handed off. It began before the final research-agent assertion was corrected. Inspect the diagnostic XML if available and rerun on a clean final candidate. No release or live agent qualification claimed.
