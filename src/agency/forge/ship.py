@@ -50,6 +50,8 @@ class ShipReport(BaseModel):
     gate: ShipGate
     merged: bool = False
     expected_sha: str = ""
+    requested_by: str = ""
+    approved_by: str = ""
     blocked_reasons: tuple[str, ...] = ()
     stdout: str = ""
     stderr: str = ""
@@ -145,6 +147,8 @@ def ship_branch(
     changed_paths: tuple[str, ...] = (),
     approvals: object = None,
     expected_sha: str = "",
+    requested_by: str = "",
+    approved_by: str = "",
     repo_root: str | Path | None = None,
     **kwargs: Any,
 ) -> ShipReport:
@@ -179,6 +183,15 @@ def ship_branch(
         blocked.append(f"smoke_gate_not_pass:{sg}")
     if require_human and not is_approved:
         blocked.append("human_approval_required")
+    # Independent approval (F07): when the requester is known, the approval
+    # must be named and must not come from the requester themselves.
+    requested_by = str(requested_by or kwargs.get("requested_by", "") or "").strip()
+    approved_by = str(approved_by or kwargs.get("approved_by", "") or "").strip()
+    if is_approved and requested_by:
+        if not approved_by:
+            blocked.append("approval_not_named")
+        elif approved_by.casefold() == requested_by.casefold():
+            blocked.append("approval_not_independent")
     attestation = attest_human_gates(changed_paths, approvals) if changed_paths else None
     if attestation is not None and not attestation.allowed:
         blocked.extend(f"human_gate_missing:{gate}" for gate in attestation.missing_gates)
@@ -308,6 +321,8 @@ def ship_branch(
             "pipeline_gate": pg,
             "smoke_gate": sg,
             "expected_sha": expected_sha,
+            "requested_by": requested_by,
+            "approved_by": approved_by,
             "merged": True,
         }
         # Clean up linked worktree first (branch ref survives), then branch.
@@ -348,6 +363,8 @@ def ship_branch(
         gate=gate,
         merged=merged,
         expected_sha=expected_sha,
+        requested_by=requested_by,
+        approved_by=approved_by,
         gate_attestation=attestation,
         blocked_reasons=tuple(blocked),
         stdout="\n".join(p for p in stdout_parts if p).strip(),
