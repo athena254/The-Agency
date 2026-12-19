@@ -665,3 +665,55 @@ async def test_decide_draft_validates_revision_and_digest_then_queues_once(
         forge.close()
         store.close()
         threads.close()
+
+
+@pytest.mark.asyncio
+async def test_bare_yes_with_open_drafts_requests_clarification(
+    tmp_path: Path, striker_on_path: None
+) -> None:
+    threads = ThreadStore(str(tmp_path / "threads.db"))
+    store = GatewayStore(str(tmp_path / "gateway.db"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    forge = ForgeGateway(tmp_path / "forge.db", repo)
+    svc = ButlerService(
+        config=ButlerConfig(),
+        orchestrator=AgencyOrchestrator(memory_db_path=":memory:"),
+        thread_store=threads,
+    )
+    gateway = ButlerGateway(store, svc, threads)
+    svc.attach_forge_gateway(gateway, forge)
+    workspace = threads.create_workspace("owner-1", "Personal")
+    thread = threads.create_thread("owner-1", workspace.id, "Weather tool")
+    gateway.configure_local_owner("owner-1", thread.id, "local-owner")
+    binding = gateway.resolve("local", "owner-1", "local")
+    try:
+        for rid in ("req-one", "req-two"):
+            await gateway.admit_turn(
+                binding=binding,
+                message="build me a weather tool",
+                request_id=rid,
+                fingerprint=f"fp-{rid}",
+                thread_id=thread.id,
+                destination_id="local-owner",
+                conversation_id="local-owner",
+            )
+            state = svc.begin_forge_draft(binding, rid, "build me a weather tool", thread.id)
+            assert state["revision"] >= 1
+
+        turn = await svc.handle_message_turn("yes please", "owner-1", {})
+        assert turn.status == "clarification"
+        assert turn.receipt_state == "clarification"
+        assert "req-one" in turn.text and "req-two" in turn.text
+        assert turn.forge_draft is None and turn.task_id is None
+        # Nothing was approved by the bare assent.
+        for rid in ("req-one", "req-two"):
+            events = store.events_since(rid)
+            assert not any(e.kind is EventKind.DECISION_NEEDED and e.published for e in events)
+        jobs, _has_more = forge.list_jobs(None, 10)
+        assert jobs == []
+    finally:
+        await svc.stop()
+        forge.close()
+        store.close()
+        threads.close()
