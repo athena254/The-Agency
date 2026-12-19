@@ -37,47 +37,69 @@ def _strip_yolo(argv: list[str]) -> tuple[bool, list[str]]:
     return yolo, rest
 
 
+_DELEGATED_COMMANDS = (
+    "plan",
+    "spec",
+    "adopt",
+    "pak-sync",
+    "maintenance",
+    "trigger",
+    "slo",
+    "deploy",
+    "decision-id",
+    "audit-replay",
+    "submit",
+    "dispatch",
+    "run",
+    "jobs",
+    "verify",
+    "integrate",
+    "learn",
+    "critic",
+    "escalate",
+    "health",
+    "schedule",
+    "load",
+    "promote",
+    "approvals",
+    "approve",
+    "mcp",
+    "code",
+    "tools",
+    "tool",
+    "ship",
+    "status",
+    "self-improve",
+    "seed-metrics",
+    "metrics",
+    "calibrate-export",
+    "calibrate-score",
+)
+
+
 def main() -> None:
     _ensure_utf8_console()
-    yolo, argv = _strip_yolo(sys.argv[1:])
-    if argv and argv[0] in (
-        "plan",
-        "spec",
-        "adopt",
-        "pak-sync",
-        "maintenance",
-        "trigger",
-        "slo",
-        "deploy",
-        "decision-id",
-        "audit-replay",
-        "submit",
-        "dispatch",
-        "run",
-        "jobs",
-        "verify",
-        "integrate",
-        "learn",
-        "critic",
-        "escalate",
-        "health",
-        "schedule",
-        "load",
-        "promote",
-        "approvals",
-        "approve",
-        "mcp",
-        "code",
-        "tools",
-        "tool",
-        "ship",
-        "status",
-        "self-improve",
-        "seed-metrics",
-        "metrics",
-        "calibrate-export",
-        "calibrate-score",
-    ):
+    argv = sys.argv[1:]
+    from agency.ui import launcher
+
+    try:
+        unified = launcher.unified_enabled()
+    except launcher.LaunchConfigError as exc:
+        print(f"configuration error: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+    interactive = not argv or argv[0] not in (*_DELEGATED_COMMANDS, "--help", "-h", "help")
+    if unified and interactive:
+        # Parse interactive intent before legacy flag stripping: a rejected
+        # flag never mutates AGENCY_YOLO.
+        try:
+            request = launcher.parse_launch_request(argv, workspace="forge")
+            launcher.create_application(request).run()
+        except launcher.LaunchConfigError as exc:
+            print(f"configuration error: {exc}", file=sys.stderr)
+            raise SystemExit(2) from None
+        return
+    yolo, argv = _strip_yolo(argv)
+    if argv and argv[0] in _DELEGATED_COMMANDS:
         from agency.cli.main import app as agency_app
 
         agency_app(args=["forge", *argv])
