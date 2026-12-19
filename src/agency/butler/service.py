@@ -148,6 +148,19 @@ _TURN_ROUTING_FRACTION = 0.25
 _MIN_TURN_SLICE_S = 0.001
 _TURN_DEADLINE_KEY = "_turn_deadline"
 
+# A bare assent never approves anything: with an open draft it is ambiguous.
+_BARE_AFFIRMATIONS = frozenset(
+    {"yes", "y", "ok", "okay", "sure", "approve", "approved", "confirm", "do it", "go ahead"}
+)
+
+
+def is_bare_affirmation(text: str) -> bool:
+    """True for a message that is only an assent - never an instruction."""
+    stripped = text.strip().lower().rstrip("!.")
+    while stripped.endswith(" please"):
+        stripped = stripped[: -len(" please")].rstrip()
+    return stripped in _BARE_AFFIRMATIONS
+
 
 def _turn_deadline_from(context: Any) -> float | None:
     """Extract a validated monotonic turn deadline from a context dict."""
@@ -999,6 +1012,23 @@ class ButlerService:
         request_id = (
             raw_request_id if isinstance(raw_request_id, str) and raw_request_id.strip() else None
         )
+        if self._forge_gateway is not None and is_bare_affirmation(text):
+            open_drafts = sorted(rid for (owner, rid) in self._forge_drafts if owner == sender)
+            if open_drafts:
+                # Never approve from a bare assent: an exact revision + digest
+                # decision is required on the decision surface.
+                return ButlerTurn(
+                    text=(
+                        "I won't treat 'yes' as an approval. Open drafts: "
+                        + ", ".join(open_drafts)
+                        + ". Decide an exact draft on the decision surface, where "
+                        "the revision and digest are checked."
+                    ),
+                    status="clarification",
+                    thread_id=thread_id,
+                    request_id=request_id,
+                    receipt_state="clarification",
+                )
         started = datetime.now(UTC)
 
         # Deterministic conversation commands run before any routing. They are
