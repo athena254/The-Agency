@@ -430,3 +430,75 @@ def test_http_draft_decision_reject_fresh_revision_approve_twice(wired_env: tupl
         "/v1/forge/drafts/req-draft-1", headers={"Authorization": "Bearer wrong"}
     )
     assert unauthorized.status_code in (401, 403)
+
+
+SECOND_OWNER_TOKEN = "sk-second-owner-token-with-24-chars"
+
+
+@pytest.fixture
+def two_owner_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple]:
+    """Two organizations (owners) authenticated against one gateway ledger."""
+    tokens_file = tmp_path / "tokens.json"
+    tokens_file.write_text(
+        json.dumps(
+            [
+                {"token": OWNER_TOKEN, "caller_id": "danny", "role": "owner"},
+                {"token": SECOND_OWNER_TOKEN, "caller_id": "robin", "role": "owner"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENCY_API_TOKENS", str(tokens_file))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    service, orchestrator, threads = _service(tmp_path)
+    config = ButlerConfig(
+        forge_db=str(tmp_path / "forge.db"),
+        forge_repo=str(repo),
+        gateway_db=str(tmp_path / "gateway.db"),
+    )
+    app = create_app(config)
+    app.state.butler = service
+    app.state.orchestrator = orchestrator
+    try:
+        with TestClient(app) as client:
+            yield client, app
+    finally:
+        threads.close()
+
+
+def test_draft_creation_is_scoped_to_the_requests_organization(two_owner_env: tuple) -> None:
+    """Another organization's request ID is not_found, never a second revision."""
+    client, app = two_owner_env
+    headers_a = {"Authorization": f"Bearer {OWNER_TOKEN}"}
+    headers_b = {"Authorization": f"Bearer {SECOND_OWNER_TOKEN}"}
+    shared_id = "req-org-shared"
+    assert _post(client, "build me a weather tool", shared_id).status_code == 200
+    # Org B authenticates once so it has its own binding before the attempt.
+    other = client.post(
+        "/v1/message",
+        json={"message": "hello", "context": {"request_id": "req-org-b-own"}},
+        headers=headers_b,
+    )
+    assert other.status_code == 200, other.text
+
+    mine = client.post(
+        "/v1/forge/drafts",
+        json={"request_id": shared_id, "message": "build me a weather tool"},
+        headers=headers_a,
+    )
+    assert mine.status_code == 202, mine.text
+    state = client.get(f"/v1/forge/drafts/{shared_id}", headers=headers_a).json()
+    store: GatewayStore = app.state.butler_gateway_store
+    before = store.events_since(shared_id)
+
+    foreign = client.post(
+        "/v1/forge/drafts",
+        json={"request_id": shared_id, "message": "build me a weather tool"},
+        headers=headers_b,
+    )
+    assert foreign.status_code == 404, foreign.text
+    # Org A's ledger and durable draft mirror are exactly as they were.
+    assert store.events_since(shared_id) == before
+    assert client.get(f"/v1/forge/drafts/{shared_id}", headers=headers_a).json() == state
+    assert store.load_forge_draft(shared_id, "robin") is None

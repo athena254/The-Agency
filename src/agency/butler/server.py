@@ -1014,6 +1014,8 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Forge is not configured.",
             ) from None
+        except AuthorizationError as exc:
+            raise _gateway_http_error(exc) from None
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT, detail=str(exc)[:200]

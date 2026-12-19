@@ -513,3 +513,183 @@ def test_claim_is_compare_and_swapped_and_verdict_is_attempt_fenced(
             worker.join(timeout=5)
         other.close()
         ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# Distributed workers: two organizations share one Forge ledger
+# --------------------------------------------------------------------------- #
+def test_worker_from_another_organization_cannot_claim_a_leased_job(
+    tmp_path: Path,
+) -> None:
+    """A live lease is exclusive: org B cannot claim, renew or verdict org A's job."""
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocking_runner(*_args: Any, **_kwargs: Any) -> ExternalAgentReport:
+        entered.set()
+        assert release.wait(timeout=10), "org A's worker was never released"
+        return _pass_report()
+
+    db = tmp_path / "shared.db"
+    org_a = BlacksmithOps(str(db), runner=blocking_runner)
+    org_b = BlacksmithOps(str(db), runner=lambda *_a, **_k: _pass_report())
+    worker: threading.Thread | None = None
+    try:
+        job_a = org_a.submit("Org A job", "build A", str(tmp_path), scope="docs")
+        job_b = org_b.submit("Org B job", "build B", str(tmp_path), scope="docs")
+        stale = org_b.get(job_a.job_id)  # pre-claim snapshot of org A's job
+
+        def dispatch_a() -> None:
+            org_a.dispatch_next()
+
+        worker = threading.Thread(target=dispatch_a, daemon=True)
+        worker.start()
+        assert entered.wait(timeout=5), "org A's worker never claimed"
+        leased = org_b.get(job_a.job_id)
+        assert leased.state is JobState.DISPATCHED
+        assert leased.lease_owner == org_a._worker_id
+        assert leased.attempts == stale.attempts + 1
+
+        # Even holding the current lease facts, org B can neither claim the
+        # job, renew its lease, nor record a verdict over it.
+        assert org_b._claim_job(stale) is None
+        assert (
+            org_b.heartbeat(
+                job_a.job_id,
+                owner=org_b._worker_id,
+                lease_gen=leased.lease_gen,
+                attempt=leased.attempts,
+            )
+            is None
+        )
+        assert (
+            org_b.record_verdict(
+                job_a.job_id,
+                _pass_report(),
+                lease_gen=leased.lease_gen,
+                attempt=leased.attempts,
+                owner=org_b._worker_id,
+            )
+            is None
+        )
+        untouched = org_b.get(job_a.job_id)
+        assert untouched.state is JobState.DISPATCHED
+        assert untouched.report_id == "" and untouched.artifact_sha256 == ""
+
+        # Org B's worker claims org B's own job, never org A's.
+        done_b = org_b.dispatch_next()
+        assert done_b is not None and done_b.job_id == job_b.job_id
+
+        release.set()
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+        final_a = org_a.get(job_a.job_id)
+        assert final_a.state is JobState.AWAITING_HUMAN
+        assert final_a.report_id == "synthetic-pass"
+    finally:
+        release.set()
+        if worker is not None:
+            worker.join(timeout=5)
+        org_b.close()
+        org_a.close()
+
+
+def test_stale_worker_verdict_from_another_organization_cannot_overwrite(
+    tmp_path: Path,
+) -> None:
+    """Org B's stale or foreign verdict never rewrites org A's leased job."""
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocking_runner(*_args: Any, **_kwargs: Any) -> ExternalAgentReport:
+        entered.set()
+        assert release.wait(timeout=10), "org A's worker was never released"
+        return _pass_report()
+
+    db = tmp_path / "shared.db"
+    org_a = BlacksmithOps(str(db), runner=blocking_runner)
+    org_b = BlacksmithOps(str(db), runner=lambda *_a, **_k: _pass_report())
+    worker: threading.Thread | None = None
+    try:
+        job = org_a.submit("Org A job", "build A", str(tmp_path), scope="docs")
+        stale = org_b.get(job.job_id)  # attempt 0, generation 0
+        worker = threading.Thread(target=org_a.dispatch_next, daemon=True)
+        worker.start()
+        assert entered.wait(timeout=5), "org A's worker never claimed"
+        live = org_b.get(job.job_id)
+
+        foreign_attempts = {
+            # A snapshot taken before the claim: a superseded lease.
+            "stale": (stale.lease_gen, stale.attempts, ""),
+            # The current lease numbers, but presented by another worker.
+            "foreign": (live.lease_gen, live.attempts, org_b._worker_id),
+        }
+        for label, (lease_gen, attempt, owner) in foreign_attempts.items():
+            assert (
+                org_b.record_verdict(
+                    job.job_id,
+                    _pass_report(),
+                    lease_gen=lease_gen,
+                    attempt=attempt,
+                    owner=owner,
+                )
+                is None
+            ), label
+        untouched = org_b.get(job.job_id)
+        assert untouched.state is JobState.DISPATCHED
+        assert untouched.report_id == "" and untouched.artifact_sha256 == ""
+        fenced = org_b._conn.execute(
+            "SELECT COUNT(*) FROM forge_job_events WHERE job_id = ? AND event = 'result_fenced'",
+            (job.job_id,),
+        ).fetchone()[0]
+        assert fenced >= 1
+
+        release.set()
+        worker.join(timeout=5)
+        final = org_a.get(job.job_id)
+        assert final.state is JobState.AWAITING_HUMAN
+        assert final.report_id == "synthetic-pass"
+    finally:
+        release.set()
+        if worker is not None:
+            worker.join(timeout=5)
+        org_b.close()
+        org_a.close()
+
+
+def test_expired_lease_of_one_organization_is_recovered_without_duplicate_execution(
+    tmp_path: Path,
+) -> None:
+    """Org A's lost worker becomes uncertain; org B neither runs nor revives it."""
+    db = tmp_path / "shared.db"
+    org_a = BlacksmithOps(str(db), runner=lambda *_a, **_k: _pass_report())
+    job = org_a.submit("Org A job", "build A", str(tmp_path), scope="docs")
+    claimed = org_a._claim_job(job)
+    assert claimed is not None
+    # The worker died long ago: its last heartbeat is far outside the TTL.
+    backdated = claimed.model_copy(update={"heartbeat_at": "2020-01-01T00:00:00+00:00"})
+    org_a._conn.execute(
+        "UPDATE forge_jobs SET document = ? WHERE job_id = ?",
+        (backdated.model_dump_json(), job.job_id),
+    )
+    org_a._conn.commit()
+    org_a.close()  # the worker is gone
+
+    org_b = BlacksmithOps(str(db), runner=lambda *_a, **_k: _pass_report())
+    try:
+        recovered = org_b.get(job.job_id)
+        assert recovered.state is JobState.UNCERTAIN
+        events = org_b._conn.execute(
+            "SELECT event FROM forge_job_events WHERE job_id = ? ORDER BY seq",
+            (job.job_id,),
+        ).fetchall()
+        assert "job_uncertain" in [row[0] for row in events]
+
+        own = org_b.submit("Org B job", "build B", str(tmp_path), scope="docs")
+        done = org_b.dispatch_next()
+        assert done is not None and done.job_id == own.job_id
+        # The dead organization's job is never auto-resumed or re-executed.
+        assert org_b.get(job.job_id).state is JobState.UNCERTAIN
+        assert org_b.status().total == 2
+    finally:
+        org_b.close()
