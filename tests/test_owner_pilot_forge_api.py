@@ -472,6 +472,50 @@ async def test_forge_rejects_oversized_body(forge_api):
     assert c["requests"] == []
 
 
+# --------------------------------------------------------------------------- #
+# F04 worker proof: authorized runs once with the bound digest, unauthorized
+# never runs.
+# --------------------------------------------------------------------------- #
+async def test_authorized_code_request_reaches_the_worker_once(forge_api, fake_external_agent):
+    client, _, _, _ = forge_api
+    request = {key: value for key, value in _PAYLOAD.items() if key != "scope"}
+    request.update(request_id="worker-authorized", authorize_code=True)
+    queued = await client.post("/api/pilot/forge/jobs", json=request)
+    assert queued.status_code == 202, queued.text
+    job = queued.json()["job"]
+    assert job["scope"] == "code"
+    assert len(job["contract_sha256"]) == 64
+
+    dispatched = await client.post("/api/pilot/forge/dispatch", json={})
+    assert dispatched.status_code == 202, dispatched.text
+    assert dispatched.json()["started"] is True
+    await _wait_dispatch(client)
+
+    assert fake_external_agent.calls == 1  # exactly one execution
+    stored = await client.get(f"/api/pilot/forge/jobs/{job['job_id']}")
+    assert stored.status_code == 200, stored.text
+    # The worker ran the exact job whose digest admission bound server-side.
+    assert stored.json()["job"]["contract_sha256"] == job["contract_sha256"]
+    assert stored.json()["job"]["state"] != "QUEUED"
+
+
+async def test_unauthorized_code_request_executes_zero_times(forge_api, fake_external_agent):
+    client, _, _, _ = forge_api
+    # A code test path derives code scope, but no approved contract exists.
+    request = {**_PAYLOAD, "request_id": "worker-unauthorized"}
+    queued = await client.post("/api/pilot/forge/jobs", json=request)
+    assert queued.status_code == 202, queued.text
+    assert queued.json()["job"]["scope"] == "code"
+    assert queued.json()["job"]["contract_sha256"] == ""
+
+    dispatched = await client.post("/api/pilot/forge/dispatch", json={})
+    assert dispatched.status_code == 202, dispatched.text
+    assert dispatched.json()["started"] is True
+    await _wait_dispatch(client)
+
+    assert fake_external_agent.calls == 0  # blocked before any worker started
+
+
 @pytest.mark.parametrize(
     "payload",
     [
