@@ -74,6 +74,9 @@ TUI_EXPORTS = frozenset(
         "draft_from_text",
         "run_agency_tui",
         "run_forge_tui",
+        "safe_text",
+        "UnifiedShell",
+        "WORKSPACES",
     }
 )
 

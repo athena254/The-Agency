@@ -12,6 +12,12 @@ from agency.tui.permission import Mode, PermissionPolicy
 
 
 class BaseTUI(App[None]):
+    """Legacy shell (pre-unified).
+
+    This is the legacy path: it owns Brain and PermissionPolicy initialization.
+    The unified shell (``agency.tui.shell``) deliberately does not inherit it.
+    """
+
     TITLE = "Agency"
     SUB_TITLE = ""
     CSS = """

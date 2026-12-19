@@ -5,6 +5,7 @@ from agency.tui.base import BaseTUI
 from agency.tui.brain import Brain
 from agency.tui.forge_app import ForgeApp, run_forge_tui
 from agency.tui.permission import Mode, PermissionPolicy
+from agency.tui.shell import WORKSPACES, UnifiedShell, safe_text
 from agency.tui.spec_rules import (
     CheckResult,
     SpecDraft,
@@ -14,6 +15,7 @@ from agency.tui.spec_rules import (
 )
 
 __all__ = [
+    "WORKSPACES",
     "AgencyApp",
     "BaseTUI",
     "Brain",
@@ -22,9 +24,11 @@ __all__ = [
     "Mode",
     "PermissionPolicy",
     "SpecDraft",
+    "UnifiedShell",
     "check_spec",
     "classify_system",
     "draft_from_text",
     "run_agency_tui",
     "run_forge_tui",
+    "safe_text",
 ]
