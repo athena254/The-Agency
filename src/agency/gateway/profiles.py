@@ -24,7 +24,9 @@ from agency.gateway.channel_keys import channel_key
 from agency.gateway.contract import GatewayStore
 
 __all__ = [
+    "CHANNEL_TONE_CONTEXT_KEY",
     "KNOWN_PROVIDERS",
+    "TONE_INSTRUCTIONS",
     "TONE_PRESETS",
     "ChannelConfigError",
     "ChannelConfigSpec",
@@ -43,6 +45,19 @@ __all__ = [
 
 # Tone presets are a closed set: style never grants an action or a scope.
 TONE_PRESETS = ("warm", "concise", "playful", "professional")
+# The only sentences a tone may add to a specialist's trusted instructions.
+# Keyed by the closed preset set above, so neither a stored profile nor a
+# caller can smuggle arbitrary prompt text into the worker.
+TONE_INSTRUCTIONS: dict[str, str] = {
+    "warm": "Use friendly, plain language.",
+    "concise": "Lead with the answer and use short bullets.",
+    "playful": "Use a light, conversational tone.",
+    "professional": "Use formal, direct language.",
+}
+# Reserved task-context key: Butler stamps the route profile's tone here and
+# the orchestrator reads it back. It is never accepted from a caller, a
+# connector payload or message text.
+CHANNEL_TONE_CONTEXT_KEY = "_channel_tone"
 # Mirrors the gateway platform set; contract.py re-checks on every write.
 KNOWN_PROVIDERS = frozenset({"local", "telegram", "slack", "whatsapp", "discord"})
 
