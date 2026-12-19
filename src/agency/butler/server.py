@@ -286,6 +286,17 @@ class HealthResponse(BaseModel):
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class ProfileResponse(BaseModel):
+    """Verified caller profile for ``GET /v1/profile`` (server-resolved only)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    principal: str
+    installation: str
+    workspace: str = ""
+    reply_destination: str
+
+
 # --------------------------------------------------------------------------- #
 # Application factory
 # --------------------------------------------------------------------------- #
@@ -1050,6 +1061,33 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             butler="running" if running else "starting",
             agents=count,
             lattice=lattice_status,
+        )
+
+    @application.get(
+        "/v1/profile",
+        response_model=ProfileResponse,
+        tags=["butler"],
+        summary="Caller profile",
+    )
+    async def get_profile(
+        request: Request,
+        principal: Annotated[Principal, Depends(principal_dependency("tasks:read"))],
+    ) -> ProfileResponse:
+        """The verified caller's own profile; resolved server-side, never from the body."""
+        gateway = _get_gateway(request)
+        binding = _gateway_binding(gateway, principal.caller_id)
+        service = _get_service(request)
+        workspace = ""
+        threads = getattr(service, "_threads", None)
+        if threads is not None:
+            active = threads.get_active_thread(principal.caller_id)
+            if active is not None:
+                workspace = active.workspace_id
+        return ProfileResponse(
+            principal=principal.caller_id,
+            installation=binding.installation_id,
+            workspace=workspace,
+            reply_destination=f"{binding.platform}:{binding.account_id}",
         )
 
     @application.get("/", include_in_schema=False)
