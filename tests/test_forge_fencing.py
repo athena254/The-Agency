@@ -8,6 +8,8 @@ import sqlite3
 import threading
 from pathlib import Path
 
+import pytest
+
 from agency.forge.evidence import EvidenceStore
 from agency.forge.merge_queue import MergeQueueStore
 from agency.forge.orchestration import BlacksmithOps, ForgeJob, JobState, derive_intake_scope
@@ -130,6 +132,115 @@ def test_stale_verdict_after_expired_lease_redispatch_is_fenced(tmp_path: Path) 
         assert after.report_id == before.report_id
         assert after.state == before.state
         assert any(e == "result_fenced" for e, _ in ops_events)
+    finally:
+        ops.close()
+
+
+@pytest.mark.parametrize("role", ["apprentice", "striker"])
+def test_stale_attempt_profile_cannot_act_on_successor_attempt(tmp_path: Path, role: str) -> None:
+    """One internal Apprentice and one external Striker fixture: a receipt
+    from attempt N is refused once attempt N+1 holds the lease."""
+    reports = [_report(), _report()]
+    events: list[tuple[str, dict]] = []
+    ops = BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=lambda *_a, **_k: reports.pop(0),
+        evidence=EvidenceStore(str(tmp_path / "evidence.db")),
+        merge_queue=MergeQueueStore(str(tmp_path / "mq.db")),
+        audit_sink=lambda event, payload: events.append((event, payload)),
+    )
+    try:
+        job = ops.submit("t", "task", FAKE_REPO, role=role, job_class="trivial", scope="docs")
+        first = ops.dispatch_next()
+        assert first is not None and first.report_id
+        stale_gen, stale_attempt, stale_owner = (
+            first.lease_gen,
+            first.attempts,
+            first.lease_owner,
+        )
+        stale_receipt = first.report_id
+        # Supersede the attempt exactly as an expired lease would.
+        requeued = first.model_copy(update={"state": JobState.QUEUED, "heartbeat_at": ""})
+        ops._conn.execute(
+            "UPDATE forge_jobs SET state = ?, document = ? WHERE job_id = ?",
+            (JobState.QUEUED.value, requeued.model_dump_json(), job.job_id),
+        )
+        ops._conn.commit()
+        successor = ops.dispatch_next()
+        assert successor is not None
+        assert successor.lease_gen == stale_gen + 1
+        assert successor.attempts == stale_attempt + 1
+        assert successor.report_id != stale_receipt
+
+        stale_report = _report()
+        fenced = ops.record_verdict(
+            job.job_id,
+            stale_report,
+            lease_gen=stale_gen,
+            attempt=stale_attempt,
+            owner=stale_owner,
+        )
+        assert fenced is None
+        after = ops.get(job.job_id)
+        assert after.report_id == successor.report_id
+        assert after.state is successor.state
+        assert after.artifact_sha256 == successor.artifact_sha256
+        # The stale attempt published no receipt and no evidence.
+        assert ops.evidence.load(stale_report.report_id) is None
+        assert any(event == "result_fenced" for event, _ in events)
+    finally:
+        ops.close()
+
+
+def test_attempt_fence_refuses_each_mismatched_token_independently(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        job = ops.submit("t", "task", FAKE_REPO, role="striker")
+        done = ops.dispatch_next()
+        assert done is not None
+        successor = done.model_copy(
+            update={
+                "state": JobState.DISPATCHED,
+                "attempts": done.attempts + 1,
+                "lease_gen": done.lease_gen + 1,
+                "lease_owner": "successor",
+            }
+        )
+        ops._conn.execute(
+            "UPDATE forge_jobs SET state = ?, attempts = ?, lease_gen = ?, document = ?"
+            " WHERE job_id = ?",
+            (
+                JobState.DISPATCHED.value,
+                successor.attempts,
+                successor.lease_gen,
+                successor.model_dump_json(),
+                job.job_id,
+            ),
+        )
+        ops._conn.commit()
+        receipt_before = ops.get(job.job_id).report_id
+        stale_cases = (
+            # stale generation, fresh attempt
+            {"lease_gen": done.lease_gen, "attempt": successor.attempts, "owner": "successor"},
+            # fresh generation, stale attempt
+            {"lease_gen": successor.lease_gen, "attempt": done.attempts, "owner": "successor"},
+            # fresh tokens, wrong owner
+            {"lease_gen": successor.lease_gen, "attempt": successor.attempts, "owner": "impostor"},
+        )
+        for tokens in stale_cases:
+            assert ops.record_verdict(job.job_id, _report(), **tokens) is None
+        assert ops.get(job.job_id).report_id == receipt_before
+        # Positive control: the exact successor tokens are accepted.
+        fresh = _report()
+        accepted = ops.record_verdict(
+            job.job_id,
+            fresh,
+            lease_gen=successor.lease_gen,
+            attempt=successor.attempts,
+            owner="successor",
+        )
+        assert accepted is not None
+        assert accepted.report_id == fresh.report_id
     finally:
         ops.close()
 

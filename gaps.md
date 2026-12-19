@@ -3,6 +3,15 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
+**2026-12-20 - Forge 5.4 profile-to-attempt fence pinned (tests only)**
+
+* Status: PASS - the acceptance behavior was already correct, so no production code changed. Changed paths: `tests/test_forge_assignment_policy.py`, `tests/test_forge_fencing.py`, `tests/test_forge_work_order.py`.
+* One internal Apprentice fixture and one external Striker fixture: each role is admitted only on its own connector and refused (`wrong_runner`) on the other; a missing worker is refused (`worker_unavailable`) before any start; each rendered attempt carries only its own approved profile (`forge-apprentice@1.0.0` / `forge-striker@1.0.0`), including retries.
+* The attempt fence refuses a receipt from attempt N once attempt N+1 holds the lease - generation, attempt or owner alone is enough - the successor receipt/state stays unchanged, and the stale report publishes no evidence; the exact successor tokens are accepted (positive control).
+* Verification: `pytest tests/test_forge_assignment_policy.py tests/test_forge_fencing.py tests/test_forge_work_order.py` -> 43 passed; `pytest tests/ -k "profile and forge"` -> 6 passed. Ruff check/format pass; `mypy src/` -> 480 files, 0 errors.
+* Remaining risk: the fence is proven at the ops/receipt seam with fake runners (no live worker or real connector), and the internal Apprentice lane's own prompts do not consume `skill_for` - only the rendered work order carries the role profile.
+
+
 ## Coding agent handoff — 16 December 2026
 
 **2026-12-19 - F04 status: admission extracted, worker selection verified**
