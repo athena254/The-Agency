@@ -451,7 +451,7 @@ class ButlerGateway:
 
     def _scoped_record(
         self, binding: PrincipalBinding, request_id: str, destination_id: str | None = None
-    ) -> Any:
+    ) -> RequestRecord:
         """Fetch a request only inside the caller's verified scope.
 
         Retrieval rechecks authorization at read time: the principal must
@@ -491,6 +491,10 @@ class ButlerGateway:
                 owner_id=binding.owner_id,
             )
         return record
+
+    def scoped_request(self, binding: PrincipalBinding, request_id: str) -> RequestRecord:
+        """The caller's own request; a foreign or unknown ID is the same not_found."""
+        return self._scoped_record(binding, request_id)
 
     def _queued_forge_job_id(self, request_id: str) -> str | None:
         """The latest Forge job this request queued, from the durable ledger."""

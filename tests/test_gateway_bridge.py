@@ -397,3 +397,75 @@ async def test_bridge_status_carries_project_and_turn_counters(env) -> None:  # 
     # Status is owner-scoped: a different principal cannot read this receipt.
     with pytest.raises(AuthorizationError):
         gateway.status(binding, "unknown-request")
+
+
+@pytest.fixture
+def two_orgs(tmp_path):  # type: ignore[no-untyped-def]
+    """Two organizations (owners) on one shared gateway ledger."""
+    threads = ThreadStore(str(tmp_path / "threads.db"))
+    store = GatewayStore(str(tmp_path / "gateway.db"))
+    butler = EchoButler()
+    gateway = ButlerGateway(store, butler, threads)
+    orgs = {}
+    for org in ("org-a", "org-b"):
+        owner = f"{org}.owner"
+        workspace = threads.create_workspace(owner, "Home")
+        thread = threads.create_thread(owner, workspace.id, "Home")
+        gateway.configure_local_owner(owner, thread.id, f"{org}-dest")
+        orgs[org] = (thread, gateway.resolve("local", owner, "local"))
+    try:
+        yield gateway, store, threads, orgs, butler
+    finally:
+        store.close()
+        threads.close()
+
+
+@pytest.mark.asyncio
+async def test_foreign_organization_is_denied_every_request_surface(two_orgs) -> None:  # type: ignore[no-untyped-def]
+    """Org B's identical local IDs never read, cancel or acknowledge org A's request."""
+    gateway, store, _threads, orgs, _butler = two_orgs
+    thread_a, binding_a = orgs["org-a"]
+    _thread_b, binding_b = orgs["org-b"]
+    request_id = "req-shared"  # the same local ID in both organizations
+    await gateway.admit_turn(
+        binding=binding_a,
+        **{
+            **_admit_kwargs(thread_a.id, request_id=request_id),
+            "destination_id": "org-a-dest",
+            "conversation_id": "org-a-dest",
+        },
+    )
+    draft = gateway.draft_forge_work(request_id, "build me a weather tool", thread_a.id)
+    decision = next(
+        event for event in store.events_since(request_id) if event.kind is EventKind.DECISION_NEEDED
+    )
+
+    def foreign_calls():  # type: ignore[no-untyped-def]
+        return {
+            "status": lambda: gateway.status(binding_b, request_id),
+            "cancel": lambda: gateway.cancel(binding_b, request_id),
+            "events": lambda: gateway.pending_events(binding_b, request_id, "org-b-dest"),
+            "ack": lambda: gateway.acknowledge_delivery(binding_b, request_id, "org-b-dest", 1),
+            "approve": lambda: gateway.approve_draft(binding_b, request_id, decision.sequence),
+            "submit": lambda: gateway.submit_approved_draft(
+                binding_b, draft, FakeForgeGateway(), request_id=request_id
+            ),
+        }
+
+    for name, call in foreign_calls().items():
+        with pytest.raises(AuthorizationError) as denied:
+            call()
+        # A foreign request and an unknown one are indistinguishable.
+        assert denied.value.code == "not_found", name
+    assert store.get_request(request_id).cancel_requested is False
+    assert store.last_acknowledged(request_id, "org-b-dest") == 0
+    stored = next(e for e in store.events_since(request_id) if e.sequence == decision.sequence)
+    assert stored.published is False
+
+    # Org A is unaffected and still owns every surface of its own request.
+    assert gateway.status(binding_a, request_id)["request_id"] == request_id
+    gateway.approve_draft(binding_a, request_id, decision.sequence)
+    accepted = gateway.submit_approved_draft(
+        binding_a, draft, FakeForgeGateway(), request_id=request_id
+    )
+    assert accepted["replayed"] is False

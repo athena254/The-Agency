@@ -121,6 +121,54 @@ def test_admission_is_replay_safe_and_fingerprint_bound(store: GatewayStore) -> 
     assert status_link("req-1") == "gateway://request/req-1"
 
 
+def test_two_organizations_with_repeated_local_ids_never_share_an_admission(
+    store: GatewayStore,
+) -> None:
+    """Org B's identical local IDs can never read or replace org A's receipt."""
+    org_a = {
+        "request_id": "req-1",
+        "fingerprint": "fp-a",
+        "owner_id": "org-a.owner",
+        "platform": "telegram",
+        "sender_id": "user-1",
+        "conversation_id": "chat-1",
+        "thread_id": "thread-1",
+        "destination_id": "dest-a",
+        "installation_id": "bot-a",
+    }
+    org_b = {
+        **org_a,
+        "fingerprint": "fp-b",
+        "owner_id": "org-b.owner",
+        "destination_id": "dest-b",
+        "installation_id": "bot-b",
+    }
+    record, replayed = store.admit_request(**org_a)
+    assert replayed is False
+
+    # The same local request, thread and sender IDs from another organization
+    # are indistinguishable from an unknown request: no receipt, no oracle.
+    with pytest.raises(AuthorizationError) as foreign:
+        store.admit_request(**org_b)
+    assert foreign.value.code == "not_found"
+
+    # Org A's receipt is untouched: replay and its conflict check still work.
+    same, replayed = store.admit_request(**org_a)
+    assert replayed is True and same == record
+    with pytest.raises(AuthorizationError) as conflict:
+        store.admit_request(**{**org_a, "fingerprint": "fp-other"})
+    assert conflict.value.code == "conflict"
+    count = store.connection.execute("SELECT COUNT(*) FROM gateway_requests").fetchone()[0]
+    assert count == 1
+
+
+def test_forge_draft_mirror_is_owner_scoped(store: GatewayStore) -> None:
+    """One request ID, one draft row: only its owner can load it back."""
+    store.save_forge_draft("req-1", "org-a.owner", '{"decision":"a"}', 3)
+    assert store.load_forge_draft("req-1", "org-a.owner") == ('{"decision":"a"}', 3)
+    assert store.load_forge_draft("req-1", "org-b.owner") is None
+
+
 def test_events_are_sequenced_resumable_and_publish_gated(store: GatewayStore) -> None:
     store.admit_request(
         request_id="req-1",

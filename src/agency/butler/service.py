@@ -555,6 +555,9 @@ class ButlerService:
             raise RuntimeError("forge gateway not configured")
         from agency.gateway.contract import EventKind
 
+        # A draft revision belongs to the request's owner: a foreign request ID
+        # is the same not_found as an unknown one, before anything is written.
+        self._forge_gateway.scoped_request(binding, request_id)
         draft = self._forge_gateway.draft_forge_work(request_id, message, thread_id)
         expiry = _as_utc(expires_at) if expires_at is not None else None
         store = getattr(self._forge_gateway, "_store", None)
