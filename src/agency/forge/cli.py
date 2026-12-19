@@ -42,6 +42,7 @@ _DELEGATED_COMMANDS = (
     "spec",
     "adopt",
     "pak-sync",
+    "pipeline",
     "maintenance",
     "trigger",
     "slo",

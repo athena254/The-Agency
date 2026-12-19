@@ -41,6 +41,7 @@ FORGE_DELEGATED_COMMANDS = frozenset(
         "mcp",
         "metrics",
         "pak-sync",
+        "pipeline",
         "plan",
         "promote",
         "run",
@@ -270,7 +271,7 @@ def test_forge_allowlist_matches_the_typer_registry() -> None:
 
     registered = {command.name for command in forge_app.registered_commands}
     assert registered == FORGE_DELEGATED_COMMANDS
-    assert len(FORGE_DELEGATED_COMMANDS) == 36
+    assert len(FORGE_DELEGATED_COMMANDS) == 37
 
 
 @pytest.mark.parametrize("command", sorted(FORGE_DELEGATED_COMMANDS))
