@@ -5,6 +5,13 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 
 ## Coding agent handoff — 16 December 2026
 
+**2026-12-19 - F04 status: admission extracted, worker selection verified**
+
+* `816d273` extracts the shared server-side submission admission into `agency/forge/admission.py` (scope derivation, docs-vs-code trust split, owner/acceptance/test paths, server-side contract digest with constant-time compare, server-derived criteria). `ForgeGateway.submit` maps `AdmissionError` to the unchanged `PilotError("invalid_request")` and keeps F02's idempotent mapping. 11 unit tests; the 86-test adjacent Forge suite passes.
+* Worker selection is already implemented and wired: `validate_forge_assignment` consults the promotion ledger in `orchestration._dispatch_job` (promotion-gated apprentice+standard+code is fail-closed), with specific blocked reasons and no role switching. `tests/test_forge_assignment_policy.py test_forge_promotion_rungs.py test_forge_promotion_wiring.py test_bounded_auto_promotion.py test_assignment_journal.py` -> **49 passed**.
+* Remaining for F04: the final end-to-end proof (one authorized code request reaches a fake worker with a matching digest; one unauthorized request executes zero times).
+
+
 **2026-12-19 - Loop iterations 1-3 merged on main**
 
 * F07 continued: skipped requested tests fail the pipeline (`6993885`), pipeline verdict records each check as passed/failed/skipped/not_run with `missing_evidence` (`8912804`), ship binds to the reviewed artifact sha and re-checks it before moving the ref (`2f0f8ad`), and ship requires an independent named approval when the requester is known (`1fb7964`).
