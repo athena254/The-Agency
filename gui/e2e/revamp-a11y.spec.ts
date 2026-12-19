@@ -181,14 +181,6 @@ async function expectTabCyclesWithin(page: Page, dialog: Locator): Promise<void>
     .toBe(true)
 }
 
-/** Panel (dashboard card) that contains a heading of the given name. */
-function panelWithHeading(page: Page, heading: string): Locator {
-  return page
-    .locator('.mc-panel')
-    .filter({ has: page.getByRole('heading', { name: heading, exact: true }) })
-    .first()
-}
-
 /* ------------------------------------------------------------------ */
 /* 1. TOGGLE GROUPS — Forge job groups + Memory filters                */
 /*    These widgets switch datasets, not labelled panels, so the app  */
@@ -499,7 +491,7 @@ test('MC-4: stale private overview data never renders after a mid-flight token s
 
     await navigateViaSidebar(page, 'Dashboard', /\/mission-control\/?$/)
     await expect(page.getByText(marker), 'stale marker absent under locked session').toHaveCount(0)
-    await expect(page.getByText('Sign in to open your threads.')).toBeVisible()
+    await expect(page.getByTestId('dashboard-hero')).toHaveAttribute('data-hero-state', 'locked')
 
     // Release the held old-session response; its private payload must not
     // resurrect under the new session when it finally lands.
@@ -511,7 +503,7 @@ test('MC-4: stale private overview data never renders after a mid-flight token s
     await expect.poll(() => gatedContinued, { timeout: 10_000 }).toBeGreaterThan(0)
     await lateOverview.catch(() => undefined)
     await expect(page.getByText(marker), 'late stale response must not render').toHaveCount(0)
-    await expect(page.getByText('Sign in to open your threads.')).toBeVisible()
+    await expect(page.getByTestId('dashboard-hero')).toHaveAttribute('data-hero-state', 'locked')
   } finally {
     releaseGate()
     await page.unroute('**/api/pilot/**')
@@ -545,18 +537,12 @@ test('MC-4: stale private overview data never renders after a mid-flight token s
 })
 
 /* ------------------------------------------------------------------ */
-/* 6. PENDING-NOT-EMPTY — Dashboard panels while queries are in flight */
-/*    Expected FAIL on base for Recent threads + Evidence (they render */
-/*    "unavailable" while overview is pending; no loading branch in    */
-/*    src). Active tasks + Forge panels branch on isPending in src     */
-/*    since c4c3e05 and are pinned here — BUT the bundle served by     */
-/*    e2e_app (src/agency/prototype/static/mission-control) predates   */
-/*    even those branches (verified: no "Loading active tasks" in the  */
-/*    served JS; its panel is token ? EmptyState : list). The revamp   */
-/*    lane must rebuild + commit that bundle for this spec to pass.    */
+/* 6. PENDING-NOT-EMPTY — Dashboard hero while queries are in flight   */
+/*    A pending source must read as "checking", never as empty,         */
+/*    unavailable or a record. Hold real responses; never fabricate.   */
 /* ------------------------------------------------------------------ */
 
-test('pending-not-empty: delayed Dashboard queries show loading (never EmptyState/unavailable) in all four panels', async ({ page }) => {
+test('pending-not-empty: delayed Dashboard queries show loading, never an empty or unavailable claim', async ({ page }) => {
   test.setTimeout(90_000)
   await page.setViewportSize({ width: 1440, height: 900 })
 
@@ -593,7 +579,7 @@ test('pending-not-empty: delayed Dashboard queries show loading (never EmptyStat
     await signInStay(page)
     await navigateViaSidebar(page, 'Dashboard', /\/mission-control\/?$/)
     // Deterministic precondition: every gated Dashboard query is actually
-    // in flight (held) before any panel assertion runs.
+    // in flight (held) before any hero assertion runs.
     await expect
       .poll(
         () => heldPaths.filter((path) => heldSeen.some((url) => url.includes(path))).length,
@@ -601,25 +587,23 @@ test('pending-not-empty: delayed Dashboard queries show loading (never EmptyStat
       )
       .toBe(heldPaths.length)
 
-    // Already-fixed panels (c4c3e05): loading branch precedes empty state.
-    await expect(page.getByText('Loading active tasks…')).toBeVisible()
-    await expect(page.getByText('Loading Forge jobs…')).toBeVisible()
-
-    const threadsPanel = panelWithHeading(page, 'Recent threads')
-    await expect(threadsPanel).toBeVisible()
-    await expect(threadsPanel.getByText('No recent threads'), 'threads: no EmptyState while pending').toHaveCount(0)
-    await expect(threadsPanel.locator('[role="status"]'), 'threads: loading status while pending').toBeVisible()
-    await expect(threadsPanel, 'threads: pending is not "unavailable"').not.toContainText(/unavailable/i)
-
-    const evidencePanel = panelWithHeading(page, 'Evidence')
-    await expect(evidencePanel).toBeVisible()
-    await expect(evidencePanel.getByText('No findings reported'), 'evidence: no EmptyState while pending').toHaveCount(0)
-    await expect(evidencePanel.locator('[role="status"]'), 'evidence: loading status while pending').toBeVisible()
-    await expect(evidencePanel, 'evidence: pending is not "unavailable"').not.toContainText(/unavailable/i)
+    const hero = page.getByTestId('dashboard-hero')
+    await expect(hero).toHaveAttribute('data-hero-state', 'loading')
+    await expect(hero).toContainText('Loading your workspace…')
+    // No group and no claim while pending: not empty, not unavailable, no rows.
+    await expect(hero).not.toContainText('What should the Agency work on?')
+    await expect(hero).not.toContainText(/Couldn't load your workspace/)
+    await expect(page.getByTestId('continue-working')).toHaveCount(0)
+    await expect(page.getByTestId('what-changed')).toHaveCount(0)
   } finally {
     releaseGate()
     await page.unroute('**/api/pilot/**')
   }
+
+  // Once the held responses land the hero settles into a real state.
+  await expect(page.getByTestId('dashboard-hero')).not.toHaveAttribute('data-hero-state', 'loading', {
+    timeout: 20_000,
+  })
 })
 
 /* ------------------------------------------------------------------ */

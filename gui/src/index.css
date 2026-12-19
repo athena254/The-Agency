@@ -175,6 +175,15 @@
     color: var(--color-text-1);
   }
 
+  /* Dashboard hero: the one decision the page is built around. */
+  .mc-hero-title {
+    font-size: clamp(var(--mc-text-xl), 4vw, 32px);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    color: var(--color-text-1);
+  }
+
   .mc-card-title {
     font-size: var(--mc-text-base);
     font-weight: 600;
