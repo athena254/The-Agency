@@ -352,3 +352,81 @@ def test_gateway_store_draft_roundtrip_owner_scoped(tmp_path: Path) -> None:
         assert store.load_forge_draft("req-1", "owner-2") is None
     finally:
         store.close()
+
+
+def test_http_draft_decision_reject_fresh_revision_approve_twice(wired_env: tuple) -> None:
+    """Only HTTP requests: inspect, reject, fresh revision, approve twice."""
+    client, app, _service_obj, _threads = wired_env
+    headers = {"Authorization": f"Bearer {OWNER_TOKEN}"}
+
+    # One admitted request, then the draft turn for it.
+    admitted = _post(client, "build me a weather tool", "req-draft-1")
+    assert admitted.status_code == 200, admitted.text
+    first = client.post(
+        "/v1/forge/drafts",
+        json={"request_id": "req-draft-1", "message": "build me a weather tool"},
+        headers=headers,
+    )
+    assert first.status_code == 202, first.text
+    state = client.get("/v1/forge/drafts/req-draft-1", headers=headers)
+    assert state.status_code == 200, state.text
+    body = state.json()
+    assert body["revision"] >= 1 and len(body["digest"]) == 64
+
+    reject = client.post(
+        "/v1/forge/drafts/req-draft-1/decision",
+        json={
+            "decision": "reject",
+            "revision": body["revision"],
+            "expected_digest": body["digest"],
+        },
+        headers=headers,
+    )
+    assert reject.status_code == 200, reject.text
+    assert reject.json()["state"] == "rejected"
+    assert reject.json()["job_id"] is None
+
+    admitted2 = _post(client, "build me a weather tool", "req-draft-2")
+    assert admitted2.status_code == 200, admitted2.text
+    second = client.post(
+        "/v1/forge/drafts",
+        json={"request_id": "req-draft-2", "message": "build me a weather tool"},
+        headers=headers,
+    )
+    assert second.status_code == 202, second.text
+    state2 = client.get("/v1/forge/drafts/req-draft-2", headers=headers).json()
+    decision = {
+        "decision": "approve",
+        "revision": state2["revision"],
+        "expected_digest": state2["digest"],
+    }
+    approve = client.post("/v1/forge/drafts/req-draft-2/decision", json=decision, headers=headers)
+    assert approve.status_code == 200, approve.text
+    job_id = approve.json()["job_id"]
+    assert job_id
+    replay = client.post("/v1/forge/drafts/req-draft-2/decision", json=decision, headers=headers)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["job_id"] == job_id
+
+    # A wrong revision or digest is refused before anything is recorded.
+    conflict = client.post(
+        "/v1/forge/drafts/req-draft-2/decision",
+        json={**decision, "revision": decision["revision"] + 1},
+        headers=headers,
+    )
+    assert conflict.status_code == 409, conflict.text
+
+    # Restart/reopen the durable Forge ledger: zero jobs for the rejection,
+    # exactly one for the approval.
+    config = app.state.butler_config
+    reopened = ForgeGateway(Path(str(config.forge_db)), Path(str(config.forge_repo)))
+    try:
+        jobs, _has_more = reopened.list_jobs(None, 10)
+        assert [job[0].job_id for job in jobs] == [job_id]
+    finally:
+        reopened.close()
+
+    unauthorized = client.get(
+        "/v1/forge/drafts/req-draft-1", headers={"Authorization": "Bearer wrong"}
+    )
+    assert unauthorized.status_code in (401, 403)
