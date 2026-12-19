@@ -482,6 +482,39 @@ class ButlerService:
         self._forge_drafts.pop((binding.owner_id, request_id), None)
         return {"request_id": request_id, "rejected": True, "revision": sequence}
 
+    def decide_forge_draft(
+        self,
+        binding: PrincipalBinding,
+        request_id: str,
+        *,
+        decision: str,
+        revision: int,
+        expected_digest: str,
+    ) -> dict[str, Any]:
+        """Authenticated decision on one exact draft revision.
+
+        The revision and fingerprint must match the current draft, so an
+        expired, altered or cross-revision decision is refused before
+        anything is recorded. Approving queues at most one job; a build
+        approval never authorizes publication.
+        """
+        import hmac
+
+        if decision not in ("approve", "reject"):
+            raise ValueError("decision must be approve or reject")
+        entry = self._forge_draft_entry(binding, request_id)
+        if entry is None:
+            raise KeyError(request_id)
+        draft, sequence = entry
+        if int(revision) != sequence:
+            raise ValueError(f"revision {revision} is not the current draft revision {sequence}")
+        if not hmac.compare_digest(str(expected_digest), draft.fingerprint()):
+            raise ValueError("expected digest does not match the current draft")
+        if decision == "reject":
+            result = self.reject_forge_draft(binding, request_id, revision=sequence)
+            return {**result, "decision": "reject"}
+        return {**self.confirm_forge_draft(binding, request_id), "decision": "approve"}
+
     def confirm_forge_draft(self, binding: PrincipalBinding, request_id: str) -> dict[str, Any]:
         """Explicit human confirm: approve then submit the remembered draft.
 
