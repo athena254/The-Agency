@@ -7,11 +7,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from agency.cli.main import app
+from agency.forge import external_agent as ea
 from agency.forge.external_agent import run_external_agent
-from agency.forge.runtime_specs import spec_for
+from agency.forge.runtime_specs import NODE_SPEC, spec_for
+from agency.forge.runtime_verify import RuntimeReport
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -51,6 +54,97 @@ def test_runtime_specs_exist_and_fail_closed() -> None:
     node = spec_for("node")
     assert node.verify_command and node.endpoints
     assert spec_for("unknown-product").verify_command == ()
+
+
+# --- runtime spec seam -----------------------------------------------------
+# The runner (run_external_agent) is the only place that resolves spec_for
+# defaults. adapters.py is dependency preparation only and runtime_verify.py
+# is the mechanism that runs injected values, so neither imports runtime_specs
+# (see their module docstrings). These tests pin the runner side of that seam.
+
+
+def _capture_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[list[str], list[str]]]:
+    captured: list[tuple[list[str], list[str]]] = []
+
+    def fake(
+        root: Path, command: list[str], endpoints: list[str], **kwargs: object
+    ) -> RuntimeReport:
+        captured.append((list(command), list(endpoints)))
+        return RuntimeReport(
+            gate="PASS",
+            command=tuple(command),
+            endpoints=tuple(endpoints),
+            statuses=tuple((url, 200) for url in endpoints),
+            duration_s=0.1,
+        )
+
+    monkeypatch.setattr(ea, "verify_runtime", fake)
+    return captured
+
+
+def test_risky_job_applies_the_default_runtime_spec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    calls = _capture_runtime(monkeypatch)
+    report = run_external_agent(
+        repo,
+        [sys.executable, str(_worker(tmp_path))],
+        "harden auth permissions",
+        worktree_root=tmp_path / "wt-spec",
+        route="risky",
+        language="node",
+        run_tests_flag=False,
+        run_review_flag=False,
+    )
+    assert report.gate == "PASS"
+    assert report.runtime is not None and report.runtime.gate == "PASS"
+    assert "default_runtime_spec_applied" in report.caveats
+    assert calls == [(list(NODE_SPEC.verify_command), list(NODE_SPEC.endpoints))]
+
+
+def test_explicit_verify_values_win_over_the_default_spec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    calls = _capture_runtime(monkeypatch)
+    report = run_external_agent(
+        repo,
+        [sys.executable, str(_worker(tmp_path))],
+        "harden auth permissions",
+        worktree_root=tmp_path / "wt-explicit",
+        route="risky",
+        language="node",
+        verify_command=["python", "-m", "server"],
+        verify_endpoints=["http://127.0.0.1:9999/health"],
+        run_tests_flag=False,
+        run_review_flag=False,
+    )
+    assert report.gate == "PASS"
+    assert "default_runtime_spec_applied" not in report.caveats
+    assert calls == [(["python", "-m", "server"], ["http://127.0.0.1:9999/health"])]
+
+
+def test_unsupported_language_keeps_the_runtime_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    calls = _capture_runtime(monkeypatch)
+    report = run_external_agent(
+        repo,
+        [sys.executable, str(_worker(tmp_path))],
+        "harden auth permissions",
+        worktree_root=tmp_path / "wt-unknown",
+        route="risky",
+        language="cobol",
+        run_tests_flag=False,
+        run_review_flag=False,
+    )
+    assert report.runtime is None
+    assert "runtime_verification_skipped" in report.caveats
+    assert calls == []
 
 
 def test_risky_review_runs_automatically(tmp_path: Path) -> None:
