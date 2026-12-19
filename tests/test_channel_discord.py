@@ -798,7 +798,10 @@ def test_provider_app_exposes_only_the_discord_hook(env: _Env) -> None:
         for route in env.app.routes
         if getattr(route, "path", "").startswith(("/hooks", "/v1"))
     }
-    assert routes == {("/hooks/discord/{installation}", ("POST",))}
+    assert routes == {
+        ("/hooks/slack/{installation}", ("POST",)),
+        ("/hooks/discord/{installation}", ("POST",)),
+    }
     assert env.provider.get("/v1/health").status_code == 404
     assert env.provider.post("/v1/message", json={"message": "hi"}).status_code == 404
 
