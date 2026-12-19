@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -491,6 +492,68 @@ async def test_two_consumers_claim_one_job_once(tmp_path: Path) -> None:
         second_store.close()
     assert len(butler.calls) == 1
     assert _inbox(env.store, request_id)["state"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_run_once_recovers_a_crashed_turn_exactly_once_and_never_a_live_claim(
+    tmp_path: Path,
+) -> None:
+    """A claimer that died mid-turn is finalized once; a live claim is left alone.
+
+    The gateway row's lease is the only evidence of a live executor after a
+    crash (plan §1A). The consumer's bounded sweep must settle an expired lease
+    as an audited uncertainty exactly once - never re-running the turn - and
+    must never touch a fresh lease.
+    """
+    env = _env(tmp_path)
+    for request_id in ("req-dead", "req-live"):
+        env.store.admit_request(
+            request_id=request_id,
+            fingerprint="fp",
+            owner_id=OWNER,
+            platform="telegram",
+            sender_id="42",
+            conversation_id="42",
+            thread_id=env.thread_id,
+            destination_id="42",
+        )
+    dead = env.store.claim_request("req-dead", lease_owner="bridge:dead", lease_seconds=60)
+    live = env.store.claim_request("req-live", lease_owner="bridge:live", lease_seconds=60)
+    assert dead is not None and dead.state == "running"
+    assert live is not None and live.state == "running"
+    # Time passes: only the crashed claimer's lease is stale.
+    with env.store.transaction() as conn:
+        conn.execute(
+            "UPDATE gateway_requests SET lease_expires_at = ? WHERE request_id = 'req-dead'",
+            ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(),),
+        )
+
+    butler = RecordingButler()
+    consumer = ChannelJobConsumer(env.store, butler)
+
+    assert await consumer.run_once() is False  # nothing left to execute
+    recovered = env.store.get_request("req-dead")
+    assert recovered is not None
+    assert (recovered.state, recovered.lease_owner, recovered.lease_expires_at) == (
+        "uncertain",
+        None,
+        None,
+    )
+    untouched = env.store.get_request("req-live")
+    assert untouched is not None
+    assert (untouched.state, untouched.lease_owner) == ("running", "bridge:live")
+    assert butler.calls == []  # recovery never re-runs the work
+    audits = [e for e in env.store.events_since("req-dead") if e.kind is EventKind.UNCERTAIN]
+    assert len(audits) == 1
+
+    # A second sweep observes the terminal state: no new audit, no execution.
+    assert await consumer.run_once() is False
+    assert (
+        len([e for e in env.store.events_since("req-dead") if e.kind is EventKind.UNCERTAIN]) == 1
+    )
+    assert butler.calls == []
+    still_live = env.store.get_request("req-live")
+    assert still_live is not None and still_live.state == "running"
 
 
 @pytest.mark.asyncio
