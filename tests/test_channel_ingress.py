@@ -38,7 +38,7 @@ from agency.gateway.profiles import (
     register_workspace_thread,
     revoke_route,
 )
-from agency.gateway.telegram import TelegramAdapter
+from agency.gateway.telegram import TelegramAdapter, channel_request_payload
 from agency.orchestrator import AgencyOrchestrator
 
 SECRET = b"fixture-secret"
@@ -454,6 +454,31 @@ def test_replay_is_stable_and_changed_content_conflicts(
     assert store.get_request(first.json()["request_id"]) is not None
     count = store.connection.execute("SELECT COUNT(*) FROM gateway_requests").fetchone()[0]
     assert int(count) == 1
+
+
+def test_connector_topic_is_part_of_the_route_identity(
+    ingress: tuple[TestClient, GatewayStore, ThreadStore],
+) -> None:
+    client, store, _threads = ingress
+
+    def update(topic: int | None) -> dict[str, Any]:
+        message: dict[str, Any] = {
+            "from": {"id": 42},
+            "chat": {"id": 42, "type": "private"},
+            "text": "hello",
+        }
+        if topic is not None:
+            message["message_thread_id"] = topic
+        return {"update_id": 7, "message": message}
+
+    # The route is bound to the root topic: a forum topic from the verified
+    # update is carried, and never widened to the root route.
+    denied = _post(client, TOKEN_A, channel_request_payload(update(9)) or {})
+    assert denied.status_code == 403, denied.text
+    admitted = _post(client, TOKEN_A, channel_request_payload(update(None)) or {})
+    assert admitted.status_code == 202, admitted.text
+    inbox = store.connection.execute("SELECT event_key FROM channel_inbox").fetchone()
+    assert inbox["event_key"] == "7"  # the Telegram update ID is the durable event key
 
 
 def test_channel_intake_never_uses_the_local_self_binding_handler(

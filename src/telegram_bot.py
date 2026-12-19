@@ -23,7 +23,11 @@ load_dotenv()
 
 from agency.telegram.budget_store import BetaBudgetStore
 from agency.telegram.config import TelegramConfig
-from agency.telegram.gateway_client import ButlerGatewayClient
+from agency.telegram.gateway_client import (
+    ButlerGatewayClient,
+    ChannelGatewayClient,
+    resolve_channel_token,
+)
 from agency.telegram.handler import TelegramHandler
 from agency.telegram.profile_store import ProfileStore
 from agency.workflows.recovery import RecoverableLock
@@ -44,6 +48,8 @@ _DISABLED_GOVERNANCE_COMMANDS = frozenset({"propose_agent", "proposals"})
 _THREAD_MENU_COMMANDS = frozenset({"new", "threads", "switch", "current"})
 _MAX_SEEN_IDS = 1000
 _MAX_BACKOFF_SECONDS = 30.0
+# Provider-requested waits (HTTP 429 Retry-After) are honoured but bounded.
+_MAX_PROVIDER_DELAY_SECONDS = 300.0
 # A persisted offset far ahead of this bot's real update stream is corrupt
 # (e.g. copied from a different bot/DB): getUpdates(offset=<huge>) then
 # starves every newer update, while any unconfirmed tail is redelivered
@@ -112,6 +118,8 @@ class TelegramBot:
         poll_db_path: str | None = None,
         beta_budget_db_path: str | None = None,
         gateway_client: ButlerGatewayClient | None = None,
+        channel_client: ChannelGatewayClient | None = None,
+        expected_bot_id: str | int | None = None,
     ) -> None:
         self._config = (
             config
@@ -138,12 +146,25 @@ class TelegramBot:
         # gateway (127.0.0.1:8001) — it never starts a second in-process
         # Butler/orchestrator and has no local execution fallback.
         self._gateway_client = gateway_client or ButlerGatewayClient()
+        # Channel mode (plan 08): one installation credential for this poller.
+        # The credential is never chosen from a shared file's first entry.
+        self._channel_client: ChannelGatewayClient | None = (
+            channel_client
+            if channel_client is not None
+            else (ChannelGatewayClient() if resolve_channel_token() else None)
+        )
+        self._expected_bot_id = (
+            str(expected_bot_id).strip()
+            if expected_bot_id is not None
+            else os.environ.get("TELEGRAM_EXPECTED_BOT_ID", "").strip()
+        )
         self._handler = TelegramHandler(
             self._config,
             butler=self._gateway_client,
             budget=self._budget,
             bot_id=self._budget_bot_id,
             polling_marker=self._polling_marker,
+            channel=self._channel_client,
             profile_store=ProfileStore(
                 os.environ.get("REMEX_PROFILE_DB_PATH", "data/remex_profiles.db")
             ),
@@ -346,9 +367,32 @@ class TelegramBot:
             if len(self._seen) > _MAX_SEEN_IDS:
                 self._seen = set(sorted(self._seen)[-_MAX_SEEN_IDS:])
 
+    async def _verify_installation(self) -> None:
+        """Refuse to poll unless getMe is exactly the configured bot.
+
+        A poller owns one installation: its own credential, lock, cursor and
+        claims database. A token that answers as another bot is never used.
+        """
+        if self._channel_client is None:
+            return
+        me = await self._handler._adapter.get_me()
+        bot_id = me.get("id")
+        if (
+            me.get("is_bot") is not True
+            or isinstance(bot_id, bool)
+            or not isinstance(bot_id, int)
+            or bot_id <= 0
+        ):
+            raise RuntimeError("telegram getMe did not return a bot identity")
+        if not self._expected_bot_id:
+            raise RuntimeError("channel mode requires TELEGRAM_EXPECTED_BOT_ID")
+        if str(bot_id) != self._expected_bot_id:
+            raise RuntimeError("telegram getMe does not match the expected bot installation")
+
     async def start(self) -> None:
         """Start the bot."""
         logger.info("telegram_bot_starting")
+        await self._verify_installation()
         if not self._acquire_poll_lock():
             raise RuntimeError(
                 "another telegram poller already holds this poll database; refusing to start"
@@ -394,6 +438,8 @@ class TelegramBot:
         if self._budget is not None:
             await self._budget.close()
         await self._gateway_client.close()
+        if self._channel_client is not None:
+            await self._channel_client.close()
         self._release_poll_lock()
         logger.info("telegram_bot_stopped")
 
@@ -481,12 +527,16 @@ class TelegramBot:
                     await asyncio.sleep(delay)
                     return "transient"
                 continue
-            if not self._config.beta_mode:
+            if not self._config.beta_mode and self._channel_client is None:
                 # Durable idempotency (§1C.3): claim (bot_id, update_id)
                 # committed BEFORE execution/cursor advance. A replay after
                 # crash/restart (or corrupt-offset regression) hits this
                 # claim and is confirmed past without re-executing. Beta
                 # already claims durably in its budget ledger reserve.
+                # Channel mode skips the local short-circuit: the ingress
+                # receipt keyed by (route, provider event) is the durable
+                # idempotency, so a crash after acceptance reuses it instead
+                # of losing the pending update to a local claim.
                 try:
                     claimed = self._claim_update(update_id)
                 except Exception as exc:  # noqa: BLE001 — durable commit failed.
@@ -527,6 +577,22 @@ class TelegramBot:
                 else:
                     result = await self._handler.handle_update(update)
             except Exception as exc:  # noqa: BLE001 — classified by mode below.
+                if self._channel_client is not None and not self._config.beta_mode:
+                    # Channel mode: neither durable acceptance nor an explicit
+                    # terminal rejection happened, so the update stays pending
+                    # (no dead-letter, no local claim to hide the replay). The
+                    # next submission reuses the server-side receipt.
+                    self._consecutive_failures += 1
+                    delay = self._backoff_delay()
+                    logger.error(
+                        "telegram_poll_channel_error",
+                        error_type=type(exc).__name__,
+                        update_id=update_id,
+                        backoff=delay,
+                        attempt=self._consecutive_failures,
+                    )
+                    await asyncio.sleep(delay)
+                    return "transient"
                 if self._config.beta_mode:
                     # Beta unchanged (P0): back off, keep offset — Telegram
                     # redelivers and the budget ledger converts the replay
@@ -572,6 +638,22 @@ class TelegramBot:
                 self._remember_seen(update_id)
                 continue
             status = result.get("status") if isinstance(result, dict) else None
+            if status == "retry":
+                # The ingress answered 429: honour the provider delay and keep
+                # the cursor where it is, so the same update is retried.
+                retry_after = result.get("retry_after") if isinstance(result, dict) else None
+                self._consecutive_failures += 1
+                delay = self._backoff_delay()
+                if isinstance(retry_after, (int, float)) and not isinstance(retry_after, bool):
+                    delay = max(delay, min(float(retry_after), _MAX_PROVIDER_DELAY_SECONDS))
+                logger.warning(
+                    "telegram_poll_retry_after",
+                    update_id=update_id,
+                    backoff=delay,
+                    attempt=self._consecutive_failures,
+                )
+                await asyncio.sleep(delay)
+                return "transient"
             # "uncertain" means the job already ran exactly once and only the
             # reply delivery is ambiguous. Nonbeta dead-letters it (confirmed
             # past, never re-executed) exactly like the handler-exception path

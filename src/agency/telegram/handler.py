@@ -10,10 +10,17 @@ from typing import Any
 import structlog
 
 from agency.agents.assessment import assessed_output
+from agency.gateway.telegram import channel_request_payload
 from agency.telegram.adapter import TelegramAdapter
 from agency.telegram.budget_store import BetaBudgetStore, BudgetUnavailable
 from agency.telegram.config import TelegramConfig
-from agency.telegram.gateway_client import ButlerGatewayUnavailable, ButlerTaskNotFound
+from agency.telegram.gateway_client import (
+    ButlerGatewayUnavailable,
+    ButlerTaskNotFound,
+    ChannelGatewayClient,
+    ChannelRequestRejected,
+    ChannelRetryAfter,
+)
 from agency.telegram.profile_store import ProfileStore
 
 logger = structlog.get_logger(__name__)
@@ -66,6 +73,18 @@ GATEWAY_UNAVAILABLE_NOTICE = (
 # No Butler gateway endpoint exposes Lattice proposals, so there is no
 # direct-import fallback (plan §1C.1).
 LATTICE_UNAVAILABLE_NOTICE = "Lattice proposals are unavailable through the Butler gateway."
+# Channel mode binds each installation to one route and thread already:
+# thread commands would mutate owner state outside that scope.
+_CHANNEL_THREAD_COMMANDS_DISABLED = (
+    "Thread commands are unavailable on this channel; it is already bound to one thread."
+)
+_CHANNEL_CANCEL_UNAVAILABLE = (
+    "Cancellation is unavailable on this channel; ask the owner or use the Butler admin surface."
+)
+# One honest line per terminal ingress refusal; never the server's detail text.
+_CHANNEL_REJECTED_NOTICE = (
+    "This channel request was refused. Check the bot binding or ask the owner."
+)
 
 _CREATION_ATTEMPT = re.compile(
     r"\b(create|make|build|spawn|add|set\s+up|spin\s+up|stand\s+up|launch)\b.*\b(agent|bot)\b"
@@ -219,12 +238,17 @@ class TelegramHandler:
         budget: BetaBudgetStore | None = None,
         bot_id: str | None = None,
         polling_marker: object | None = None,
+        channel: ChannelGatewayClient | None = None,
     ) -> None:
         self._config = config
         self._budget = budget
         self._bot_id = bot_id
         self._polling_marker = polling_marker
         self._butler = butler
+        # When configured, every Butler-bound turn is submitted to the private
+        # channel ingress (installation identity, receipt, durable job) and the
+        # /v1/message owner surface is never used for it.
+        self._channel = channel
         self._adapter = TelegramAdapter(config)
         self._profiles = profile_store if profile_store is not None else ProfileStore(":memory:")
         self._log = structlog.get_logger(__name__)
@@ -526,6 +550,9 @@ class TelegramHandler:
             else command.startswith("/research")
         )
         if research_command:
+            if self._channel is not None:
+                # The routed installation submits the turn; no owner bypass.
+                return await self._channel_turn(update, chat_id)
             args = text.strip()[len("/research") :].strip()
             response = await self._handle_research(args, conversation_sender, display_name)
             if chat_id:
@@ -545,6 +572,12 @@ class TelegramHandler:
         if not self._config.beta_mode:
             normalized = _normalize_thread_command(text)
             if normalized is not None:
+                if self._channel is not None:
+                    # Channel turns bind their own thread: no owner-side
+                    # thread mutation from a routed installation.
+                    if chat_id:
+                        await self._adapter.send_message(chat_id, _CHANNEL_THREAD_COMMANDS_DISABLED)
+                    return {"status": "rejected", "reason": "thread commands unavailable"}
                 if private:
                     if self._butler is not None:
                         response, audit_acknowledged = await self._call_butler(
@@ -572,6 +605,9 @@ class TelegramHandler:
                 return {"status": "ok", "chat_id": chat_id, "command": f"/{unknown}"}
 
         # Process via the Butler gateway only; no local execution fallback.
+        if self._channel is not None:
+            # Routed installation: durable channel acceptance, not /v1/message.
+            return await self._channel_turn(update, chat_id)
         audit_acknowledged = True
         if self._butler is not None:
             response, audit_acknowledged = await self._call_butler(
@@ -686,9 +722,15 @@ class TelegramHandler:
         return None
 
     async def _task_command(self, command: str, reference: str) -> str:
-        """Task status/cancel through the Butler gateway; no model, no retry."""
+        """Task status/cancel through scoped operations; no model, no retry."""
         if _TASK_REF_RE.fullmatch(reference) is None:
             return f"No task found for {reference[:64]}."
+        if command == "/status" and self._channel is not None:
+            # Installation-scoped read: another bot's request is not found.
+            return await self._channel_status(reference)
+        if command == "/cancel" and self._channel is not None and self._butler is None:
+            # No installation-scoped cancel route exists in this tree.
+            return _CHANNEL_CANCEL_UNAVAILABLE
         if self._butler is None:
             return GATEWAY_UNAVAILABLE_NOTICE
         try:
@@ -705,6 +747,53 @@ class TelegramHandler:
         if not isinstance(result, dict):
             return GATEWAY_UNAVAILABLE_NOTICE
         return self._render_task(command, reference, result)
+
+    async def _channel_status(self, reference: str) -> str:
+        """Status of one request inside this installation's own scope."""
+        assert self._channel is not None
+        try:
+            result = await self._channel.read_request(reference)
+        except ChannelRequestRejected as exc:
+            # Foreign, revoked and unknown are the same 404 server-side.
+            if exc.status_code == 404:
+                return f"No task found for {reference}."
+            return GATEWAY_UNAVAILABLE_NOTICE
+        except ButlerGatewayUnavailable:
+            self._log.warning("telegram.channel_unavailable")
+            return GATEWAY_UNAVAILABLE_NOTICE
+        return self._render_task("/status", reference, result)
+
+    async def _channel_turn(self, update: dict[str, Any], chat_id: Any) -> dict[str, Any]:
+        """Submit one Butler-bound turn to the private channel ingress.
+
+        The installation credential names the bot, the provider-verified
+        update supplies account/chat/topic/event, and the returned receipt is
+        the only thing this poller may act on. A transient failure keeps the
+        update pending (never a local fallback, never a fake success).
+        """
+        assert self._channel is not None
+        payload = channel_request_payload(update)
+        if payload is None:
+            return {"status": "rejected", "reason": "unsupported update for channel ingress"}
+        try:
+            receipt = await self._channel.submit_request(payload)
+        except ChannelRetryAfter as exc:
+            # The poller owns the wait: do not advance the cursor.
+            return {"status": "retry", "retry_after": exc.retry_after}
+        except ChannelRequestRejected as exc:
+            self._log.warning("telegram.channel_rejected", status=exc.status_code)
+            if chat_id:
+                await self._adapter.send_message(chat_id, _CHANNEL_REJECTED_NOTICE)
+            return {"status": "rejected", "reason": "channel rejected"}
+        except ButlerGatewayUnavailable:
+            self._log.warning("telegram.channel_unavailable")
+            if chat_id:
+                await self._adapter.send_message(chat_id, GATEWAY_UNAVAILABLE_NOTICE)
+            return {"status": "error", "reason": "channel ingress unavailable"}
+        if chat_id:
+            # A short reference, never the worker's eventual answer.
+            await self._adapter.send_message(chat_id, f"Accepted. Ref: {receipt.request_id}")
+        return {"status": "ok", "request_id": receipt.request_id}
 
     @staticmethod
     def _render_task(command: str, reference: str, result: dict[str, Any]) -> str:

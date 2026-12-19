@@ -24,6 +24,8 @@ from agency.telegram.config import TelegramConfig
 from agency.telegram.gateway_client import (
     ButlerGatewayClient,
     ButlerGatewayUnavailable,
+    ChannelGatewayClient,
+    ChannelReceipt,
 )
 from agency.telegram.handler import GATEWAY_UNAVAILABLE_NOTICE, TelegramHandler
 from telegram_bot import TelegramBot
@@ -374,6 +376,42 @@ def test_bot_wires_gateway_client_not_inprocess_butler(
     assert not hasattr(bot, "_orchestrator")
     assert not hasattr(bot._handler, "_demo")
     bot._handler._profiles.close()
+
+
+def test_bot_wires_one_channel_client_from_its_own_credential(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("REMEX_PROFILE_DB_PATH", str(tmp_path / "profiles.db"))
+    monkeypatch.setenv("BUTLER_CHANNEL_TOKEN", "installation-token-0123456789abcdef")
+    bot = TelegramBot(token="test", config=_config(), poll_db_path=str(tmp_path / "poll.db"))
+    try:
+        assert isinstance(bot._channel_client, ChannelGatewayClient)
+        assert bot._handler._channel is bot._channel_client
+        # The owner client is separate: the installation credential is never
+        # an owner bearer and the poller's turns never use /v1/message.
+        assert bot._handler._butler is bot._gateway_client
+    finally:
+        bot._handler._profiles.close()
+
+
+@pytest.mark.asyncio
+async def test_channel_mode_submits_instead_of_the_message_api() -> None:
+    channel = AsyncMock()
+    channel.submit_request.return_value = ChannelReceipt(
+        request_id="ch.abc",
+        state="admitted",
+        status_link="gateway://request/ch.abc",
+        thread_id="thread-1",
+        replayed=False,
+    )
+    gateway = AsyncMock()
+    handler = TelegramHandler(_config(), butler=gateway, channel=channel)
+    handler._adapter.send_message = AsyncMock()  # type: ignore[method-assign]
+    result = await handler.handle_update(_update(101, "hello", update_id=10))
+    assert result["status"] == "ok" and result["request_id"] == "ch.abc"
+    channel.submit_request.assert_awaited_once()
+    gateway.handle_message.assert_not_awaited()
+    await handler.close()
 
 
 # --- durable poller: single-instance lock + (bot_id, update_id) idempotency ---

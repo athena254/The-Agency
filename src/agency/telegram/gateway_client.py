@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -30,9 +31,15 @@ logger = structlog.get_logger(__name__)
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8001"
 _DEFAULT_TIMEOUT = 120.0
+_DEFAULT_CHANNEL_TIMEOUT = 30.0
+_DEFAULT_RETRY_AFTER = 5.0
+_MAX_RETRY_AFTER = 300.0
+_CHANNEL_TOKEN_ENV = "BUTLER_CHANNEL_TOKEN"
 # Same bounded identifier shape the gateway enforces server-side: a
 # malformed reference from a gateway reply is never echoed into chat text.
 _REFERENCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+# The only fields a connector may send: the private ingress forbids extras.
+_CHANNEL_FIELDS = ("account", "chat", "topic", "event_id", "text")
 
 
 class ButlerGatewayUnavailable(RuntimeError):
@@ -41,6 +48,22 @@ class ButlerGatewayUnavailable(RuntimeError):
 
 class ButlerTaskNotFound(ButlerGatewayUnavailable):
     """The referenced task is unknown to this caller (foreign == unknown)."""
+
+
+class ChannelRequestRejected(ButlerGatewayUnavailable):
+    """The private ingress refused this event terminally (HTTP 4xx but 429)."""
+
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+        super().__init__(f"channel ingress rejected the request (HTTP {status_code})")
+
+
+class ChannelRetryAfter(ButlerGatewayUnavailable):
+    """The private ingress rate-limited this installation (HTTP 429)."""
+
+    def __init__(self, retry_after: float) -> None:
+        self.retry_after = retry_after
+        super().__init__(f"channel ingress rate limited for {retry_after:g}s")
 
 
 def _resolve_base_url(base_url: str | None) -> str:
@@ -80,6 +103,23 @@ def resolve_gateway_token(explicit: str | None = None) -> str:
     if tokens_path:
         return _token_from_tokens_file(tokens_path)
     return ""
+
+
+def resolve_channel_token(explicit: str | None = None) -> str:
+    """This installation's own credential; never the first token in a file."""
+    if explicit:
+        return explicit
+    return os.environ.get(_CHANNEL_TOKEN_ENV, "").strip()
+
+
+def _retry_after_seconds(response: httpx.Response) -> float:
+    """Provider-requested delay from Retry-After, bounded; never negative."""
+    raw = response.headers.get("retry-after", "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return _DEFAULT_RETRY_AFTER
+    return min(max(value, 1.0), _MAX_RETRY_AFTER)
 
 
 class ButlerGatewayClient:
@@ -220,10 +260,136 @@ class ButlerGatewayClient:
         return data
 
 
+@dataclass(frozen=True)
+class ChannelReceipt:
+    """The private ingress's 202 receipt: an opaque ref, never task text."""
+
+    request_id: str
+    state: str
+    status_link: str
+    thread_id: str
+    replayed: bool
+
+
+class ChannelGatewayClient:
+    """Installation-credential client of the private channel ingress.
+
+    One instance names exactly one Telegram bot installation: the token is
+    that installation's own credential (never an owner bearer, never the
+    first token in a shared file), and it can only submit verified provider
+    events and read back its own receipts. Owner APIs stay out of reach.
+    """
+
+    def __init__(
+        self,
+        base_url: str | None = None,
+        token: str | None = None,
+        *,
+        timeout: float = _DEFAULT_CHANNEL_TIMEOUT,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._base_url = _resolve_base_url(base_url)
+        self._token = resolve_channel_token(token)
+        self._timeout = timeout
+        self._transport = transport
+        self._client: httpx.AsyncClient | None = None
+
+    def _headers(self) -> dict[str, str]:
+        self._token = self._token or resolve_channel_token()
+        if not self._token:
+            raise ButlerGatewayUnavailable("channel installation token not configured")
+        return {"Authorization": f"Bearer {self._token}"}
+
+    async def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                base_url=self._base_url,
+                timeout=self._timeout,
+                transport=self._transport,
+            )
+        return self._client
+
+    async def close(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    async def _request_json(self, method: str, path: str, **kw: Any) -> Any:
+        headers = self._headers()
+        client = await self._get_client()
+        try:
+            response = await client.request(method, path, headers=headers, **kw)
+        except httpx.HTTPError as exc:
+            logger.warning("telegram_channel_unavailable", error_type=type(exc).__name__)
+            raise ButlerGatewayUnavailable("channel ingress unavailable") from None
+        if response.status_code == 429:
+            retry_after = _retry_after_seconds(response)
+            logger.warning("telegram_channel_rate_limited", retry_after=retry_after)
+            raise ChannelRetryAfter(retry_after)
+        if 400 <= response.status_code < 500:
+            logger.warning("telegram_channel_rejected", status=response.status_code)
+            raise ChannelRequestRejected(response.status_code)
+        if response.status_code < 200 or response.status_code >= 300:
+            logger.warning("telegram_channel_unavailable", status=response.status_code)
+            raise ButlerGatewayUnavailable(f"channel ingress returned HTTP {response.status_code}")
+        try:
+            return response.json()
+        except ValueError:
+            logger.warning("telegram_channel_unavailable", error_type="invalid_json")
+            raise ButlerGatewayUnavailable("channel ingress returned invalid JSON") from None
+
+    async def submit_request(self, payload: dict[str, str]) -> ChannelReceipt:
+        """POST one verified provider event; return the committed receipt.
+
+        Only the five provider-verified fields are sent. Anything else in
+        the mapping (owner, thread, context, destination, ...) is refused
+        here instead of being silently dropped or forwarded.
+        """
+        extra = sorted(set(payload) - set(_CHANNEL_FIELDS))
+        if extra:
+            raise ValueError(f"channel payload carries unsupported fields: {', '.join(extra)}")
+        missing = [name for name in _CHANNEL_FIELDS if not str(payload.get(name, "")).strip()]
+        if missing:
+            raise ValueError(f"channel payload is missing: {', '.join(missing)}")
+        body = {name: str(payload[name]) for name in _CHANNEL_FIELDS}
+        data = await self._request_json("POST", "/v1/channel/requests", json=body)
+        if not isinstance(data, dict):
+            raise ButlerGatewayUnavailable("channel ingress returned a malformed receipt")
+        request_id = data.get("request_id")
+        state = data.get("state")
+        if (
+            not isinstance(request_id, str)
+            or _REFERENCE_RE.fullmatch(request_id) is None
+            or not isinstance(state, str)
+        ):
+            raise ButlerGatewayUnavailable("channel ingress returned a malformed receipt")
+        status_link = data.get("status_link")
+        thread_id = data.get("thread_id")
+        return ChannelReceipt(
+            request_id=request_id,
+            state=state,
+            status_link=status_link if isinstance(status_link, str) else "",
+            thread_id=thread_id if isinstance(thread_id, str) else "",
+            replayed=data.get("replayed") is True,
+        )
+
+    async def read_request(self, request_id: str) -> dict[str, Any]:
+        """GET one receipt/status; only this installation's requests resolve."""
+        data = await self._request_json("GET", f"/v1/channel/requests/{quote(request_id, safe='')}")
+        if not isinstance(data, dict):
+            raise ButlerGatewayUnavailable("channel ingress returned a malformed status")
+        return data
+
+
 __all__ = [
     "DEFAULT_BASE_URL",
     "ButlerGatewayClient",
     "ButlerGatewayUnavailable",
     "ButlerTaskNotFound",
+    "ChannelGatewayClient",
+    "ChannelReceipt",
+    "ChannelRequestRejected",
+    "ChannelRetryAfter",
+    "resolve_channel_token",
     "resolve_gateway_token",
 ]
