@@ -22,7 +22,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 import structlog
@@ -237,6 +237,50 @@ class TaskCancelResponse(BaseModel):
     state: str
     task_id: str | None = None
     cancel_requested: bool
+
+
+class ForgeDraftStateResponse(BaseModel):
+    """Current revision and digest for ``GET /v1/forge/drafts/{ref}``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str
+    revision: int
+    digest: str
+    product: str
+    decision: str
+
+
+class ForgeDraftCreateRequest(BaseModel):
+    """One draft turn for ``POST /v1/forge/drafts`` (grants no scope)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    request_id: str = Field(min_length=1, max_length=64)
+    message: str = Field(min_length=1, max_length=4000)
+    thread_id: str = Field(default="", max_length=64)
+
+
+class ForgeDraftDecisionRequest(BaseModel):
+    """One exact decision for ``POST /v1/forge/drafts/{ref}/decision``."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    decision: Literal["approve", "reject"]
+    revision: int = Field(ge=1)
+    expected_digest: str = Field(min_length=16, max_length=128)
+
+
+class ForgeDraftDecisionResponse(BaseModel):
+    """Receipt for a recorded draft decision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str
+    decision: str
+    revision: int
+    state: str
+    job_id: str | None = None
 
 
 class ChannelRequestResponse(BaseModel):
@@ -788,6 +832,14 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
         )
         if is_request_route and has_bearer_auth:
             return await call_next(request)
+        # Owner-bearer Forge draft surface (F05): the middleware only admits a
+        # presented bearer when the registry is configured; the route
+        # dependency verifies the token and derives the principal.
+        is_forge_draft_route = (
+            path == "/v1/forge/drafts" or path.startswith("/v1/forge/drafts/")
+        ) and request.method in ("GET", "POST")
+        if is_forge_draft_route and has_bearer_auth:
+            return await call_next(request)
         if (
             request.method == "GET"
             and path == "/v1/agents"
@@ -936,6 +988,103 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
         except AuthorizationError as exc:
             raise _gateway_http_error(exc) from None
         return TaskCancelResponse(**result)
+
+    @application.post(
+        "/v1/forge/drafts",
+        response_model=ForgeDraftStateResponse,
+        status_code=status.HTTP_202_ACCEPTED,
+        tags=["forge"],
+        summary="Draft a Forge work order",
+    )
+    async def create_forge_draft(
+        request: Request,
+        body: ForgeDraftCreateRequest,
+        principal: Annotated[Principal, Depends(principal_dependency("tasks:write"))],
+    ) -> ForgeDraftStateResponse:
+        """Open one draft revision; it grants no scope and queues nothing."""
+        gateway = _get_gateway(request)
+        binding = _gateway_binding(gateway, principal.caller_id)
+        service = _get_service(request)
+        try:
+            state = service.begin_forge_draft(
+                binding, body.request_id, body.message, body.thread_id
+            )
+        except RuntimeError:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Forge is not configured.",
+            ) from None
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=str(exc)[:200]
+            ) from None
+        return ForgeDraftStateResponse(**state)
+
+    @application.get(
+        "/v1/forge/drafts/{ref}",
+        response_model=ForgeDraftStateResponse,
+        tags=["forge"],
+        summary="Forge draft state",
+    )
+    async def get_forge_draft(
+        request: Request,
+        ref: str,
+        principal: Annotated[Principal, Depends(principal_dependency("tasks:read"))],
+    ) -> ForgeDraftStateResponse:
+        """Current revision and digest for the caller's own draft."""
+        gateway = _get_gateway(request)
+        binding = _gateway_binding(gateway, principal.caller_id)
+        service = _get_service(request)
+        state = service.forge_draft_state(binding, ref)
+        if state is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Draft not found.")
+        return ForgeDraftStateResponse(**state)
+
+    @application.post(
+        "/v1/forge/drafts/{ref}/decision",
+        response_model=ForgeDraftDecisionResponse,
+        tags=["forge"],
+        summary="Decide a Forge draft",
+    )
+    async def decide_forge_draft_http(
+        request: Request,
+        ref: str,
+        body: ForgeDraftDecisionRequest,
+        principal: Annotated[Principal, Depends(principal_dependency("tasks:write"))],
+    ) -> ForgeDraftDecisionResponse:
+        """Record one exact decision; the principal comes from authentication."""
+        gateway = _get_gateway(request)
+        binding = _gateway_binding(gateway, principal.caller_id)
+        service = _get_service(request)
+        try:
+            result = service.decide_forge_draft(
+                binding,
+                ref,
+                decision=body.decision,
+                revision=body.revision,
+                expected_digest=body.expected_digest,
+            )
+        except KeyError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Draft not found."
+            ) from None
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=str(exc)[:200]
+            ) from None
+        except RuntimeError:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Forge is not configured.",
+            ) from None
+        job = result.get("job") or {}
+        return ForgeDraftDecisionResponse(
+            request_id=ref,
+            decision=str(result["decision"]),
+            revision=body.revision,
+            state="rejected" if result["decision"] == "reject" else "submitted",
+            job_id=job.get("job_id"),
+        )
 
     @application.post(
         "/v1/channel/requests",

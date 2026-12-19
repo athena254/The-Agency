@@ -482,6 +482,66 @@ class ButlerService:
         self._forge_drafts.pop((binding.owner_id, request_id), None)
         return {"request_id": request_id, "rejected": True, "revision": sequence}
 
+    def begin_forge_draft(
+        self, binding: PrincipalBinding, request_id: str, message: str, thread_id: str = ""
+    ) -> dict[str, Any]:
+        """Draft a work order through the gateway and remember it durably.
+
+        The draft grants no scope and queues nothing; it only opens a
+        revision for the owner to inspect and decide.
+        """
+        if self._forge_gateway is None:
+            raise RuntimeError("forge gateway not configured")
+        from agency.gateway.contract import EventKind
+
+        draft = self._forge_gateway.draft_forge_work(request_id, message, thread_id)
+        store = getattr(self._forge_gateway, "_store", None)
+        sequence = 1
+        if store is not None:
+            decisions = [
+                e for e in store.events_since(request_id) if e.kind is EventKind.DECISION_NEEDED
+            ]
+            sequence = decisions[-1].sequence if decisions else 1
+            store.save_forge_draft(
+                request_id,
+                binding.owner_id,
+                json.dumps(
+                    {
+                        "request_id": draft.request_id,
+                        "product": draft.product,
+                        "user_goal": draft.user_goal,
+                        "assumptions": list(draft.assumptions),
+                        "acceptance": list(draft.acceptance),
+                        "decision": draft.decision,
+                    }
+                ),
+                sequence,
+            )
+        self._forge_drafts[(binding.owner_id, request_id)] = (draft, sequence)
+        return {
+            "request_id": request_id,
+            "revision": sequence,
+            "digest": draft.fingerprint(),
+            "product": draft.product,
+            "decision": draft.decision,
+        }
+
+    def forge_draft_state(
+        self, binding: PrincipalBinding, request_id: str
+    ) -> dict[str, Any] | None:
+        """Current revision, digest and summary of the caller's own draft."""
+        entry = self._forge_draft_entry(binding, request_id)
+        if entry is None:
+            return None
+        draft, sequence = entry
+        return {
+            "request_id": request_id,
+            "revision": sequence,
+            "digest": draft.fingerprint(),
+            "product": draft.product,
+            "decision": draft.decision,
+        }
+
     def decide_forge_draft(
         self,
         binding: PrincipalBinding,
