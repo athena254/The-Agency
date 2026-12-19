@@ -305,3 +305,182 @@ def test_entrypoints_create_no_files(
     assert launchers.agency == [{"yolo": False}]
     assert len(launchers.forge) == 1
     assert list(tmp_path.iterdir()) == []
+
+
+# --------------------------------------------------------------------------- #
+# T01 - one launch request, multiple entry points (switch default off)
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class UnifiedCalls:
+    requests: list[Any] = field(default_factory=list)
+
+
+@pytest.fixture
+def unified(monkeypatch: pytest.MonkeyPatch) -> UnifiedCalls:
+    from agency.ui import launcher
+
+    calls = UnifiedCalls()
+
+    class FakeApplication:
+        def __init__(self, request: Any) -> None:
+            self.request = request
+
+        def run(self) -> None:
+            calls.requests.append(self.request)
+
+    monkeypatch.setattr(launcher, "create_application", FakeApplication)
+    return calls
+
+
+@pytest.fixture
+def unified_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENCY_UNIFIED_TUI", "1")
+
+
+def test_unified_switch_reads_only_zero_or_one() -> None:
+    from agency.ui import launcher
+
+    assert launcher.unified_enabled({}) is False
+    assert launcher.unified_enabled({"AGENCY_UNIFIED_TUI": "0"}) is False
+    assert launcher.unified_enabled({"AGENCY_UNIFIED_TUI": "1"}) is True
+    with pytest.raises(launcher.LaunchConfigError):
+        launcher.unified_enabled({"AGENCY_UNIFIED_TUI": "yes"})
+
+
+def test_launch_request_validates_ids_and_never_carries_credentials() -> None:
+    from agency.ui import launcher
+
+    request = launcher.LaunchRequest(
+        workspace="forge", profile="night-shift", job_target="job-42", server_url="http://h:1"
+    )
+    assert request.workspace == "forge"
+    for bad in (
+        {"profile": "has space"},
+        {"job_target": "../../etc"},
+        {"server_url": "http://user:secret@host:1"},
+        {"server_url": "ftp://host"},
+        {"workspace": "other"},  # type: ignore[arg-type]
+    ):
+        with pytest.raises(launcher.LaunchConfigError):
+            launcher.LaunchRequest(**bad)
+
+
+def test_agency_bare_with_switch_creates_one_agency_application(
+    monkeypatch: pytest.MonkeyPatch,
+    launchers: LauncherCalls,
+    unified: UnifiedCalls,
+    unified_on: None,
+) -> None:
+    _run_agency(monkeypatch, ["agency"], tty=True)
+    assert [(r.workspace, r.profile, r.job_target) for r in unified.requests] == [
+        ("agency", "", "")
+    ]
+    assert launchers.agency == []
+
+
+def test_agency_tui_with_switch_is_the_same_request_once(
+    monkeypatch: pytest.MonkeyPatch,
+    launchers: LauncherCalls,
+    unified: UnifiedCalls,
+    unified_on: None,
+) -> None:
+    _run_agency(monkeypatch, ["agency", "tui", "-u", "http://host:1"], tty=True)
+    assert len(unified.requests) == 1
+    assert unified.requests[0].workspace == "agency"
+    assert unified.requests[0].server_url == "http://host:1"
+    assert launchers.agency == []
+
+
+@pytest.mark.parametrize("flag", [["--yolo"], ["-yolo"], ["--model", "m"]])
+def test_agency_tui_with_switch_rejects_legacy_flags_before_env_mutation(
+    monkeypatch: pytest.MonkeyPatch,
+    launchers: LauncherCalls,
+    unified: UnifiedCalls,
+    unified_on: None,
+    flag: list[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        _run_agency(monkeypatch, ["agency", "tui", *flag], tty=True)
+    assert excinfo.value.code == 2
+    assert "AGENCY_YOLO" not in os.environ
+    assert launchers.agency == []
+    assert unified.requests == []
+
+
+def test_agency_bare_pipe_with_switch_still_prints_help_and_exits_2(
+    monkeypatch: pytest.MonkeyPatch,
+    launchers: LauncherCalls,
+    unified: UnifiedCalls,
+    unified_on: None,
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        _run_agency(monkeypatch, ["agency"], tty=False)
+    assert excinfo.value.code == 2
+    assert launchers.agency == []
+    assert unified.requests == []
+
+
+def test_agency_help_with_switch_is_preserved(
+    monkeypatch: pytest.MonkeyPatch,
+    launchers: LauncherCalls,
+    unified: UnifiedCalls,
+    unified_on: None,
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        _run_agency(monkeypatch, ["agency", "--help"], tty=False)
+    assert excinfo.value.code == 0
+    assert unified.requests == []
+
+
+def test_forge_bare_with_switch_creates_one_forge_application(
+    monkeypatch: pytest.MonkeyPatch,
+    launchers: LauncherCalls,
+    unified: UnifiedCalls,
+    unified_on: None,
+) -> None:
+    _run_forge(monkeypatch, ["forge"], tty=True)
+    assert [r.workspace for r in unified.requests] == ["forge"]
+    assert launchers.forge == []
+
+
+def test_forge_delegated_command_still_delegates_with_switch(
+    monkeypatch: pytest.MonkeyPatch,
+    launchers: LauncherCalls,
+    unified: UnifiedCalls,
+    unified_on: None,
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        _run_forge(monkeypatch, ["forge", "status", "--help"], tty=True)
+    assert excinfo.value.code == 0
+    assert unified.requests == []
+    assert launchers.forge == []
+
+
+def test_forge_yolo_with_switch_is_rejected_without_env_mutation(
+    monkeypatch: pytest.MonkeyPatch,
+    launchers: LauncherCalls,
+    unified: UnifiedCalls,
+    unified_on: None,
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        _run_forge(monkeypatch, ["forge", "-yolo"], tty=True)
+    assert excinfo.value.code == 2
+    assert "AGENCY_YOLO" not in os.environ
+    assert launchers.forge == []
+    assert unified.requests == []
+
+
+@pytest.mark.parametrize("entry", ["agency", "forge"])
+def test_invalid_switch_value_is_a_configuration_error(
+    monkeypatch: pytest.MonkeyPatch,
+    launchers: LauncherCalls,
+    entry: str,
+) -> None:
+    monkeypatch.setenv("AGENCY_UNIFIED_TUI", "yes")
+    run = _run_agency if entry == "agency" else _run_forge
+    with pytest.raises(SystemExit) as excinfo:
+        run(monkeypatch, [entry], tty=True)
+    assert excinfo.value.code == 2
+    assert launchers.agency == [] and launchers.forge == []

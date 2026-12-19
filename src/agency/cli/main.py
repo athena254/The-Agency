@@ -2761,9 +2761,46 @@ def tui(
     run_agency_tui(yolo=yolo, model=model, server_url=server_url)
 
 
+def _unified_launch(argv: list[str], *, workspace: str) -> None:
+    """Route one interactive entry through the unified launcher (T01).
+
+    Configuration errors exit 2 before any legacy flag stripping or
+    environment mutation.
+    """
+    from agency.ui import launcher
+
+    try:
+        request = launcher.parse_launch_request(argv, workspace=workspace)  # type: ignore[arg-type]
+        launcher.create_application(request).run()
+    except launcher.LaunchConfigError as exc:
+        print(f"configuration error: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+
+
+def _unified_switch() -> bool:
+    """Read the rollout switch; an invalid value is a configuration error."""
+    from agency.ui import launcher
+
+    try:
+        return launcher.unified_enabled()
+    except launcher.LaunchConfigError as exc:
+        print(f"configuration error: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+
+
 def main() -> None:
     """Console-script entry point (``agency = agency.cli:main``)."""
     argv = sys.argv[1:]
+    if _unified_switch():
+        help_requested = any(arg in ("-h", "--help", "help") for arg in argv)
+        if argv and argv[0] == "tui" and not help_requested:
+            # Same request as a bare launch; legacy flags are rejected here
+            # before they can mutate the environment.
+            _unified_launch(argv[1:], workspace="agency")
+            return
+        if not argv and sys.stdin.isatty():
+            _unified_launch([], workspace="agency")
+            return
     yolo = False
     rest: list[str] = []
     for arg in argv:
