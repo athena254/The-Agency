@@ -1,5 +1,14 @@
 # The Agency — Roadmap (honest implemented / partial / planned)
 
+> December 19, 2026 addendum: the tables below are the November 22 picture and
+> have not been re-verified. The current position is the plan inventory audit
+> ([`plans/plan-inventory-2026-12-17/audit.md`](plans/plan-inventory-2026-12-17/audit.md):
+> of 18 plans, 1 done, 13 partial, 2 open, 2 superseded) and the newest entries
+> of [`gaps.md`](../gaps.md). Release is **NO-GO** until the owner gates in
+> [`plans/flash-agent-finish-a5/release-gates.md`](plans/flash-agent-finish-a5/release-gates.md)
+> are recorded. The engineering order P0–P6 in
+> [`PRODUCTION_READINESS_PLAN.md`](PRODUCTION_READINESS_PLAN.md) still applies.
+
 > November 22, 2026 update: a multi-workstream build session landed on `main`: the Forge
 > improvements wave (apprentice builder, multi-language gates, static transport shells,
 > review-gate hardening, `48fb5dd`), R-02 real subtask-specific specialist dispatch with
