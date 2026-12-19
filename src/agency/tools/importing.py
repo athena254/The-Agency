@@ -370,9 +370,10 @@ def _active_digest(registry: Any, name: str) -> str | None:
     if not callable(lookup):
         return None
     try:
-        return lookup(name)
+        digest = lookup(name)
     except Exception:  # noqa: BLE001 - an unreadable ledger never proves a replay
         return None
+    return digest if isinstance(digest, str) else None
 
 
 def import_tool(

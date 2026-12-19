@@ -159,6 +159,18 @@ def test_detect_cpp_in_component_when_root_is_python(tmp_path: Path) -> None:
         assert report.gate == "PASS", (report.stdout, report.stderr, report.note)
 
 
+def test_cpp_steps_name_the_build_configuration() -> None:
+    # A multi-configuration generator (any host with Visual Studio) leaves
+    # every test "Not Run" unless build and ctest name the same configuration.
+    steps = test_runner._cpp_test_steps("cmake", "ctest", "cwd")
+
+    assert steps == [
+        (["cmake", "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release"], "cwd"),
+        (["cmake", "--build", "build", "--config", "Release"], "cwd"),
+        (["ctest", "--test-dir", "build", "-C", "Release", "--output-on-failure"], "cwd"),
+    ]
+
+
 def test_root_python_unchanged(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
 

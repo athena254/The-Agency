@@ -35,6 +35,11 @@ BASE = "/api/agent-intake/v1/workspaces"
 PILOT = "/api/pilot"
 
 
+@pytest.fixture(autouse=True)
+def _striker_on_path(striker_on_path: None) -> None:
+    """Intake gates on the contract, never on a striker this host lacks."""
+
+
 @dataclass
 class RecordingDispatcher(IntakeDispatcher):
     routes: list[dict[str, Any]] = field(default_factory=list)

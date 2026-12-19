@@ -172,7 +172,7 @@ def _save_draft(
 
 @pytest.mark.asyncio
 async def test_gateway_draft_then_confirm_queues_exactly_one_forge_job(
-    tmp_path: Path,
+    tmp_path: Path, striker_on_path: None
 ) -> None:
     threads = ThreadStore(str(tmp_path / "threads.db"))
     store = GatewayStore(str(tmp_path / "gateway.db"))

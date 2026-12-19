@@ -1,6 +1,20 @@
 # The Agency — current implementation state
 
-Updated November 22, 2026. Pre-production prototype; not daily-driver-qualified or a production-ready decentralized runtime. The target remains `SOURCE_CONSOLIDATED_BRIEF.md`. The approved policy inputs are recorded in `OWNER_DECISIONS_D01_D05.md`; the gated engineering plan is `PRODUCTION_READINESS_PLAN.md`. Older status/resume/audit files (including `archive/STATUS_AND_RESUME_20261018.md` and `archive/research-evidence/status-audit-20261018.json`) are historical and are not current acceptance. Dated handoffs, research, qualification and review records now live under `archive/`; see `archive/README.md`.
+Updated December 19, 2026 (addendum below; the body is unchanged since November 22). Pre-production prototype; not daily-driver-qualified or a production-ready decentralized runtime. The target remains `SOURCE_CONSOLIDATED_BRIEF.md`. The approved policy inputs are recorded in `OWNER_DECISIONS_D01_D05.md`; the gated engineering plan is `PRODUCTION_READINESS_PLAN.md`. Older status/resume/audit files (including `archive/STATUS_AND_RESUME_20261018.md` and `archive/research-evidence/status-audit-20261018.json`) are historical and are not current acceptance. Dated handoffs, research, qualification and review records now live under `archive/`; see `archive/README.md`.
+
+> **2026-12-19 addendum:** the body below predates a month of work and is not the
+> current ledger. Read the newest entries of [`gaps.md`](../gaps.md) first. Since
+> November 22: release 0.3.7; Butler is gateway-only (no inline execution) with
+> durable request tracking and cancellation; Pilot HTTP, authenticated HTTP and
+> Telegram share one gateway ledger with lease recovery; Forge gained production
+> wiring, a durable scheduler and linked-job correlation; identity moved to
+> durable workspace and channel stores; an ops supervisor and backup/restore
+> exist. Mission Control and the TUI unification are in progress. Peer authority
+> is still absent and `/v1` business routes still return 503. Release decision:
+> **NO-GO** - the owner gates in
+> [`plans/flash-agent-finish-a5/release-gates.md`](plans/flash-agent-finish-a5/release-gates.md)
+> are not started. CI on `main` failed on every run from 2026-12-09 to 2026-12-19;
+> the causes and local fixes are in the 2026-12-19 `gaps.md` entry.
 
 > **2026-12-14 addendum:** Wave 1+2 lanes merged (see `gaps.md` reconciliation);
 > main at `ed620ed` + merge commits; pre-production status unchanged.

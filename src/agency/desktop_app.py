@@ -449,7 +449,9 @@ def write_pilot_config(pilot_dir: Path, config: Mapping[str, object]) -> Path:
 
 def _current_user_grantee() -> str:
     """icacls grantee for the current user (SID preferred), or ``""``."""
-    no_window = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    no_window = 0
+    if sys.platform == "win32":  # Windows-only constant
+        no_window = subprocess.CREATE_NO_WINDOW
     try:
         identity = (
             subprocess.run(
@@ -1122,7 +1124,9 @@ def run_supervisor(argv: Sequence[str] | None = None) -> int:
             "warning: could not create Windows Job Object; children may outlive a killed supervisor"
         )
 
-    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    creationflags = 0
+    if sys.platform == "win32":  # Windows-only constant
+        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
     started: list[_Child] = []
     exit_code = 0
     job_assign_warned = False

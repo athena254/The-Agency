@@ -307,6 +307,20 @@ def _prepare_workdir(root: Path) -> tuple[Path, Path, str | None]:
     return tmpdir, workdir, None
 
 
+def _cpp_test_steps(cmake: str, ctest: str, cwd: str) -> list[tuple[list[str], str]]:
+    """Configure, build and test commands for a C++ component.
+
+    ``--config`` and ``-C`` name Release for multi-configuration generators
+    (what a host with Visual Studio defaults to; ctest otherwise reports every
+    test "Not Run") and are ignored by single-configuration ones.
+    """
+    return [
+        ([cmake, "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release"], cwd),
+        ([cmake, "--build", "build", "--config", "Release"], cwd),
+        ([ctest, "--test-dir", "build", "-C", "Release", "--output-on-failure"], cwd),
+    ]
+
+
 def run_tests(
     root: str | Path,
     test_paths: list[str],
@@ -404,13 +418,11 @@ def run_tests(
                 os.pathsep + env.get("PYTHONPATH", "") if env.get("PYTHONPATH") else ""
             )
         if language == "cpp":
-            cmake = shutil.which("cmake") or "cmake"
-            ctest = shutil.which("ctest") or "ctest"
-            steps: list[tuple[list[str], str]] = [
-                ([cmake, "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release"], str(test_cwd)),
-                ([cmake, "--build", "build"], str(test_cwd)),
-                ([ctest, "--test-dir", "build", "--output-on-failure"], str(test_cwd)),
-            ]
+            steps = _cpp_test_steps(
+                shutil.which("cmake") or "cmake",
+                shutil.which("ctest") or "ctest",
+                str(test_cwd),
+            )
             proc = None
             for argv, cwd in steps:
                 proc = subprocess.run(

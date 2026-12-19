@@ -481,6 +481,11 @@ class _LeaseHeartbeat:
                 logger.warning("blacksmith.heartbeat_thread_still_alive", job_id=self._job_id)
 
 
+def worker_command_found(token: str) -> bool:
+    """Default worker preflight: the striker command resolves on ``PATH``."""
+    return bool(token) and shutil.which(token) is not None
+
+
 class BlacksmithOps:
     """Manage Forge build jobs: submit, dispatch, gate, retry, escalate."""
 
@@ -540,10 +545,15 @@ class BlacksmithOps:
             # command blocks the job before launch instead of failing
             # inside the runner.
             token = self._command[0] if self._command else ""
-            found = bool(token) and shutil.which(token) is not None
+            found = worker_command_found(token)
             reason = "" if found else f"worker command not found: {token}"
 
-            def _preflight(_job: ForgeJob) -> tuple[bool, str]:
+            def _preflight(job: ForgeJob) -> tuple[bool, str]:
+                # Only the striker lane launches this command. An internal
+                # Apprentice lane does not need it; a spent striker fallback
+                # reports the missing command where it fails.
+                if job.role != "striker" or job.apprentice_scaffold:
+                    return (True, "")
                 return (found, reason)
 
             self._worker_available = _preflight
