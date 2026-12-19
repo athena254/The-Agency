@@ -71,3 +71,62 @@ test('dashboard shows honest live data, never fabricated activity', async ({ pag
   await expect(page.locator('aside').first()).toContainText('Local prototype')
   console.assertClean()
 })
+
+test('every surface keeps exactly one main landmark and one navigation registry', async ({
+  page,
+}) => {
+  await gotoMC(page)
+  const paths = await page
+    .locator('[data-testid="surface-registry"] [data-surface-path]')
+    .evaluateAll((entries) => entries.map((entry) => entry.getAttribute('data-surface-path') ?? '/'))
+
+  for (const path of paths) {
+    await gotoMC(page, path)
+    await expect(page.getByRole('main'), `${path}: one main landmark`).toHaveCount(1)
+    await expect(
+      page.locator('nav[aria-label="Primary"]'),
+      `${path}: one primary navigation`,
+    ).toHaveCount(1)
+    await expect(page.getByTestId('surface-registry'), `${path}: one registry`).toHaveCount(1)
+    expect(
+      await page
+        .locator('[data-testid="butler-composer"]:visible, [data-testid="thread-composer"]:visible')
+        .count(),
+      `${path}: at most one visible composer`,
+    ).toBeLessThanOrEqual(1)
+  }
+})
+
+test('a route change moves focus to main and names the page in the title', async ({ page }) => {
+  await gotoMC(page)
+  const openNav = page.getByRole('button', { name: 'Open navigation' })
+  if (await openNav.isVisible()) await openNav.click()
+  await page.getByRole('link', { name: 'Agents', exact: true }).first().click()
+  await expect(page).toHaveURL(/\/agents$/)
+  await expect(page.locator('#main-content')).toBeFocused()
+  await expect(page).toHaveTitle(/Agents/)
+})
+
+test('200% zoom keeps the shell usable and the drawer returns focus', async ({ page }) => {
+  // 200% browser zoom at 1440x900 is emulated with half the viewport.
+  await page.setViewportSize({ width: 720, height: 450 })
+  await gotoMC(page)
+  expect(
+    await page.evaluate(() => {
+      const scope = globalThis as unknown as {
+        document: { documentElement: { scrollWidth: number }; defaultView: { innerWidth: number } }
+      }
+      return scope.document.documentElement.scrollWidth - scope.document.defaultView.innerWidth
+    }),
+    'no horizontal overflow at 200% zoom',
+  ).toBeLessThanOrEqual(2)
+  await expect(page.getByRole('main')).toHaveCount(1)
+
+  const trigger = page.getByRole('button', { name: 'Open navigation' })
+  await trigger.click()
+  const drawer = page.getByRole('dialog', { name: 'Navigation' })
+  await expect(drawer).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(drawer).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+})

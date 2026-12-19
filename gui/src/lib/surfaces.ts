@@ -45,6 +45,26 @@ import { ThreadsPage } from '../routes/Threads'
 export type SurfaceGroup = 'work' | 'build' | 'system'
 
 /**
+ * A record a surface can open from its URL (the legacy deep-link contract).
+ * `kind` is the record's type across surfaces; `key` is the query parameter.
+ */
+export type SelectionKind =
+  | 'task'
+  | 'incoming-request'
+  | 'thread'
+  | 'forge-job'
+  | 'agent'
+  | 'evidence'
+  | 'calendar-date'
+
+export interface SelectionParam {
+  key: string
+  kind: SelectionKind
+  /** Human name of the record type, used in explanations. */
+  label: string
+}
+
+/**
  * Whether a surface can be used as-is, needs authority the session may
  * provide, or is unavailable in this build. Availability is a capability
  * statement, not the current lock state: the sidebar resolves the current
@@ -70,6 +90,12 @@ export interface UiSurface {
   description: string
   /** Capability availability of the surface's primary function. */
   availability: SurfaceAvailability
+  /**
+   * Record selections this surface opens from its URL, in precedence order.
+   * Absent means the surface has no record deep link; a record parameter for
+   * another surface is never silently treated as one of these.
+   */
+  selection?: readonly SelectionParam[]
   /** Page component mounted by the router at `path`. */
   component: ComponentType
 }
@@ -104,6 +130,7 @@ export const SURFACES: readonly UiSurface[] = [
     icon: MessageSquareText,
     description: 'Owner pilot conversations',
     availability: { state: 'available' },
+    selection: [{ key: 'thread', kind: 'thread', label: 'thread' }],
     component: ThreadsPage,
   },
   {
@@ -114,6 +141,7 @@ export const SURFACES: readonly UiSurface[] = [
     icon: Bot,
     description: 'Identities and status',
     availability: { state: 'available' },
+    selection: [{ key: 'agent', kind: 'agent', label: 'agent' }],
     component: AgentsPage,
   },
   {
@@ -124,6 +152,10 @@ export const SURFACES: readonly UiSurface[] = [
     icon: FolderKanban,
     description: 'Owner pilot tasks',
     availability: OWNER_TOKEN_REQUIRED,
+    selection: [
+      { key: 'task', kind: 'task', label: 'task' },
+      { key: 'request', kind: 'incoming-request', label: 'incoming request' },
+    ],
     component: TasksPage,
   },
   {
@@ -134,6 +166,7 @@ export const SURFACES: readonly UiSurface[] = [
     icon: CalendarDays,
     description: 'Deadlines and planned work',
     availability: { state: 'available' },
+    selection: [{ key: 'date', kind: 'calendar-date', label: 'date' }],
     component: CalendarPage,
   },
   {
@@ -144,6 +177,7 @@ export const SURFACES: readonly UiSurface[] = [
     icon: Shield,
     description: 'Governed coding agent',
     availability: { state: 'available' },
+    selection: [{ key: 'job', kind: 'forge-job', label: 'Forge job' }],
     component: ForgePage,
   },
   {
@@ -204,6 +238,7 @@ export const SURFACES: readonly UiSurface[] = [
     icon: ScrollText,
     description: 'Findings and risk · read-only',
     availability: OWNER_TOKEN_REQUIRED,
+    selection: [{ key: 'evidence', kind: 'evidence', label: 'evidence record' }],
     component: EvidencePage,
   },
   {
@@ -277,4 +312,148 @@ export function surfaceLock(
     return { locked: false }
   }
   return { locked: true, gate: availability.gate, reason: availability.reason }
+}
+
+/* ------------------------------------------------------------------ */
+/* Record selection from the URL                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One validated record selection. The URL expresses intent only: this type
+ * exists only after the parameter belongs to the current surface and the ID
+ * passed the local shape check. Workspace authority stays in authenticated
+ * state, and the page still has to authorize the record itself.
+ */
+export interface WorkspaceSelection {
+  kind: SelectionKind
+  id: string
+  /** Query parameter the ID arrived under. */
+  param: string
+  /** Registry id of the surface that opened it. */
+  surfaceId: string
+}
+
+export type SelectionProblemState = 'invalid_id' | 'unpermitted' | 'needs_authority'
+
+/**
+ * Why a requested record cannot open. Explanations never reveal whether a
+ * record exists for someone else: they describe only the link and the session.
+ */
+export interface SelectionProblem {
+  state: SelectionProblemState
+  /** Query parameter the link used. */
+  param: string
+  /** Requested ID, already bounded and made printable. */
+  id: string
+  explanation: string
+  /** Surface whose link this is, when the parameter belongs to one. */
+  owner?: UiSurface
+}
+
+export interface SelectionResolution {
+  selection: WorkspaceSelection | null
+  problem: SelectionProblem | null
+}
+
+const MAX_RECORD_ID = 200
+
+/** Every record parameter any surface understands, keyed by parameter. */
+function recordParams(): Map<string, { param: SelectionParam; surface: UiSurface }> {
+  const map = new Map<string, { param: SelectionParam; surface: UiSurface }>()
+  for (const surface of SURFACES) {
+    for (const param of surface.selection ?? []) {
+      if (!map.has(param.key)) map.set(param.key, { param, surface })
+    }
+  }
+  return map
+}
+
+/** Printable, bounded, single-line form of a requested ID for explanations. */
+function printableId(raw: string): string {
+  return raw
+    .replace(/\p{Cc}/gu, '')
+    .slice(0, MAX_RECORD_ID)
+}
+
+function validRecordId(raw: string): boolean {
+  if (raw.length === 0 || raw.length > MAX_RECORD_ID) return false
+  if (raw !== raw.trim()) return false
+  return !/\p{Cc}/u.test(raw)
+}
+
+/**
+ * Resolve a record parameter in the URL against the current surface and
+ * session. A parameter the surface permits wins over one it does not (a
+ * qualifier such as Evidence's `job` is ordinary page state there). Unknown
+ * query parameters are ignored; a known record parameter on the wrong surface
+ * is explained, never mapped to another record.
+ */
+export function selectionForLocation(
+  pathname: string,
+  search: string,
+  authority: SurfaceAuthority,
+): SelectionResolution {
+  const surface = surfaceForPath(pathname)
+  if (!surface) return { selection: null, problem: null }
+  const params = new URLSearchParams(search)
+  const permitted = surface.selection ?? []
+  const chosen =
+    permitted.find((param) => params.has(param.key))?.key ??
+    [...recordParams().keys()].find((key) => params.has(key)) ??
+    null
+  if (!chosen) return { selection: null, problem: null }
+
+  const value = params.get(chosen) ?? ''
+  const id = printableId(value)
+  const own = permitted.find((param) => param.key === chosen)
+  const entry = recordParams().get(chosen)
+  if (!own || !entry) {
+    // Known elsewhere in the registry, not here: name the home surface.
+    return {
+      selection: null,
+      problem: {
+        state: 'unpermitted',
+        param: chosen,
+        id,
+        owner: entry?.surface,
+        explanation: entry
+          ? `${entry.param.label} links open on ${entry.surface.label}, not ${surface.label}. Nothing was opened.`
+          : `${chosen} is not a record link on ${surface.label}. Nothing was opened.`,
+      },
+    }
+  }
+  if (!validRecordId(value)) {
+    return {
+      selection: null,
+      problem: {
+        state: 'invalid_id',
+        param: chosen,
+        id,
+        owner: surface,
+        explanation: `This ${own.label} link does not name a valid record. Nothing was opened.`,
+      },
+    }
+  }
+  const lock = surfaceLock(surface, authority)
+  if (lock.locked) {
+    return {
+      selection: null,
+      problem: {
+        state: 'needs_authority',
+        param: chosen,
+        id,
+        owner: surface,
+        explanation: `Opening this ${own.label} needs ${lock.gate ?? 'additional authority'}. Unlock in Settings to continue.`,
+      },
+    }
+  }
+  return { selection: { kind: own.kind, id, param: chosen, surfaceId: surface.id }, problem: null }
+}
+
+/** The same query string without one record parameter (filters are kept). */
+export function withoutRecordParam(search: string, param: string): string {
+  const next = new URLSearchParams(search)
+  next.delete(param)
+  const text = next.toString()
+  return text ? `?${text}` : ''
 }

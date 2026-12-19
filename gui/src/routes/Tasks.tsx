@@ -878,6 +878,18 @@ export function TasksPage() {
           {incoming.data?.next_cursor || incoming.data?.limited ? (
             <p className="mc-caption">Loaded window — additional requests may exist on the server.</p>
           ) : null}
+          {token && selectedIncomingId && !selectedIncoming && !incoming.isPending && !incoming.error ? (
+            <Notice tone="info">
+              <span className="min-w-0">
+                Incoming request <span className="mc-value">{selectedIncomingId}</span> is not in
+                the loaded window. It may belong to another workspace, sit on an unloaded page, or
+                no longer exist. Nothing was selected.
+              </span>
+              <button type="button" className="mc-btn ml-2" onClick={() => setParam('request', null)}>
+                Clear selection
+              </button>
+            </Notice>
+          ) : null}
         </div>
       ) : (
         <>
@@ -890,6 +902,19 @@ export function TasksPage() {
             else void planning.refetch()
           }}
         />
+      ) : null}
+
+      {token && selectedId && !selected && !execution.isPending && !planning.isPending && !sourceError ? (
+        <Notice tone="info">
+          <span className="min-w-0">
+            Task <span className="mc-value">{selectedId}</span> is not in the loaded window. It may
+            belong to another workspace, sit on an unloaded page, or no longer exist. Nothing was
+            selected.
+          </span>
+          <button type="button" className="mc-btn ml-2" onClick={() => setParam('task', null)}>
+            Clear selection
+          </button>
+        </Notice>
       ) : null}
 
       {!token ? (

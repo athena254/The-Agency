@@ -11,6 +11,7 @@ import { ConversationView } from '../components/Butler/ConversationView'
 import { connectionOf } from '../components/Butler/labels'
 import { ThreadDirectory, type ThreadFilter } from '../components/Butler/ThreadDirectory'
 import { useThreadPages } from '../components/Butler/queries'
+import { Notice } from '../components/ui'
 
 const FILTERS: ThreadFilter[] = ['All', 'Butler', 'Direct', 'Groups', 'Archived']
 
@@ -43,12 +44,14 @@ export function ThreadsPage() {
   }
 
   const all = (threads.data?.pages ?? []).flatMap((page) => page.threads ?? [])
+  // A ?thread= link is intent only. Open the exact ID (the server authorizes
+  // it) but never invent a conversation identity: an unlisted thread keeps a
+  // title derived from its ID and an explicit explanation.
+  const listed = threadId ? all.find((item) => item.id === threadId) : undefined
   const thread: ConversationThread | null = threadId
-    ? (all.find((item) => item.id === threadId) ?? {
-        id: threadId,
-        title: `Conversation ${threadId}`,
-      })
+    ? (listed ?? { id: threadId, title: `Thread ${threadId}` })
     : null
+  const unlisted = Boolean(threadId) && !listed && !threads.isPending && !threads.isError
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -98,6 +101,21 @@ export function ThreadsPage() {
             >
               <ArrowLeft size={13} aria-hidden="true" /> Back to threads
             </button>
+            {unlisted ? (
+              <Notice tone="info">
+                <span className="min-w-0">
+                  Thread <span className="mc-value">{threadId}</span> is not in your loaded
+                  directory. It is opened by ID; the server decides whether you can read it.
+                </span>
+                <button
+                  type="button"
+                  className="mc-btn ml-2"
+                  onClick={() => update({ thread: null })}
+                >
+                  Back to threads
+                </button>
+              </Notice>
+            ) : null}
             <ConversationView thread={thread} prefix="thread" />
           </div>
         ) : (
