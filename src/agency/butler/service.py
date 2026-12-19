@@ -426,6 +426,62 @@ class ButlerService:
         if forge_job_gateway is not None:
             self._forge_job_gateway = forge_job_gateway
 
+    def _forge_draft_entry(self, binding: PrincipalBinding, request_id: str) -> Any:
+        """The remembered draft, or its durable restart mirror (or None)."""
+        entry = self._forge_drafts.get((binding.owner_id, request_id))
+        if entry is not None:
+            return entry
+        store = getattr(self._forge_gateway, "_store", None)
+        loaded = store.load_forge_draft(request_id, binding.owner_id) if store is not None else None
+        if loaded is None:
+            return None
+        try:
+            from agency.gateway.bridge import ForgeDraft
+
+            raw, sequence = loaded
+            data = json.loads(raw)
+            draft = ForgeDraft(
+                request_id=str(data["request_id"]),
+                product=str(data["product"]),
+                user_goal=str(data["user_goal"]),
+                assumptions=tuple(str(v) for v in data["assumptions"]),
+                acceptance=tuple(str(v) for v in data["acceptance"]),
+                decision=str(data["decision"]),
+            )
+        except Exception:  # noqa: BLE001 - a corrupt row is an unknown draft.
+            return None
+        self._forge_drafts[(binding.owner_id, request_id)] = (draft, int(sequence))
+        return draft, int(sequence)
+
+    def reject_forge_draft(
+        self, binding: PrincipalBinding, request_id: str, *, revision: int
+    ) -> dict[str, Any]:
+        """Explicit human rejection of one draft revision: nothing is queued.
+
+        A rejected revision is spent: a fresh revision (a new draft turn) is
+        required before any approval can submit.
+        """
+        if self._forge_gateway is None:
+            raise RuntimeError("forge gateway not configured")
+        entry = self._forge_draft_entry(binding, request_id)
+        if entry is None:
+            raise ValueError(f"unknown forge draft for request {request_id!r}")
+        _draft, sequence = entry
+        if int(revision) != sequence:
+            raise ValueError(f"revision {revision} is not the current draft revision {sequence}")
+        from agency.gateway.contract import EventKind
+
+        store = getattr(self._forge_gateway, "_store", None)
+        if store is not None:
+            store.append_event(
+                request_id,
+                kind=EventKind.PROGRESS,
+                text=f"Draft rejected at revision {sequence}.",
+                published=False,
+            )
+        self._forge_drafts.pop((binding.owner_id, request_id), None)
+        return {"request_id": request_id, "rejected": True, "revision": sequence}
+
     def confirm_forge_draft(self, binding: PrincipalBinding, request_id: str) -> dict[str, Any]:
         """Explicit human confirm: approve then submit the remembered draft.
 
@@ -438,35 +494,24 @@ class ButlerService:
         """
         if self._forge_gateway is None or self._forge_job_gateway is None:
             raise RuntimeError("forge gateway not configured")
-        entry = self._forge_drafts.get((binding.owner_id, request_id))
-        if entry is None:
-            # Restart fallback: the durable gateway_drafts row carries the
-            # same snapshot + DECISION_NEEDED sequence the draft turn wrote.
-            store = getattr(self._forge_gateway, "_store", None)
-            loaded = (
-                store.load_forge_draft(request_id, binding.owner_id) if store is not None else None
-            )
-            if loaded is not None:
-                try:
-                    from agency.gateway.bridge import ForgeDraft
-
-                    raw, sequence = loaded
-                    data = json.loads(raw)
-                    draft = ForgeDraft(
-                        request_id=str(data["request_id"]),
-                        product=str(data["product"]),
-                        user_goal=str(data["user_goal"]),
-                        assumptions=tuple(str(v) for v in data["assumptions"]),
-                        acceptance=tuple(str(v) for v in data["acceptance"]),
-                        decision=str(data["decision"]),
-                    )
-                    entry = (draft, int(sequence))
-                    self._forge_drafts[(binding.owner_id, request_id)] = entry
-                except Exception:  # noqa: BLE001 — a corrupt row is an unknown draft.
-                    entry = None
+        entry = self._forge_draft_entry(binding, request_id)
         if entry is None:
             raise ValueError(f"unknown forge draft for request {request_id!r}")
         draft, sequence = entry
+        from agency.gateway.contract import EventKind
+
+        store = getattr(self._forge_gateway, "_store", None)
+        if store is not None:
+            events = store.events_since(request_id)
+            latest = max(
+                (e.sequence for e in events if e.kind is EventKind.DECISION_NEEDED), default=0
+            )
+            if latest > sequence:
+                # A newer revision exists; a review never transfers to it.
+                self._forge_drafts.pop((binding.owner_id, request_id), None)
+                raise ValueError("draft revision is stale; inspect the newest revision")
+            if f"Draft rejected at revision {sequence}." in {e.text for e in events}:
+                raise ValueError("draft revision was rejected; create a fresh revision")
         self._forge_gateway.approve_draft(binding, request_id, sequence)
         return self._forge_gateway.submit_approved_draft(
             binding, draft, self._forge_job_gateway, request_id=request_id

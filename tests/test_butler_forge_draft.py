@@ -499,3 +499,70 @@ async def test_production_create_app_wires_forge_gateway_end_to_end(
             forge.close()
         app.state.butler_gateway_store.close()
         threads.close()
+
+
+@pytest.mark.asyncio
+async def test_rejected_draft_queues_nothing_and_requires_a_fresh_revision(
+    tmp_path: Path, striker_on_path: None
+) -> None:
+    threads = ThreadStore(str(tmp_path / "threads.db"))
+    store = GatewayStore(str(tmp_path / "gateway.db"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    forge = ForgeGateway(tmp_path / "forge.db", repo)
+    svc = ButlerService(
+        config=ButlerConfig(),
+        orchestrator=AgencyOrchestrator(memory_db_path=":memory:"),
+        thread_store=threads,
+    )
+    gateway = ButlerGateway(store, svc, threads)
+    svc.attach_forge_gateway(gateway, forge)
+    workspace = threads.create_workspace("owner-1", "Personal")
+    thread = threads.create_thread("owner-1", workspace.id, "Weather tool")
+    gateway.configure_local_owner("owner-1", thread.id, "local-owner")
+    binding = gateway.resolve("local", "owner-1", "local")
+    try:
+        await gateway.admit_turn(
+            binding=binding,
+            message="build me a weather tool",
+            request_id="req-weather",
+            fingerprint="fp-1",
+            thread_id=thread.id,
+            destination_id="local-owner",
+            conversation_id="local-owner",
+        )
+        draft = gateway.draft_forge_work("req-weather", "build me a weather tool", thread.id)
+        decision = next(
+            e for e in store.events_since("req-weather") if e.kind is EventKind.DECISION_NEEDED
+        )
+        _save_draft(store, draft, decision.sequence)
+
+        rejected = svc.reject_forge_draft(binding, "req-weather", revision=decision.sequence)
+        assert rejected == {
+            "request_id": "req-weather",
+            "rejected": True,
+            "revision": decision.sequence,
+        }
+        jobs, _has_more = forge.list_jobs(None, 10)
+        assert jobs == []
+        with pytest.raises(ValueError, match="fresh revision"):
+            svc.confirm_forge_draft(binding, "req-weather")
+
+        # A fresh revision needs a new draft turn; the old one stays spent.
+        fresh = gateway.draft_forge_work("req-weather", "build me a weather tool", thread.id)
+        fresh_decision = [
+            e for e in store.events_since("req-weather") if e.kind is EventKind.DECISION_NEEDED
+        ][-1]
+        assert fresh_decision.sequence > decision.sequence
+        _save_draft(store, fresh, fresh_decision.sequence)
+        with pytest.raises(ValueError, match="stale"):
+            svc.confirm_forge_draft(binding, "req-weather")  # cached old revision is refused
+        approved = svc.confirm_forge_draft(binding, "req-weather")
+        assert approved["replayed"] is False
+        jobs, _has_more = forge.list_jobs(None, 10)
+        assert len(jobs) == 1
+    finally:
+        await svc.stop()
+        forge.close()
+        store.close()
+        threads.close()
