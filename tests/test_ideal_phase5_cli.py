@@ -128,3 +128,52 @@ def test_forge_run_keeps_concurrency_when_queue_is_deep(monkeypatch, tmp_path) -
     assert result.exit_code == 0, result.output
     assert captured == {"limit": 4, "max_jobs": 5}
     assert "capped" not in result.output
+
+
+def test_pipeline_cli_lists_missing_evidence_for_a_diagnostic_run(tmp_path) -> None:
+    (tmp_path / "ok.py").write_text("x = 1\n", encoding="utf-8")
+
+    result = RUNNER.invoke(
+        app,
+        [
+            "forge",
+            "pipeline",
+            "--root",
+            str(tmp_path),
+            "--changed-path",
+            "ok.py",
+            "--no-run-tests",
+            "--no-run-review",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Forge pipeline gate: PASS" in result.output
+    # Missing evidence is named with its state, never implied by the gate alone.
+    assert "missing evidence: tests (not_run), review (not_run)" in result.output
+    assert "release_not_authorized" in result.output
+
+
+def test_pipeline_cli_json_is_explicit(tmp_path) -> None:
+    (tmp_path / "ok.py").write_text("x = 1\n", encoding="utf-8")
+
+    result = RUNNER.invoke(
+        app,
+        ["forge", "pipeline", "--root", str(tmp_path), "--changed-path", "ok.py", "--json"],
+    )
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["gate"] == "PASS"
+    assert payload["checks"]["tests"] == "not_run"
+    assert payload["checks"]["review"] == "not_run"
+    assert payload["missing_evidence"] == ["tests", "review"]
+    assert "release_not_authorized" in payload["caveats"]
+    assert payload["note"].startswith("Composed Forge pipeline verdict")
+
+
+def test_pipeline_cli_requires_changed_paths(tmp_path) -> None:
+    result = RUNNER.invoke(app, ["forge", "pipeline", "--root", str(tmp_path)])
+
+    assert result.exit_code != 0
+    assert "no changed paths" in result.output

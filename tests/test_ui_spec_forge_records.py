@@ -17,6 +17,7 @@ from agency.forge.approvals import decide
 from agency.forge.external_agent import ExternalAgentReport
 from agency.forge.inspection import InspectionReport
 from agency.forge.orchestration import BlacksmithStatus, ForgeJob
+from agency.forge.pipeline import ForgePipelineStore, run_pipeline
 from agency.forge.reviewer import ReviewReport
 from agency.forge.security_scan import SecurityReport
 from agency.forge.ship import ShipReport
@@ -224,6 +225,36 @@ async def test_real_job_attempt_checks_and_scoped_evidence(
         assert body["result_ref"] == evidence_id
         assert body["link"] == evidence_deeplink(job_id, evidence_id)
     assert app.state.forge_gateway is gateway
+
+
+async def test_pipeline_verdict_evidence_lists_missing_checks(
+    api: tuple[AsyncClient, FastAPI, ForgeGateway, Path],
+) -> None:
+    client, _app, gateway, tmp_path = api
+    job_id, _ = await _seed(gateway, "job-pipeline")
+    (tmp_path / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    store = ForgePipelineStore(str(tmp_path / "forge_jobs.db"))
+    try:
+        pipeline = run_pipeline(
+            tmp_path, ["ok.py"], run_tests_flag=False, run_review_flag=False, store=store
+        )
+    finally:
+        store.close()
+
+    response = await client.get(f"/api/pilot/forge/evidence/{pipeline.report_id}?job_id={job_id}")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    evidence = body["evidence"]
+    assert evidence["kind"] == "pipeline"
+    assert evidence["report_id"] == pipeline.report_id
+    assert evidence["gate"] == "PASS"
+    # A diagnostic run is available, and what it did not run stays explicit.
+    assert evidence["checks"]["tests"] == "not_run"
+    assert evidence["checks"]["review"] == "not_run"
+    assert evidence["missing_evidence"] == ["tests", "review"]
+    assert "release_not_authorized" in evidence["caveats"]
+    assert body["result_ref"] == pipeline.report_id
+    assert body["link"] == evidence_deeplink(job_id, pipeline.report_id)
 
 
 async def test_no_evidence_state_is_honest(

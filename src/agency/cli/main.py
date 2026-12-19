@@ -1597,6 +1597,67 @@ def forge_run(
         console.print(f"{job.job_id}: {job.state.value} gate={job.gate or '-'}")
 
 
+@forge_app.command("pipeline")
+def forge_pipeline_cmd(
+    root: str = typer.Option(".", "--root", help="Repository root to check."),
+    changed_path: list[str] = typer.Option(  # noqa: B008
+        (), "--changed-path", help="Changed path to check; repeat for more."
+    ),
+    run_tests: bool = typer.Option(
+        False,
+        "--run-tests/--no-run-tests",
+        help="Run the repository tests (default: diagnostic run without tests).",
+    ),
+    test_path: list[str] = typer.Option(  # noqa: B008
+        (), "--test-path", help="Test path to run; repeat for more."
+    ),
+    run_review: bool = typer.Option(
+        False, "--run-review/--no-run-review", help="Run the LLM review check."
+    ),
+    output_json: bool = typer.Option(False, "--json", help="Emit the verdict as JSON."),
+) -> None:
+    """Run the Forge pipeline and list every check, explicit missing evidence included."""
+    from agency.forge.pipeline import run_pipeline
+
+    root_path = Path(root).resolve()
+    if not root_path.is_dir():
+        _fail(f"root not found: {root_path}")
+    paths = [p.strip() for p in changed_path if p.strip()]
+    if not paths:
+        _fail("no changed paths: pass --changed-path (repeat for more)")
+    with redirect_stdout(sys.stderr) if output_json else nullcontext():
+        report = run_pipeline(
+            root_path,
+            paths,
+            run_tests_flag=run_tests,
+            test_paths=[p.strip() for p in test_path if p.strip()] or None,
+            run_review_flag=run_review,
+        )
+    if output_json:
+        _print_json(
+            {
+                "report_id": report.report_id,
+                "gate": report.gate,
+                "checks": report.checks,
+                "missing_evidence": list(report.missing_evidence),
+                "caveats": list(report.caveats),
+                "note": report.note,
+            }
+        )
+    else:
+        style = "green" if report.gate == "PASS" else "red"
+        console.print(f"Forge pipeline gate: [{style}]{report.gate}[/{style}]")
+        console.print(
+            "checks: " + ", ".join(f"{name}={state}" for name, state in report.checks.items())
+        )
+        missing = ", ".join(f"{name} ({report.checks[name]})" for name in report.missing_evidence)
+        console.print(f"missing evidence: {missing or 'none'}")
+        console.print(f"caveats: {', '.join(report.caveats) or 'none'}")
+        console.print(f"report: {report.report_id}")
+    if report.gate != "PASS":
+        raise typer.Exit(code=1)
+
+
 @forge_app.command("jobs")
 def forge_jobs_cmd(
     db: str = typer.Option("forge_jobs.db", "--db", help="Job database path."),

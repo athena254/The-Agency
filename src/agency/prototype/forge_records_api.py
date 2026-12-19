@@ -567,6 +567,17 @@ def _evidence_view(gateway: ForgeGateway, job: ForgeJob, evidence_id: str) -> di
                 "reviewed_sha": report.review.reviewed_sha,
                 "candidate_sha": job.artifact_sha256,
             }
+    pipeline = gateway.pipeline_report(evidence_id)
+    if pipeline is not None:
+        return {
+            "kind": "pipeline",
+            "report_id": pipeline.report_id,
+            "created_at": _iso(pipeline.created_at),
+            "gate": pipeline.gate,
+            "checks": pipeline.checks,
+            "missing_evidence": list(pipeline.missing_evidence),
+            "caveats": list(pipeline.caveats),
+        }
     merge_id = job.merge_report_id
     merge = gateway.merge_report(merge_id) if merge_id else None
     if merge is not None and evidence_id == merge.report_id:
