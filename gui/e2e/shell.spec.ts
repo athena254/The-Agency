@@ -44,15 +44,16 @@ test('dashboard shows honest live data, never fabricated activity', async ({ pag
   await expect(page.getByText('Inception mercury-3')).toHaveCount(0)
   await expect(page.getByText('static placeholder')).toHaveCount(0)
 
-  // The redesigned dashboard keeps the audit/evidence surface honest: the
-  // Evidence panel exists with a real empty, unavailable, or loaded state and
-  // links to the full evidence inventory. Signed out it must gate, not invent.
-  const evidence = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Evidence', exact: true }) })
-  await expect(evidence).toBeVisible()
-  await expect(evidence).toContainText('Sign in to read evidence.')
+  // The hero is the page's one decision. Locked it gates, never invents:
+  // no private groups render before an owner token exists.
+  const hero = page.getByTestId('dashboard-hero')
+  await expect(hero).toHaveAttribute('data-hero-state', 'locked')
+  await expect(hero.getByRole('link', { name: 'Unlock in Settings' })).toBeVisible()
+  await expect(page.getByTestId('continue-working')).toHaveCount(0)
+  await expect(page.getByTestId('what-changed')).toHaveCount(0)
 
   // Unlock through the in-app Settings route (the bearer is memory-only, so
-  // no full reload) and read the real evidence state.
+  // no full reload) and read the real state.
   const openNav = page.getByRole('button', { name: 'Open navigation' })
   if (await openNav.isVisible()) await openNav.click()
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
@@ -61,10 +62,19 @@ test('dashboard shows honest live data, never fabricated activity', async ({ pag
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expectTokenAccepted(page)
   if (page.url().includes('/settings')) {
+    if (await openNav.isVisible()) await openNav.click()
     await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
   }
-  await expect(evidence).toContainText(/no findings reported|evidence (?:source )?unavailable|Finding/i)
-  await expect(evidence.getByRole('link', { name: 'view evidence' })).toBeVisible()
+  await expect(hero).not.toHaveAttribute('data-hero-state', 'locked')
+  await expect(page.getByTestId('dashboard-freshness')).toContainText('Fetched')
+
+  // Evidence honesty: a finding has no exact selection yet, so nothing may
+  // link to a made-up evidence ID; the inventory link is the only offer.
+  await expect(page.locator('main a[href*="evidence="]')).toHaveCount(0)
+  const browse = page.getByRole('link', { name: 'Browse evidence' })
+  for (let index = 0; index < (await browse.count()); index += 1) {
+    await expect(browse.nth(index)).toHaveAttribute('href', /\/evidence$/)
+  }
 
   // Sidebar runtime footer reports real shapes (starting / unreachable /
   // healthy), never the old hardcoded version string.

@@ -14,6 +14,26 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 
 ## Coding agent handoff — 16 December 2026
 
+**2026-12-20 - Flash UI R04: Dashboard as hero - local PASS**
+
+* Status: PASS for the local dashboard matrix; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r04` from `mc-r03` (`17d6dc3`) plus this working tree.
+* Changed paths: `gui/src/routes/Dashboard.tsx` (rewritten), `gui/src/lib/dashboardHero.ts` (new), `gui/src/index.css` (`.mc-hero-title`), `gui/e2e/dashboard-hero.spec.ts` (new), `gui/e2e/{shell,revamp-a11y}.spec.ts`, `gui/playwright.config.ts`, `gui/e2e/control-contracts.md`, rebuilt `src/agency/prototype/static/mission-control`, `gaps.md`.
+* What landed:
+  * `lib/dashboardHero.ts`: the priority function is separate from JSX and deterministic (no clock, no DOM). It implements the plan's table in order (locked > uncertain/failed delivery > review > blocked/failed > working > conversation > empty > no usable source), with `loading` while a required source is pending. Dedupe is only identical source AND ID (the same ID from two sources stays two records); ties break on the latest valid timestamp then a stable ID; a missing/invalid time sorts last, never as now. Window notes say "loaded N; the server may hold more" or "showing N of total" - a bounded window is never a total. An empty claim requires every required source loaded; a missing source is reported unavailable, never zero.
+  * `routes/Dashboard.tsx`: hero (eyebrow, one title, plain-language reason, source/event/reported age, exactly one primary action), runtime + mode + Butler + freshness (server snapshot age and client fetch time, labelled separately) in the hero header, source failures beside the hero, and the four-panel wall replaced by **Continue working** and **What changed** (up to three rows each, groups collapse when empty, rows link to exact records). Findings link to the inventory as "Browse evidence" (no exact finding selection exists). Refresh refetches health, overview, tasks, planning, forge and capabilities. No composer and no second main landmark; the page keeps the `Runtime status` region the shell spec names.
+  * `gui/e2e/dashboard-hero.spec.ts`: priority-function tests (all states, equal timestamps, duplicates, missing time, 51 records, one unavailable source, no usable source, loading, empty/chat-unavailable) plus live journeys on a dedicated `dashboard-desktop`/`dashboard-mobile` server pair: locked hero, empty hero + freshness, aborted source then Retry recovery, 401 expiry (dead token dropped, locked, in-session recovery), conversation exact link with Back, in-progress planning exact link, a 51-item planning window label, Lock all, rejected token.
+* Verification (commands from `gui/`; `gui/node_modules` was a junction to the main checkout and was removed afterwards; `AGENCY_PYTHON` pinned to the main checkout venv):
+  * `npm.cmd exec -- tsc -b` -> pass.
+  * `npm.cmd run lint` -> 0 errors; pre-existing warnings only (none from the new files).
+  * `npm.cmd run build` -> rebuilt the served bundle the E2E suite runs against.
+  * `npm.cmd run test:e2e -- --workers=2 dashboard-hero.spec.ts` -> **42 passed, 0 failed** (dashboard-desktop + dashboard-mobile).
+  * `npm.cmd run test:e2e -- --workers=2 shell.spec.ts` -> **14 passed**.
+  * `npm.cmd run test:e2e -- --workers=2 unified-navigation.spec.ts` -> **22 passed** (R03 selection/deep-link behavior intact).
+  * `node node_modules/@playwright/test/cli.js test --workers=2 revamp-a11y.spec.ts -g "MC-4|pending-not-empty"` -> **4 passed**.
+  * `node node_modules/@playwright/test/cli.js test --workers=2 operate.spec.ts -g "axe: shell and key pages"` -> **8 passed** (dashboard axe at 1440/1024/390/320).
+* Remaining / unresolved: uncertain, review and blocked live states are not reachable in the echo fixture (unit-tested only); incoming owner requests awaiting a decision are not read by the Dashboard (Tasks owns that decision surface); exact finding selection stays with R13; the record window (overview 100, tasks 50, planning 50, threads 10) can miss an older active record - the window notes disclose it rather than pretending completeness.
+* Next task: R05 - Threads as the conversation home (U06).
+
 **2026-12-20 - Flash UI R03: navigation and work area (remaining U04) - local PASS**
 
 * Status: PASS for the local shell matrix; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r03` from `main` `9e259cf` plus this working tree.

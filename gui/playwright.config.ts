@@ -43,6 +43,9 @@ const isolatedUX = /ux-(a11y|executor)\.spec\.ts$/
 const CORE_DESKTOP_PORT = UX_MOBILE_PORT + 1
 const CORE_MOBILE_PORT = CORE_DESKTOP_PORT + 1
 const isolatedCore = /unified-core\.spec\.ts$/
+const DASHBOARD_DESKTOP_PORT = CORE_MOBILE_PORT + 1
+const DASHBOARD_MOBILE_PORT = DASHBOARD_DESKTOP_PORT + 1
+const isolatedDashboard = /dashboard-hero\.spec\.ts$/
 const RUN_ID = `${process.pid}-${Date.now()}`
 const baseURL = (port: number) => `http://127.0.0.1:${port}`
 
@@ -73,8 +76,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
-    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
+    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
+    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
     { name: 'governed-desktop', grep: governedJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(GOVERNED_DESKTOP_PORT) } },
     { name: 'governed-mobile', grep: governedJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(GOVERNED_MOBILE_PORT) } },
     { name: 'retry-desktop', grep: retryJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(RETRY_DESKTOP_PORT) } },
@@ -83,6 +86,10 @@ export default defineConfig({
     { name: 'ux-mobile', testMatch: isolatedUX, use: { ...devices['Pixel 7'], baseURL: baseURL(UX_MOBILE_PORT) } },
     { name: 'core-desktop', testMatch: isolatedCore, use: { ...devices['Desktop Chrome'], baseURL: baseURL(CORE_DESKTOP_PORT) } },
     { name: 'core-mobile', testMatch: isolatedCore, use: { ...devices['Pixel 7'], baseURL: baseURL(CORE_MOBILE_PORT) } },
+    // The Dashboard hero journeys seed their own records and assert the fresh
+    // empty state first, so they get their own server pair like ux/core.
+    { name: 'dashboard-desktop', testMatch: isolatedDashboard, use: { ...devices['Desktop Chrome'], baseURL: baseURL(DASHBOARD_DESKTOP_PORT) } },
+    { name: 'dashboard-mobile', testMatch: isolatedDashboard, use: { ...devices['Pixel 7'], baseURL: baseURL(DASHBOARD_MOBILE_PORT) } },
   ],
   webServer: [
     webServer(DESKTOP_PORT, 'desktop'),
@@ -99,5 +106,7 @@ export default defineConfig({
     // specs run; a dedicated server keeps its records and worker uncontended.
     webServer(CORE_DESKTOP_PORT, 'core-desktop'),
     webServer(CORE_MOBILE_PORT, 'core-mobile'),
+    webServer(DASHBOARD_DESKTOP_PORT, 'dashboard-desktop'),
+    webServer(DASHBOARD_MOBILE_PORT, 'dashboard-mobile'),
   ],
 })
