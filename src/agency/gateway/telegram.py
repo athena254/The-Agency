@@ -16,6 +16,73 @@ from agency.gateway.webhook import WebhookAdapter
 
 SendHook = Callable[[OutboundMessage], Awaitable[None]]
 
+__all__ = [
+    "TelegramAdapter",
+    "channel_request_payload",
+    "message_topic",
+]
+
+
+def _positive_int(value: Any) -> int | None:
+    """A Telegram ID as an int, or None when it is absent/bool/nonpositive."""
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
+def message_topic(message: dict[str, Any]) -> str | None:
+    """Topic ID as text for one message: ``root`` when Telegram sent none.
+
+    ``None`` means Telegram sent an unusable thread id; the caller rejects the
+    update instead of silently routing it to the root topic.
+    """
+    raw = message.get("message_thread_id")
+    if raw is None:
+        return "root"
+    topic = _positive_int(raw)
+    return None if topic is None else str(topic)
+
+
+def channel_request_payload(update: dict[str, Any]) -> dict[str, str] | None:
+    """A verified private text update as private-channel-ingress fields.
+
+    Returns exactly what Telegram itself verified - sender account, chat,
+    topic, update ID and text - or None when the update is not a usable
+    private text message (missing IDs are never replaced with "unknown").
+    Owner, thread, style, workspace and destination are not part of this
+    payload: the ingress derives them from the installation credential.
+    """
+    if not isinstance(update, dict):
+        return None
+    update_id = _positive_int(update.get("update_id"))
+    message = update.get("message")
+    if update_id is None or not isinstance(message, dict):
+        return None
+    text = message.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    raw_sender, raw_chat = message.get("from"), message.get("chat")
+    sender: dict[str, Any] = raw_sender if isinstance(raw_sender, dict) else {}
+    chat: dict[str, Any] = raw_chat if isinstance(raw_chat, dict) else {}
+    account = _positive_int(sender.get("id"))
+    chat_id = _positive_int(chat.get("id"))
+    if account is None or chat_id is None or chat_id != account:
+        # Group/supergroup ids never match the sender; a private chat does.
+        return None
+    chat_type = chat.get("type")
+    if chat_type is not None and chat_type != "private":
+        return None
+    topic = message_topic(message)
+    if topic is None:
+        return None
+    return {
+        "account": str(account),
+        "chat": str(chat_id),
+        "topic": topic,
+        "event_id": str(update_id),
+        "text": text,
+    }
+
 
 class TelegramAdapter(WebhookAdapter):
     """Telegram normalization + structured receipt rendering (no network)."""
@@ -79,6 +146,3 @@ class TelegramAdapter(WebhookAdapter):
                 "replayed": receipt.replayed,
             },
         )
-
-
-__all__ = ["TelegramAdapter"]
