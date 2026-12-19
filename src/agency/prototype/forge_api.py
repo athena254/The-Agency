@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import re
 import sqlite3
@@ -17,13 +16,13 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agency.admission.models import PilotError
+from agency.forge.admission import AdmissionError, admit_submission
 from agency.forge.external_agent import ExternalAgentReport, ExternalAgentStore
 from agency.forge.metrics import compute_metrics
 from agency.forge.orchestration import (
     BlacksmithOps,
     BlacksmithStatus,
     ForgeJob,
-    derive_intake_scope,
     make_blacksmith_ops,
 )
 from agency.forge.promotion_ledger import PromotionLedger
@@ -212,69 +211,17 @@ class ForgeGateway:
         contract_sha256: str = "",
         acceptance_ids: tuple[str, ...] | list[str] = (),
     ) -> tuple[dict[str, Any], bool]:
-        caller_ids = tuple(str(item).strip()[:64] for item in acceptance_ids if str(item).strip())[
-            :16
-        ]
-        caller_contract = str(contract_sha256 or "").strip()
-        if caller_contract and re.fullmatch(r"[0-9a-fA-F]{64}", caller_contract) is None:
-            raise PilotError("invalid_request")
-        requested_scope = scope if scope is not None else payload.scope
-        derived_scope = derive_intake_scope(
-            payload.title,
-            payload.task,
-            test_paths=tuple(payload.test_paths),
-            acceptance_ids=caller_ids,
-            contract_sha256=caller_contract,
-        )
-        # Wire trust split: a wire-supplied "docs" can never downgrade a
-        # derived "code" scope. Trusted in-process BlacksmithOps.submit /
-        # submit_once and the local CLI keep honoring explicit scope; this
-        # wire choke point resolves the effective scope before delegating.
-        # Callers that omit scope inherit the payload's explicit scope (the
-        # bridge draft path, whose payload now always sets scope explicitly).
-        effective_scope = "code" if derived_scope == "code" else (requested_scope or derived_scope)
-        criteria: tuple[str, ...] = ()
-        contract_digest = ""
-        if payload.authorize_code:
-            if caller_contract:
-                raise PilotError("invalid_request")
-            # An explicit docs scope contradicts code authorization; an
-            # omitted scope is upgraded to code by the authorization itself.
-            if requested_scope == "docs" or (
-                requested_scope is None and derived_scope != "code" and not payload.test_paths
-            ):
-                raise PilotError("invalid_request")
-            if (
-                not approving_owner
-                or not payload.acceptance
-                or not payload.test_paths
-                or not all(item.strip() for item in (*payload.acceptance, *payload.test_paths))
-            ):
-                raise PilotError("invalid_request")
-            effective_scope = "code"
-            criteria = tuple(f"acceptance-{index}" for index, _ in enumerate(payload.acceptance, 1))
-            contract_digest = _contract_digest(self._repo, approving_owner, criteria, payload)
-        elif caller_contract:
-            # A caller-supplied contract is never trusted verbatim: recompute
-            # the expected digest server-side (same computation as the
-            # authorize_code branch) from server-held repo/owner values and
-            # the derived criteria, and compare in constant time. Missing
-            # authorize inputs reject, forcing the authorize_code path.
-            if requested_scope == "docs":
-                raise PilotError("invalid_request")
-            if (
-                not approving_owner
-                or not payload.acceptance
-                or not payload.test_paths
-                or not all(item.strip() for item in (*payload.acceptance, *payload.test_paths))
-            ):
-                raise PilotError("invalid_request")
-            effective_scope = "code"
-            criteria = tuple(f"acceptance-{index}" for index, _ in enumerate(payload.acceptance, 1))
-            expected_digest = _contract_digest(self._repo, approving_owner, criteria, payload)
-            if not hmac.compare_digest(caller_contract.lower(), expected_digest):
-                raise PilotError("invalid_request")
-            contract_digest = expected_digest
+        try:
+            admitted = admit_submission(
+                repo=self._repo,
+                payload=payload,
+                scope=scope,
+                approving_owner=approving_owner,
+                contract_sha256=contract_sha256,
+                acceptance_ids=acceptance_ids,
+            )
+        except AdmissionError:
+            raise PilotError("invalid_request") from None
         with self._lock:
             try:
                 job, replayed = self._ops.submit_once(
@@ -286,9 +233,9 @@ class ForgeGateway:
                     acceptance=payload.acceptance,
                     test_paths=payload.test_paths,
                     language=payload.language,
-                    scope=effective_scope,
-                    acceptance_ids=criteria or caller_ids,
-                    contract_sha256=contract_digest,
+                    scope=admitted.effective_scope,
+                    acceptance_ids=admitted.criteria or admitted.acceptance_ids,
+                    contract_sha256=admitted.contract_digest,
                 )
             except ValueError:
                 raise PilotError("conflict") from None
