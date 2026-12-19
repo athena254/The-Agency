@@ -386,9 +386,14 @@ async def test_butler_assembles_only_owner_thread_context_and_ignores_forged_rec
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("domain", ["memory", "general"])
+@pytest.mark.parametrize(
+    ("domain", "expected_calls"),
+    # A tooled agent runs the tool loop, which retries once after an
+    # llm_error; an untooled one is asked once.
+    [("memory", 1), ("general", 2)],
+)
 async def test_recalled_context_cannot_turn_failed_execution_into_a_butler_success(
-    runtime, domain
+    runtime, domain, expected_calls
 ) -> None:
     """A1-T10: actual driver/executor failures still reach Butler's failure gate."""
     orch, model = runtime
@@ -407,8 +412,8 @@ async def test_recalled_context_cannot_turn_failed_execution_into_a_butler_succe
                 "Summarize this synthetic fixture.",
                 {"sender": "fixture-owner", "memory_context": "SYNTHETIC_FAILURE_RECALL"},
             )
-        assert len(model.prompts) == 1
-        assert "SYNTHETIC_FAILURE_RECALL" in model.prompts[0]
+        assert len(model.prompts) == expected_calls
+        assert all("SYNTHETIC_FAILURE_RECALL" in prompt for prompt in model.prompts)
         tasks = await orch.list_tasks()
         assert len(tasks) == 1
         assert tasks[0].status.value == "failed"

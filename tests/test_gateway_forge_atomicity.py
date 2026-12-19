@@ -22,6 +22,11 @@ from agency.prototype import forge_api as forge_api_module
 from agency.prototype.forge_api import ForgeGateway, ForgeJobRequest
 
 
+@pytest.fixture(autouse=True)
+def _striker_on_path(striker_on_path: None) -> None:
+    """Every test here fakes the striker or never launches it."""
+
+
 def test_job_and_request_key_are_committed_together(tmp_path: Path) -> None:
     db = tmp_path / "forge.db"
     ops = BlacksmithOps(str(db))

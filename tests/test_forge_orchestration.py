@@ -531,6 +531,17 @@ def test_present_worker_command_is_admitted(tmp_path) -> None:
         ops.close()
 
 
+def test_missing_worker_command_does_not_hold_internal_apprentice(tmp_path) -> None:
+    # Only the striker lane launches the worker command: an internal Apprentice
+    # assignment is not blocked by a striker CLI this host does not have.
+    ops = BlacksmithOps(str(tmp_path / "jobs.db"), command=("/nonexistent/bin-xyz",))
+    try:
+        job = ops.submit("t", "task", FAKE_REPO, role="apprentice", scope="docs")
+        assert ops._worker_available(job) == (True, "")
+    finally:
+        ops.close()
+
+
 def test_injected_runner_keeps_worker_available_with_missing_command(tmp_path) -> None:
     calls: list[int] = []
     ops = BlacksmithOps(

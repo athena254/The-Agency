@@ -211,11 +211,7 @@ def _partial_tool_answer(result: Any) -> str:
             elif isinstance(item, dict):
                 for key in ("url", "link", "source"):
                     value = item.get(key)
-                    if (
-                        isinstance(value, str)
-                        and value.startswith("http")
-                        and value not in urls
-                    ):
+                    if isinstance(value, str) and value.startswith("http") and value not in urls:
                         urls.append(value)
                         break
     lines = ["I couldn't finish this research: the model kept failing after the tool loop."]
@@ -227,6 +223,7 @@ def _partial_tool_answer(result: Any) -> str:
         lines.append("Sources gathered:\n" + "\n".join(f"- {url}" for url in urls[:10]))
     lines.append("Nothing above is a finished answer. Please retry or narrow the request.")
     return "\n\n".join(lines)
+
 
 # Builtin tools every allowlisted agent keeps, on top of its declared needs
 # (PLAN_TOOL_PROVISIONING §3.5; owner decision §8.3 fixes the default

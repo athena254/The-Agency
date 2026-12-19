@@ -99,11 +99,13 @@ class FakeRunner:
 
 
 @pytest.fixture(autouse=True)
-def fake_external_agent(monkeypatch: pytest.MonkeyPatch) -> FakeRunner:
+def fake_external_agent(monkeypatch: pytest.MonkeyPatch, striker_on_path: None) -> FakeRunner:
     runner = FakeRunner()
     runner.release.set()
     # BlacksmithOps local-imports run_external_agent at construction, so
     # patch its home module (this fixture runs before that construction).
+    # ``striker_on_path``: the fake stands in for the worker, so the default
+    # PATH preflight must not need this host to have opencode installed.
     monkeypatch.setattr("agency.forge.external_agent.run_external_agent", runner)
     return runner
 

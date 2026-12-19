@@ -17,6 +17,8 @@ class WindowsJob:
 
     @staticmethod
     def _create() -> int | None:
+        if sys.platform != "win32":  # Windows-only API; keeps mypy's Linux target clean
+            return None
         try:
             import ctypes
 
@@ -74,6 +76,8 @@ class WindowsJob:
         handle = getattr(proc, "_handle", None)
         if not isinstance(handle, int):
             return False
+        if sys.platform != "win32":  # Windows-only API; keeps mypy's Linux target clean
+            return False
         try:
             import ctypes
 
@@ -82,11 +86,12 @@ class WindowsJob:
             return False
 
     def close(self) -> None:
-        if self._handle is not None:
-            try:
-                import ctypes
+        if self._handle is None or sys.platform != "win32":  # Windows-only API
+            return
+        try:
+            import ctypes
 
-                ctypes.windll.kernel32.CloseHandle(self._handle)
-            except (OSError, AttributeError):
-                pass
-            self._handle = None
+            ctypes.windll.kernel32.CloseHandle(self._handle)
+        except (OSError, AttributeError):
+            pass
+        self._handle = None

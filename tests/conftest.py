@@ -78,6 +78,18 @@ def _hermetic_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     reset_lattice_config()
 
 
+@pytest.fixture
+def striker_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Report the Forge striker command as installed for the default preflight.
+
+    ``BlacksmithOps`` resolves its worker command on ``PATH`` when no runner or
+    availability probe is injected, and CI runners have no ``opencode``. Tests
+    that fake the striker, or never launch it, request this so the outcome does
+    not depend on what the machine has installed.
+    """
+    monkeypatch.setattr("agency.forge.orchestration.worker_command_found", lambda _token: True)
+
+
 # ------------------------------------------------------------------ #
 # Kernel
 # ------------------------------------------------------------------ #
