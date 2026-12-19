@@ -25,6 +25,7 @@ from agency.forge.orchestration import (
     ForgeJob,
     make_blacksmith_ops,
 )
+from agency.forge.pipeline import ForgePipelineReport
 from agency.forge.promotion_ledger import PromotionLedger
 from agency.forge.repository_map_jobs import store_paths
 from agency.forge.repository_map_store import RepositoryMapStore
@@ -192,6 +193,29 @@ class ForgeGateway:
     def merge_report(self, report_id: str) -> Any:
         with self._lock:
             return self._ops.merge_queue.load(report_id)
+
+    def pipeline_report(self, report_id: str) -> ForgePipelineReport | None:
+        """Read a stored pipeline verdict from this Forge database, if one exists.
+
+        Read-only: the pipeline table is queried only when it is already present,
+        so viewing a record never creates schema. Malformed stored documents are
+        treated as absent rather than echoed.
+        """
+        with self._lock:
+            table = self._ops._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'forge_pipeline_reports'"
+            ).fetchone()
+            if table is None:
+                return None
+            row = self._ops._conn.execute(
+                "SELECT document FROM forge_pipeline_reports WHERE report_id = ?", (report_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            return ForgePipelineReport.model_validate_json(row[0])
+        except ValueError:
+            return None
 
     def repository_map(self) -> RepositoryMapStore:
         """The Forge-owned map store for this gateway's DB and private graph dir."""

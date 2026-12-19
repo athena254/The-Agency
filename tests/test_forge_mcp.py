@@ -179,6 +179,13 @@ def test_pipeline_reports_the_same_gate_as_the_direct_call(tmp_path: Path) -> No
     assert body["report"]["gate"] == direct.gate
     assert body["report"]["inspection"]["gate"] == direct.inspection.gate
     assert "release_not_authorized" in body["caveats"]
+    # The verdict's per-check state and missing evidence are explicit in the MCP
+    # payload; a diagnostic run (no tests/review requested) stays available.
+    assert body["ok"] is (direct.gate == "PASS")
+    assert body["checks"] == direct.checks
+    assert body["missing_evidence"] == list(direct.missing_evidence) == ["tests", "review"]
+    assert body["checks"]["tests"] == "not_run"
+    assert body["checks"]["review"] == "not_run"
 
 
 def test_capabilities_declares_no_merge_authority() -> None:

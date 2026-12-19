@@ -128,3 +128,5 @@ def test_enabled_handler_requires_real_gate_evidence(
     body = result["structuredContent"]
     assert body["ok"] is False
     assert body["caveats"] == ["no_verified_gate_evidence"]
+    # Without a pipeline run every required check is explicitly absent.
+    assert body["missing_evidence"] == ["inspection", "security_scan", "tests", "review"]

@@ -733,6 +733,8 @@ class ForgeMcpServer:
         return {
             "ok": report.gate == "PASS",
             "report": report.model_dump(mode="python"),
+            "checks": report.checks,
+            "missing_evidence": list(report.missing_evidence),
             "caveats": list(report.caveats),
         }
 
@@ -896,7 +898,7 @@ class ForgeMcpServer:
 
     def _gated_pipeline(
         self, args: dict[str, Any]
-    ) -> tuple[Any, dict[str, str], str, dict[str, Any] | None]:
+    ) -> tuple[Any, dict[str, str], str, dict[str, Any] | None, tuple[str, ...]]:
         """Run the REAL pipeline; never trust caller-declared gate values."""
         from agency.forge.pipeline import run_pipeline
 
@@ -912,7 +914,10 @@ class ForgeMcpServer:
                     "ok": False,
                     "error": "changed_paths and test_paths are required for a gated operation",
                     "caveats": ["no_verified_gate_evidence"],
+                    # Nothing ran, so every required check is explicitly absent.
+                    "missing_evidence": ["inspection", "security_scan", "tests", "review"],
                 },
+                ("inspection", "security_scan", "tests", "review"),
             )
         report = run_pipeline(
             root,
@@ -928,7 +933,7 @@ class ForgeMcpServer:
             "review": str(report.review.gate).upper() if report.review is not None else "FAIL",
         }
         sha = _head_sha(root)
-        return root, gates, sha, None
+        return root, gates, sha, None, report.missing_evidence
 
     def _t_forge_remote_merge(self, args: dict[str, Any]) -> dict[str, Any]:
         if not _remote_ops_enabled():
@@ -939,7 +944,7 @@ class ForgeMcpServer:
             }
         from agency.forge.remote_merge import plan_remote_merge
 
-        root, gates, _sha, problem = self._gated_pipeline(args)
+        root, gates, _sha, problem, missing = self._gated_pipeline(args)
         if problem is not None:
             return problem
         execute = bool(args.get("execute", False))
@@ -957,6 +962,7 @@ class ForgeMcpServer:
         return {
             "ok": report.gate == "PASS",
             "report": report.model_dump(mode="python"),
+            "missing_evidence": list(missing),
             "caveats": list(report.caveats),
         }
 
@@ -969,7 +975,7 @@ class ForgeMcpServer:
             }
         from agency.forge.github_release import plan_github_release
 
-        root, gates, sha, problem = self._gated_pipeline(args)
+        root, gates, sha, problem, missing = self._gated_pipeline(args)
         if problem is not None:
             return problem
         execute = bool(args.get("execute", False))
@@ -988,6 +994,7 @@ class ForgeMcpServer:
         return {
             "ok": report.gate == "PASS",
             "report": report.model_dump(mode="python"),
+            "missing_evidence": list(missing),
             "caveats": list(report.caveats),
         }
 
