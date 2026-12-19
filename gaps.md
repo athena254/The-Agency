@@ -5,6 +5,36 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 
 ## Coding agent handoff — 16 December 2026
 
+**2026-12-19 - Loop iterations 1-3 merged on main**
+
+* F07 continued: skipped requested tests fail the pipeline (`6993885`), pipeline verdict records each check as passed/failed/skipped/not_run with `missing_evidence` (`8912804`), ship binds to the reviewed artifact sha and re-checks it before moving the ref (`2f0f8ad`), and ship requires an independent named approval when the requester is known (`1fb7964`).
+* T01 (`65e8657`): `agency.ui.launcher` - one validated `LaunchRequest` for `agency`, `agency tui` and `forge`, `AGENCY_UNIFIED_TUI` read as 0/1 only (default off), legacy flags rejected before env mutation, no secrets in a request.
+* T02 (`f9edfbc`): `agency.tui.shell` - one Textual App with the workspace registry, explicit back stack, shared status area, honest disconnected placeholders and literal rendering (control sequences stripped, markup never interpreted); no Brain/policy/pipeline in the shell. `tests/test_tui_shell.py` runs the real app at 120x32, 80x24 and 60x18.
+* T03 (`ccbea39`): `agency.ui.session` - fenced session state (signed out/connecting/ready/degraded/expired), authorized profile before private reads, health separate from authorization, stale A->B->A callbacks cannot modify the new screen, lock/quit discard sensitive history. `tests/test_channel_tui_switch.py` covers two owners, two processes, failed refresh, revoke during a request, reconnect, /clear and quit.
+* All slices were built in isolated worktrees, verified there (PYTHONPATH pinned to the worktree src because the venv is an editable install of the main checkout), merged with `--no-ff`, re-verified on main, pushed, and their worktrees and branches removed. Release stays NO-GO pending the live owner gates.
+* Next: T04 (Butler client + minimum server integration; needs the in-process HTTP harness), F04 (Forge admission), channels 07, Mission Control R03 (frontend pass).
+
+
+**2026-12-19 - CI red on main: five root causes found and fixed locally**
+
+* Status: PASS for every local check below. CI itself has not been re-run (nothing was pushed) and release stays NO-GO pending the live owner gates. Revision: `main` at `8912804` plus this uncommitted working tree.
+* Failure reproduced: CI run `50461137225` on `8912804` failed 13 of 20 Python test jobs plus Ruff format, Mypy and the browser suite - 17 distinct Python tests, 6 mypy errors, 1 unformatted file and 10 browser tests. None of it appeared in the recorded local matrix because this machine has `opencode` on PATH, defaults to a single-configuration CMake generator, ran only the Windows mypy target and serves a stale UI bundle.
+* Root causes and fixes (14 files, +111/-30, plus the rebuilt served bundle):
+  * **Forge worker preflight (15 tests).** `43b3857` made the default preflight resolve the striker command on PATH for every job. A host without `opencode` therefore BLOCKed even internal Apprentice assignments (`worker_unavailable: worker command not found: opencode`), and the tests that fake the striker passed only where the CLI is installed. The default preflight now applies to the striker lane only (`job.role == "striker"` and not `apprentice_scaffold`); an explicit `worker_available` probe still applies to every job. `worker_command_found` is the seam; tests request the shared `striker_on_path` fixture instead of relying on PATH. Pinned by `test_missing_worker_command_does_not_hold_internal_apprentice`.
+  * **Retry assertion (1 test).** `381daa7` retries the tool loop once after an `llm_error`; `test_recalled_context_cannot_turn_failed_execution_into_a_butler_success` still expected one model call. It now pins one call for the untooled agent and two for the tooled one, with the recalled context in every call.
+  * **Mypy on Linux (6 errors).** `ctypes.windll` and `subprocess.CREATE_NO_WINDOW` / `CREATE_NEW_PROCESS_GROUP` are Windows-only; they are guarded with `sys.platform` statements (mypy does not narrow conditional expressions), plus the `importing.py` `no-any-return` narrowing. Reproduce the Linux leg on Windows with `mypy --platform linux src/`.
+  * **C++ test gate on multi-configuration generators (1 test).** `ctest` without `-C` reports every test `Not Run` under Visual Studio and Ninja Multi-Config, so a passing C++ component failed the gate. Build and test now name `Release` (`_cpp_test_steps`; ignored by single-configuration generators). Reproduced locally with `CMAKE_GENERATOR="Ninja Multi-Config"` before the fix, green after.
+  * **Stale served UI bundle (10 browser tests).** `7ed5a64` changed `gui/src` (Lock all, locked/settings routes) and added `unified-access.spec.ts`, but never rebuilt `src/agency/prototype/static/mission-control`, so the served console was still the 2026-12-17 UI. Rebuilt with `cd gui && npm run build`.
+* Verification (isolated pytest configuration; run directories `%TEMP%\agency-fix-*`):
+  * `ruff check` and `ruff format --check` on the 14 changed files -> pass. `mypy src/` -> 0 errors on the Windows target and on `--platform linux` (465 files each).
+  * Run A, touched and neighbouring files, normal environment -> **307 passed** in 282.13s.
+  * Run B, simulated CI runner (`shutil.which` returns None for opencode) -> **178 passed** in 86.34s: the 15 preflight tests pass without the worker installed.
+  * Run C, `tests/test_forge_test_runner.py` under `CMAKE_GENERATOR="Ninja Multi-Config"` -> **10 passed** in 26.38s.
+  * Browser suite against the rebuilt bundle (`npx playwright test --workers=2`) -> **198 passed, 4 skipped, 0 failed** in 9.8 min. `node --test` 85/85. `scripts/agency_core_smoke.py` -> AGENCY_CORE_SMOKE_OK.
+  * Full `pytest tests/` on this tree -> PENDING when this entry was written; the result is appended below.
+* Remaining risk: nothing here is re-verified on GitHub's runners or on Python 3.11 (the local venv is 3.12); the failing sets were identical on both interpreters. The two browser tests not explained by the bundle (`409 conflict ... Retry`, `Stop run acknowledges ...`) passed locally and remain candidates for CI timing sensitivity. No owner gate was touched and no approved tree pin changed.
+* Next task: commit and push so CI confirms on `main`, then the owner gates in `docs/plans/flash-agent-finish-a5/release-gates.md`.
+
 **2026-12-19 - Production 05 (cancellation) and F07 slices - verified on main**
 
 * Status: PASS for the local matrix below; release stays NO-GO pending the live owner gates. Revision: `main` after `44a625b` plus two F07 fixes (`6993885`, `2f0f8ad`).
