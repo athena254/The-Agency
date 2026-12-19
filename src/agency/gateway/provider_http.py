@@ -1,22 +1,23 @@
 """Dedicated provider webhook HTTP app.
 
-Only the provider endpoints are mounted here - never the Butler application:
-a provider webhook is unauthenticated-by-bearer input and must not share the
+Only provider endpoints are mounted here - never the Butler application: a
+provider webhook is unauthenticated-by-bearer input and must not share the
 owner surface. Bodies are bounded before parsing and every request runs under
-a deadline, so a request that cannot finish inside the provider's
-acknowledgement window (three seconds for Slack and Discord) is answered
-truthfully instead of hanging.
+a deadline, so work that cannot finish inside the provider's acknowledgement
+window is answered truthfully instead of hanging.
 
-The hook path selects a candidate verification key only: each handler
-verifies the raw body against that installation's configured secret or
-public key and then requires the payload's identity to match the same
-installation.
+Two composition styles share this module:
+
+* Slack and Discord hooks are mounted by this factory (their handlers verify
+  the raw body against the installation's secret or public key);
+* the WhatsApp router is mounted by its caller after ``create_provider_app``.
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Protocol
+from collections.abc import Awaitable, Callable
+from typing import Any, Final, Protocol
 
 import structlog
 from fastapi import FastAPI, HTTPException, Request, Response, status
@@ -28,22 +29,19 @@ from agency.gateway.slack import SlackCommands, SlackReply
 __all__ = [
     "DEFAULT_MAX_BODY_BYTES",
     "DEFAULT_REQUEST_TIMEOUT_S",
+    "MAX_PROVIDER_BODY_BYTES",
+    "PROVIDER_HANDLING_TIMEOUT_S",
     "create_provider_app",
+    "read_bounded_body",
 ]
 
 DEFAULT_MAX_BODY_BYTES = 64 * 1024
 # Slack and Discord acknowledge within three seconds; leave margin.
 DEFAULT_REQUEST_TIMEOUT_S = 2.5
+MAX_PROVIDER_BODY_BYTES: Final = 1_000_000
+PROVIDER_HANDLING_TIMEOUT_S: Final = 10.0
 
 log = structlog.get_logger(__name__)
-
-
-class _BodyTooLarge(Exception):
-    """The request body exceeds the configured bound."""
-
-
-class _MalformedBody(Exception):
-    """The declared body length is not a usable number."""
 
 
 class _ProviderReply(Protocol):
@@ -51,30 +49,40 @@ class _ProviderReply(Protocol):
     status_code: int
 
 
-async def _read_bounded_body(request: Request, limit: int) -> bytes:
-    """Read the raw body, refusing more than ``limit`` bytes.
+async def read_bounded_body(request: Request) -> bytes:
+    """Read the exact raw body, bounded by the app limit; over-limit is 413.
 
-    The declared length is checked first (fail fast), then the streamed size
-    is re-counted: a lying Content-Length cannot smuggle a larger body.
+    The declared length is checked first (fail fast), then the streamed body
+    is counted chunk by chunk, so a missing or lying Content-Length cannot
+    allocate more than the limit.
     """
+    limit = int(getattr(request.app.state, "provider_body_limit", MAX_PROVIDER_BODY_BYTES))
     declared = request.headers.get("content-length")
     if declared is not None:
         try:
             length = int(declared)
         except ValueError:
-            raise _MalformedBody from None
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="invalid content length"
+            ) from None
         if length < 0:
-            raise _MalformedBody
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="invalid content length"
+            )
         if length > limit:
-            raise _BodyTooLarge
-    chunks: list[bytes] = []
-    total = 0
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="request body too large",
+            )
+    body = bytearray()
     async for chunk in request.stream():
-        total += len(chunk)
-        if total > limit:
-            raise _BodyTooLarge
-        chunks.append(chunk)
-    return b"".join(chunks)
+        body.extend(chunk)
+        if len(body) > limit:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="request body too large",
+            )
+    return bytes(body)
 
 
 def _response(reply: _ProviderReply) -> Response:
@@ -113,21 +121,46 @@ def create_provider_app(
     discord: DiscordInteractions | None = None,
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
     request_timeout_s: float = DEFAULT_REQUEST_TIMEOUT_S,
+    body_limit: int | None = None,
+    handling_timeout_s: float | None = None,
 ) -> FastAPI:
     """Build the provider-only app; nothing is enabled unless passed in."""
-    if type(max_body_bytes) is not int or max_body_bytes < 1:
-        raise ValueError("max_body_bytes must be a positive int")
-    if (
-        not isinstance(request_timeout_s, int | float)
-        or isinstance(request_timeout_s, bool)
-        or request_timeout_s <= 0
-    ):
-        raise ValueError("request_timeout_s must be a positive number")
-    app = FastAPI(title="Agency provider webhooks", version="0.1.0")
+    limit = body_limit if body_limit is not None else max_body_bytes
+    timeout = handling_timeout_s if handling_timeout_s is not None else request_timeout_s
+    if type(limit) is not int or limit < 1:
+        raise ValueError("body limit must be a positive int")
+    if not isinstance(timeout, int | float) or isinstance(timeout, bool) or not 0 < timeout <= 120:
+        raise ValueError("handling timeout out of range")
+    app = FastAPI(
+        title="Agency provider webhooks",
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.state.slack_commands = slack
     app.state.discord_interactions = discord
-    app.state.max_body_bytes = max_body_bytes
-    app.state.request_timeout_s = float(request_timeout_s)
+    app.state.max_body_bytes = limit
+    app.state.request_timeout_s = float(timeout)
+    app.state.provider_body_limit = limit
+    app.state.provider_handling_timeout_s = float(timeout)
+
+    @app.middleware("http")
+    async def _bounded_handling(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        try:
+            async with asyncio.timeout(float(timeout)):
+                return await call_next(request)
+        except TimeoutError:
+            return JSONResponse(
+                {"detail": "provider request timed out"},
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            )
+
+    # Hooks get a slightly smaller budget than the middleware backstop so
+    # their honest "unavailable" answer always wins the race.
+    hook_timeout_s = max(0.05, float(timeout) * 0.8)
 
     @app.post("/hooks/slack/{installation}")
     async def slack_hook(installation: str, request: Request) -> Response:
@@ -138,8 +171,8 @@ def create_provider_app(
                 detail="Provider webhooks are not initialised.",
             )
         try:
-            async with asyncio.timeout(float(request.app.state.request_timeout_s)):
-                raw_body = await _read_bounded_body(request, int(request.app.state.max_body_bytes))
+            async with asyncio.timeout(hook_timeout_s):
+                raw_body = await read_bounded_body(request)
                 reply: SlackReply = await asyncio.to_thread(
                     service.handle,
                     installation,
@@ -147,16 +180,6 @@ def create_provider_app(
                     signature=request.headers.get("x-slack-signature"),
                     raw_body=raw_body,
                 )
-        except _BodyTooLarge:
-            raise HTTPException(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail="Request body too large.",
-            ) from None
-        except _MalformedBody:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Malformed request body.",
-            ) from None
         except TimeoutError:
             # The provider retries; the REF makes a retry converge on one
             # request, so an honest "unavailable" is safer than hanging.
@@ -173,8 +196,8 @@ def create_provider_app(
                 detail="Provider webhooks are not initialised.",
             )
         try:
-            async with asyncio.timeout(float(request.app.state.request_timeout_s)):
-                raw_body = await _read_bounded_body(request, int(request.app.state.max_body_bytes))
+            async with asyncio.timeout(hook_timeout_s):
+                raw_body = await read_bounded_body(request)
                 reply: DiscordReply = await asyncio.to_thread(
                     service.handle,
                     installation,
@@ -182,16 +205,6 @@ def create_provider_app(
                     signature=request.headers.get("x-signature-ed25519"),
                     raw_body=raw_body,
                 )
-        except _BodyTooLarge:
-            raise HTTPException(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail="Request body too large.",
-            ) from None
-        except _MalformedBody:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Malformed request body.",
-            ) from None
         except TimeoutError:
             # The provider retries; the interaction ID makes a retry converge
             # on one request, so an honest "unavailable" is safer than hanging.
