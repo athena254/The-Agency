@@ -60,6 +60,7 @@ from agency.butler.router import (
 )
 from agency.butler.threads import Thread, ThreadMessage, ThreadStore, Workspace
 from agency.factory.default_agents import DEFAULT_AGENT_DOMAINS, seed_default_agent_blueprints
+from agency.gateway.profiles import CHANNEL_TONE_CONTEXT_KEY
 from agency.kernel.audit import AuditEntry, AuditLog
 from agency.kernel.identity import Agent, Capability, IdentitySource, Role
 from agency.kernel.tasks import TaskStatus
@@ -253,6 +254,9 @@ class ChannelTurnScope:
     allowed_domains: frozenset[str]
     cancel_check: Callable[[], bool] | None = None
     on_submitted: Callable[[str], None] | None = None
+    # Presentation preset from the route profile (closed set); it is stamped
+    # into the task context for the orchestrator and never grants anything.
+    tone: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1075,6 +1079,11 @@ class ButlerService:
         merged.pop(ROUTING_REASON_CONTEXT_KEY, None)  # Stamped server-side during routing.
         merged.pop(_TURN_DEADLINE_KEY, None)  # The turn deadline is never caller-supplied.
         merged[_TURN_DEADLINE_KEY] = turn_deadline
+        # Channel presentation style is server-stamped from the route profile:
+        # a caller copy is always dropped, and only a channel scope may set it.
+        merged.pop(CHANNEL_TONE_CONTEXT_KEY, None)
+        if channel_scope is not None and channel_scope.tone is not None:
+            merged[CHANNEL_TONE_CONTEXT_KEY] = channel_scope.tone
         thread_id = merged.get("thread_id")
         if thread_id is not None:
             # Authorize before routing, recalling, executing, or writing anything.

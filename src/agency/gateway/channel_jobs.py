@@ -324,7 +324,7 @@ class ChannelJobConsumer:
         if record is None or inbox is None:
             return
         try:
-            allowed = self._recheck(record)
+            allowed, tone = self._recheck(record)
         except AuthorizationError:
             self._finalize(
                 request_id,
@@ -337,6 +337,7 @@ class ChannelJobConsumer:
         self._mark_submitting(request_id)
         scope = ChannelTurnScope(
             allowed_domains=allowed,
+            tone=tone,
             cancel_check=lambda: self._cancel_requested(request_id),
             on_submitted=lambda task_id: self._record_submission(request_id, task_id),
         )
@@ -485,8 +486,8 @@ class ChannelJobConsumer:
             "SELECT * FROM channel_inbox WHERE request_id = ?", (request_id,)
         ).fetchone()
 
-    def _recheck(self, record: RequestRecord) -> frozenset[str]:
-        """Re-resolve the route now and read the profile's allowed specialists."""
+    def _recheck(self, record: RequestRecord) -> tuple[frozenset[str], str | None]:
+        """Re-resolve the route now; read the profile's allowed specialists and tone."""
         inbox = self._inbox(record.request_id)
         if inbox is None:
             raise AuthorizationError("not_found")
@@ -505,7 +506,7 @@ class ChannelJobConsumer:
             owner_id=record.owner_id,
         )
         profile = conn.execute(
-            "SELECT p.agents_json FROM channel_routes r JOIN channel_profiles p"
+            "SELECT p.agents_json, p.tone FROM channel_routes r JOIN channel_profiles p"
             " ON p.org = r.org AND p.id = r.profile_id AND p.version = r.version"
             " WHERE r.route_key = ?",
             (inbox["route_key"],),
@@ -519,7 +520,11 @@ class ChannelJobConsumer:
         )
         if not allowed:
             raise AuthorizationError("thread_not_allowed")
-        return allowed
+        stored_tone = profile["tone"]
+        # Presentation only: an unknown stored value degrades to no style, and
+        # the orchestrator maps the preset through its closed table anyway.
+        tone = stored_tone if isinstance(stored_tone, str) else None
+        return allowed, tone
 
     def _cancel_requested(self, request_id: str) -> bool:
         record = self._store.get_request(request_id)
