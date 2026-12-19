@@ -7,6 +7,8 @@ No file is written and no service is started.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from agency.tui import shell
@@ -107,3 +109,70 @@ def test_safe_text_strips_controls_and_keeps_unicode_and_newlines() -> None:
 def test_workspace_bar_rejects_unknown_workspace() -> None:
     with pytest.raises(ValueError):
         shell.workspace_bar("nope")
+
+
+# --------------------------------------------------------------------------- #
+# T05 - Butler view commands
+# --------------------------------------------------------------------------- #
+
+
+def _seed(app: shell.UnifiedShell) -> None:
+    from agency.ui.session import ProfileRef
+
+    app.receipts.set_profile(ProfileRef(owner="alice", workspace="w1"))
+    app.receipts.admit("req-1")
+    app.receipts.record_event(
+        "req-1", sequence=1, kind="running", text="x", task_id="t-1", agent_name="alpha"
+    )
+
+
+async def _submit(pilot: Any, app: shell.UnifiedShell, text: str) -> None:
+    app.query_one("#composer").value = text
+    await pilot.press("enter")
+    await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_status_cancel_and_recent_run_as_workers() -> None:
+    app = shell.UnifiedShell()
+    async with app.run_test(size=(80, 24)) as pilot:
+        _seed(app)
+        await _submit(pilot, app, "/status req-1")
+        assert any(
+            "req-1" in line and "t-1" in line and "alpha" in line
+            for line in app.staged["dashboard"]
+        )
+        await _submit(pilot, app, "/recent")
+        assert any("req-1" in line for line in app.staged["dashboard"])
+
+        await _submit(pilot, app, "/cancel req-1")
+        assert any("Cancel req-1" in line and "t-1" in line for line in app.staged["dashboard"])
+        assert app.receipts.cancel_calls == []  # nothing sent before confirmation
+        await _submit(pilot, app, "/cancel req-1")
+        assert app.receipts.cancel_calls == ["req-1"]
+        assert any("Stop requested" in line for line in app.staged["dashboard"])
+        # The composer is still usable while commands run.
+        assert app.query_one("#composer").is_mounted
+
+
+@pytest.mark.asyncio
+async def test_panel_switch_never_cancels_pending_work() -> None:
+    app = shell.UnifiedShell()
+    async with app.run_test(size=(80, 24)) as pilot:
+        _seed(app)
+        await _submit(pilot, app, "/cancel req-1")  # confirmation staged
+        await pilot.press("f4")
+        await pilot.press("escape")
+        assert app.receipts.cancel_calls == []
+        assert [v.request_id for v in app.receipts.outstanding()] == ["req-1"]
+
+
+@pytest.mark.asyncio
+async def test_unknown_reference_is_reported_honestly() -> None:
+    app = shell.UnifiedShell()
+    async with app.run_test(size=(80, 24)) as pilot:
+        _seed(app)
+        await _submit(pilot, app, "/status nope")
+        assert any("unknown request 'nope'" in line for line in app.staged["dashboard"])
+        await _submit(pilot, app, "/bogus")
+        assert any("unknown command" in line for line in app.staged["dashboard"])
