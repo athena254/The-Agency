@@ -5,6 +5,25 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 
 ## Coding agent handoff — 16 December 2026
 
+**2026-12-20 - Flash UI R03: navigation and work area (remaining U04) - local PASS**
+
+* Status: PASS for the local shell matrix; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r03` from `main` `9e259cf` plus this working tree.
+* Changed paths: `gui/src/{App.tsx,index.css,lib/surfaces.ts,routes/Tasks.tsx,routes/Threads.tsx}`, `gui/src/components/workspace/{WorkspaceShell,Inspector}.tsx` (Inspector is new), `gui/e2e/{unified-navigation,shell}.spec.ts`, `gui/e2e/control-contracts.md`, rebuilt `src/agency/prototype/static/mission-control`, `gaps.md`.
+* What landed:
+  * `lib/surfaces.ts` is also the selection registry now. Each surface declares the record parameters it opens (`task`/`request`, `thread`, `job`, `agent`, `evidence`, `date`); `selectionForLocation` resolves them with one rule set: a permitted parameter wins over a mere qualifier (Evidence's `job`), a known record parameter on the wrong surface is explained and never mapped to another record, IDs must be 1-200 printable characters and are never truncated into a different record, and a locked surface with a record link reports the missing authority. The URL is intent only - workspace authority stays in `stores/auth.ts`.
+  * `components/workspace/Inspector.tsx`: one shared inspector frame (an aside, never a second main landmark) with heading focus on open, Escape/Close dismissal, nested-modal Escape guard and focus restoration to the invoking element or to main content. `SelectionInspector` is its URL-driven user and only explains links that cannot open; a link that can open is left to its page, so the inspector never duplicates a page's detail view or composer.
+  * `components/workspace/WorkspaceShell.tsx` is wired in `App.tsx` behind the existing reversible `WORKSPACE_SHELL` switch (default off; `?shell=1|0` overrides it for verification so both positions run against one bundle). Both layouts render exactly one main landmark, one primary navigation and one registry; the header moved from per-route to once per layout.
+  * `routes/Threads.tsx`: a `?thread=` link no longer invents a conversation title. An unlisted thread is opened by ID (the server is the authority) with an explicit notice; the directory remains the only title source. `routes/Tasks.tsx`: `?task=`/`?request=` IDs outside the loaded window explain themselves instead of silently selecting nothing.
+  * `components/Butler/ButlerHost.tsx` and `components/Sidebar.tsx` needed no change: the launcher already focuses the page composer on Threads (one composer) and the sidebar already derives from the registry. Re-verified by the existing Butler/shell journeys, not re-implemented.
+* Verification (commands from `gui/`; `gui/node_modules` was a junction to the main checkout and was removed afterwards):
+  * `npm.cmd exec -- tsc -b` -> pass.
+  * `npm.cmd run lint` -> 0 errors; warnings only (pre-existing plus the same fast-refresh class already present in `ui.tsx`).
+  * `npm.cmd run test` -> no unit runner: `npm error Missing script: "test"` (the GUI has only Playwright E2E).
+  * `npm.cmd run test:e2e -- --workers=2 unified-navigation.spec.ts shell.spec.ts` with `AGENCY_PYTHON` pinned to the main checkout venv -> **36 passed, 0 failed** across the desktop and mobile projects.
+  * `npm.cmd run build` -> rebuilt the served bundle (`src/agency/prototype/static/mission-control`) the E2E suite runs against.
+* Remaining / unresolved: the docked inspector uses a `wide` breakpoint at 1200 px, but the navigation rail still collapses at `lg` (1024 px) - the 768-1199 compact rail is not implemented and belongs with U13 responsive work. The Butler window stays a floating overlay in shell mode; docking it into the inspector was not required to prove one composer. Owner-token expiry and grant-gated selection (Lattice) remain outside the selection model. `?shell=1` is a verification override only; R18 still owns the default entry.
+* Next task: R04 - Dashboard as hero.
+
 **2026-12-19 - F04 status: admission extracted, worker selection verified**
 
 * `816d273` extracts the shared server-side submission admission into `agency/forge/admission.py` (scope derivation, docs-vs-code trust split, owner/acceptance/test paths, server-side contract digest with constant-time compare, server-derived criteria). `ForgeGateway.submit` maps `AdmissionError` to the unchanged `PilotError("invalid_request")` and keeps F02's idempotent mapping. 11 unit tests; the 86-test adjacent Forge suite passes.

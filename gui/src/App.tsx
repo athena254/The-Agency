@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom'
 import { fetchCapabilities, useCsrf } from './api/pilot'
@@ -9,11 +9,15 @@ import { SURFACES, surfaceForPath } from './lib/surfaces'
 import { useAuth } from './stores/auth'
 import { Sidebar, Topbar } from './components/Sidebar'
 import { ButlerHost } from './components/Butler/ButlerHost'
+import { SelectionInspector } from './components/workspace/Inspector'
+import { WorkspaceShell, workspaceShellEnabled } from './components/workspace/WorkspaceShell'
 import { scopeKey, useScope, useScopeGuard } from './components/Butler/queries'
 
 /*
   One registry (lib/surfaces.ts) drives both the router and the sidebar, so a
   page can never be reachable but missing from navigation (or vice versa).
+  The workspace shell is a layout over the same routes: exactly one main
+  landmark, one primary navigation and one Butler composer in either mode.
 */
 
 export default function App() {
@@ -62,6 +66,18 @@ function AppShell() {
     document.getElementById('main-content')?.focus({ preventScroll: true })
   }, [location.pathname])
 
+  const shell = workspaceShellEnabled(location.search)
+  const surface = surfaceForPath(location.pathname)
+
+  const header = (
+    <Topbar
+      title={surface?.label ?? 'Mission Control'}
+      subtitle={surface?.description}
+      onOpenNav={openNav}
+      navOpen={navOpen}
+    />
+  )
+
   return (
     <div className="mc-app flex h-dvh overflow-hidden">
       <a href="#main-content" className="mc-skip-link">
@@ -81,92 +97,83 @@ function AppShell() {
           />
         ))}
       </ul>
-      <Sidebar open={navOpen} onClose={closeNav} />
       <ToastRegion />
       {/* One controlled shell, above routes and outside route error boundaries. */}
       <ButlerHost />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <Routes>
-          {SURFACES.map((surface) => {
-            const Page = surface.component
-            return (
-              <Route
-                key={surface.path}
-                path={surface.path}
-                element={
-                  <PageShell
-                    title={surface.label}
-                    subtitle={surface.description}
-                    onOpenNav={openNav}
-                    navOpen={navOpen}
-                  >
-                    <RouteErrorBoundary page={surface.label}>
-                      <Page />
-                    </RouteErrorBoundary>
-                  </PageShell>
-                }
-              />
-            )
-          })}
-          <Route path="*" element={<NotFound />} />
-        </Routes>
-      </div>
+      {shell ? (
+        <WorkspaceShell
+          header={header}
+          navigation={<Sidebar open={navOpen} onClose={closeNav} />}
+          inspector={<SelectionInspector docked />}
+        >
+          <MainArea />
+        </WorkspaceShell>
+      ) : (
+        <>
+          <Sidebar open={navOpen} onClose={closeNav} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            {header}
+            <MainArea />
+          </div>
+          <SelectionInspector />
+        </>
+      )}
     </div>
+  )
+}
+
+/** The one main landmark: the active route's page plus the session notice. */
+function MainArea() {
+  const token = useAuth((s) => s.ownerToken)
+  const location = useLocation()
+  return (
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
+    >
+      {!token && location.pathname !== '/settings' ? (
+        <div className="mb-4">
+          <Notice tone="info">
+            Session locked — the owner token is memory-only and is dropped on reload.{' '}
+            <Link className="mc-link" to="/settings">
+              Unlock in Settings
+            </Link>{' '}
+            to continue. Human workspace sign-in is separate and also lives in Settings.
+          </Notice>
+        </div>
+      ) : null}
+      <Routes>
+        {SURFACES.map((surface) => {
+          const Page = surface.component
+          return (
+            <Route
+              key={surface.path}
+              path={surface.path}
+              element={
+                <RouteErrorBoundary page={surface.label}>
+                  <Page />
+                </RouteErrorBoundary>
+              }
+            />
+          )
+        })}
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </main>
   )
 }
 
 function NotFound() {
   return (
-    <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-      <div className="mc-panel mx-auto mt-10 max-w-md px-6 py-10 text-center" role="status">
-        <div className="mc-value text-3xl text-text-3">404</div>
-        <p className="mc-body mt-3">
-          This console has no page at that address. Use the navigation to get back.
-        </p>
-        <Link to="/" className="mc-btn mc-btn-primary mt-5">
-          Back to Dashboard
-        </Link>
-      </div>
-    </main>
-  )
-}
-
-function PageShell({
-  title,
-  subtitle,
-  children,
-  onOpenNav,
-  navOpen,
-}: {
-  title: string
-  subtitle: string
-  children: ReactNode
-  onOpenNav: () => void
-  navOpen: boolean
-}) {
-  const token = useAuth((s) => s.ownerToken)
-  const location = useLocation()
-  return (
-    <>
-      <Topbar title={title} subtitle={subtitle} onOpenNav={onOpenNav} navOpen={navOpen} />
-      <main
-        id="main-content"
-        tabIndex={-1}
-        className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
-      >
-        {!token && location.pathname !== '/settings' ? (
-          <div className="mb-4">
-            <Notice tone="info">
-              Session locked — the owner token is memory-only and is dropped on reload.{' '}
-              <Link className="mc-link" to="/settings">
-                Unlock in Settings
-              </Link>{' '}
-              to continue. Human workspace sign-in is separate and also lives in Settings.
-            </Notice>
-          </div>
-        ) : null}
-        {children}
-      </main>
-    </>
+    <div className="mc-panel mx-auto mt-10 max-w-md px-6 py-10 text-center" role="status">
+      <div className="mc-value text-3xl text-text-3">404</div>
+      <p className="mc-body mt-3">
+        This console has no page at that address. Use the navigation to get back.
+      </p>
+      <Link to="/" className="mc-btn mc-btn-primary mt-5">
+        Back to Dashboard
+      </Link>
+    </div>
   )
 }
