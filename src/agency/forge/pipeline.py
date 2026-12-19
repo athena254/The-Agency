@@ -45,6 +45,33 @@ class ForgePipelineReport(BaseModel):
     caveats: tuple[str, ...] = CAVEATS
     note: str = "Composed Forge pipeline verdict; does not authorize merge or deploy."
 
+    @property
+    def checks(self) -> dict[str, str]:
+        """Per-required-check status: passed, failed, skipped or not_run."""
+
+        def status(gate: str | None, *, ran: bool) -> str:
+            if not ran:
+                return "not_run"
+            return {"PASS": "passed", "FAIL": "failed", "SKIP": "skipped"}.get(
+                (gate or "").upper(), "failed"
+            )
+
+        return {
+            "inspection": status(self.inspection.gate, ran=True),
+            "security_scan": status(self.security.gate, ran=True),
+            "tests": status(self.tests.gate if self.tests else None, ran=self.tests is not None),
+            "review": status(
+                self.review.gate if self.review else None, ran=self.review is not None
+            ),
+        }
+
+    @property
+    def missing_evidence(self) -> tuple[str, ...]:
+        """Checks that cannot count as evidence: failed, skipped or not run."""
+        return tuple(
+            name for name, state in self.checks.items() if state in ("failed", "skipped", "not_run")
+        )
+
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS forge_pipeline_reports (
