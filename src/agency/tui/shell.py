@@ -14,12 +14,14 @@ interpreted (it is passed as ``rich.text.Text``, never as a markup string).
 from __future__ import annotations
 
 import re
-from typing import Final
+from typing import Any, Final
 
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.widgets import Footer, Header, Input, Static
+
+from agency.ui.receipts import ReceiptBook
 
 # The single navigation registry. Order is the Tab order and the display order.
 WORKSPACES: Final[tuple[tuple[str, str, str], ...]] = (
@@ -91,6 +93,13 @@ def help_text() -> str:
     return f"F1 Help  {keys}  Esc back  Tab/Shift+Tab focus  Ctrl+C quit"
 
 
+COMMAND_HELP: Final = (
+    "Commands: /status REF  /cancel REF  /recent  /help\n"
+    "A cancel asks once more with the exact target; 'Stop requested' stays "
+    "until the final state arrives."
+)
+
+
 class UnifiedShell(App[None]):
     """The one application every interactive entry can open."""
 
@@ -117,6 +126,8 @@ class UnifiedShell(App[None]):
         self.current: str = WORKSPACE_IDS[0]
         self.stack: list[str] = []
         self.staged: dict[str, list[str]] = {}
+        self.receipts = ReceiptBook()
+        self._pending_cancel: str = ""
 
     # -- composition ----------------------------------------------------- #
     def compose(self) -> ComposeResult:
@@ -185,6 +196,62 @@ class UnifiedShell(App[None]):
         event.input.clear()
         if not text.strip():
             return
+        if text.lstrip().startswith("/"):
+            # Commands run as background workers: the composer stays usable.
+            self.run_worker(self._handle_command(text.strip()), exclusive=False)
+            return
         # Literal staging only: no model, pipeline or runner is invoked.
         self.staged[self.current] = stage_literal(self.staged.get(self.current, []), text)
         self._render()
+
+    # -- Butler view commands (T05) -------------------------------------- #
+    def _view(self, request_id: str) -> Any:
+        return next((v for v in self.receipts.recent() if v.request_id == request_id), None)
+
+    def _say(self, text: str) -> None:
+        self.staged[self.current] = stage_literal(self.staged.get(self.current, []), text)
+        self._render()
+
+    async def _handle_command(self, text: str) -> None:
+        parts = text.split()
+        command = parts[0].lower()
+        ref = parts[1] if len(parts) > 1 else ""
+        if command == "/help":
+            self._say(COMMAND_HELP)
+            return
+        if command == "/recent":
+            views = self.receipts.recent()
+            self._say(
+                "\n".join(
+                    f"{v.request_id}  {v.label}  task={v.task_id or '-'}  "
+                    f"agent={v.agent_name or '-'}"
+                    for v in views
+                )
+                or "no recent requests for this profile"
+            )
+            return
+        if command == "/status" and ref:
+            view = self._view(ref)
+            if view is None:
+                self._say(f"unknown request {ref!r}")
+                return
+            self._say(
+                f"{view.request_id}  {view.label}  task={view.task_id or '-'}  "
+                f"agent={view.agent_name or '-'}  events={len(view.events)}"
+            )
+            return
+        if command == "/cancel" and ref:
+            view = self._view(ref)
+            if view is None:
+                self._say(f"unknown request {ref!r}")
+                return
+            if self._pending_cancel != ref:
+                self._pending_cancel = ref
+                self._say(
+                    f"{self.receipts.confirm_cancel(ref)}  Run /cancel {ref} again to confirm."
+                )
+                return
+            self._pending_cancel = ""
+            self._say(self.receipts.request_cancel(ref, confirmed=True))
+            return
+        self._say(f"unknown command {command!r} - try /help")
