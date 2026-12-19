@@ -14,6 +14,14 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 
 ## Coding agent handoff — 16 December 2026
 
+**2026-12-20 - Parallel fleet merged (20 branches); full suite 7898 passed, 4 load flakes**
+
+* Full suite at `9e259cf` (isolated configuration): **7898 passed, 103 skipped, 4 failed** in 5796s. The four failures are timing-sensitive (`test_native_deadline_returns_uncertainty_but_retains_model_until_stop[2.0]`, `test_stop_at_actual_coding_sql_commit_fence_rolls_back_transcript`, `test_detect_go_in_component_when_root_is_python` (TIMEOUT), `test_valid_spec_invokes_fake_agent_and_surfaces_verdict`); all four pass in isolation (60.53s) - load-related flakes, not real failures. No code was changed for them.
+* 20 branches merged with `--no-ff` after each was independently verified in its worktree (f05-guards, f06-delivery, f09-tenant, pr-lease-recovery, ch08-telegram, ch10-slack, ch13-controls, ch11-discord, ch12-whatsapp, f07-display, f08-collab, cap52-workflow, cap53-skillpacks, cap54-profile-fence, ecc-wave2, ch07-style, sh-briefing, ide-adapters, mc-r03, mc-r04).
+* Conflicts resolved: `provider_http.py` is now one provider-only app serving Slack, Discord and WhatsApp hooks (100 provider tests pass); `gaps.md` entries from both sides kept; the T00 frozen allowlist includes `forge pipeline` (37 commands).
+* Real bugs fixed by the fleet: a tampered capability bundle could be read back under an old approval (cap53); `POST /v1/forge/drafts` was not organization-scoped (f09).
+
+
 **2026-12-20 - Flash UI R04: Dashboard as hero - local PASS**
 
 * Status: PASS for the local dashboard matrix; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r04` from `mc-r03` (`17d6dc3`) plus this working tree.
