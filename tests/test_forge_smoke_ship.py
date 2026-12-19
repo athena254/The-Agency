@@ -259,6 +259,34 @@ def test_ship_matching_expected_sha_still_merges(tmp_path: Path):
     assert report.expected_sha == head
 
 
+def test_ship_requires_independent_named_approval(tmp_path: Path):
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    wt = _make_worktree(repo, tmp_path)
+    proof = tmp_path / "proof.jsonl"
+    common = {
+        "pipeline_gate": "PASS",
+        "smoke_gate": "PASS",
+        "approved": True,
+        "requested_by": "alice",
+        "proof_log": proof,
+    }
+
+    unnamed = ship_branch(wt, "main", **common)
+    assert unnamed.merged is False
+    assert "approval_not_named" in unnamed.blocked_reasons
+
+    self_approved = ship_branch(wt, "main", **common, approved_by="ALICE")
+    assert self_approved.merged is False
+    assert "approval_not_independent" in self_approved.blocked_reasons
+
+    independent = ship_branch(wt, "main", **common, approved_by="bob")
+    assert independent.gate == "PASS"
+    assert independent.merged is True
+    assert independent.requested_by == "alice"
+    assert independent.approved_by == "bob"
+
+
 def test_ship_fail_gate_never_merges_even_with_approval(tmp_path: Path):
     repo = tmp_path / "repo"
     _init_repo(repo)
