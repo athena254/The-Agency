@@ -14,6 +14,14 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 
 ## Coding agent handoff — 16 December 2026
 
+**2026-12-20 - ECC wave 2: the runner is the only runtime-spec seam (decision recorded, not wiring)**
+
+* Status: the open wave-2 item ("wire runtime specs into adapters and runtime verification", `docs/plans/2026-11-27-ecc-wave2.md`) is resolved as a recorded design decision: `external_agent.run_external_agent` stays the only consumer of `spec_for` (`src/agency/forge/external_agent.py:896`); `adapters.py`, `project_adapters.py` and `runtime_verify.py` are unchanged.
+* Why (evidence): `adapters.py`/`project_adapters.py` do dependency preparation only - their sole caller is `test_runner.py:390` (reuse `node_modules`), so a runtime start command there would make test execution start servers. `runtime_verify.verify_runtime` is the mechanism that runs an *injected* command and endpoints and must fail closed when either is missing; importing `spec_for` there would start a default server from a no-argument call. Its callers are the runner (resolves per-product defaults) and `forge verify` (`cli/main.py:1656`, explicit user values).
+* Recorded in code: the `adapters.py` and `runtime_verify.py` module docstrings state the decision (commit `2e7c879`).
+* Pinned by `tests/test_forge_ecc2_wiring.py`: a risky node job starts `NODE_SPEC` and adds `default_runtime_spec_applied`; explicit verify values win; an unsupported language leaves the runtime gate unstarted and fail-closed.
+* Verification: `pytest tests/ -k "ecc2 or runtime_verify or adapters"` -> 126 passed, 7882 deselected; Ruff check/format clean on the changed test; `mypy src/agency/forge` -> no issues in 94 files (mypy on the test file reports the pre-existing `import-untyped` because the package ships no `py.typed`).
+* Wave 3 stays UNVERIFIABLE: PR/CI history cannot be read from the tree, so no PR, CI or merge result is claimed.
 **2026-12-20 - Production §1A crash-lease recovery: verified implemented, wired and pinned**
 
 * Status: PASS for the local verification below; no production code changed (only a test and this entry). Release stays NO-GO pending the live owner gates. Revision: `pr-lease-recovery` worktree at `9e259cf` (same tree as `main`).
