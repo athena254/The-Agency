@@ -140,7 +140,9 @@ def run_pipeline(
         overall = "FAIL"
     if security.gate != "PASS":
         overall = "FAIL"
-    if tests is not None and tests.gate not in ("PASS", "SKIP"):
+    # A requested test run that was skipped is a skipped mandatory check:
+    # it never promotes. Only an executed PASS counts.
+    if tests is not None and tests.gate != "PASS":
         overall = "FAIL"
     if review is not None and review.gate != "PASS":
         overall = "FAIL"
