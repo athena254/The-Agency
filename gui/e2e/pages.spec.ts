@@ -51,7 +51,7 @@ test('Lattice shows real ballot governance; Forge is an owner workspace', async 
   await expect(
     page.getByText('Forge turns scoped work orders into tested code candidates for review.'),
   ).toBeVisible()
-  await expect(page.getByRole('list', { name: 'Forge flow' })).toContainText(/Human review/)
+  await expect(page.getByRole('list', { name: 'Forge factory stations' })).toContainText(/Review/)
   await expect(page.getByRole('button', { name: 'New work order' })).toBeVisible()
 
   const jobs = page.getByRole('region', { name: 'Forge jobs', exact: true })
@@ -72,6 +72,8 @@ test('Lattice shows real ballot governance; Forge is an owner workspace', async 
   }
 
   const intake = page.getByRole('region', { name: 'New work order' })
+  // R07: the work order form opens on request only.
+  await page.getByRole('button', { name: 'New work order' }).click()
   await expect(intake).toBeVisible()
   await expect(intake.getByText(/Code scope is either derived by the server or authorized/)).toBeVisible()
   await expect(intake.getByText(/this intake cannot supply\s+arbitrary repository or command text/)).toBeVisible()
