@@ -28,6 +28,7 @@ from agency.admission.budget import OwnerBudgetAdapter
 from agency.admission.models import OwnerTaskRequest, PilotError
 from agency.admission.service import OwnerPilotService
 from agency.admission.store import OwnerPilotStore
+from agency.agents.registry import AgentStatus
 from agency.api.auth import ROLE_SCOPES, Principal, TokenRegistry
 from agency.butler.service import ButlerService
 from agency.butler.threads import ThreadStore
@@ -1076,6 +1077,92 @@ def create_e2e_app() -> FastAPI:
         journey["skills_seeded"] = seeded
         return JSONResponse({"skills": seeded})
 
+    @app.post("/api/pilot/e2e/agents/seed")
+    async def e2e_agents_seed(request: Request) -> JSONResponse:
+        """Test-only: register a 306-identity directory fixture.
+
+        Exactly 306 real identities go into the kernel identity registry, with
+        runtime records for all but one. The rows deliberately keep distinct
+        states: one identity with no runtime record (Unknown), one with a stale
+        heartbeat, one revoked, and a final agent whose name and capability are
+        searchable from the far end of the list. Nothing here is a mock: the
+        directory reads the same registries the production observe endpoint
+        reads.
+        """
+        denied = journey_guard(request)
+        if denied is not None:
+            return denied
+        if journey.get("agents_seeded") is not None:
+            return JSONResponse(journey["agents_seeded"])
+        identity = orchestrator._identity_registry
+        runtime = orchestrator._runtime_registry
+        now = datetime.now(UTC)
+        capability_names = ("e2e-inspect", "e2e-plan", "e2e-review")
+        statuses = (AgentStatus.IDLE, AgentStatus.BUSY, AgentStatus.OFFLINE)
+        seeded = 0
+        for index in range(302):
+            agent = Agent(
+                id=f"e2e-dir-{index:04d}",
+                name=f"E2E Directory {index:04d}",
+                domain=("research", "engineering", "operations")[index % 3],
+                trust_level=TrustLevel.TRUSTED if index % 5 else TrustLevel.UNKNOWN,
+                capabilities=[
+                    Capability(
+                        name=capability_names[index % len(capability_names)],
+                        max_level=ActionClass.L0_OBSERVATION,
+                    )
+                ],
+            )
+            identity.register(agent)
+            record = runtime.register(agent)
+            record.status = statuses[index % len(statuses)]
+            if index % 4 == 0:
+                # Fresh runtime record, stale heartbeat: a stale snapshot.
+                record.last_heartbeat = now - timedelta(minutes=10)
+            seeded += 1
+
+        unknown = Agent(
+            id="e2e-dir-unknown",
+            name="E2E Directory Unknown",
+            domain="research",
+        )
+        identity.register(unknown)
+        seeded += 1
+
+        stale = Agent(id="e2e-dir-stale", name="E2E Directory Stale", domain="engineering")
+        identity.register(stale)
+        stale_record = runtime.register(stale)
+        stale_record.last_heartbeat = now - timedelta(minutes=10)
+        seeded += 1
+
+        revoked = Agent(id="e2e-dir-revoked", name="E2E Directory Revoked", domain="operations")
+        identity.register(revoked)
+        runtime.register(revoked)
+        identity.revoke(revoked.id)
+        seeded += 1
+
+        last = Agent(
+            id="e2e-dir-last",
+            name="Zeta Final Directory Agent",
+            domain="research",
+            capabilities=[
+                Capability(name="e2e-unique-capability", max_level=ActionClass.L0_OBSERVATION)
+            ],
+        )
+        identity.register(last)
+        runtime.register(last)
+        seeded += 1
+
+        payload = {
+            "seeded": seeded,
+            "unknown": unknown.id,
+            "stale": stale.id,
+            "revoked": revoked.id,
+            "last": last.id,
+        }
+        journey["agents_seeded"] = payload
+        return JSONResponse(payload)
+
     @app.post("/api/e2e/seed-forge-evidence")
     async def seed_forge_evidence(request: Request) -> JSONResponse:
         """Publish synthetic Forge receipts through the production stores.
@@ -1182,7 +1269,6 @@ def create_e2e_app() -> FastAPI:
                 "candidate_sha": candidate_sha,
             }
         )
-
 
     return app
 

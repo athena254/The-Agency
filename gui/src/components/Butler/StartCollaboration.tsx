@@ -1,7 +1,7 @@
 /* Bounded multi-agent run request for group threads (server-backed only). */
 
 import { useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Users } from 'lucide-react'
 import {
   availabilityReason,
@@ -9,7 +9,8 @@ import {
   startCollaborationRun,
   type RunSummary,
 } from '../../api/conversation'
-import { useCsrf } from '../../api/pilot'
+import { fetchCapabilities, useCsrf } from '../../api/pilot'
+import { capabilityState, type OwnerCapabilities } from '../../api/planning'
 import { useAuth } from '../../stores/auth'
 import { useModalDialog } from '../ui'
 import { scopeKey, useScope } from './queries'
@@ -34,6 +35,20 @@ export function StartCollaboration({
   const trigger = useRef<HTMLButtonElement>(null)
   const goalInput = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
+
+  // A group run is a real admission: offer it only when the owner pilot
+  // reports collaboration_runs. A missing flag is unavailable, not enabled.
+  const capabilities = useQuery({
+    queryKey: scopeKey(scope, 'pilot-capabilities'),
+    queryFn: () => fetchCapabilities(csrf) as Promise<OwnerCapabilities>,
+    enabled: Boolean(token && csrf),
+    staleTime: 60_000,
+  })
+  const runsCapability = capabilityState(
+    capabilities.data?.collaboration_runs,
+    'Collaboration runs are not reported by this owner pilot.',
+  )
+  const runsAvailable = runsCapability.status === 'Available'
 
   // Shared modal discipline: seed focus on the goal field, trap Tab, inert
   // the background, Escape cancels, focus returns to the trigger.
@@ -65,15 +80,37 @@ export function StartCollaboration({
 
   return (
     <div className="border-t border-line px-3 py-2">
-      <button
-        ref={trigger}
-        type="button"
-        className="mc-btn w-full justify-center"
-        onClick={() => setOpen(true)}
-        aria-expanded={open}
-      >
-        <Users size={13} aria-hidden="true" /> Start collaboration
-      </button>
+      {runsAvailable ? (
+        <button
+          ref={trigger}
+          type="button"
+          className="mc-btn w-full justify-center"
+          onClick={() => setOpen(true)}
+          aria-expanded={open}
+        >
+          <Users size={13} aria-hidden="true" /> Start collaboration
+        </button>
+      ) : capabilities.isPending ? (
+        <button
+          type="button"
+          className="mc-btn w-full justify-center"
+          disabled
+          aria-busy="true"
+        >
+          <Users size={13} aria-hidden="true" /> Checking collaboration availability…
+        </button>
+      ) : (
+        <div data-testid="collaboration-unavailable">
+          <p className="mc-caption">
+            Group collaboration runs: {runsCapability.status} — {runsCapability.reason}
+          </p>
+          {capabilities.isError ? (
+            <button type="button" className="mc-btn mt-1" onClick={() => void capabilities.refetch()}>
+              Retry availability
+            </button>
+          ) : null}
+        </div>
+      )}
       {result ? (
         <p className="mc-caption mt-1" role="status">
           Run {result.id} · {result.state}. Participant turns are recorded in the server run.
@@ -123,7 +160,9 @@ export function StartCollaboration({
                 </label>
               ))}
               <p className="mc-caption mt-1">
-                No duplicate participants: the server refuses repeated directed handoffs.
+                No duplicate participants: the server refuses repeated directed handoffs. The run
+                record names each requested specialist and the actual executor of every turn; an
+                available worker is never substituted silently.
               </p>
             </fieldset>
             {error ? (
