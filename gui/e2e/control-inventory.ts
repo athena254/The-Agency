@@ -117,7 +117,7 @@ function surface(entry: Omit<DataSurfaceEntry, 'disposition' | 'phase'> & {
 }
 
 const NAV_LABELS =
-  /^(Dashboard|Threads|Agents|Tasks|Calendar|Forge|Coding|IDE|Skills|Inventories|Memories|Evidence|Lattice|Observability|Settings)$/
+  /^(Dashboard|Threads|Agents|Tasks|Calendar|Calculator|Forge|Coding|IDE|Skills|Inventories|Memories|Evidence|Lattice|Observability|Settings)$/
 
 /*
   Named scenes are additional rendered states of a route, opened by URL after
@@ -431,6 +431,47 @@ export const CONTROL_INVENTORY: readonly ControlEntry[] = [
     disposition: 'unverified',
     evidence: 'supporting-screens.spec.ts',
     gap: 'no spec follows the lock notice link to Settings',
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* Calculator                                                        */
+  /* ---------------------------------------------------------------- */
+  control({ id: 'calculator-expression', route: 'calculator', role: 'textbox', name: /^Expression$/, evidence: 'calculator.spec.ts' }),
+  control({ id: 'calculator-submit', route: 'calculator', role: 'button', name: /^Calculate$/, evidence: 'calculator.spec.ts' }),
+  control({
+    id: 'calculator-start-thread',
+    route: 'calculator',
+    role: 'button',
+    name: /^Start a calculation conversation$/,
+    evidence: 'calculator.spec.ts',
+  }),
+  control({
+    id: 'calculator-thread',
+    route: 'calculator',
+    role: 'combobox',
+    name: /^Conversation$/,
+    evidence: 'calculator.spec.ts',
+    optional: true,
+    gap: 'renders only when the fixture already has a conversation; the inventory pair starts empty, and the calculator spec reaches it after starting one',
+  }),
+  control({
+    id: 'calculator-open-settings',
+    route: 'calculator',
+    role: 'link',
+    name: /^Open Settings$/,
+    disposition: 'unverified',
+    evidence: 'calculator.spec.ts',
+    gap: 'no spec follows the lock notice link to Settings',
+  }),
+  control({
+    id: 'calculator-threads-retry',
+    route: 'calculator',
+    role: 'button',
+    name: /^Retry$/,
+    disposition: 'unverified',
+    evidence: 'calculator.spec.ts',
+    optional: true,
+    gap: 'renders only while the conversation read has failed; the inventory fixture answers it',
   }),
 
   /* ---------------------------------------------------------------- */
@@ -882,6 +923,14 @@ export const DATA_SURFACES: readonly DataSurfaceEntry[] = [
   surface({ id: 'data-calendar-create', route: 'calendar', method: 'POST', resource: /^\/api\/pilot\/calendar\/events$/, phase: 'interaction', evidence: 'operate.spec.ts' }),
   surface({ id: 'data-calendar-update', route: 'calendar', method: 'PATCH', resource: /^\/api\/pilot\/calendar\/events\/[^/]+$/, phase: 'interaction', evidence: 'operate.spec.ts' }),
   surface({ id: 'data-calendar-delete', route: 'calendar', method: 'DELETE', resource: /^\/api\/pilot\/calendar\/events\/[^/]+$/, phase: 'interaction', evidence: 'operate.spec.ts' }),
+
+  /* ---------------------------------------------------------------- */
+  /* Calculator                                                        */
+  /* ---------------------------------------------------------------- */
+  surface({ id: 'data-calculator-threads', route: 'calculator', method: 'GET', resource: /^\/api\/pilot\/threads$/, evidence: 'calculator.spec.ts', cases: ['empty'] }),
+  surface({ id: 'data-calculator-thread-create', route: 'calculator', method: 'POST', resource: /^\/api\/pilot\/threads$/, phase: 'interaction', evidence: 'calculator.spec.ts' }),
+  surface({ id: 'data-calculator-task', route: 'calculator', method: 'GET', resource: /^\/api\/pilot\/tasks\/[^/]+$/, phase: 'interaction', evidence: 'calculator.spec.ts' }),
+  surface({ id: 'data-calculator-verification', route: 'calculator', method: 'GET', resource: /^\/api\/pilot\/tasks\/[^/]+\/verification$/, phase: 'interaction', evidence: 'calculator.spec.ts' }),
 
   /* ---------------------------------------------------------------- */
   /* Forge                                                             */
