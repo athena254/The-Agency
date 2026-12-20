@@ -1,16 +1,4 @@
 /*
-  Registry data (R11: Skills catalogue; R12 extends this file for Inventories).
-
-  Two layers, same file:
-  - The pure catalogue rules (src/lib/skillCatalogue.ts) run without a browser:
-    one row per version, case-insensitive name/ID search, status filtering, a
-    vanished status, and the filtered-vs-loaded count.
-  - The live journeys run against the dedicated registry-desktop /
-    registry-mobile server pair (playwright.config.ts). They assert the fresh
-    empty registry first, then seed real skill versions through the test-only
-    e2e endpoint, inspect them through the shared inspector, and prove the
-    refresh path is a read. Unavailable states are the real page branches fed
-    by an aborted or explicitly unavailable response.
   R12 - Inventory as a registry explorer (registry-data.spec.ts).
 
   The three registry endpoints are answered per test so each kind can carry a
@@ -33,102 +21,6 @@ import {
   skillKey,
   skillStatuses,
 } from '../src/lib/skillCatalogue.js'
-
-const OWNER_TOKEN = process.env.AGENCY_OWNER_TOKEN ?? 'e2e-owner-token'
-
-/* ------------------------------------------------------------------ */
-/* Catalogue rules: seeded states, no browser                          */
-/* ------------------------------------------------------------------ */
-
-interface SkillRow {
-  skill_id: string
-  version: string
-  name: string
-  status: string
-  description: string
-  permissions: string[]
-  provenance: string
-  event_count: number | null
-}
-
-function skill(over: Partial<SkillRow> & { skill_id: string; version: string }): SkillRow {
-  return {
-    name: `Skill ${over.skill_id}`,
-    description: '',
-    status: 'DRAFT',
-    permissions: [],
-    provenance: 'test manifest',
-    event_count: null,
-    ...over,
-  }
-}
-
-test.describe('skill catalogue rules', () => {
-  const rows = [
-    skill({ skill_id: 'b-skill', version: '1.0.0', name: 'Beta review', status: 'PUBLISHED' }),
-    skill({ skill_id: 'a-skill', version: '2.0.0', name: 'Alpha check', status: 'DRAFT' }),
-    skill({ skill_id: 'a-skill', version: '1.0.0', name: 'Alpha check', status: 'DRAFT' }),
-  ]
-
-  test('a row is one version, not one skill ID', () => {
-    expect(rows.map(skillKey)).toEqual(['b-skill@1.0.0', 'a-skill@2.0.0', 'a-skill@1.0.0'])
-    expect(new Set(rows.map(skillKey)).size).toBe(rows.length)
-  })
-
-  test('search matches name or ID, case-insensitively, ignoring surrounding space', () => {
-    expect(
-      filterSkills(rows, { term: ' alpha ', status: ALL_SKILL_STATUSES }).skills.map(skillKey),
-    ).toEqual(['a-skill@2.0.0', 'a-skill@1.0.0'])
-    expect(
-      filterSkills(rows, { term: 'B-SKILL', status: ALL_SKILL_STATUSES }).skills.map(skillKey),
-    ).toEqual(['b-skill@1.0.0'])
-    expect(matchesSkillTerm(rows[0], '')).toBe(true)
-  })
-
-  test('status combines with search, and a vanished status falls back to all', () => {
-    expect(filterSkills(rows, { term: '', status: 'PUBLISHED' }).skills.map(skillKey)).toEqual([
-      'b-skill@1.0.0',
-    ])
-    expect(filterSkills(rows, { term: 'alpha', status: 'PUBLISHED' }).skills).toEqual([])
-
-    const gone = filterSkills(rows, { term: '', status: 'RETIRED' })
-    expect(gone.status).toBe(ALL_SKILL_STATUSES)
-    expect(gone.skills).toHaveLength(rows.length)
-    expect(skillStatuses(rows)).toEqual(['DRAFT', 'PUBLISHED'])
-  })
-
-  test('the count compares filtered rows to the loaded window, never a total', () => {
-    expect(skillCountLabel(0, 0)).toBe('0 skills')
-    expect(skillCountLabel(1, 1)).toBe('1 skill')
-    expect(skillCountLabel(1, 3)).toBe('1 of 3 skills')
-  })
-})
-
-/* ------------------------------------------------------------------ */
-/* Live journeys (isolated server pair)                                */
-/* ------------------------------------------------------------------ */
-
-interface SeededSkill {
-  skill_id: string
-  version: string
-  name: string
-  description: string
-  status: string
-  permissions: string[]
-}
-
-interface SeedResponse {
-  skills: SeededSkill[]
-}
-
-function authHeaders(): Record<string, string> {
-  return { Authorization: `Bearer ${OWNER_TOKEN}` }
-}
-
-async function csrfToken(page: Page): Promise<string> {
-  const response = await page.request.get('/api/session')
-  expect(response.ok()).toBeTruthy()
-  return ((await response.json()) as { csrf_token: string }).csrf_token
 
 const OWNER_TOKEN = process.env.AGENCY_OWNER_TOKEN ?? 'e2e-owner-token'
 const PROMPT_BODY = 'PROMPT-BODY-MUST-NOT-LEAK'
@@ -222,6 +114,262 @@ async function signIn(page: Page): Promise<void> {
   await expectTokenAccepted(page)
 }
 
+async function openInventories(page: Page): Promise<void> {
+  const openNav = page.getByRole('button', { name: 'Open navigation' })
+  if (await openNav.isVisible()) await openNav.click()
+  await page.getByRole('link', { name: 'Inventories', exact: true }).click()
+  await expect(page).toHaveURL(/\/inventories$/)
+  await expect(page.getByRole('heading', { name: 'Inventories', level: 2 })).toBeVisible()
+}
+
+function tab(page: Page, name: string) {
+  return page.getByRole('tab', { name: new RegExp(`^${name}`) })
+}
+
+test('similar IDs stay distinct across the three registry kinds', async ({ page }) => {
+  await installInventoryRoutes(page, {})
+  await signIn(page)
+  await openInventories(page)
+
+  // Counts are per loaded source and never merged into one number.
+  await expect(page.getByTestId('inventory-count-blueprints')).toHaveText('2')
+  await expect(page.getByTestId('inventory-count-prompts')).toHaveText('1')
+  await expect(page.getByTestId('inventory-count-workflows')).toHaveText('2')
+
+  // Blueprints is the default tab: its own records (and only its versions).
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 1.0.0' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open blueprint-only version 1.2.0' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 2.0.0' })).toHaveCount(0)
+
+  await tab(page, 'Prompts').click()
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 2.0.0' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 1.0.0' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Open blueprint-only version 1.2.0' })).toHaveCount(0)
+  // The inspector repeats the selected response, not another kind's record.
+  await page.getByRole('button', { name: 'Open shared-entry version 2.0.0' }).click()
+  const inspector = page.getByTestId('inventory-inspector')
+  await expect(inspector).toContainText('Prompts')
+  await expect(inspector).toContainText('2.0.0')
+  await expect(inspector).not.toContainText('1.0.0')
+  await inspector.getByRole('button', { name: 'Close details' }).click()
+
+  await tab(page, 'Workflows').click()
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 3.0.0' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open workflow-only version 9.9.9' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 2.0.0' })).toHaveCount(0)
+})
+
+test('switching tabs mid-request keeps the selected response, never the late one', async ({ page }) => {
+  await installInventoryRoutes(page, { prompts: { delayMs: 2500 } })
+  await signIn(page)
+  await openInventories(page)
+
+  const promptsAnswered = page.waitForResponse((response) =>
+    response.url().includes('/api/pilot/inventories/prompts'),
+  )
+  await tab(page, 'Prompts').click()
+  await expect(page.getByText('Loading prompts…')).toBeVisible()
+
+  // Leave before Prompts answers: Workflows must render its own response.
+  await tab(page, 'Workflows').click()
+  await expect(page.getByRole('button', { name: 'Open workflow-only version 9.9.9' })).toBeVisible()
+
+  // The late Prompts answer may not replace the selected Workflows table.
+  await promptsAnswered
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 3.0.0' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 2.0.0' })).toHaveCount(0)
+
+  // Returning to Prompts shows exactly that response.
+  await tab(page, 'Prompts').click()
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 2.0.0' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 3.0.0' })).toHaveCount(0)
+})
+
+test('unavailable Blueprints sits beside working Workflows with plain copy and Retry', async ({ page }) => {
+  await installInventoryRoutes(page, { blueprints: { unavailableFirst: true } })
+  await signIn(page)
+  await openInventories(page)
+
+  const unavailable = page.getByTestId('inventory-unavailable-blueprints')
+  await expect(unavailable).toBeVisible()
+  await expect(unavailable).toContainText('Blueprints are not available to read right now.')
+  await expect(unavailable).toContainText('Start the pilot with its registries wired in')
+  await expect(unavailable.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+  // Raw service code hidden; an unavailable source has no count (never 0).
+  await expect(page.getByRole('main')).not.toContainText('blueprints_registry_unavailable')
+  await expect(page.getByTestId('inventory-count-blueprints')).toHaveCount(0)
+
+  // Workflows is a separate source and stays readable while Blueprints fails.
+  await expect(page.getByTestId('inventory-count-workflows')).toHaveText('2')
+  await tab(page, 'Workflows').click()
+  await expect(page.getByRole('button', { name: 'Open workflow-only version 9.9.9' })).toBeVisible()
+
+  // Retry is a real refresh of that one source; the second answer is usable.
+  await tab(page, 'Blueprints').click()
+  await unavailable.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 1.0.0' })).toBeVisible()
+  await expect(page.getByTestId('inventory-count-blueprints')).toHaveText('2')
+})
+
+test('closing the inspector returns to the same kind and search', async ({ page }) => {
+  await installInventoryRoutes(page, {})
+  await signIn(page)
+  await openInventories(page)
+
+  await tab(page, 'Workflows').click()
+  await page.getByTestId('inventory-search').fill('workflow-only')
+  const rowButton = page.getByRole('button', { name: 'Open workflow-only version 9.9.9' })
+  await expect(rowButton).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 3.0.0' })).toHaveCount(0)
+
+  await rowButton.click()
+  const inspector = page.getByTestId('inventory-inspector')
+  await expect(inspector).toBeVisible()
+  await inspector.getByRole('button', { name: 'Close details' }).click()
+  await expect(inspector).toHaveCount(0)
+
+  await expect(tab(page, 'Workflows')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('inventory-search')).toHaveValue('workflow-only')
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 3.0.0' })).toHaveCount(0)
+
+  // A search with no match is an honest empty state with a way back.
+  await page.getByTestId('inventory-search').fill('no-such-entry')
+  await expect(page.getByText('No workflows match this search')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear search', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Open shared-entry version 3.0.0' })).toBeVisible()
+})
+
+test('no prompt or workflow body is fetched, shown or exported', async ({ page }) => {
+  const requests: { url: string; method: string; body: string | null }[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('/api/pilot/inventories')) {
+      requests.push({ url: request.url(), method: request.method(), body: request.postData() })
+    }
+  })
+  const downloads: string[] = []
+  page.on('download', (download) => downloads.push(download.suggestedFilename()))
+
+  await installInventoryRoutes(page, {})
+  await signIn(page)
+  await openInventories(page)
+
+  for (const [name, marker] of [
+    ['Prompts', PROMPT_BODY],
+    ['Workflows', WORKFLOW_BODY],
+  ] as const) {
+    await tab(page, name).click()
+    await page.getByRole('button', { name: /^Open shared-entry/ }).first().click()
+    const inspector = page.getByTestId('inventory-inspector')
+    await expect(inspector).toBeVisible()
+    await inspector.locator('summary').click()
+    await expect(inspector).toContainText('Execution')
+    await expect(page.getByRole('main')).not.toContainText(marker)
+    await inspector.getByRole('button', { name: 'Close details' }).click()
+    await expect(inspector).toHaveCount(0)
+  }
+
+  // Only metadata GETs left the page: no body/definition read, no export.
+  expect(requests.length).toBeGreaterThan(0)
+  for (const request of requests) {
+    expect(request.method, `read ${request.url} must be a GET`).toBe('GET')
+    expect(request.body, `GET ${request.url} carries no request body`).toBeNull()
+    expect(request.url).not.toMatch(/body|definition|export|download/i)
+  }
+  expect(downloads).toEqual([])
+})
+
+/* ------------------------------------------------------------------ */
+/* Catalogue rules: seeded states, no browser                          */
+/* ------------------------------------------------------------------ */
+
+interface SkillRow {
+  skill_id: string
+  version: string
+  name: string
+  status: string
+  description: string
+  permissions: string[]
+  provenance: string
+  event_count: number | null
+}
+
+function skill(over: Partial<SkillRow> & { skill_id: string; version: string }): SkillRow {
+  return {
+    name: `Skill ${over.skill_id}`,
+    description: '',
+    status: 'DRAFT',
+    permissions: [],
+    provenance: 'test manifest',
+    event_count: null,
+    ...over,
+  }
+}
+
+test.describe('skill catalogue rules', () => {
+  const rows = [
+    skill({ skill_id: 'b-skill', version: '1.0.0', name: 'Beta review', status: 'PUBLISHED' }),
+    skill({ skill_id: 'a-skill', version: '2.0.0', name: 'Alpha check', status: 'DRAFT' }),
+    skill({ skill_id: 'a-skill', version: '1.0.0', name: 'Alpha check', status: 'DRAFT' }),
+  ]
+
+  test('a row is one version, not one skill ID', () => {
+    expect(rows.map(skillKey)).toEqual(['b-skill@1.0.0', 'a-skill@2.0.0', 'a-skill@1.0.0'])
+    expect(new Set(rows.map(skillKey)).size).toBe(rows.length)
+  })
+
+  test('search matches name or ID, case-insensitively, ignoring surrounding space', () => {
+    expect(
+      filterSkills(rows, { term: ' alpha ', status: ALL_SKILL_STATUSES }).skills.map(skillKey),
+    ).toEqual(['a-skill@2.0.0', 'a-skill@1.0.0'])
+    expect(
+      filterSkills(rows, { term: 'B-SKILL', status: ALL_SKILL_STATUSES }).skills.map(skillKey),
+    ).toEqual(['b-skill@1.0.0'])
+    expect(matchesSkillTerm(rows[0], '')).toBe(true)
+  })
+
+  test('status combines with search, and a vanished status falls back to all', () => {
+    expect(filterSkills(rows, { term: '', status: 'PUBLISHED' }).skills.map(skillKey)).toEqual([
+      'b-skill@1.0.0',
+    ])
+    expect(filterSkills(rows, { term: 'alpha', status: 'PUBLISHED' }).skills).toEqual([])
+
+    const gone = filterSkills(rows, { term: '', status: 'RETIRED' })
+    expect(gone.status).toBe(ALL_SKILL_STATUSES)
+    expect(gone.skills).toHaveLength(rows.length)
+    expect(skillStatuses(rows)).toEqual(['DRAFT', 'PUBLISHED'])
+  })
+
+  test('the count compares filtered rows to the loaded window, never a total', () => {
+    expect(skillCountLabel(0, 0)).toBe('0 skills')
+    expect(skillCountLabel(1, 1)).toBe('1 skill')
+    expect(skillCountLabel(1, 3)).toBe('1 of 3 skills')
+  })
+})
+
+
+interface SeededSkill {
+  skill_id: string
+  version: string
+  name: string
+  description: string
+  status: string
+  permissions: string[]
+}
+
+interface SeedResponse {
+  skills: SeededSkill[]
+}
+
+function authHeaders(): Record<string, string> {
+  return { Authorization: `Bearer ${OWNER_TOKEN}` }
+}
+
+async function csrfToken(page: Page): Promise<string> {
+  const response = await page.request.get('/api/session')
+  expect(response.ok()).toBeTruthy()
+  return ((await response.json()) as { csrf_token: string }).csrf_token
+}
+
 /** Register the real skill versions once per server; later calls are no-ops. */
 async function seedSkills(page: Page): Promise<SeededSkill[]> {
   const response = await page.request.post('/api/pilot/e2e/skills/seed', {
@@ -251,7 +399,6 @@ function rowButton(page: Page, entry: SeededSkill) {
     name: `Inspect ${entry.name}, ${entry.skill_id}@${entry.version}`,
   })
 }
-
 test('a fresh registry is honestly empty, then real seeded versions load', async ({ page }) => {
   await signIn(page)
   await openSkills(page)
@@ -423,166 +570,4 @@ test('refresh re-reads the registry and makes no write', async ({ page }) => {
     await page.request.get('/api/pilot/observe/skills', { headers: authHeaders() })
   ).json()
   expect(after).toEqual(before)
-async function openInventories(page: Page): Promise<void> {
-  const openNav = page.getByRole('button', { name: 'Open navigation' })
-  if (await openNav.isVisible()) await openNav.click()
-  await page.getByRole('link', { name: 'Inventories', exact: true }).click()
-  await expect(page).toHaveURL(/\/inventories$/)
-  await expect(page.getByRole('heading', { name: 'Inventories', level: 2 })).toBeVisible()
-}
-
-function tab(page: Page, name: string) {
-  return page.getByRole('tab', { name: new RegExp(`^${name}`) })
-}
-
-test('similar IDs stay distinct across the three registry kinds', async ({ page }) => {
-  await installInventoryRoutes(page, {})
-  await signIn(page)
-  await openInventories(page)
-
-  // Counts are per loaded source and never merged into one number.
-  await expect(page.getByTestId('inventory-count-blueprints')).toHaveText('2')
-  await expect(page.getByTestId('inventory-count-prompts')).toHaveText('1')
-  await expect(page.getByTestId('inventory-count-workflows')).toHaveText('2')
-
-  // Blueprints is the default tab: its own records (and only its versions).
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 1.0.0' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open blueprint-only version 1.2.0' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 2.0.0' })).toHaveCount(0)
-
-  await tab(page, 'Prompts').click()
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 2.0.0' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 1.0.0' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Open blueprint-only version 1.2.0' })).toHaveCount(0)
-  // The inspector repeats the selected response, not another kind's record.
-  await page.getByRole('button', { name: 'Open shared-entry version 2.0.0' }).click()
-  const inspector = page.getByTestId('inventory-inspector')
-  await expect(inspector).toContainText('Prompts')
-  await expect(inspector).toContainText('2.0.0')
-  await expect(inspector).not.toContainText('1.0.0')
-  await inspector.getByRole('button', { name: 'Close details' }).click()
-
-  await tab(page, 'Workflows').click()
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 3.0.0' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open workflow-only version 9.9.9' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 2.0.0' })).toHaveCount(0)
-})
-
-test('switching tabs mid-request keeps the selected response, never the late one', async ({ page }) => {
-  await installInventoryRoutes(page, { prompts: { delayMs: 2500 } })
-  await signIn(page)
-  await openInventories(page)
-
-  const promptsAnswered = page.waitForResponse((response) =>
-    response.url().includes('/api/pilot/inventories/prompts'),
-  )
-  await tab(page, 'Prompts').click()
-  await expect(page.getByText('Loading prompts…')).toBeVisible()
-
-  // Leave before Prompts answers: Workflows must render its own response.
-  await tab(page, 'Workflows').click()
-  await expect(page.getByRole('button', { name: 'Open workflow-only version 9.9.9' })).toBeVisible()
-
-  // The late Prompts answer may not replace the selected Workflows table.
-  await promptsAnswered
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 3.0.0' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 2.0.0' })).toHaveCount(0)
-
-  // Returning to Prompts shows exactly that response.
-  await tab(page, 'Prompts').click()
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 2.0.0' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 3.0.0' })).toHaveCount(0)
-})
-
-test('unavailable Blueprints sits beside working Workflows with plain copy and Retry', async ({ page }) => {
-  await installInventoryRoutes(page, { blueprints: { unavailableFirst: true } })
-  await signIn(page)
-  await openInventories(page)
-
-  const unavailable = page.getByTestId('inventory-unavailable-blueprints')
-  await expect(unavailable).toBeVisible()
-  await expect(unavailable).toContainText('Blueprints are not available to read right now.')
-  await expect(unavailable).toContainText('Start the pilot with its registries wired in')
-  await expect(unavailable.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
-  // Raw service code hidden; an unavailable source has no count (never 0).
-  await expect(page.getByRole('main')).not.toContainText('blueprints_registry_unavailable')
-  await expect(page.getByTestId('inventory-count-blueprints')).toHaveCount(0)
-
-  // Workflows is a separate source and stays readable while Blueprints fails.
-  await expect(page.getByTestId('inventory-count-workflows')).toHaveText('2')
-  await tab(page, 'Workflows').click()
-  await expect(page.getByRole('button', { name: 'Open workflow-only version 9.9.9' })).toBeVisible()
-
-  // Retry is a real refresh of that one source; the second answer is usable.
-  await tab(page, 'Blueprints').click()
-  await unavailable.getByRole('button', { name: 'Retry', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 1.0.0' })).toBeVisible()
-  await expect(page.getByTestId('inventory-count-blueprints')).toHaveText('2')
-})
-
-test('closing the inspector returns to the same kind and search', async ({ page }) => {
-  await installInventoryRoutes(page, {})
-  await signIn(page)
-  await openInventories(page)
-
-  await tab(page, 'Workflows').click()
-  await page.getByTestId('inventory-search').fill('workflow-only')
-  const rowButton = page.getByRole('button', { name: 'Open workflow-only version 9.9.9' })
-  await expect(rowButton).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 3.0.0' })).toHaveCount(0)
-
-  await rowButton.click()
-  const inspector = page.getByTestId('inventory-inspector')
-  await expect(inspector).toBeVisible()
-  await inspector.getByRole('button', { name: 'Close details' }).click()
-  await expect(inspector).toHaveCount(0)
-
-  await expect(tab(page, 'Workflows')).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByTestId('inventory-search')).toHaveValue('workflow-only')
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 3.0.0' })).toHaveCount(0)
-
-  // A search with no match is an honest empty state with a way back.
-  await page.getByTestId('inventory-search').fill('no-such-entry')
-  await expect(page.getByText('No workflows match this search')).toBeVisible()
-  await page.getByRole('button', { name: 'Clear search', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Open shared-entry version 3.0.0' })).toBeVisible()
-})
-
-test('no prompt or workflow body is fetched, shown or exported', async ({ page }) => {
-  const requests: { url: string; method: string; body: string | null }[] = []
-  page.on('request', (request) => {
-    if (request.url().includes('/api/pilot/inventories')) {
-      requests.push({ url: request.url(), method: request.method(), body: request.postData() })
-    }
-  })
-  const downloads: string[] = []
-  page.on('download', (download) => downloads.push(download.suggestedFilename()))
-
-  await installInventoryRoutes(page, {})
-  await signIn(page)
-  await openInventories(page)
-
-  for (const [name, marker] of [
-    ['Prompts', PROMPT_BODY],
-    ['Workflows', WORKFLOW_BODY],
-  ] as const) {
-    await tab(page, name).click()
-    await page.getByRole('button', { name: /^Open shared-entry/ }).first().click()
-    const inspector = page.getByTestId('inventory-inspector')
-    await expect(inspector).toBeVisible()
-    await inspector.locator('summary').click()
-    await expect(inspector).toContainText('Execution')
-    await expect(page.getByRole('main')).not.toContainText(marker)
-    await inspector.getByRole('button', { name: 'Close details' }).click()
-    await expect(inspector).toHaveCount(0)
-  }
-
-  // Only metadata GETs left the page: no body/definition read, no export.
-  expect(requests.length).toBeGreaterThan(0)
-  for (const request of requests) {
-    expect(request.method, `read ${request.url} must be a GET`).toBe('GET')
-    expect(request.body, `GET ${request.url} carries no request body`).toBeNull()
-    expect(request.url).not.toMatch(/body|definition|export|download/i)
-  }
-  expect(downloads).toEqual([])
 })
