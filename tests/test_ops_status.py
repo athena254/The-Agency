@@ -27,6 +27,7 @@ from typing import Self
 
 from agency.admission.store import OwnerPilotStore
 from agency.butler.threads import ThreadStore
+from agency.gateway.contract import GatewayStore
 from agency.ops.status import Options, alert_payload, collect_snapshot, send_alert
 from agency.ops.status import main as status_main
 from agency.ops.supervisor import (
@@ -663,3 +664,149 @@ def test_request_stop_creates_marker_idempotently(tmp_path: Path) -> None:
     second = request_stop(state)
     assert first == second == state / STOP_MARKER
     assert first.exists()
+
+
+# --------------------------------------------------------------------------- #
+# Settlement summary (read-only operator view over the real stores)
+# --------------------------------------------------------------------------- #
+
+
+def _make_gateway_db(path: Path) -> None:
+    store = GatewayStore(str(path))
+    store.close()
+
+
+def _insert_gateway_request(
+    gateway_db: Path,
+    *,
+    request_id: str,
+    state: str,
+    created_at: float,
+    task_id: str | None = None,
+) -> None:
+    stamp = _iso(created_at)
+    with closing(sqlite3.connect(str(gateway_db))) as conn:
+        conn.execute(
+            "INSERT INTO gateway_requests(request_id, fingerprint, owner_id, platform,"
+            " sender_id, conversation_id, thread_id, destination, state, task_id,"
+            " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                request_id,
+                "fp",
+                "owner",
+                "local",
+                "owner",
+                "conv",
+                "thread",
+                "dest",
+                state,
+                task_id,
+                stamp,
+                stamp,
+            ),
+        )
+        conn.commit()
+
+
+async def test_settlement_summary_reports_outstanding_uncertain_blocked_and_recent(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    await _make_pilot_db(data / "pilot.db")
+    await _make_quota_db(data / "quota.db")
+    _insert_pilot_request(data / "pilot.db", state="RUNNING", created_at=NOW - 300)
+    _insert_pilot_request(data / "pilot.db", state="ADMITTED", created_at=NOW - 60)
+    _insert_pilot_request(data / "pilot.db", state="UNCERTAIN", created_at=NOW - 600)
+    _insert_pilot_request(data / "pilot.db", state="COMPLETED", created_at=NOW - 900)
+    _make_gateway_db(data / "butler_gateway.db")
+    _insert_gateway_request(
+        data / "butler_gateway.db", request_id="g-run", state="running", created_at=NOW - 120
+    )
+    _insert_gateway_request(
+        data / "butler_gateway.db", request_id="g-blocked", state="blocked", created_at=NOW - 240
+    )
+    _insert_gateway_request(
+        data / "butler_gateway.db",
+        request_id="g-uncertain",
+        state="uncertain",
+        created_at=NOW - 360,
+    )
+    _insert_gateway_request(
+        data / "butler_gateway.db",
+        request_id="g-done",
+        state="completed",
+        created_at=NOW - 480,
+        task_id="task-9",
+    )
+
+    with StubServer() as stub:
+        snapshot = collect_snapshot(_options(stub, data), now=NOW)
+
+    check = next(c for c in snapshot.checks if c.name == "settlement")
+    assert check.status == "warning"
+    pilot = check.data["stores"]["pilot"]
+    assert pilot["available"] is True
+    assert pilot["outstanding"] == {"ADMITTED": 1, "RUNNING": 1}
+    assert pilot["outstanding_total"] == 2
+    assert pilot["uncertain"] == 1
+    assert pilot["blocked"] is None  # pilot_requests has no blocked state
+    assert [row["state"] for row in pilot["recent_settlements"]] == ["UNCERTAIN", "COMPLETED"]
+    assert pilot["oldest_outstanding_minutes"] == 5.0
+    gateway = check.data["stores"]["gateway"]
+    assert gateway["available"] is True
+    assert gateway["outstanding"] == {"running": 1}
+    assert gateway["uncertain"] == 1
+    assert gateway["blocked"] == 1
+    assert [row["request_id"] for row in gateway["recent_settlements"]] == [
+        "g-uncertain",
+        "g-done",
+    ]
+    assert gateway["recent_settlements"][1]["task_id"] == "task-9"
+    assert "2 outstanding" in check.detail
+    assert "1 blocked" in check.detail
+
+
+def test_settlement_unavailable_store_is_reported_not_zeroed(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "pilot.db").write_text("not a database", encoding="utf-8")
+
+    with StubServer() as stub:
+        snapshot = collect_snapshot(_options(stub, data), now=NOW)
+
+    check = next(c for c in snapshot.checks if c.name == "settlement")
+    assert check.status == "critical"
+    pilot = check.data["stores"]["pilot"]
+    assert pilot["available"] is False
+    assert "unreadable" in pilot["reason"]
+    assert pilot["outstanding"] is None
+    assert pilot["uncertain"] is None
+    gateway = check.data["stores"]["gateway"]
+    assert gateway["available"] is False
+    assert "missing" in gateway["reason"]
+    assert gateway["blocked"] is None
+    assert "unavailable" in check.detail
+
+
+async def test_settlement_empty_stores_are_honest_empty(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    await _make_pilot_db(data / "pilot.db")
+    await _make_quota_db(data / "quota.db")
+    _make_gateway_db(data / "butler_gateway.db")
+
+    with StubServer() as stub:
+        snapshot = collect_snapshot(_options(stub, data), now=NOW)
+
+    check = next(c for c in snapshot.checks if c.name == "settlement")
+    assert check.status == "ok"
+    for store in ("pilot", "gateway"):
+        source = check.data["stores"][store]
+        assert source["available"] is True
+        assert source["outstanding_total"] == 0
+        assert source["uncertain"] == 0
+        assert source["recent_settlements"] == []
+    assert check.data["stores"]["gateway"]["blocked"] == 0
+    assert "none outstanding" in check.detail
+    assert "no recent settlements" in check.detail

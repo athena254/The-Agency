@@ -304,6 +304,7 @@ Exit codes: `0` healthy, `1` warning, `2` critical.
 | `quota` | `<data-dir>/quota.db` (`requests`, `model_attempts`) | trailing 1h/24h counts; warning at 80 % of a cap, critical at 100 % |
 | `stuck` | `<data-dir>/pilot.db` (`pilot_requests`) | critical when an ADMITTED/RUNNING row is older than `--stuck-minutes` (default 15) |
 | `threads` | `<data-dir>/pilot.db` | informational thread/message/workspace counts |
+| `settlement` | `<data-dir>/pilot.db` (`pilot_requests`), `<data-dir>/butler_gateway.db` (`gateway_requests`) | read-only operator summary: outstanding work, uncertain outcomes, blocked items and the 5 most recent settlements per store. A missing/unreadable store is reported unavailable with its reason and contributes no zero counts. Critical when `pilot.db` is unavailable, warning when uncertain or blocked items exist, otherwise ok. |
 | `disk` | data dir drive (or cwd) | critical below `--min-free-gb` (default 1 GiB), warning below 2× |
 | `backup` | newest `manifest.json` under `--backup-dir` | warning past `--max-backup-age-hours` (default 24), critical at 2× or when no manifest exists |
 | `log` | `--log-file` (optional) | warning past `--max-log-age-minutes` (default 60), critical at 2× |
@@ -388,8 +389,10 @@ first (`.\scripts\start_stack.ps1 -Stop`) unless it is already down.
    service log for the bind/port/provider error; `stuck` critical → inspect
    `pilot_requests` state and the logs before touching rows; `quota`
    critical → confirm real use versus stuck RUNNING rows, and never delete
-   quota rows to "fix" it; `disk` critical → free space before retrying;
-   `backup` critical → take a fresh backup now (step 3).
+   quota rows to "fix" it; `settlement` critical/warning → read the named
+   store's outstanding/uncertain/blocked rows and reconcile them through the
+   supported lifecycle, never by editing rows; `disk` critical → free space
+   before retrying; `backup` critical → take a fresh backup now (step 3).
 3. **Take a consistent backup of current state** (stack stopped):
    `python scripts/backup_pilot_state.py --data-dir <data-dir> --out <new-backup-dir>`.
    A backup without `manifest.json` is not a backup.
