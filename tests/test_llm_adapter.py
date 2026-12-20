@@ -10,9 +10,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
 
-from agency.llm.adapter import LLMAdapter
+from agency.llm.adapter import LLMAdapter, _normalized_usage
 
 
 class _LogCapture:
@@ -88,3 +89,140 @@ async def test_unknown_provider_failure_re_raises_and_logs_class(
     assert "llm_error" in logged
     assert "ValueError" in logged
     assert all("error" not in kwargs for _, _, kwargs in logs.events)
+
+
+# --------------------------------------------------------------------------- #
+# Usage sink: provider-reported usage only, normalized, never invented
+# --------------------------------------------------------------------------- #
+
+
+def _openai_adapter() -> LLMAdapter:
+    return LLMAdapter(
+        provider="openai",
+        model="test-model",
+        api_key="test-key",
+        base_url="http://provider.test/v1",
+    )
+
+
+def _mock_http(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
+    real_client = httpx.AsyncClient
+
+    def client_factory(**kwargs: object) -> httpx.AsyncClient:
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+
+
+async def test_generate_reports_openai_usage_to_the_sink(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "pong"}}],
+                "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
+            },
+            request=request,
+        )
+
+    _mock_http(monkeypatch, handler)
+    seen: list[object] = []
+
+    text = await _openai_adapter().generate("ping", usage_sink=seen.append)
+
+    assert text == "pong"
+    assert seen == [{"prompt_tokens": 7, "completion_tokens": 3}]
+
+
+async def test_generate_reports_anthropic_usage_including_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "content": [{"text": "ok"}],
+                "usage": {
+                    "input_tokens": 5,
+                    "cache_creation_input_tokens": 2,
+                    "cache_read_input_tokens": 3,
+                    "output_tokens": 4,
+                },
+            },
+            request=request,
+        )
+
+    _mock_http(monkeypatch, handler)
+    seen: list[object] = []
+    adapter = LLMAdapter(provider="anthropic", model="test-model", api_key="test-key")
+
+    assert await adapter.generate("ping", usage_sink=seen.append) == "ok"
+    assert seen == [{"prompt_tokens": 10, "completion_tokens": 4}]
+
+
+async def test_generate_reports_google_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [{"content": {"parts": [{"text": "ok"}]}}],
+                "usageMetadata": {
+                    "promptTokenCount": 6,
+                    "candidatesTokenCount": 2,
+                    "totalTokenCount": 8,
+                },
+            },
+            request=request,
+        )
+
+    _mock_http(monkeypatch, handler)
+    seen: list[object] = []
+    adapter = LLMAdapter(provider="google", model="test-model", api_key="test-key")
+
+    assert await adapter.generate("ping", usage_sink=seen.append) == "ok"
+    assert seen == [{"prompt_tokens": 6, "completion_tokens": 2}]
+
+
+async def test_generate_reports_ollama_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"response": "ok", "prompt_eval_count": 5, "eval_count": 2},
+            request=request,
+        )
+
+    _mock_http(monkeypatch, handler)
+    seen: list[object] = []
+    adapter = LLMAdapter(provider="ollama", model="test-model")
+
+    assert await adapter.generate("ping", usage_sink=seen.append) == "ok"
+    assert seen == [{"prompt_tokens": 5, "completion_tokens": 2}]
+
+
+async def test_generate_never_calls_the_sink_when_usage_is_unreported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "ok"}}]}, request=request
+        )
+
+    _mock_http(monkeypatch, handler)
+    seen: list[object] = []
+
+    await _openai_adapter().generate("ping", usage_sink=seen.append)
+
+    assert seen == []  # no fabricated zero
+
+
+def test_normalized_usage_keeps_only_reported_parts() -> None:
+    assert _normalized_usage({"prompt_tokens": 3, "completion_tokens": 0}) == {
+        "prompt_tokens": 3,
+        "completion_tokens": 0,
+    }
+    assert _normalized_usage({"output_tokens": 4}) == {"completion_tokens": 4}
+    assert _normalized_usage({"prompt_tokens": "3", "completion_tokens": True}) is None
+    assert _normalized_usage({}) is None
+    assert _normalized_usage(None) is None

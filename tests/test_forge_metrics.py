@@ -9,7 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from agency.cli.main import app
-from agency.forge.external_agent import ExternalAgentReport, TokenUsage
+from agency.forge.external_agent import ExternalAgentReport, TokenUsage, parse_token_usage
 from agency.forge.inspection import InspectionReport
 from agency.forge.metrics import compute_metrics, format_metrics
 from agency.forge.orchestration import BlacksmithOps, JobState
@@ -162,6 +162,30 @@ def test_compute_metrics_aggregates_reported_usage_and_cost(tmp_path) -> None:
     text = format_metrics(metrics)
     assert "tokens: 150" in text
     assert "$0.2500" in text
+
+
+def test_metrics_count_usage_produced_by_the_output_seam(tmp_path) -> None:
+    """Usage parsed from worker output is what the metrics aggregate."""
+    usage = parse_token_usage(
+        '{"type":"step_finish","part":{"cost":0.4,'
+        '"tokens":{"input":12,"output":3,"reasoning":0,"cache":{"read":0,"write":0}}}}'
+    )
+    assert usage is not None
+    db = str(tmp_path / "jobs.db")
+    ops = BlacksmithOps(db, runner=lambda *a, **k: _report(token_usage=usage))
+    try:
+        ops.submit("metered", "task", FAKE_REPO)
+        ops.dispatch_next()
+    finally:
+        ops.close()
+
+    metrics = compute_metrics(db)
+
+    assert metrics.total_tokens == 15
+    assert metrics.cost_usd == pytest.approx(0.4)
+    assert metrics.cost_metered is True
+    assert "token_usage_partial" not in metrics.caveats
+    assert "tokens: 15" in format_metrics(metrics)
 
 
 def test_metrics_json_is_accepted_by_the_slo_evaluator_unmetered(tmp_path) -> None:

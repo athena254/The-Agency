@@ -29,6 +29,7 @@ Reliability hardening (Windows + CI):
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shlex
@@ -92,6 +93,10 @@ logger = structlog.get_logger(__name__)
 MAX_STDIO_CHARS = 4000
 MAX_FAILURE_DETAIL_CHARS = 500
 MAX_CHANGED_PATHS = 256
+MAX_REPORTED_TOKENS = 2**31 - 1
+"""Upper bound for a believable reported count; larger numbers are ignored, not clamped."""
+
+_MAX_USAGE_LINE_CHARS = 1_048_576
 
 DEFAULT_BRANCH = "forge-external-agent"
 DEFAULT_TIMEOUT_S = 600
@@ -346,6 +351,149 @@ def _decode_stream(value: bytes | bytearray | str | None) -> str:
     if isinstance(value, (bytes, bytearray)):
         return bytes(value).decode("utf-8", errors="replace")
     return str(value)
+
+
+_PROMPT_KEYS = (
+    "prompt_tokens",
+    "input_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+)
+_COMPLETION_KEYS = ("completion_tokens", "output_tokens")
+_COST_KEYS = ("cost_usd", "total_cost_usd", "cost")
+
+
+def _reported_tokens(value: object) -> int | None:
+    """A token count as the CLI reported it; bools, negatives and absurd values do not count."""
+    if type(value) is int and 0 <= value <= MAX_REPORTED_TOKENS:
+        return value
+    return None
+
+
+def _reported_cost(value: object) -> float | None:
+    """A price as the CLI reported it; only finite non-negative numbers count."""
+    if type(value) is int or type(value) is float:
+        cost = float(value)
+        if math.isfinite(cost) and cost >= 0:
+            return cost
+    return None
+
+
+def _count_parts(holder: dict[str, Any], keys: tuple[str, ...]) -> tuple[int, bool]:
+    """Sum the reported counts among *keys*, and whether any was reported at all."""
+    values = [_reported_tokens(holder.get(key)) for key in keys]
+    return sum(value for value in values if value is not None), any(
+        value is not None for value in values
+    )
+
+
+def _cost_from(*holders: dict[str, Any]) -> float | None:
+    """The first reported price across *holders*; absent stays None."""
+    for holder in holders:
+        for key in _COST_KEYS:
+            cost = _reported_cost(holder.get(key))
+            if cost is not None:
+                return cost
+    return None
+
+
+def _usage_parts(usage: dict[str, Any]) -> tuple[int, int] | None:
+    """Prompt/completion counts from a flat usage object, or None when nothing was reported."""
+    prompt, prompt_reported = _count_parts(usage, _PROMPT_KEYS)
+    completion, completion_reported = _count_parts(usage, _COMPLETION_KEYS)
+    if not (prompt_reported or completion_reported):
+        return None
+    return prompt, completion
+
+
+def _opencode_parts(tokens: dict[str, Any], cost: object) -> tuple[int, int, float | None] | None:
+    """opencode's tokens shape: input/cache are prompt-side, output/reasoning completion-side."""
+    prompt, prompt_reported = _count_parts(tokens, ("input",))
+    cache = tokens.get("cache")
+    cache_read, cache_read_reported = (
+        _count_parts(cache, ("read",)) if isinstance(cache, dict) else (0, False)
+    )
+    cache_write, cache_write_reported = (
+        _count_parts(cache, ("write",)) if isinstance(cache, dict) else (0, False)
+    )
+    completion, completion_reported = _count_parts(tokens, ("output", "reasoning"))
+    if not (prompt_reported or cache_read_reported or cache_write_reported or completion_reported):
+        return None
+    return prompt + cache_read + cache_write, completion, _reported_cost(cost)
+
+
+def _usage_record(obj: dict[str, Any]) -> tuple[int, int, float | None] | None:
+    """One usage record from a JSON object; the first recognized shape wins.
+
+    Recognized shapes (one record per line, so nothing is counted twice):
+    opencode step events (``part.tokens`` + ``part.cost``), flat ``usage``
+    objects (OpenAI-compatible, Claude result, Codex turn), and an explicit
+    ``token_usage`` object.
+    """
+    candidates = [obj]
+    part = obj.get("part")
+    if isinstance(part, dict):
+        candidates.insert(0, part)
+    for candidate in candidates:
+        tokens = candidate.get("tokens")
+        if isinstance(tokens, dict):
+            record = _opencode_parts(tokens, candidate.get("cost"))
+            if record is not None:
+                return record
+    for candidate in candidates:
+        usage = candidate.get("usage")
+        if isinstance(usage, dict):
+            parts = _usage_parts(usage)
+            if parts is not None:
+                return parts[0], parts[1], _cost_from(candidate, usage)
+    direct = obj.get("token_usage")
+    if isinstance(direct, dict):
+        parts = _usage_parts(direct)
+        if parts is not None:
+            return parts[0], parts[1], _cost_from(obj, direct)
+    return None
+
+
+def parse_token_usage(text: str) -> TokenUsage | None:
+    """Sum the token usage a CLI actually reported in its JSON output.
+
+    Tolerant by design: only a line that is one JSON object with a recognized
+    usage shape counts; malformed, hostile or unrelated lines are skipped and
+    never raise. Absent usage stays ``None`` - never a zero. Call this on the
+    full captured stream, before the report's bounded copy truncates it.
+    """
+    prompt = completion = 0
+    cost = 0.0
+    cost_reported = False
+    reported = False
+    for line in (text or "").splitlines():
+        if len(line) > _MAX_USAGE_LINE_CHARS:
+            continue
+        stripped = line.strip()
+        if not stripped.startswith("{"):
+            continue
+        try:
+            obj = json.loads(stripped)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        record = _usage_record(obj)
+        if record is None:
+            continue
+        prompt += record[0]
+        completion += record[1]
+        if record[2] is not None:
+            cost += record[2]
+            cost_reported = True
+        reported = True
+    if not reported:
+        return None
+    return TokenUsage(
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        cost_usd=cost if cost_reported and math.isfinite(cost) else None,
+    )
 
 
 def _is_windows() -> bool:
@@ -795,6 +943,8 @@ def run_external_agent(
         exit_code, stdout, stderr = _run_agent(
             cmd_list, str(worktree_path), timeout_s, env=child_env
         )
+        # Meter the full captured stream; the report keeps only a bounded copy.
+        token_usage = parse_token_usage(stdout) or parse_token_usage(stderr)
         violations = isolation_violations(real_repo, before_snapshot)
         changed = _changed_paths(worktree_path, base_commit)
         plan_report = (
@@ -1149,6 +1299,7 @@ def run_external_agent(
             stdout=_truncate(stdout),
             stderr=_truncate(stderr),
             failure_detail=failure_detail,
+            token_usage=token_usage,
             inspection=inspection,
             security=security,
             tests=tests,
@@ -1215,6 +1366,7 @@ __all__ = [
     "TokenUsage",
     "emit_report_json",
     "external",
+    "parse_token_usage",
     "render_report_json",
     "run_agent",
     "run_external_agent",

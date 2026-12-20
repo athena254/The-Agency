@@ -16,8 +16,10 @@ prose is ever persisted (test-enforced invariant).
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
-from collections.abc import Iterator
+import math
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,7 +32,12 @@ from agency.forge.apprentice_policy import DEFAULT_TOOL_BUDGET_CAP, ToolBudgetMe
 from agency.forge.apprentice_policy import tool_budget as _policy_tool_budget
 from agency.forge.checkpoints import CheckpointStore, digest_matches
 from agency.forge.coding_agent import MAX_EDITS, run_coding_agent
-from agency.forge.external_agent import ExternalAgentReport, _failure_detail
+from agency.forge.external_agent import (
+    MAX_REPORTED_TOKENS,
+    ExternalAgentReport,
+    TokenUsage,
+    _failure_detail,
+)
 from agency.forge.inspection import MAX_FILE_BYTES, MAX_FILES, InspectionReport, inspect_changes
 from agency.forge.pipeline import CAVEATS as _PIPELINE_CAVEATS
 from agency.forge.promotion_ledger import PromotionLedger
@@ -468,16 +475,83 @@ def _budget_detail(meter: ToolBudgetMeter) -> str:
     )
 
 
-def _generate(llm: Any, prompt: str) -> str:
+class _UsageMeter:
+    """Accumulates only the usage the LLM actually reported.
+
+    Absent usage stays ``None`` on the report - never an invented zero. Bools,
+    negatives and out-of-range numbers are not counts and are ignored; cost is
+    carried only when a price was reported alongside a token count.
+    """
+
+    def __init__(self) -> None:
+        self._prompt = 0
+        self._completion = 0
+        self._cost = 0.0
+        self._cost_reported = False
+        self._tokens_reported = False
+
+    @staticmethod
+    def _count(value: object) -> int | None:
+        if type(value) is int and 0 <= value <= MAX_REPORTED_TOKENS:
+            return value
+        return None
+
+    def record(self, usage: object) -> None:
+        """Sink for one call's reported usage; malformed payloads are ignored."""
+        if not isinstance(usage, dict):
+            return
+        prompt = self._count(usage.get("prompt_tokens"))
+        if prompt is not None:
+            self._prompt += prompt
+            self._tokens_reported = True
+        completion = self._count(usage.get("completion_tokens"))
+        if completion is not None:
+            self._completion += completion
+            self._tokens_reported = True
+        cost = usage.get("cost_usd")
+        if type(cost) is int or type(cost) is float:
+            price = float(cost)
+            if math.isfinite(price) and price >= 0:
+                self._cost += price
+                self._cost_reported = True
+
+    def usage(self) -> TokenUsage | None:
+        if not self._tokens_reported:
+            return None
+        return TokenUsage(
+            prompt_tokens=self._prompt,
+            completion_tokens=self._completion,
+            cost_usd=self._cost if self._cost_reported else None,
+        )
+
+
+def _accepts_usage_sink(llm: Any) -> bool:
+    """Whether this LLM's ``generate`` declares the ``usage_sink`` keyword."""
+    try:
+        parameters = inspect.signature(llm.generate).parameters
+    except (TypeError, ValueError):
+        return False
+    return "usage_sink" in parameters
+
+
+def _generate(llm: Any, prompt: str, *, usage_sink: Callable[[object], None] | None = None) -> str:
     """Bridge the async LLM adapter from sync code (reviewer's pattern)."""
+
+    async def _call() -> str:
+        if usage_sink is not None and _accepts_usage_sink(llm):
+            reply: str = await llm.generate(prompt, usage_sink=usage_sink)
+            return reply
+        result: str = await llm.generate(prompt)
+        return result
+
     reply: str
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        reply = asyncio.run(llm.generate(prompt))
+        reply = asyncio.run(_call())
     else:
         with ThreadPoolExecutor(max_workers=1) as executor:
-            reply = executor.submit(lambda: asyncio.run(llm.generate(prompt))).result()
+            reply = executor.submit(lambda: asyncio.run(_call())).result()
     return reply
 
 
@@ -709,6 +783,7 @@ def run_apprentice(
     model_name = ""
     provider_name = ""
     meter = _budget_meter(tool_budget)
+    usage = _UsageMeter()
 
     def _fail(detail: str, *, review: ReviewReport | None = None) -> ExternalAgentReport:
         inspection, security = _empty_reports(real_repo)
@@ -731,6 +806,7 @@ def run_apprentice(
             exit_code=1,
             changed_paths=(),
             failure_detail=detail[:500],
+            token_usage=usage.usage(),
             effective_tool_budget=meter.limit,
             inspection=inspection,
             security=security,
@@ -787,7 +863,7 @@ def run_apprentice(
             if not meter.acquire():
                 return _fail(f"{path}: {_budget_detail(meter)}")
             try:
-                response = _generate(llm, prompt)
+                response = _generate(llm, prompt, usage_sink=usage.record)
                 last_error = None
             except Exception as exc:  # noqa: BLE001 - provider bursts fail honestly
                 last_error = f"LLM call failed: {type(exc).__name__}"
@@ -866,6 +942,7 @@ def run_apprentice(
             exit_code=1,
             changed_paths=applied_paths,
             failure_detail=_failure_detail(detail, "", limit=500) or detail[:500],
+            token_usage=usage.usage(),
             effective_tool_budget=meter.limit,
             inspection=inspection,
             security=security,
@@ -923,6 +1000,7 @@ def run_apprentice(
         exit_code=0 if overall == "PASS" else 1,
         changed_paths=applied_paths,
         failure_detail=review_note,
+        token_usage=usage.usage(),
         effective_tool_budget=meter.limit,
         inspection=coding.inspection,
         security=coding.security,
@@ -1006,6 +1084,7 @@ def run_apprentice_edit(
     model_name = ""
     provider_name = ""
     meter = _budget_meter(tool_budget)
+    usage = _UsageMeter()
 
     def _fail(detail: str) -> ExternalAgentReport:
         inspection, security = _empty_reports(real_repo)
@@ -1024,6 +1103,7 @@ def run_apprentice_edit(
             exit_code=1,
             changed_paths=(),
             failure_detail=detail[:500],
+            token_usage=usage.usage(),
             effective_tool_budget=meter.limit,
             inspection=inspection,
             security=security,
@@ -1080,7 +1160,7 @@ def run_apprentice_edit(
             )
             return None
         try:
-            reply = _generate(llm, prompt)
+            reply = _generate(llm, prompt, usage_sink=usage.record)
         except Exception as exc:  # noqa: BLE001 - provider bursts fail honestly
             last_error = f"LLM call failed: {type(exc).__name__}"
             logger.warning("forge.apprentice_edit_call_failed", error_class=type(exc).__name__)
@@ -1200,6 +1280,7 @@ def run_apprentice_edit(
             exit_code=1,
             changed_paths=applied_paths,
             failure_detail=_failure_detail(detail, "", limit=500) or detail[:500],
+            token_usage=usage.usage(),
             effective_tool_budget=meter.limit,
             inspection=inspection,
             security=security,
@@ -1255,6 +1336,7 @@ def run_apprentice_edit(
         exit_code=0 if overall == "PASS" else 1,
         changed_paths=applied_paths,
         failure_detail=review_note,
+        token_usage=usage.usage(),
         effective_tool_budget=meter.limit,
         inspection=coding.inspection,
         security=coding.security,
