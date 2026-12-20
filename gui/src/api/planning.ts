@@ -287,6 +287,8 @@ export interface BoardCard {
   threadId: string | null
   jobId: string | null
   evidenceId: string | null
+  /** Server-authorized related record, when the planning item supplied one. */
+  related: { kind: PlanningResourceKind; id: string } | null
   source: 'execution' | 'planning'
 }
 
@@ -323,8 +325,10 @@ export function executionGroup(
   else if (state === 'RUNNING' || observedState === 'running') group = 'running'
   else if (['UNCERTAIN', 'DENIED'].includes(state) || ['blocked', 'uncertain'].includes(observedState))
     group = 'attention'
+  // A server-settled cancellation is Stopped, not a live Stop request.
+  else if (state === 'CANCELLED') group = 'stopped'
   else if (state === 'COMPLETED' || observedState === 'completed') group = 'completed'
-  else if (['FAILED', 'CANCELLED', 'REJECTED'].includes(state)) group = 'closed'
+  else if (['FAILED', 'REJECTED'].includes(state)) group = 'closed'
   return {
     id: task.task_id,
     title: observed?.title || task.request_id,
@@ -345,6 +349,7 @@ export function executionGroup(
     threadId: task.thread_id,
     jobId: null,
     evidenceId: null,
+    related: null,
     source: 'execution',
   }
 }
@@ -369,6 +374,7 @@ export function planningCard(item: PlanningItem): BoardCard {
     threadId: item.related_resource?.kind === 'thread' ? item.related_resource.id : null,
     jobId: item.related_resource?.kind === 'forge_job' ? item.related_resource.id : null,
     evidenceId: null,
+    related: item.related_resource ?? null,
     source: 'planning',
   }
 }

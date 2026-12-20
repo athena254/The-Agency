@@ -22,6 +22,32 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 * Real bugs fixed by the fleet: a tampered capability bundle could be read back under an old approval (cap53); `POST /v1/forge/drafts` was not organization-scoped (f09).
 
 
+**2026-12-20 - Flash UI R06: Tasks as a Jira-inspired board - local PASS**
+
+* Status: PASS for the local task matrix; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r06` plus this working tree.
+* Changed paths: `gui/src/routes/Tasks.tsx`, `gui/src/api/planning.ts`, `gui/e2e/tasks-board.spec.ts` (new), `gui/playwright.config.ts`, `gui/e2e/{control-contracts.md,fixtures.md,ux-a11y.spec.ts}`, rebuilt `src/agency/prototype/static/mission-control`, `gaps.md`.
+* What landed:
+  * `routes/Tasks.tsx`: Execution, Planning and Incoming stay distinct data scopes; Board/List is a separate presentation toggle and the last authorized scope/layout is remembered in `sessionStorage` (never data or the bearer). One search plus a Filters drawer with removable applied chips (status stays a first-class selector); filters live in the URL, so closing the inspector or using Back keeps them. Group counts and a `Showing N of M loaded` line describe the loaded window, never a server total; planning pages accumulate (`useInfiniteQuery`) and a `Load more` action appears only while the server reports more.
+  * Planning cards show the human title, priority, planned agent, due date with the display timezone, and the server-authorized related source. Only planning cards are draggable, and drag uses the same `applyMove` PATCH as Move to with the last observed `version`. Execution cards have no drag and no Move control; `Stop requested` (worker not settled) and `Stopped` (server-settled CANCELLED) are separate columns. Phones get the list, the status selector, section counts and an explicit per-item Move select.
+  * A 409 planning conflict restores the server position by refetching, explains the server status/version, and preserves the rejected move for review. Applying it again is an explicit overwrite after review; nothing is retried automatically.
+  * Selection uses the shared workspace `Inspector` (heading focus, Escape, nested-modal guard, focus restoration) instead of a page-local aside.
+  * `api/planning.ts`: `BoardCard.related` carries `related_resource`; a settled `CANCELLED` maps to `stopped`.
+  * `e2e/tasks-board.spec.ts` runs on a dedicated `tasks-desktop`/`tasks-mobile` server pair (the window journey seeds 101 real planning records) and covers: two similarly titled items where only the second moves by ID; reload plus deep-link readback; a second editor winning the version race with no overwrite; search by ID; zero results; clear filters; Back; chip removal; remembered scope/layout; planning-only drag; phone Move; non-draggable execution cards; the distinct stop columns; Incoming's honest empty state; and loaded-window counts before/after loading the next page.
+  * Two real defects were found and fixed by the new journey: Tasks and Dashboard shared one `planning-items` cache key with incompatible data shapes (plain list vs InfiniteData), which crashed Tasks on return navigation; and the `agent` filter parameter collided with the selection registry's record parameter (the "this link cannot open" inspector covered the page), so the filter is now `assignee`.
+* Verification (commands from `gui/`; `gui/node_modules` was a junction to the main checkout and was removed afterwards; `AGENCY_PYTHON` pinned to the main checkout venv):
+  * `npm.cmd exec -- tsc -b` -> pass.
+  * `npm.cmd run lint` -> 0 errors; pre-existing warnings only (none from the changed files).
+  * `npm.cmd run build` -> pass; rebuilt the served bundle.
+  * `npm.cmd run test:e2e -- --workers=2 tasks-board.spec.ts` -> **16 passed, 2 skipped, 0 failed** (the skips are drag on the mobile project and the phone-only journey on the desktop project).
+  * `npm.cmd run test:e2e -- --workers=2 operate.spec.ts -g "Board and List|planning Move to|task opens in the URL|axe: shell"` -> **14 passed** (includes the /tasks axe sweep at 1440/1024/390/320 on both projects).
+  * `npm.cmd run test:e2e -- --workers=2 unified-navigation.spec.ts` -> **22 passed**.
+  * `npm.cmd run test:e2e -- --workers=2 ux-a11y.spec.ts unified-core.spec.ts dashboard-hero.spec.ts -g "terminal cancelled|durable thread and task|work in progress follows"` -> **6 passed**.
+* Screenshots: none captured (no visual baseline was requested for this task; the axe sweep and assertions are the evidence).
+* Remaining / unresolved: no e2e fixture creates an Incoming (agent-intake) request because the machine API needs a provisioned connection identity, so only its empty state is covered; the authorized decision journey keeps its pre-existing API tests. Drag is proven by dispatched HTML5 events, not a physical mouse/touch gesture (phones use Move). The remembered scope/layout is session-scoped and shared by any owner using the same browser session. The live worker transition from Stop requested to Stopped is not reachable in the admitted-task fixture; the two columns are verified structurally. The environment needed cleanup first: the initial full-file runs failed at sign-in under resource exhaustion (90 orphaned e2e servers and ~100 MB free disk), and passed unchanged after cleanup.
+* Next task: R07 - Forge as the software factory.
+
+
+
 **2026-12-20 - Flash UI R04: Dashboard as hero - local PASS**
 
 * Status: PASS for the local dashboard matrix; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r04` from `mc-r03` (`17d6dc3`) plus this working tree.

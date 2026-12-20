@@ -131,9 +131,10 @@ test('a terminal cancelled task does not claim Stop requested', async ({ page })
   await expect(card.getByText('Stop requested', { exact: true })).toHaveCount(0)
   await expect(detail.getByText('Stop requested', { exact: true })).toHaveCount(0)
 
-  // Shared drawer discipline (useModalDialog): focus lands on the drawer
-  // heading on open, Escape closes it, and focus returns to the card.
-  await expect(detail.locator('h3')).toBeFocused()
+  // Shared drawer discipline (useModalDialog via the workspace Inspector):
+  // focus lands on the drawer heading on open, Escape closes it, and focus
+  // returns to the card.
+  await expect(detail.locator('h2')).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(detail).toBeHidden()
   await expect(card).toBeFocused()
