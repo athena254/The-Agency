@@ -3,6 +3,25 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
+**2026-12-20 - Flash UI U09: Build, review and delivery - local PASS (reduced-config E2E)**
+
+* Status: PASS for the local build matrix (8/8 E2E across desktop and mobile on an equivalent two-server config); the checked-in full-config command is memory-blocked on this shared host. Release stays NO-GO (unrelated live owner gates). Revision: worktree `mc-u09` on branch `mc-u09` at `346f99d` plus this working tree.
+* Changed paths: `gui/e2e/unified-build.spec.ts` (new), `gaps.md`. No production code changed: the U09 surfaces (`Forge.tsx`, `Coding.tsx`, `Ide.tsx`, `forgeRecords.ts`, `pilot.ts`) already implement the plan's rules from the merged R07-R09 work, and the new acceptance spec verifies them instead of restating them.
+* What landed:
+  * Stable IDs: a Forge job opens from `/forge?job=<id>` after one unlock; a well-formed unknown ID is "Job unavailable (404)" and never selects the known job; Back restores the exact record; a `?task=` link is explained as belonging to Tasks and a 201-character ID as "does not name a valid record".
+  * PASS is not a release: with real seeded inspection evidence (`POST /api/e2e/seed-forge-evidence`) Verify reads "Not run" with `Passed 1` / `Not run 3` (tests, review and holdout were never run) and never `Passed 4`; Review and Delivery stay separate Unavailable records (`approval_service_absent`, `delivery_service_absent`); no released/shipped/delivered badge and no approve/ship/merge/release/deploy/terminal action exists; the evidence link carries both evidence and job IDs under the `/mission-control` basename.
+  * Cross-job isolation: while A is claimed, B is opened first and shows none of A's title, candidate SHA or checks; a denied approval read (controlled 403) renders the status reason and no dash rows.
+  * Queue-wide dispatch: the button is labelled `queue-wide`; the confirmation says the receipt names the job actually claimed and that no ship, merge or release is performed; cancelling keeps zero writes during the whole inspection.
+  * Replay: the same request ID submitted twice returns 202 then 200 with `replayed: true`, the same job ID and exactly one status row.
+  * Disabled executor: Coding unavailable (`not_configured`) renders no Submit or request editor, and its "Open Threads" action really lands on Threads; the IDE shows no textbox, no Terminal/Ship/Release/Merge/Deploy control and states that terminal control sequences are stripped from bounded output.
+* Verification (from `gui/`; `gui/node_modules` was a junction to the main checkout and was removed afterwards; `AGENCY_PYTHON` pinned to the main checkout venv; `AGENCY_E2E_PORT=37000` so no other listener was reused):
+  * `npm.cmd exec -- tsc -b` -> pass (exit 0).
+  * `npm.cmd run lint` -> exit 0; pre-existing warnings only, none from the new spec.
+  * `npm.cmd run build` -> pass; the tracked `index.html` is unchanged (the hashed JS/CSS assets are untracked build artifacts, as before).
+  * `npm.cmd run test:e2e -- --workers=2 unified-build.spec.ts` -> not yet green end to end on the full config: the first two runs exposed only spec-authoring errors (em-dash text, an ambiguous Settings link, the basename in an href, three "Open Threads" links), which were fixed; the third run after those fixes was blocked before any test by `ERR_MEMORY_ALLOCATION_FAILED` (host had 2.58 GB free while all 18 project servers plus two Node workers started). No assertion was loosened.
+  * Equivalent run on the same app factory, echo provider, per-project data isolation and devices, with only the desktop/mobile servers (temporary two-project config, ports 37811/37812, removed afterwards): `node node_modules/@playwright/test/cli.js test -c <temp config> --workers=1` -> **8 passed, 0 failed** (4 journeys x desktop + mobile, 55.4s).
+* Remaining risk: the delivery projection is absent in this fixture, so only its Unavailable branch is live and no real release can ever be produced (asserted as unavailable, never simulated); the 403 approval denial is a controlled route response, not a server denial; replay proves one durable job for one sequential request pair, not concurrent duplicates; the coding executor is unavailable here, so coding submission is not exercised (already recorded by `coding-workspace.spec.ts`); the IDE journey covers the locked overview, session detail stays with `ide.spec.ts`; no screenshots (the journeys assert DOM text, request logs and counts).
+* Next task: U10 - Library and knowledge controls (or the next open ID in the plan).
 **2026-12-20 - U08: Agents directory, delegation and collaboration - local PASS**
 
 * Status: PASS for the local agents matrix (14/14 E2E across desktop and mobile); release stays NO-GO (unrelated live owner gates). Revision: worktree `mc-u08` on branch `mc-u08` from `346f99d`.
