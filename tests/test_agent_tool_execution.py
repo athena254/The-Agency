@@ -62,7 +62,9 @@ async def test_default_agent_executes_local_tools_with_scoped_context(
         assert "4551" in llm.prompts[1]
         assert "Tool 'utc_time' succeeded" in llm.prompts[2]
         assert "+00:00" in llm.prompts[2]
-        assert not names.intersection({"forge_read", "sandbox_exec"})
+        # Host code execution is a default capability; Forge reads are not.
+        assert "sandbox_exec" in names
+        assert "forge_read" not in names
         orch._identity_registry.revoke(agent.id)
         revoked = orch._tool_context(agent.id, "after-revoke")
         assert revoked.metadata["allowed_tools"] == frozenset()
@@ -159,8 +161,24 @@ async def test_factory_identity_without_attached_factory_keeps_explicit_allowlis
     try:
         allowed = orch._resolve_allowed_tools(issued["research"].id)
         assert allowed is not None
-        assert {"calculator", "utc_time", "memory_query", "memory_write"} <= allowed
-        assert not allowed.intersection({"forge_read", "sandbox_exec"})
+        assert {"calculator", "utc_time", "memory_query", "memory_write", "sandbox_exec"} <= allowed
+        assert "forge_read" not in allowed
+    finally:
+        await orch.stop()
+
+
+@pytest.mark.asyncio
+async def test_default_agent_can_run_code_in_the_host_sandbox(tmp_path, monkeypatch):
+    """The sandbox is not merely advertised: a default agent really executes code with it."""
+    orch, issued = await _seeded_orchestrator(tmp_path, monkeypatch, label="sandbox")
+    agent = issued["research"]
+    try:
+        assert "sandbox_exec" in orch._resolve_allowed_tools(agent.id)
+        ctx = orch._tool_context(agent.id, "sandbox-probe")
+        result = await orch._tool_registry.call("sandbox_exec", {"code": "print(6*7)"}, ctx)
+        assert result.ok, result.error
+        assert result.output["stdout"].strip() == "42"
+        assert result.output["exit_code"] == 0
     finally:
         await orch.stop()
 
@@ -309,7 +327,9 @@ async def test_caller_context_cannot_widen_the_tool_allowlist(tmp_path, monkeypa
         await orch.execute_task(task.task_id)
         advertised = json.loads(model.prompts[0].rsplit("AVAILABLE TOOLS:\n", 1)[1].splitlines()[0])
         names = {spec["name"] for spec in advertised}
-        assert not names.intersection({"forge_read", "sandbox_exec"})
+        # Caller-named tools add nothing: nothing outside the agent's own allowlist is advertised.
+        assert "forge_read" not in names
+        assert not names - set(orch._resolve_allowed_tools(issued["research"].id))
     finally:
         await orch.stop()
 
@@ -355,12 +375,18 @@ async def test_matrix_denials_carry_audit_evidence(tmp_path, monkeypatch):
         malformed = await registry.call("calculator", {"expression": 123}, ctx)
         assert not malformed.ok and "invalid args" in malformed.error
         sandbox = await registry.call("sandbox_exec", {"command": "echo hi"}, ctx)
-        assert not sandbox.ok and "not provisioned" in sandbox.error
+        assert not sandbox.ok and "invalid args" in sandbox.error
+        # A registered tool outside the agent's allowlist is denied as not provisioned.
+        narrow = orch._tool_context(
+            agent.id, "matrix-narrow", allowed_tools=frozenset({"calculator"})
+        )
+        utc = await registry.call("utc_time", {}, narrow)
+        assert not utc.ok and "not provisioned" in utc.error
         ok = await registry.call("calculator", {"expression": "2+2"}, ctx)
         assert ok.ok
         denials = await orch._audit_log.query(AuditFilter(agent=agent.id, action="tool.error"))
         targets = {entry.target for entry in denials}
-        assert {"definitely_not_a_tool", "calculator", "sandbox_exec"} <= targets
+        assert {"definitely_not_a_tool", "calculator", "sandbox_exec", "utc_time"} <= targets
         allowed_calls = await orch._audit_log.query(AuditFilter(agent=agent.id, action="tool.call"))
         assert [entry.target for entry in allowed_calls] == ["calculator"]
     finally:
