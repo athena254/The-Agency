@@ -871,15 +871,23 @@ test('Inventories page renders each registry kind honestly from the API', async 
     const body = (await response.json()) as {
       available: boolean
       reason: string | null
+      message?: string | null
       rows: { id: string; version: string; state: string; provenance: string }[]
     }
     if (!body.available) {
-      await expect(page.getByText(new RegExp(`${tab} inventory unavailable`))).toContainText(
-        body.reason ?? 'not collected',
-      )
+      // Plain-English explanation with Retry; the raw reason code never renders.
+      const panel = page.getByTestId(`inventory-unavailable-${kind}`)
+      await expect(panel).toContainText(body.message ?? 'not available')
+      await expect(panel.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+      await expect(page.getByRole('main')).not.toContainText(body.reason ?? 'not collected')
     } else if (body.rows.length > 0) {
-      await expect(page.getByRole('cell', { name: body.rows[0].id })).toBeVisible()
-      await expect(page.getByRole('cell', { name: body.rows[0].version })).toBeVisible()
+      const row = page.getByRole('row').filter({
+        has: page.getByRole('button', {
+          name: `Open ${body.rows[0].id} version ${body.rows[0].version}`,
+        }),
+      })
+      await expect(row).toContainText(body.rows[0].id)
+      await expect(row).toContainText(body.rows[0].version)
     } else {
       await expect(page.getByText(new RegExp(`No ${tab.toLowerCase()} registered`))).toBeVisible()
     }

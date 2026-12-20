@@ -14,6 +14,25 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 
 ## Coding agent handoff — 16 December 2026
 
+**2026-12-20 - Flash UI R12: Inventory as a registry explorer - local PASS**
+
+* Status: PASS for the local registry matrix; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r12` from `73011d5` plus this working tree.
+* Changed paths: `gui/src/routes/Inventories.tsx` (rewritten), `gui/src/api/inventories.ts`, `gui/e2e/registry-data.spec.ts` (new), `gui/e2e/operate.spec.ts`, `gui/e2e/control-contracts.md`, rebuilt `src/agency/prototype/static/mission-control`, `gaps.md`.
+* What landed:
+  * Three independent reads (one query per kind): a tab count appears only after that source answered; a loading or unavailable source has no count (never 0) and there is no merged total. Only the selected kind polls; Refresh refetches the selected kind.
+  * A compact table plus the shared `Inspector` (`testId="inventory-inspector"`): the selected entry (kind, ID, version, state, provenance) and a Details disclosure with the registry projection (state, version, provenance, execution not offered here). Raw service reason codes are never rendered; an unavailable source shows the server's plain-English message and next step with Retry. Switching kind drops the selection; kind and search survive closing the inspector.
+  * Search filters the loaded window by ID, version, state or provenance; a no-match state offers Clear search. Tabs keep their existing `role=tab` names and now control one labelled tabpanel.
+  * `registry-data.spec.ts`: the same ID at different versions across the three kinds (1.0.0 / 2.0.0 / 3.0.0) - each tab shows only its own response; a delayed Prompts answer cannot replace the selected Workflows table; unavailable Blueprints beside working Workflows with plain copy, no raw code and no count, then Retry recovery; closing the inspector preserves kind and search; only metadata GETs leave the page and fixture-carried body fields are never rendered or downloaded.
+* Verification (commands from `gui/`; `gui/node_modules` was a junction to the main checkout and was removed afterwards; `AGENCY_PYTHON` pinned to the main checkout venv; fresh loopback range 18951-18962 because stale servers from earlier runs occupied the default range):
+  * `npm.cmd exec -- tsc -b` -> pass.
+  * `npm.cmd run lint` -> 0 errors; pre-existing warnings only (none from the changed files).
+  * `npm.cmd run build` -> pass; rebuilt the served bundle the E2E suite runs against.
+  * `npm.cmd run test:e2e -- --workers=2 registry-data.spec.ts` -> **10 passed** (desktop + mobile).
+  * `npm.cmd run test:e2e -- --workers=2 a11y.spec.ts -g "inventories"` -> **2 passed**.
+  * `npm.cmd run test:e2e -- --workers=2 operate.spec.ts -g "Inventories page renders"` -> **2 passed**.
+* Remaining / unresolved: search filters only the loaded window (the server caps each kind at 100 rows), not a server-side search; a mid-request tab switch leaves the in-flight read cached for a later visit (it never paints the wrong table, but it is not cancelled); the inspector is a page-level overlay, not docked in the shell's inspector slot (SelectionInspector owns that slot); the e2e fixture wires no inventory registries, so available-source journeys use controlled route responses while the real unavailable path is exercised by operate.spec; tab roving tabindex not implemented (all tabs are tab stops); no screenshots archived (R18 owns artifacts).
+* Next task: R13 - Evidence as traceable proof.
+
 **2026-12-20 - Parallel fleet merged (20 branches); full suite 7898 passed, 4 load flakes**
 
 * Full suite at `9e259cf` (isolated configuration): **7898 passed, 103 skipped, 4 failed** in 5796s. The four failures are timing-sensitive (`test_native_deadline_returns_uncertainty_but_retains_model_until_stop[2.0]`, `test_stop_at_actual_coding_sql_commit_fence_rolls_back_transcript`, `test_detect_go_in_component_when_root_is_python` (TIMEOUT), `test_valid_spec_invokes_fake_agent_and_surfaces_verdict`); all four pass in isolation (60.53s) - load-related flakes, not real failures. No code was changed for them.
