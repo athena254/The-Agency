@@ -2,7 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { Download, RefreshCw, X } from 'lucide-react'
-import { pilotErrorMessage, useCsrf } from '../api/pilot'
+import { useCsrf } from '../api/pilot'
 import {
   BROWSE_QUERY,
   MEMORY_KINDS,
@@ -10,7 +10,9 @@ import {
   fetchMemoryMarkdown,
   getMemoryRecord,
   memoryHealth,
+  memoryReason,
   mutateMemory,
+  newRequestId,
   proposeMemory,
   searchMemory,
   type ExportBundle,
@@ -22,6 +24,7 @@ import {
   type SourceRef,
 } from '../api/memory'
 import { scopeKey, useScope } from '../components/Butler/queries'
+import { MemoryImport } from '../components/workspace/MemoryImport'
 import {
   Badge,
   EmptyState,
@@ -87,28 +90,6 @@ const EMPTY_PROPOSAL = {
 const MEMORY_PAGE_SIZE = 50
 
 const SOURCE_KINDS = new Set(['message', 'file', 'forge_job', 'evidence', 'thread', 'task', 'source'])
-
-function newRequestId(prefix: string): string {
-  const suffix =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  return `${prefix}-${suffix}`
-}
-
-/** Prefer the server's safe reason over a raw JSON error body. */
-function memoryReason(error: unknown): string {
-  if (error instanceof PilotError) {
-    try {
-      const parsed = JSON.parse(error.body) as { reason?: unknown; error?: unknown }
-      const reason = parsed.reason ?? parsed.error
-      if (typeof reason === 'string' && reason) return `${error.status}: ${reason}`
-    } catch {
-      // Fall through to the already-sanitized PilotError message.
-    }
-  }
-  return pilotErrorMessage(error)
-}
 
 function markdownLabel(status: string): string {
   switch (status) {
@@ -297,10 +278,23 @@ export function MemoriesPage() {
       query.state.data?.markdown_status === 'pending' ? 3_000 : false,
   })
 
-  const items = useMemo(
-    () => (listing.data?.pages ?? []).flatMap((page) => page.items),
-    [listing.data],
-  )
+  /*
+    Offset cursors can overlap when records are added between page reads; a
+    record ID renders once, in the server's page order, so a duplicate page
+    never becomes a duplicate row or an inflated window count.
+  */
+  const items = useMemo(() => {
+    const seen = new Set<string>()
+    const merged: MemoryItem[] = []
+    for (const page of listing.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.record_id)) continue
+        seen.add(item.record_id)
+        merged.push(item)
+      }
+    }
+    return merged
+  }, [listing.data])
 
   const propose = useMutation({
     mutationFn: (input: ProposalInput) => proposeMemory(signedInCsrf, input, scope.workspaceId),
@@ -851,6 +845,14 @@ export function MemoriesPage() {
                   <Row label="Scope" value={record.scope_label} />
                   <Row label="Updated" value={formatDateTime(record.updated_at, true)} />
                   <Row label="Freshness" value={record.freshness} />
+                  <Row
+                    label="Permissions"
+                    value={
+                      record.available_actions.length
+                        ? record.available_actions.join(', ')
+                        : 'none reported'
+                    }
+                  />
                 </dl>
                 <p className="mc-caption mt-2">
                   Compact history: revision {record.revision} at{' '}
@@ -1136,9 +1138,16 @@ export function MemoriesPage() {
                   ))}
                 </ul>
               )}
+              <p className="mc-caption mt-2">
+                This is the manifest only. Exported Markdown content is downloaded per record from
+                its detail view, never printed here.
+              </p>
             </div>
           ) : null}
         </Panel>
+
+        {/* Remounted per scope so a pasted bundle or preview never crosses scopes. */}
+        <MemoryImport key={scopeStamp} />
       </PilotGate>
     </div>
   )

@@ -235,6 +235,20 @@ async def test_markdown_export_import_round_trip_with_revision_cas(
     assert conflict.value.record["revision"] == 3
 
 
+async def test_export_without_source_refs_round_trips(service: MemoryService) -> None:
+    """A record with no sources renders no sources block; import must accept it."""
+    p = principal()
+    proposed = await service.propose(
+        p, "no-sources", "fact", "No sources", "Body only.", [], "private"
+    )
+    await service.approve(p, proposed["record_id"], "no-sources-approve", 1)
+    bundle = await service.export_bundle(p)
+    item = bundle["manifest"]["items"][0]
+    assert "sources:" not in bundle["files"][item["path"]]
+    preview = await service.import_preview(p, bundle)
+    assert preview["conflicts"] == []
+
+
 async def test_bundle_path_escape_is_refused(service: MemoryService) -> None:
     p = principal()
     text = "not allowed"

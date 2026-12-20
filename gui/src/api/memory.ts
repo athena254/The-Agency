@@ -7,7 +7,8 @@
   built by callers with scopeKey/useScope (non-secret session + workspace).
 */
 
-import { pilotRequest } from '../stores/auth'
+import { pilotErrorMessage } from './pilot'
+import { pilotRequest, PilotError } from '../stores/auth'
 
 export const MEMORY_KINDS = [
   'decision',
@@ -162,6 +163,29 @@ function recordPath(recordId: string): string {
   return `/api/pilot/memory/records/${encodeURIComponent(recordId)}`
 }
 
+/** One request ID per intent; a retry of the same intent reuses it. */
+export function newRequestId(prefix: string): string {
+  const suffix =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return `${prefix}-${suffix}`
+}
+
+/** Prefer the server's safe reason over a raw JSON error body. */
+export function memoryReason(error: unknown): string {
+  if (error instanceof PilotError) {
+    try {
+      const parsed = JSON.parse(error.body) as { reason?: unknown; error?: unknown }
+      const reason = parsed.reason ?? parsed.error
+      if (typeof reason === 'string' && reason) return `${error.status}: ${reason}`
+    } catch {
+      // Fall through to the already-sanitized PilotError message.
+    }
+  }
+  return pilotErrorMessage(error)
+}
+
 /**
  * Attach the selected workspace to a memory request.
  *
@@ -233,8 +257,12 @@ export function fetchMemoryMarkdown(
   })
 }
 
-export function previewImport(csrf: string, bundle: unknown): Promise<ImportPreview> {
-  return pilotRequest<ImportPreview>('/api/pilot/memory/imports/preview', {
+export function previewImport(
+  csrf: string,
+  bundle: unknown,
+  workspaceId?: string | null,
+): Promise<ImportPreview> {
+  return pilotRequest<ImportPreview>(scoped('/api/pilot/memory/imports/preview', workspaceId), {
     method: 'POST',
     body: { bundle },
     csrf,
@@ -249,8 +277,9 @@ export function applyImport(
     bundle: unknown
     target_workspace?: string
   },
+  workspaceId?: string | null,
 ): Promise<{ applied: string[]; revisions: number[]; count: number; markdown_status: string }> {
-  return pilotRequest('/api/pilot/memory/imports/apply', {
+  return pilotRequest(scoped('/api/pilot/memory/imports/apply', workspaceId), {
     method: 'POST',
     body: input,
     csrf,
