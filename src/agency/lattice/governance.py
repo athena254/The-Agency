@@ -179,6 +179,18 @@ def evaluate_decision(
     return DecisionOutcome("denied", False, *counts, tuple(reasons), decision_id)
 
 
+@dataclass(frozen=True)
+class DecisionEscalation:
+    """One bounded escalation for an overdue decision, attributed to its owner."""
+
+    decision_id: str
+    owner_id: str
+    proposer_id: str
+    deadline: datetime
+    raised_at: datetime
+    reason: str = "decision deadline passed while open"
+
+
 @dataclass
 class _DecisionRecord:
     policy: DecisionPolicy
@@ -187,6 +199,7 @@ class _DecisionRecord:
     proposal: ConsensusProposal
     ballots: list[SignedBallot] = field(default_factory=list)
     result: dict[str, Any] | None = None
+    escalation: DecisionEscalation | None = None
 
 
 class GovernanceEngine:
@@ -529,6 +542,49 @@ class GovernanceEngine:
                 "ballots": list(record.ballots),
             }
 
+    # -- owner escalation ------------------------------------------------ #
+
+    async def sweep_escalations(self, *, now: datetime | None = None) -> list[DecisionEscalation]:
+        """Record at most one escalation per decision still open past its deadline.
+
+        An answered (passed/denied) or already closed decision is never
+        escalated, and repeating the sweep returns ``[]`` for decisions that
+        were already escalated.
+        """
+        moment = ensure_utc(now) if now is not None else utc_now()
+        raised: list[DecisionEscalation] = []
+        async with self._lock:
+            for decision_id, record in self._decisions.items():
+                if record.escalation is not None or record.proposal.status != "open":
+                    continue
+                deadline = ensure_utc(record.deadline)
+                if moment < deadline:
+                    continue
+                escalation = DecisionEscalation(
+                    decision_id=decision_id,
+                    owner_id=record.policy.owner_id or record.proposal.proposer_id,
+                    proposer_id=record.proposal.proposer_id,
+                    deadline=deadline,
+                    raised_at=moment,
+                )
+                record.escalation = escalation
+                raised.append(escalation)
+        for escalation in raised:
+            await self._mirror_escalation(escalation)
+        return raised
+
+    async def list_escalations(self, owner_id: str | None = None) -> list[DecisionEscalation]:
+        """Escalations surfaced to ``owner_id`` (every owner when omitted)."""
+        async with self._lock:
+            records = [
+                record.escalation
+                for record in self._decisions.values()
+                if record.escalation is not None
+            ]
+        if owner_id is not None:
+            records = [record for record in records if record.owner_id == owner_id]
+        return records
+
     # -- tally helpers (call with self._lock held) ---------------------- #
 
     def _require_locked(self, proposal_id: str) -> ConsensusProposal:
@@ -666,6 +722,28 @@ class GovernanceEngine:
         except Exception as exc:  # noqa: BLE001 - best-effort backend mirror
             log.debug("lattice.governance.mirror_resolution_skipped", error=str(exc))
 
+    async def _mirror_escalation(self, escalation: DecisionEscalation) -> None:
+        """Mirror an escalation as an attributed event; best-effort."""
+        create_node = getattr(self.lattice, "create_node", None)
+        if create_node is None:
+            return
+        try:
+            await create_node(
+                NodeType.EVENT,
+                {
+                    "event_type": "decision_escalated",
+                    "decision_id": escalation.decision_id,
+                    "owner_id": escalation.owner_id,
+                    "proposer_id": escalation.proposer_id,
+                    "deadline": escalation.deadline.isoformat(),
+                    "raised_at": escalation.raised_at.isoformat(),
+                    "reason": escalation.reason,
+                },
+                actor="lattice-escalation",
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort backend mirror
+            log.debug("lattice.governance.mirror_escalation_skipped", error=str(exc))
+
 
 __all__ = [
     "DECISION_KINDS",
@@ -673,6 +751,7 @@ __all__ = [
     "DEFAULT_POLICY_VERSION",
     "PROPOSAL_TYPES",
     "VOTE_DECISIONS",
+    "DecisionEscalation",
     "DecisionOutcome",
     "DecisionPolicy",
     "GovernanceEngine",
