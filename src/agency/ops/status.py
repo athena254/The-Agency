@@ -2,8 +2,10 @@
 
 Aggregates the signals the operator needs (production-readiness §3): service
 reachability (API 8000, Butler 8001, Pilot 47110 by default), pilot quota use
-from ``quota.db``, stuck owner jobs and thread counts from ``pilot.db``, disk
-free space, backup age (newest ``manifest.json``) and optional log freshness.
+from ``quota.db``, stuck owner jobs and thread counts from ``pilot.db``, a
+settlement summary (outstanding, uncertain, blocked, recently settled) from
+``pilot.db`` and the Butler gateway ledger, disk free space, backup age
+(newest ``manifest.json``) and optional log freshness.
 
 The module is standard-library only and strictly read-only: SQLite files are
 opened with ``mode=ro`` URIs and HTTP probes are GETs. Exit codes are
@@ -67,6 +69,15 @@ _HOUR_S = 3600.0
 _DAY_S = 86400.0
 _GIB = 1024.0**3
 _ACTIVE_STATES = ("ADMITTED", "RUNNING")
+
+# Settlement summary: the owner admission store and the Butler gateway ledger
+# keep the durable states an operator must reconcile. Only the owner store is
+# required; a missing gateway ledger is reported as unavailable, never as zero.
+_SETTLEMENT_RECENT = 5
+_PILOT_OUTSTANDING = ("ADMITTED", "RUNNING")
+_PILOT_SETTLED = ("COMPLETED", "FAILED", "DENIED", "CANCELLED", "UNCERTAIN")
+_GATEWAY_OUTSTANDING = ("admitted", "queued", "running", "decision_needed")
+_GATEWAY_SETTLED = ("completed", "failed", "uncertain", "cancelled")
 
 
 def _utc_iso(epoch: float) -> str:
@@ -288,6 +299,154 @@ def check_threads(pilot_db: Path) -> Check:
     return Check(name, STATUS_OK, detail, counts)
 
 
+def _settlement_store(
+    db_path: Path,
+    *,
+    now: float,
+    store: str,
+    table: str,
+    outstanding: tuple[str, ...],
+    settled: tuple[str, ...],
+    uncertain_state: str,
+    blocked_state: str | None,
+    epoch_timestamps: bool,
+) -> dict[str, Any]:
+    """Read one real store read-only and summarize its settlement states.
+
+    An absent or unreadable store reports ``available: false`` with a reason;
+    every count stays ``None`` so a caller can never mistake it for zero.
+    """
+    source: dict[str, Any] = {
+        "store": store,
+        "available": False,
+        "reason": f"{db_path.name} missing",
+        "outstanding": None,
+        "outstanding_total": None,
+        "uncertain": None,
+        "blocked": None,
+        "recent_settlements": [],
+        "oldest_outstanding_minutes": None,
+    }
+    if not db_path.is_file():
+        return source
+    # Table and state names are fixed literals from this module, never input.
+    marks = ",".join("?" for _ in outstanding)
+    settled_marks = ",".join("?" for _ in settled)
+    try:
+        with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            counts = {
+                str(state): int(count)
+                for state, count in conn.execute(
+                    f"SELECT state, COUNT(*) FROM {table} GROUP BY state"
+                ).fetchall()
+            }
+            oldest_row = conn.execute(
+                f"SELECT MIN(created_at) FROM {table} WHERE state IN ({marks})", outstanding
+            ).fetchone()
+            recent = conn.execute(
+                f"SELECT request_id, task_id, state, updated_at FROM {table}"
+                f" WHERE state IN ({settled_marks}) ORDER BY updated_at DESC LIMIT ?",
+                (*settled, _SETTLEMENT_RECENT),
+            ).fetchall()
+    except sqlite3.Error:
+        return {**source, "reason": f"{table} unreadable"}
+
+    oldest_value = oldest_row[0] if oldest_row is not None else None
+    if oldest_value is None:
+        oldest_epoch = None
+    elif epoch_timestamps:
+        oldest_epoch = float(oldest_value)
+    else:
+        oldest_epoch = _parse_iso_epoch(oldest_value)
+    return {
+        "store": store,
+        "available": True,
+        "reason": None,
+        "outstanding": {state: counts[state] for state in outstanding if counts.get(state)},
+        "outstanding_total": sum(counts.get(state, 0) for state in outstanding),
+        "uncertain": counts.get(uncertain_state, 0),
+        "blocked": None if blocked_state is None else counts.get(blocked_state, 0),
+        "recent_settlements": [
+            {
+                "request_id": str(row[0]),
+                "task_id": None if row[1] is None else str(row[1]),
+                "state": str(row[2]),
+                "at": _utc_iso(float(row[3])) if epoch_timestamps else str(row[3]),
+            }
+            for row in recent
+        ],
+        "oldest_outstanding_minutes": (
+            None if oldest_epoch is None else round(max(0.0, now - oldest_epoch) / 60.0, 1)
+        ),
+    }
+
+
+def _settlement_line(label: str, source: Mapping[str, Any]) -> str:
+    if not source["available"]:
+        return f"{label}: unavailable ({source['reason']})"
+    parts: list[str] = []
+    if source["outstanding_total"]:
+        states = ", ".join(f"{count} {state}" for state, count in source["outstanding"].items())
+        parts.append(f"{source['outstanding_total']} outstanding ({states})")
+    else:
+        parts.append("none outstanding")
+    if source["uncertain"]:
+        parts.append(f"{source['uncertain']} uncertain")
+    if source["blocked"]:
+        parts.append(f"{source['blocked']} blocked")
+    settled = len(source["recent_settlements"])
+    parts.append(f"{settled} settled recently" if settled else "no recent settlements")
+    return f"{label}: " + "; ".join(parts)
+
+
+def check_settlement(data_dir: Path | None, *, now: float) -> Check:
+    """Outstanding, uncertain, blocked and recently settled work, read-only.
+
+    ``pilot.db`` is the required owner admission store; the Butler gateway
+    ledger is optional. An unavailable store is named with its reason and
+    contributes no zero counts. Severity: critical when the required store is
+    unavailable, warning when uncertain or blocked items exist, else ok.
+    """
+    name = "settlement"
+    if data_dir is None:
+        return Check(name, STATUS_SKIPPED, "no data dir configured")
+    pilot = _settlement_store(
+        data_dir / "pilot.db",
+        now=now,
+        store="pilot",
+        table="pilot_requests",
+        outstanding=_PILOT_OUTSTANDING,
+        settled=_PILOT_SETTLED,
+        uncertain_state="UNCERTAIN",
+        blocked_state=None,
+        epoch_timestamps=True,
+    )
+    gateway = _settlement_store(
+        data_dir / "butler_gateway.db",
+        now=now,
+        store="gateway",
+        table="gateway_requests",
+        outstanding=_GATEWAY_OUTSTANDING,
+        settled=_GATEWAY_SETTLED,
+        uncertain_state="uncertain",
+        blocked_state="blocked",
+        epoch_timestamps=False,
+    )
+    if not pilot["available"]:
+        status = STATUS_CRITICAL
+    elif (pilot["uncertain"] or 0) or (gateway["uncertain"] or 0) or (gateway["blocked"] or 0):
+        status = STATUS_WARNING
+    else:
+        status = STATUS_OK
+    detail = " · ".join(
+        (
+            _settlement_line("pilot", pilot),
+            _settlement_line("gateway", gateway),
+        )
+    )
+    return Check(name, status, detail, {"stores": {"pilot": pilot, "gateway": gateway}})
+
+
 def _existing_anchor(path: Path | None) -> Path | None:
     candidate = (path if path is not None else Path.cwd()).resolve()
     while True:
@@ -478,8 +637,9 @@ def collect_snapshot(options: Options, *, now: float | None = None) -> Snapshot:
             )
         )
         checks.append(check_threads(options.data_dir / "pilot.db"))
+        checks.append(check_settlement(options.data_dir, now=moment))
     else:
-        for name in ("quota", "stuck", "threads"):
+        for name in ("quota", "stuck", "threads", "settlement"):
             checks.append(Check(name, STATUS_SKIPPED, "no data dir configured"))
 
     checks.append(check_disk(options.data_dir, min_free_gb=options.min_free_gb))
@@ -621,6 +781,7 @@ __all__ = [
     "check_log",
     "check_quota",
     "check_service",
+    "check_settlement",
     "check_stuck",
     "check_threads",
     "collect_snapshot",
