@@ -188,6 +188,9 @@ export const SURFACES: readonly UiSurface[] = [
     icon: Code,
     description: 'Bounded factory coding task',
     availability: OWNER_TOKEN_REQUIRED,
+    // A coding task is an owner-pilot admission row, so its link uses the
+    // same `task` record parameter as Tasks (same kind, same validation).
+    selection: [{ key: 'task', kind: 'task', label: 'coding task' }],
     component: CodingPage,
   },
   {

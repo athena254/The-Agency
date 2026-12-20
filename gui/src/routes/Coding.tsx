@@ -1,7 +1,23 @@
-import { useCallback, useState } from 'react'
-import { Link } from 'react-router-dom'
+/*
+  Coding workspace (R08) - a T3 Code-inspired agent workspace.
+
+  Layout at 1200 px and above: the authorized session list, the task brief
+  with its bounded work record, and the change/receipt column. Between 768
+  and 1199 px the details switch through Brief / Change / Receipt. Below
+  768 px one pane at a time with an explicit Back to the session list.
+
+  This page adds no chat backend. It reads the owner-pilot coding endpoints
+  and the owner thread list, and every state it shows is one the server
+  reported: no percentages, no invented events, and never a green success for
+  an unverified or missing receipt. A task link (?task=) is intent only - the
+  shared selection model validates it and the shared inspector explains links
+  that cannot open, while the server still authorizes the record.
+*/
+
+import { useCallback, useState, type FormEvent } from 'react'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Code, Copy, Lock } from 'lucide-react'
+import { ArrowLeft, Code, Copy, Lock } from 'lucide-react'
 import {
   fetchCodingReceipt,
   fetchCodingStatus,
@@ -11,16 +27,29 @@ import {
   submitCodingTask,
   useCsrf,
   type CodingReceiptView,
+  type CodingStatus,
 } from '../api/pilot'
 import { currentCacheScope } from '../api/client'
 import { useTaskSettle } from '../api/useTaskSettle'
+import { SessionList } from '../components/coding/SessionList'
+import { ChangeSection, HashValue, ReceiptSection } from '../components/coding/TaskDetails'
 import { scopeKey, useScope } from '../components/Butler/queries'
 import { useAuth } from '../stores/auth'
-import { EmptyState, PageHeader, Panel } from '../components/ui'
+import { Badge, EmptyState, Notice, Row, ToggleGroup } from '../components/ui'
 import { useToast } from '../components/toast'
-import { stateTone } from '../components/tones'
+import type { Tone } from '../components/tones'
+import { formatWhen, shortValue, taskPhase, type TaskPhase } from '../lib/coding'
+import { selectionForLocation } from '../lib/surfaces'
 import { LockedPanel } from './Locked'
-import { Chip, LoadingBlock, PanelRow, PilotErrorNote, PilotGate, StateChip } from './PilotShared'
+import { LoadingBlock, PilotErrorNote, PilotGate } from './PilotShared'
+
+type DetailPane = 'brief' | 'change' | 'receipt'
+
+const DETAIL_PANES: { key: DetailPane; label: string }[] = [
+  { key: 'brief', label: 'Brief' },
+  { key: 'change', label: 'Change' },
+  { key: 'receipt', label: 'Receipt' },
+]
 
 /** Minimal pilot-config fragment for the bounded coding fixture. */
 const CODING_CONFIG_SNIPPET = String.raw`"coding": {
@@ -29,32 +58,38 @@ const CODING_CONFIG_SNIPPET = String.raw`"coding": {
 
 export function CodingPage() {
   const scope = useScope()
-  const scopeId = `${scope.session}|${scope.workspace}`
-  const [renderedScope, setRenderedScope] = useState(scopeId)
+  // One mount per authority scope: a workspace switch or token change drops
+  // every selection, draft and observed task instead of reusing them.
+  return <CodingWorkspace key={`${scope.session}|${scope.workspace}`} />
+}
+
+function CodingWorkspace() {
+  const scope = useScope()
   const token = useAuth((s) => s.ownerToken)
   const setOwnerToken = useAuth((s) => s.setOwnerToken)
   const setAuthNotice = useAuth((s) => s.setAuthNotice)
   const csrf = useCsrf()
   const toast = useToast()
+  const location = useLocation()
+  const [params, setParams] = useSearchParams()
 
-  const [requestId, setRequestId] = useState(() => `ui-${Date.now()}`)
+  const selection = selectionForLocation(location.pathname, location.search, {
+    ownerToken: Boolean(token),
+  }).selection
+  const selectedTaskId = selection?.kind === 'task' ? selection.id : null
+
   const [threadId, setThreadId] = useState('')
-  const [task, setTask] = useState('Set x to integer 2')
+  const [requestId, setRequestId] = useState(() => `ui-${Date.now().toString(36)}`)
+  const [taskText, setTaskText] = useState('Set x to integer 2')
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [submitError, setSubmitError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [taskId, setTaskId] = useState<string | null>(null)
-
-  if (renderedScope !== scopeId) {
-    setRenderedScope(scopeId)
-    setRequestId(`ui-${scope.session}`)
-    setThreadId('')
-    setTask('Set x to integer 2')
-    setSubmitting(false)
-    setError(null)
-    setNotice(null)
-    setTaskId(null)
-  }
+  const [pane, setPane] = useState<DetailPane>('brief')
+  const [mobileView, setMobileView] = useState<'sessions' | 'workspace'>(() =>
+    selectedTaskId || !window.matchMedia('(max-width: 767px)').matches
+      ? 'workspace'
+      : 'sessions',
+  )
 
   const status = useQuery({
     queryKey: scopeKey(scope, 'pilot-coding-status'),
@@ -83,30 +118,43 @@ export function CodingPage() {
     [csrf],
   )
 
-  const copyConfigSnippet = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(CODING_CONFIG_SNIPPET)
-      toast('Config snippet copied', 'success')
-    } catch {
-      toast('Copy failed — select the snippet and copy it manually.', 'danger')
-    }
-  }, [toast])
-
-  const { view, settled: receipt, error: pollError } = useTaskSettle<CodingReceiptView>({
+  const {
+    view,
+    settled: receiptView,
+    error: pollError,
+  } = useTaskSettle<CodingReceiptView>({
     csrf,
-    taskId,
+    // Never request a private task while locked; the URL intent stays.
+    taskId: token ? selectedTaskId : null,
     intervalMs: 1500,
     settle: settleReceipt,
     onAuthFailure: handleAuthFailure,
   })
 
-  const submit = useCallback(async () => {
+  const copyConfigSnippet = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(CODING_CONFIG_SNIPPET)
+      toast('Config snippet copied', 'success')
+    } catch {
+      toast('Copy failed - select the snippet and copy it manually.', 'danger')
+    }
+  }, [toast])
+
+  const setParam = (key: string, value: string | null) => {
+    const next = new URLSearchParams(params)
+    if (value === null || value === '') next.delete(key)
+    else next.set(key, value)
+    setParams(next)
+  }
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
     const id = requestId.trim()
-    const text = task.trim()
-    if (!id || !threadId || !text || submitting) return
-    const scopeAtSubmit = scopeId
+    const text = taskText.trim()
+    if (!id || !threadId || !text || submitting || !csrf) return
+    const scopeAtSubmit = currentCacheScope()
     setSubmitting(true)
-    setError(null)
+    setSubmitError(null)
     setNotice(null)
     try {
       const next = await submitCodingTask(csrf, {
@@ -116,385 +164,423 @@ export function CodingPage() {
         task: text,
       })
       if (currentCacheScope() !== scopeAtSubmit) return
-      setTaskId(next.task_id)
-      setRequestId(`ui-${Date.now()}`)
+      // A retry reuses the same request ID until the server accepts it; a
+      // new ID is minted only after an acknowledged submission.
+      setRequestId(`ui-${Date.now().toString(36)}`)
       setNotice(
         next.replayed
-          ? 'Replayed: this request ID already produced the coding task.'
-          : 'Coding task accepted.',
+          ? `Replayed: request ${id} already produced this coding task.`
+          : `Coding task ${next.task_id} accepted.`,
       )
+      setParam('task', next.task_id)
+      setPane('receipt')
       toast('Coding task submitted', 'success')
     } catch (err) {
       if (currentCacheScope() !== scopeAtSubmit) return
-      if (isPilotAuthFailure(err)) {
-        handleAuthFailure(pilotErrorMessage(err))
-      }
-      setError(pilotErrorMessage(err))
+      if (isPilotAuthFailure(err)) handleAuthFailure(pilotErrorMessage(err))
+      setSubmitError(pilotErrorMessage(err))
     } finally {
       setSubmitting(false)
     }
-  }, [requestId, threadId, task, submitting, csrf, handleAuthFailure, toast, scopeId])
+  }
 
   const threadList = threads.data?.threads ?? []
+  const selectedThread = threadList.find((thread) => thread.id === threadId) ?? null
   const available = status.data?.available ?? false
-  // Only `not_configured` tells us something precise (the fixture is not
-  // configured). Every other reason stays generic — do not guess which
-  // requirement is failing.
-  const notConfigured = status.data?.reason === 'not_configured'
-  const needsItems = [
-    {
-      label: 'Pilot coding fixture configured',
-      hint: 'Add the coding section to the pilot config (it may also be auto-enabled at startup), then restart.',
-      marker: notConfigured ? '✕' : '○',
-      status: notConfigured ? 'Missing' : 'Not ready',
-    },
-    {
-      label: 'Fixture repository initialized',
-      hint: 'The fixture repository contains m.py with the baseline x = 1.',
-      marker: '○',
-      status: notConfigured ? 'Check once the fixture is configured' : 'Not ready',
-    },
-    {
-      label: 'Reachable model provider',
-      hint: 'The configured model provider must be reachable for the one model call this fixture makes.',
-      marker: '○',
-      status: notConfigured ? 'Check once the fixture is configured' : 'Not ready',
-    },
-  ]
+  const phase = taskPhase(view)
+  const tone = phaseTone(phase, receiptView)
+  const taskTitle = selectedTaskId
+    ? `Task ${shortValue(selectedTaskId, 10)}`
+    : (selectedThread?.title ?? 'Coding workspace')
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Owner pilot coding"
-        detail="Bounded literal-assignment-v1 fixture: one edit to m.py, one model call, no tests and no release authority."
-      />
-
+    <div className="flex h-full min-h-0 flex-col">
       <PilotGate>
-        {status.isLoading ? (
-          <LoadingBlock label="Checking coding availability…" />
-        ) : status.error ? (
-          <PilotErrorNote error={status.error} />
+        {status.isPending ? (
+          <div className="mc-panel mb-3">
+            <LoadingBlock label="Checking coding availability…" />
+          </div>
+        ) : status.isError ? (
+          <div className="mc-panel mb-3 space-y-2 p-4">
+            <PilotErrorNote error={status.error} />
+            <button type="button" className="mc-btn" onClick={() => void status.refetch()}>
+              Retry availability check
+            </button>
+          </div>
         ) : status.data && !available ? (
-          <>
-            <LockedPanel
-              icon={Lock}
-              title="Coding is unavailable"
-              detail={
-                notConfigured
-                  ? 'This pilot has no coding executor configured yet, so no coding task can be submitted and no receipt can be read. The steps below show what to set up — and where to go meanwhile.'
-                  : 'The coding executor is not ready yet, so no coding task can be submitted and no receipt can be read. The steps below show what to check — and where to go meanwhile.'
-              }
-              gates={[notConfigured ? 'coding executor not configured' : 'coding executor not ready']}
+          <div className="mb-3">
+            <UnavailablePanel status={status.data} onCopy={copyConfigSnippet} />
+          </div>
+        ) : null}
+        <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
+          <div
+            className={`flex min-h-0 flex-col md:w-[260px] md:flex-none ${
+              mobileView === 'workspace' ? 'max-md:hidden' : ''
+            }`}
+          >
+            <SessionList
+              threads={threadList}
+              loading={threads.isPending}
+              error={threads.isError ? pilotErrorMessage(threads.error) : null}
+              updatedAt={threads.dataUpdatedAt || null}
+              refreshing={threads.isFetching}
+              selectedId={threadId}
+              onSelect={(id) => {
+                setThreadId(id)
+                setMobileView('workspace')
+              }}
+              onRefresh={() => void threads.refetch()}
             />
+          </div>
 
-            <Panel variant="padded" className="mt-4 space-y-5">
-              <div>
-                <h3 className="text-sm font-semibold text-text-1">What this page needs</h3>
-                <ul className="mt-3 space-y-2">
-                  {needsItems.map((item) => (
-                    <li key={item.label} className="flex gap-2 text-sm text-text-2">
-                      <span aria-hidden="true" className="flex-none text-amber">
-                        {item.marker}
-                      </span>
-                      <span>
-                        <span className="font-medium text-text-1">
-                          {item.label} — {item.status}
-                        </span>
-                        <span className="block text-xs leading-relaxed text-text-3">{item.hint}</span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div>
-                <div className="mc-meta mb-2">
-                  Add this coding section to your pilot config (replace the repository path):
-                </div>
-                <pre className="whitespace-pre-wrap rounded-control border border-line bg-ink-1 px-3 py-2 mc-value mc-text-xs text-text-1">
-                  {CODING_CONFIG_SNIPPET}
-                </pre>
-                <p className="mt-2 text-xs leading-relaxed text-text-3">
-                  Use an absolute path outside the pilot data directory.
-                </p>
-                <button
-                  type="button"
-                  className="mc-btn mt-2"
-                  onClick={() => void copyConfigSnippet()}
-                >
-                  <Copy size={13} aria-hidden="true" /> Copy config snippet
-                </button>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <Link className="mc-btn mc-btn-primary" to="/threads">
-                  Open Threads to talk to Butler
-                </Link>
-                <Link className="mc-btn" to="/settings">
-                  Review provider in Settings
-                </Link>
-                <Link className="mc-btn" to="/forge">
-                  Open Forge
-                </Link>
-              </div>
-
-              <details>
-                <summary className="mc-meta flex min-h-6 cursor-pointer items-center py-1">
-                  Technical detail
-                </summary>
-                <div className="mt-2 space-y-1 text-xs leading-relaxed text-text-3">
-                  <p>
-                    Reason code: <span className="mc-value">{status.data.reason}</span>
-                  </p>
-                  <p>
-                    Submit endpoint: <span className="mc-value">POST /api/pilot/coding-tasks</span>
-                  </p>
-                </div>
-              </details>
-            </Panel>
-          </>
-        ) : (
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            <Panel variant="padded" className="flex flex-col">
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
-                  <Code size={14} className="text-text-3" /> Coding task
-                </h3>
-                <span className="mc-meta">literal-assignment-v1</span>
-              </div>
-
-              <form
-                className="space-y-3"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  void submit()
-                }}
+          <div
+            className={`flex min-h-0 min-w-0 flex-1 flex-col gap-3 ${
+              mobileView === 'sessions' ? 'max-md:hidden' : ''
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="mc-btn md:hidden"
+                onClick={() => setMobileView('sessions')}
               >
-                {!requestId.trim() ? (
-                  <p role="status" className="mc-text-xs text-amber">
-                    Request ID is required to submit — open “Advanced — request ID” below.
-                  </p>
+                <ArrowLeft size={13} aria-hidden="true" /> Back
+              </button>
+              <h2
+                data-testid="coding-workspace-title"
+                className="mc-card-title min-w-0 break-words"
+              >
+                {taskTitle}
+                {selectedTaskId ? (
+                  <span className="sr-only"> (full task ID: {selectedTaskId})</span>
                 ) : null}
-                <details>
-                  <summary className="mc-meta flex min-h-6 cursor-pointer items-center py-1">
-                    Advanced — request ID
-                  </summary>
-                  <div className="mt-2">
-                    <label htmlFor="coding-request" className="mc-label mb-1 block">
-                      Request ID
-                    </label>
-                    <input
-                      id="coding-request"
-                      className="mc-input"
-                      value={requestId}
-                      onChange={(e) => setRequestId(e.target.value)}
-                      maxLength={128}
-                      autoComplete="off"
+              </h2>
+              {view ? <Badge tone={tone}>{view.state}</Badge> : null}
+              {view ? <span className="mc-caption">{phase.label}</span> : null}
+            </div>
+
+            {phase.kind === 'uncertain' ? <Notice tone="warning">{phase.detail}</Notice> : null}
+
+            <div className="wide:hidden">
+              <ToggleGroup
+                ariaLabel="Coding detail"
+                items={DETAIL_PANES}
+                value={pane}
+                onChange={setPane}
+              />
+            </div>
+
+            <div className="flex min-h-0 flex-1 flex-col gap-3 wide:flex-row">
+              <div className="min-w-0 flex-1 space-y-3 pb-16 wide:pb-0">
+                <section
+                  aria-label="Task brief"
+                  className={`space-y-3 ${pane === 'brief' ? '' : 'max-wide:hidden'}`}
+                >
+                  {available ? (
+                    <section aria-label="Coding request" className="mc-panel p-4">
+                      <div className="mb-2 flex items-center gap-2">
+                        <Code size={14} aria-hidden="true" className="text-text-3" />
+                        <h3 className="mc-card-title">
+                          {view ? 'Follow-up request' : 'Request'}
+                        </h3>
+                        <span className="mc-meta ml-auto">literal-assignment-v1</span>
+                      </div>
+                      <p className="mc-caption mb-3">
+                        This profile makes exactly one bounded edit to m.py (baseline x = 1) in
+                        the fixture repository, with one model call. It runs no tests and grants
+                        no release authority.
+                      </p>
+
+                      <form className="space-y-3" onSubmit={(event) => void submit(event)}>
+                        <div>
+                          <div className="mc-label">Session</div>
+                          {selectedThread ? (
+                            <>
+                              <p className="break-words text-sm text-text-1">
+                                {selectedThread.title}
+                              </p>
+                              <p className="mc-caption">
+                                Thread <HashValue value={selectedThread.id} label="thread ID" />
+                              </p>
+                            </>
+                          ) : (
+                            <p className="text-xs text-amber">
+                              Select a session on the left to scope this request.
+                            </p>
+                          )}
+                          <button
+                            type="button"
+                            className="mc-btn mt-2 md:hidden"
+                            onClick={() => setMobileView('sessions')}
+                          >
+                            Change session
+                          </button>
+                        </div>
+
+                        <div>
+                          <label htmlFor="coding-task" className="mc-label mb-1 block">
+                            Request
+                          </label>
+                          <textarea
+                            id="coding-task"
+                            className="mc-input"
+                            rows={4}
+                            value={taskText}
+                            onChange={(event) => setTaskText(event.target.value)}
+                            maxLength={8000}
+                            autoComplete="off"
+                          />
+                          <p className="mt-1 mc-text-xs text-text-3">
+                            The planner must propose exactly one bounded edit to m.py.
+                          </p>
+                        </div>
+
+                        {!requestId.trim() ? (
+                          <p role="status" className="mc-text-xs text-amber">
+                            Request ID is required to submit - open “Advanced - request ID”
+                            below.
+                          </p>
+                        ) : null}
+                        <details>
+                          <summary className="mc-meta flex min-h-6 cursor-pointer items-center py-1">
+                            Advanced - request ID
+                          </summary>
+                          <div className="mt-2">
+                            <label htmlFor="coding-request" className="mc-label mb-1 block">
+                              Request ID
+                            </label>
+                            <input
+                              id="coding-request"
+                              className="mc-input"
+                              value={requestId}
+                              onChange={(event) => setRequestId(event.target.value)}
+                              maxLength={128}
+                              autoComplete="off"
+                            />
+                            <p className="mt-1 mc-text-xs text-text-3">
+                              A failed submission keeps this ID, so a retry repeats the exact
+                              request instead of creating a second task.
+                            </p>
+                          </div>
+                        </details>
+
+                        <button
+                          type="submit"
+                          className="mc-btn mc-btn-primary w-full justify-center"
+                          aria-busy={submitting}
+                          disabled={
+                            submitting ||
+                            !csrf ||
+                            !threadId ||
+                            !requestId.trim() ||
+                            !taskText.trim()
+                          }
+                        >
+                          <Code size={13} aria-hidden="true" /> Submit coding task
+                        </button>
+                      </form>
+
+                      {submitError ? (
+                        <div className="mt-3" role="alert">
+                          <Notice tone="danger">{submitError}</Notice>
+                        </div>
+                      ) : null}
+                      {notice ? (
+                        <div className="mt-3">
+                          <Notice tone="success">{notice}</Notice>
+                        </div>
+                      ) : null}
+                    </section>
+                  ) : null}
+
+                  <section aria-labelledby="coding-activity" className="mc-panel p-4">
+                    <h3 id="coding-activity" className="mc-card-title">
+                      Activity
+                    </h3>
+                    <p className="mc-caption mt-1">
+                      Observed by this page from server responses. Bounded to the current task;
+                      no progress estimate is invented.
+                    </p>
+                    {view ? (
+                      <dl className="mt-3 space-y-1.5">
+                        <Row label="Session">{selectedThread?.title ?? 'not selected'}</Row>
+                        <Row label="Task">
+                          <HashValue value={view.task_id} label="task ID" />
+                        </Row>
+                        <Row label="Request">
+                          <HashValue value={view.request_id} label="request ID" />
+                        </Row>
+                        <Row label="Thread (server)">
+                          <HashValue value={view.thread_id} label="thread ID" />
+                        </Row>
+                        <Row label="State">
+                          {view.state} · {phase.label}
+                        </Row>
+                        <Row label="Server updated">{formatWhen(view.updated_at)}</Row>
+                        <Row label="Working agent">
+                          <HashValue
+                            value={receiptView?.receipt?.binding.runtime_agent_id ?? null}
+                            label="runtime agent ID"
+                          />
+                        </Row>
+                        <Row label="Usage">
+                          {`${view.usage.model_attempts} model / ${view.usage.tool_attempts} tool attempts`}
+                        </Row>
+                        {pollError ? <Row label="Last error">{explainTaskError(pollError)}</Row> : null}
+                      </dl>
+                    ) : (
+                      <EmptyState
+                        title="No task activity yet"
+                        detail="Submit a request or open a task link to watch it here."
+                      />
+                    )}
+                  </section>
+                </section>
+              </div>
+
+              <div className="flex flex-col gap-3 wide:w-[360px] wide:flex-none">
+                <section
+                  aria-label="Change details"
+                  className={`${pane === 'change' ? '' : 'max-wide:hidden'}`}
+                >
+                  <div className="mc-panel p-4">
+                    <ChangeSection view={view} receipt={receiptView} />
+                  </div>
+                </section>
+                <section
+                  aria-label="Receipt details"
+                  className={`${pane === 'receipt' ? '' : 'max-wide:hidden'}`}
+                >
+                  <div className="mc-panel p-4">
+                    <ReceiptSection
+                      view={view}
+                      receipt={receiptView}
+                      error={pollError ? explainTaskError(pollError) : null}
                     />
                   </div>
-                </details>
-                <div>
-                  <label htmlFor="coding-thread" className="mc-label mb-1 block">
-                    Thread
-                  </label>
-                  <select
-                    id="coding-thread"
-                    className="mc-input"
-                    value={threadId}
-                    onChange={(e) => setThreadId(e.target.value)}
-                  >
-                    <option value="">— select thread —</option>
-                    {threadList.map((thread) => (
-                      <option key={thread.id} value={thread.id}>
-                        {thread.title}
-                      </option>
-                    ))}
-                  </select>
-                  {threadList.length === 0 ? (
-                    <p className="mt-1 mc-text-xs text-amber">
-                      No threads yet —{' '}
-                      <Link className="mc-link" to="/threads">
-                        create one on the Threads page
-                      </Link>
-                      .
-                    </p>
-                  ) : null}
-                </div>
-                <div>
-                  <label htmlFor="coding-task" className="mc-label mb-1 block">
-                    Task
-                  </label>
-                  <textarea
-                    id="coding-task"
-                    className="mc-input"
-                    rows={4}
-                    value={task}
-                    onChange={(e) => setTask(e.target.value)}
-                    maxLength={8000}
-                    autoComplete="off"
-                  />
-                  <p className="mt-1 mc-text-xs text-text-3">
-                    The planner must propose exactly one bounded edit to m.py (baseline x = 1).
-                  </p>
-                </div>
-                <button
-                  type="submit"
-                  className="mc-btn mc-btn-primary w-full justify-center"
-                  aria-busy={submitting}
-                  disabled={
-                    submitting || !csrf || !threadId || !requestId.trim() || !task.trim()
-                  }
-                >
-                  <Code size={13} /> Submit coding task
-                </button>
-              </form>
-
-              {error || pollError ? (
-                <div className="mt-3" role="alert">
-                  <PilotErrorNote error={error ?? pollError} />
-                </div>
-              ) : null}
-              {notice ? (
-                <div
-                  className="mt-3 rounded-control border border-green/30 bg-green/10 px-3 py-2 text-xs text-green"
-                  role="status"
-                >
-                  {notice}
-                </div>
-              ) : null}
-            </Panel>
-
-            <Panel variant="padded" className="flex flex-col" aria-live="polite">
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
-                  <Code size={14} className="text-text-3" /> Receipt &amp; evidence
-                </h3>
-                <span className="mc-meta">GET /api/pilot/coding-tasks/:id</span>
+                </section>
               </div>
-
-              {!view ? (
-                <EmptyState
-                  title="No coding task yet"
-                  detail="Submit a coding task to read its typed receipt and committed diff."
-                />
-              ) : (
-                <>
-                  <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
-                    <PanelRow label="Task">{view.task_id}</PanelRow>
-                    <PanelRow label="State">
-                      <StateChip state={view.state} />
-                    </PanelRow>
-                    <PanelRow label="Replayed">{view.replayed ? 'yes' : 'no'}</PanelRow>
-                    <PanelRow label="Uncertain">{view.uncertain ? 'yes' : 'no'}</PanelRow>
-                    <PanelRow label="Error code">{view.error_code ?? '—'}</PanelRow>
-                    <PanelRow label="Usage">
-                      {`${view.usage.model_attempts} model / ${view.usage.tool_attempts} tool`}
-                    </PanelRow>
-                  </dl>
-
-                  {receipt ? (
-                    <ReceiptBody data={receipt} />
-                  ) : (
-                    <p className="mt-4 border-t border-line pt-4 text-xs leading-relaxed text-text-3">
-                      The receipt appears after the task settles.
-                    </p>
-                  )}
-
-                  {view.response ? (
-                    <div className="mt-4 border-t border-line pt-4">
-                      <div className="mc-meta mb-1">Committed response / diff</div>
-                      <pre className="whitespace-pre-wrap rounded-control border border-line bg-ink-1 px-3 py-2 mc-text-115 text-text-1">
-                        {view.response}
-                      </pre>
-                    </div>
-                  ) : null}
-                </>
-              )}
-            </Panel>
+            </div>
           </div>
-        )}
+        </div>
       </PilotGate>
     </div>
   )
 }
 
-function ReceiptBody({ data }: { data: CodingReceiptView }) {
-  const receipt = data.receipt
-  return (
-    <div className="mt-4 space-y-4 border-t border-line pt-4">
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
-        <PanelRow label="Task">{data.task_id}</PanelRow>
-        <PanelRow label="Execution">{data.execution_state}</PanelRow>
-        <PanelRow label="Reason">
-          <Chip tone={stateTone(data.reason === 'available' ? 'passed' : 'uncertain')}>
-            {data.reason}
-          </Chip>
-        </PanelRow>
-      </dl>
-
-      {receipt ? (
-        <>
-          <div>
-            <div className="mc-meta mb-2">Coding receipt</div>
-            <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
-              <PanelRow label="Objective">
-                <Chip tone={stateTone(receipt.objective_status)}>
-                  {receipt.objective_status}
-                </Chip>
-              </PanelRow>
-              <PanelRow label="Reason">{receipt.reason}</PanelRow>
-              <PanelRow label="Plan sha256">
-                <Hash value={receipt.plan_sha256} />
-              </PanelRow>
-              <PanelRow label="Patch sha256">
-                <Hash value={receipt.patch_sha256} />
-              </PanelRow>
-              <PanelRow label="Artifact sha256">
-                <Hash value={receipt.artifact_sha256} />
-              </PanelRow>
-              <PanelRow label="Forge report">{receipt.forge_report_id}</PanelRow>
-              <PanelRow label="Forge sha256">
-                <Hash value={receipt.forge_report_sha256} />
-              </PanelRow>
-              <PanelRow label="Release authorized">
-                {receipt.release_authorized ? 'yes' : 'no'}
-              </PanelRow>
-              <PanelRow label="Tests run">{receipt.tests_run ? 'yes' : 'no'}</PanelRow>
-            </dl>
-          </div>
-
-          <div>
-            <div className="mc-meta mb-2">Binding</div>
-            <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
-              <PanelRow label="Profile">{receipt.binding.profile_id}</PanelRow>
-              <PanelRow label="Blueprint">
-                {`${receipt.binding.blueprint_id}@${receipt.binding.blueprint_version}`}
-              </PanelRow>
-              <PanelRow label="Base commit">
-                <Hash value={receipt.binding.base_commit} />
-              </PanelRow>
-              <PanelRow label="Runtime agent">
-                <Hash value={receipt.binding.runtime_agent_id} />
-              </PanelRow>
-              <PanelRow label="Checker">
-                <Hash value={receipt.binding.checker_sha256} />
-              </PanelRow>
-              <PanelRow label="Criteria">
-                <Hash value={receipt.binding.criteria_sha256} />
-              </PanelRow>
-            </dl>
-          </div>
-        </>
-      ) : (
-        <p className="text-xs leading-relaxed text-text-3">
-          No receipt is bound to this task (reason: {data.reason}). A receipt is published only for
-          a completed coding task with a passed objective.
-        </p>
-      )}
-    </div>
-  )
+/** Overall tone for the task chip: only a passed objective may read green. */
+function phaseTone(phase: TaskPhase, receipt: CodingReceiptView | null): Tone {
+  if (phase.kind === 'uncertain') return 'amber'
+  if (phase.kind === 'completed') {
+    const objective = receipt?.receipt?.objective_status ?? receipt?.objective_status
+    return objective === 'passed' ? 'green' : 'amber'
+  }
+  if (phase.kind === 'failed' || phase.kind === 'denied') return 'red'
+  if (phase.kind === 'cancelled') return 'muted'
+  if (phase.kind === 'queued' || phase.kind === 'running') return 'signal'
+  return 'neutral'
 }
 
-function Hash({ value }: { value: string | null }) {
-  return <span className="mc-value mc-text-115 text-text-1">{value ?? '—'}</span>
+/** A pilot error message as a plain-language cause, keeping the status code. */
+function explainTaskError(message: string): string {
+  const status = /^(\d{3}):/.exec(message)?.[1]
+  if (status === '401') return 'The owner token was rejected (401). Unlock again in Settings.'
+  if (status === '403') {
+    return 'The server denied this task for the current workspace or session (403).'
+  }
+  if (status === '404') return 'No task with this ID is available to this owner (404).'
+  if (/timed out/i.test(message)) return `${message} Reopen the task to check again.`
+  return message
+}
+
+function UnavailablePanel({ status, onCopy }: { status: CodingStatus; onCopy: () => void }) {
+  const notConfigured = status.reason === 'not_configured'
+  const needs = [
+    {
+      label: 'Coding executor configured',
+      state: notConfigured ? 'missing' : 'reported not ready',
+      hint: 'Add the coding section to the pilot config, then restart the server.',
+    },
+    {
+      label: 'Fixture repository initialized',
+      state: notConfigured ? 'checked after the executor is configured' : 'not reported',
+      hint: 'The fixture repository contains m.py with the baseline x = 1.',
+    },
+    {
+      label: 'Reachable model provider',
+      state: notConfigured ? 'checked after the executor is configured' : 'not reported',
+      hint: 'The configured provider must be reachable for the one model call this fixture makes.',
+    },
+  ]
+
+  return (
+    <div className="space-y-3">
+      <LockedPanel
+        icon={Lock}
+        title="Coding is unavailable"
+        detail={
+          notConfigured
+            ? 'The coding executor is not configured on this server, so no coding task can be submitted. You can still read a task receipt by opening its link, and Threads stays usable.'
+            : 'The coding executor is not ready on this server, so no coding task can be submitted. You can still read a task receipt by opening its link, and Threads stays usable.'
+        }
+        gates={[notConfigured ? 'coding executor not configured' : 'coding executor not ready']}
+      />
+
+      <section aria-labelledby="coding-unavailable-next" className="mc-panel p-4">
+        <h3 id="coding-unavailable-next" className="mc-card-title">
+          What you can do
+        </h3>
+        <p className="mc-caption mt-1">
+          Reason reported by the server: <span className="mc-value">{status.reason}</span> ·
+          profile <span className="mc-value">{status.profile_id ?? 'not reported'}</span>
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Link className="mc-btn mc-btn-primary" to="/threads">
+            Open Threads
+          </Link>
+          <Link className="mc-btn" to="/settings">
+            Review Settings
+          </Link>
+        </div>
+
+        <details className="mt-4">
+          <summary className="mc-meta flex min-h-6 cursor-pointer items-center py-1">
+            Configuration details
+          </summary>
+          <div className="mt-3 space-y-4">
+            <ul className="space-y-2">
+              {needs.map((item) => (
+                <li key={item.label} className="text-sm text-text-2">
+                  <span className="font-medium text-text-1">
+                    {item.label} - {item.state}
+                  </span>
+                  <span className="block text-xs leading-relaxed text-text-3">
+                    {item.hint}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div>
+              <div className="mc-meta mb-2">
+                Required pilot config section (replace the repository path):
+              </div>
+              <pre className="mc-value mc-text-xs whitespace-pre-wrap rounded-control border border-line bg-ink-1 px-3 py-2 text-text-1">
+                {CODING_CONFIG_SNIPPET}
+              </pre>
+              <p className="mt-2 text-xs leading-relaxed text-text-3">
+                Use an absolute path outside the pilot data directory.
+              </p>
+              <button type="button" className="mc-btn mt-2" onClick={onCopy}>
+                <Copy size={13} aria-hidden="true" /> Copy config snippet
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed text-text-3">
+              Submit endpoint:{' '}
+              <span className="mc-value">POST /api/pilot/coding-tasks</span>
+            </p>
+          </div>
+        </details>
+      </section>
+    </div>
+  )
 }

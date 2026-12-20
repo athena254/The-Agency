@@ -14,6 +14,28 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 
 ## Coding agent handoff — 16 December 2026
 
+**2026-12-20 - Flash UI R08: Coding as a T3 Code-inspired agent workspace - local PASS**
+
+* Status: PASS for the local coding-workspace matrix; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r08` from `73011d5` plus this working tree.
+* Changed paths: `gui/src/routes/Coding.tsx` (rewritten), `gui/src/lib/coding.ts` (new), `gui/src/components/coding/{SessionList,TaskDetails}.tsx` (new), `gui/src/api/pilot.ts` (receipt-view outcome fields), `gui/src/lib/surfaces.ts` (Coding declares the `task` record selection), `gui/e2e/coding-workspace.spec.ts` (new), `gui/e2e/control-contracts.md` (10 Coding rows), rebuilt `src/agency/prototype/static/mission-control`, `gaps.md`.
+* What landed:
+  * `routes/Coding.tsx`: the page is one mount per authority scope (`key={session|workspace}`), so a workspace switch or token change drops the draft, selection and observed task instead of reusing them. Layout: session list | brief with a bounded work record | change+receipt; below 1200 px a Brief/Change/Receipt switch; below 768 px one pane with an explicit Back. The unavailable state now leads above the workspace with the reported reason and Threads/Settings links; configuration stays behind one disclosure. The request editor (one Submit, one textarea) renders only when the executor is available, keeps its request ID across a failed submit for an exact retry, and replaces the URL with `?task=<id>` only after an acknowledged submission.
+  * `lib/coding.ts`: pure phase mapping (ADMITTED/QUEUED = Accepted, RUNNING = Working, UNCERTAIN = uncertain, terminal states named), abbreviated values with the full value kept for AT, and timestamp formatting. No percentage or progress estimate exists anywhere.
+  * `components/coding/SessionList.tsx`: the authorized owner-thread list as the session picker, with source/scope/loaded-window/client-fetch-time labels, labelled filter, discoverable refresh, and distinct loading/unavailable/empty/filtered-empty states. Threads are the session containers the coding request is scoped to; no coding-session list endpoint exists.
+  * `components/coding/TaskDetails.tsx`: receipt and change panes. Only a passed objective may read green; a completed task without one is amber ("not a success"). Hashes are abbreviated on screen and full in the accessible name; a patch digest is never rendered as a diff. Changed files, diff and checks each state honestly when the server supplies nothing.
+  * `?task=` is a shared-selection record link: the registry validates it, `SelectionInspector` explains invalid IDs, wrong-surface parameters and missing authority, and the page re-reads the task only under an owner token.
+* Verification (commands from `gui/`; `gui/node_modules` was a junction to the main checkout and was removed afterwards; `AGENCY_PYTHON` pinned to the main checkout venv):
+  * `npm.cmd exec -- tsc -b` -> pass (exit 0).
+  * `npm.cmd run lint` -> exit 0; pre-existing warnings only, none from the new files.
+  * `npm.cmd run build` -> pass; rebuilt the served bundle (`index-DYIbzcMX.js` 765.83 kB / gzip 213.44, `index-D78UFC8z.css` 85 kB).
+  * `npm.cmd run test:e2e -- --workers=2 coding-workspace.spec.ts` -> blocked on this shared machine: the default ports 8211-8222 were held by other concurrent sessions (the reused server served their bundle), and a rerun on custom ports hit `MemoryError` importing FastAPI with 0.9 GB free while 12 web servers started. Verified with the equivalent two-server run on ports 28611/28612 (`node node_modules/@playwright/test/cli.js test -c <temp 2-project config> --workers=1 coding-workspace.spec.ts`) -> **14 passed** (desktop + mobile, 1.6m). The temp config and servers were removed.
+  * Same harness, `unified-navigation.spec.ts shell.spec.ts` -> **36 passed** (desktop + mobile, 2.1m); the Coding `task` selection did not change any existing explanation.
+* Remaining / unresolved:
+  * The E2E app does not configure a coding executor, so accepted-submit, failed-objective, no-tests, partial-receipt and ambiguous-retry journeys remain unverified; UNCERTAIN is not reachable without a worker. They need a configured executor, and repository sessions are a separate dependency in the plan. The spec header and the control table say this rather than faking the states.
+  * The 768-1199 px compact range is not covered by the desktop (1280) and mobile (412) projects; only the two ends are proven.
+  * No coding-session list endpoint exists, so the left column lists authorized threads and labels them as such.
+* Next task: R09 - IDE as a VS Code-inspired workbench.
+
 **2026-12-20 - Parallel fleet merged (20 branches); full suite 7898 passed, 4 load flakes**
 
 * Full suite at `9e259cf` (isolated configuration): **7898 passed, 103 skipped, 4 failed** in 5796s. The four failures are timing-sensitive (`test_native_deadline_returns_uncertainty_but_retains_model_until_stop[2.0]`, `test_stop_at_actual_coding_sql_commit_fence_rolls_back_transcript`, `test_detect_go_in_component_when_root_is_python` (TIMEOUT), `test_valid_spec_invokes_fake_agent_and_surfaces_verdict`); all four pass in isolation (60.53s) - load-related flakes, not real failures. No code was changed for them.

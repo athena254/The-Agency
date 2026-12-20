@@ -227,6 +227,10 @@ export interface CodingReceiptView {
   execution_state: string
   receipt: CodingReceipt | null
   reason: string
+  /** Non-secret outcome facts added for a staged task that failed its checks. */
+  objective_status?: CodingReceipt['objective_status']
+  forge_gate?: string
+  evidence_phase?: string
 }
 
 export interface CodingStatus {
