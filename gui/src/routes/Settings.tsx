@@ -801,6 +801,23 @@ export function SettingsPage() {
     <div className="space-y-4">
       <PageHeader title="Settings" detail="Owner connection, authorized integration health and capability availability." />
 
+      <nav aria-label="Settings sections" className="mc-panel px-5 py-3">
+        <ul className="flex flex-wrap gap-x-4 gap-y-2">
+          {[
+            { id: 'settings-group-connection', label: 'Connection' },
+            { id: 'settings-group-workspace', label: 'Workspace' },
+            { id: 'settings-group-integrations', label: 'Integrations' },
+            { id: 'settings-group-diagnostics', label: 'Advanced diagnostics' },
+          ].map((group) => (
+            <li key={group.id}>
+              <a className="mc-link text-xs" href={`#${group.id}`}>{group.label}</a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      <h2 id="settings-group-connection" className="mc-section-title scroll-mt-4 pt-2">Connection</h2>
+
       <Panel variant="section">
         <h3 className="mc-section-title mb-3">Owner connection</h3>
         <p className="mb-3 text-xs leading-relaxed text-text-3">
@@ -840,6 +857,8 @@ export function SettingsPage() {
         ) : null}
       </Panel>
 
+      <h2 id="settings-group-workspace" className="mc-section-title scroll-mt-4 pt-2">Workspace</h2>
+
       <section className="mc-panel px-5 py-4" aria-label="Human workspace sign-in" id="human-workspace-signin">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="mc-section-title">Human workspace sign-in</h3>
@@ -854,17 +873,24 @@ export function SettingsPage() {
           restart.
         </p>
         {humanId ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm text-text-1">Signed in as {humanId}</span>
-            <button
-              type="button"
-              className="mc-btn mc-btn-danger min-h-11"
-              disabled={humanBusy}
-              onClick={() => void submitHumanSignOut()}
-            >
-              Sign out of workspaces
-            </button>
-          </div>
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-text-1">Signed in as {humanId}</span>
+              <button
+                type="button"
+                className="mc-btn mc-btn-danger min-h-11"
+                disabled={humanBusy}
+                onClick={() => void submitHumanSignOut()}
+              >
+                Sign out of workspaces
+              </button>
+            </div>
+            <p className="mc-caption mt-2">
+              Signing out clears the workspace session cookie, the selected workspace and
+              workspace-scoped results, selections, previews and drafts in this tab. Your owner
+              token stays set. Use “Lock all” above to clear every authority.
+            </p>
+          </>
         ) : (
           <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void submitHumanSignIn(event)}>
             <div className="min-w-[10rem] flex-1">
@@ -1197,6 +1223,8 @@ export function SettingsPage() {
         )}
       </Panel>
 
+      <h2 id="settings-group-integrations" className="mc-section-title scroll-mt-4 pt-2">Integrations</h2>
+
       <Panel variant="section" aria-label="Agent connections">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1324,28 +1352,6 @@ export function SettingsPage() {
         )}
       </Panel>
 
-      <Panel variant="section">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h3 className="mc-section-title">Runtime</h3>
-          <span className="mc-caption">
-            {runtime.data
-              ? `butler ${runtime.data.butler_started ? 'started' : 'not started'} · pilot ${runtime.data.pilot_started ? 'started' : 'not started'}`
-              : runtime.error
-                ? failureLabel(runtime.error)
-                : 'not loaded'}
-          </span>
-        </div>
-        <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
-          <Row label="Status" value={health.isPending ? (ownerToken ? '—' : 'token required') : (health.data?.status ?? (isAuthRequired(health.error) ? 'token required' : 'unavailable'))} />
-          <Row label="Version" value={health.data?.version ?? 'not reported'} />
-          <Row label="Provider ready" value={capabilities.data ? String(capabilities.data.provider_ready) : '—'} />
-          <Row label="Pilot configured" value={runtime.data ? String(runtime.data.pilot_configured) : '—'} />
-        </dl>
-        {capabilities.error ? (
-          <div className="mt-3"><ErrorBlock detail={failureLabel(capabilities.error)} onRetry={() => void capabilities.refetch()} /></div>
-        ) : null}
-      </Panel>
-
       <Panel variant="section" aria-label="Authorized integration health">
         <h3 className="mc-section-title mb-3">Authorized tool guards</h3>
         {!ownerToken ? (
@@ -1386,6 +1392,30 @@ export function SettingsPage() {
             </table>
           </div>
         )}
+      </Panel>
+
+      <h2 id="settings-group-diagnostics" className="mc-section-title scroll-mt-4 pt-2">Advanced diagnostics</h2>
+
+      <Panel variant="section">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h3 className="mc-section-title">Runtime</h3>
+          <span className="mc-caption">
+            {runtime.data
+              ? `butler ${runtime.data.butler_started ? 'started' : 'not started'} · pilot ${runtime.data.pilot_started ? 'started' : 'not started'}`
+              : runtime.error
+                ? failureLabel(runtime.error)
+                : 'not loaded'}
+          </span>
+        </div>
+        <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
+          <Row label="Status" value={health.isPending ? (ownerToken ? '—' : 'token required') : (health.data?.status ?? (isAuthRequired(health.error) ? 'token required' : 'unavailable'))} />
+          <Row label="Version" value={health.data?.version ?? 'not reported'} />
+          <Row label="Provider ready" value={capabilities.data ? String(capabilities.data.provider_ready) : '—'} />
+          <Row label="Pilot configured" value={runtime.data ? String(runtime.data.pilot_configured) : '—'} />
+        </dl>
+        {capabilities.error ? (
+          <div className="mt-3"><ErrorBlock detail={failureLabel(capabilities.error)} onRetry={() => void capabilities.refetch()} /></div>
+        ) : null}
       </Panel>
 
       <Panel variant="section" aria-label="Capability availability">
