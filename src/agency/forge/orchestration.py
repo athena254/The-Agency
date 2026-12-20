@@ -404,8 +404,8 @@ def trace_from_report(report: Any, *, job_id: str) -> JobTrace:
     """Build a trace from what the worker actually reported, nothing invented.
 
     Agent duration comes from an explicitly reported field or an ``agent``
-    phase the worker supplied. Estimated cost is only read from a reported
-    cost field; Forge never computes tokens or prices from thin air.
+    phase the worker supplied. Estimated cost and token usage are only read
+    from reported fields; Forge never computes tokens or prices from thin air.
     """
     timings = {p.name: p.duration_s for p in (getattr(report, "phases", ()) or ())}
     agent_duration = getattr(report, "agent_duration_s", None)
@@ -414,12 +414,17 @@ def trace_from_report(report: Any, *, job_id: str) -> JobTrace:
     estimated_cost = getattr(report, "estimated_cost_usd", None)
     if estimated_cost is None:
         estimated_cost = getattr(report, "cost_usd", None)
+    token_usage = getattr(report, "token_usage", None)
+    total_tokens = getattr(token_usage, "total_tokens", None)
+    if estimated_cost is None:
+        estimated_cost = getattr(token_usage, "cost_usd", None)
     return make_trace(
         job_id,
         timings,
         caveats=("agent_output_unverified",),
         agent_duration_s=agent_duration,
         estimated_cost_usd=estimated_cost,
+        total_tokens=total_tokens,
     )
 
 

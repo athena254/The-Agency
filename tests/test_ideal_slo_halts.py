@@ -130,3 +130,35 @@ def test_slo_halts_source_has_no_process_execution() -> None:
     )
     for forbidden in ("subprocess", "os.system", "eval(", "exec(", "importlib"):
         assert forbidden not in source
+
+
+def test_null_cost_with_a_claimed_metering_flag_stays_unmetered() -> None:
+    decision = evaluate_slo_halts(
+        {
+            "first_pass_regressions": 0,
+            "unresolved_blocked": 0,
+            "cost_usd": None,
+            "cost_metered": True,
+        },
+        policy=SLOPolicy(cost_cap_usd=10.0),
+    )
+
+    assert decision.halt is True
+    assert "cost_unmetered_cap_set" in decision.reasons
+    assert "cost_not_metered" in decision.caveats
+    assert decision.cost_reported is False
+
+
+def test_null_cost_without_a_cap_reports_no_cost() -> None:
+    decision = evaluate_slo_halts(
+        {
+            "first_pass_regressions": 0,
+            "unresolved_blocked": 0,
+            "cost_usd": None,
+            "cost_metered": True,
+        },
+        policy=SLOPolicy(),
+    )
+
+    assert decision.halt is False
+    assert decision.cost_reported is False

@@ -118,6 +118,25 @@ ExternalAgentGate = Literal["PASS", "FAIL"]
 _BASE_CAVEATS = ("agent_output_unverified", *_PIPELINE_CAVEATS, "review_not_run")
 
 
+class TokenUsage(BaseModel):
+    """Token usage a worker actually reported.
+
+    Absent usage is ``None`` on the report - unmetered, never a zero. The
+    total is arithmetic over the reported parts, and ``cost_usd`` is carried
+    only when the worker reported a price: Forge never derives one.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+    cost_usd: float | None = Field(default=None, ge=0)
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
 class ExternalAgentReport(BaseModel):
     """Immutable outcome of one external-agent run + Forge gates."""
 
@@ -138,6 +157,7 @@ class ExternalAgentReport(BaseModel):
     stdout: str = ""
     stderr: str = ""
     failure_detail: str = ""
+    token_usage: TokenUsage | None = None
     inspection: InspectionReport
     security: SecurityReport
     tests: TestReport | None = None
@@ -216,7 +236,8 @@ CREATE TABLE IF NOT EXISTS forge_external_agent_reports (
     report_id  TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
     gate       TEXT NOT NULL,
-    document   TEXT NOT NULL
+    document   TEXT NOT NULL,
+    total_tokens INTEGER
 );
 """
 
@@ -227,16 +248,32 @@ class ExternalAgentStore:
     def __init__(self, db_path: str | Path = "forge_external_agent.db") -> None:
         self._db_path = Path(db_path)
         self._conn = open_store(self._db_path, _SCHEMA)
+        self._migrate_total_tokens()
+
+    def _migrate_total_tokens(self) -> None:
+        """Add the metering column to pre-metering databases (idempotent).
+
+        The column is nullable on purpose: absent usage stays NULL, never 0.
+        """
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(forge_external_agent_reports)")
+        }
+        if "total_tokens" not in columns:
+            self._conn.execute(
+                "ALTER TABLE forge_external_agent_reports ADD COLUMN total_tokens INTEGER"
+            )
+            self._conn.commit()
 
     def save(self, report: ExternalAgentReport) -> str:
         self._conn.execute(
-            "INSERT INTO forge_external_agent_reports (report_id, created_at, gate, document) "
-            "VALUES (?, ?, ?, ?)",
+            "INSERT INTO forge_external_agent_reports"
+            " (report_id, created_at, gate, document, total_tokens) VALUES (?, ?, ?, ?, ?)",
             (
                 report.report_id,
                 report.created_at.isoformat(),
                 report.gate,
                 report.model_dump_json(),
+                report.token_usage.total_tokens if report.token_usage is not None else None,
             ),
         )
         self._conn.commit()
@@ -1175,6 +1212,7 @@ __all__ = [
     "ExternalAgentGate",
     "ExternalAgentReport",
     "ExternalAgentStore",
+    "TokenUsage",
     "emit_report_json",
     "external",
     "render_report_json",

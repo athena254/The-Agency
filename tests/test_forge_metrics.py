@@ -5,10 +5,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
+import pytest
 from typer.testing import CliRunner
 
 from agency.cli.main import app
-from agency.forge.external_agent import ExternalAgentReport
+from agency.forge.external_agent import ExternalAgentReport, TokenUsage
 from agency.forge.inspection import InspectionReport
 from agency.forge.metrics import compute_metrics, format_metrics
 from agency.forge.orchestration import BlacksmithOps, JobState
@@ -16,7 +17,7 @@ from agency.forge.security_scan import SecurityReport
 from tests._fake_paths import FAKE_REPO
 
 
-def _report(gate: str = "PASS") -> ExternalAgentReport:
+def _report(gate: str = "PASS", *, token_usage: TokenUsage | None = None) -> ExternalAgentReport:
     now = datetime.now(UTC)
     root = "D:/fake/worktree"
     return ExternalAgentReport(
@@ -27,6 +28,7 @@ def _report(gate: str = "PASS") -> ExternalAgentReport:
         task="t",
         exit_code=0 if gate == "PASS" else 1,
         changed_paths=("src/x.py",),
+        token_usage=token_usage,
         inspection=InspectionReport(report_id=str(uuid4()), created_at=now, root=root, gate="PASS"),
         security=SecurityReport(
             report_id=str(uuid4()),
@@ -109,3 +111,69 @@ def test_forge_metrics_cli(tmp_path) -> None:
         '"total_jobs": 0' in result.output.replace(" ", "").replace('":', '":')
         or "total_jobs" in result.output
     )
+
+
+def test_compute_metrics_keeps_cost_unmetered_instead_of_zero(tmp_path) -> None:
+    db = str(tmp_path / "jobs.db")
+    ops = BlacksmithOps(db, runner=lambda *a, **k: _report())
+    try:
+        ops.submit("solo", "task", FAKE_REPO)
+        ops.dispatch_next()
+    finally:
+        ops.close()
+
+    metrics = compute_metrics(db)
+
+    assert metrics.total_tokens is None  # unmetered, never a fake zero
+    assert metrics.cost_usd is None
+    assert metrics.cost_metered is False
+    assert "cost_not_metered" in metrics.caveats
+    text = format_metrics(metrics)
+    assert "tokens: not metered" in text
+    assert "cost: not metered" in text
+
+
+def test_compute_metrics_aggregates_reported_usage_and_cost(tmp_path) -> None:
+    db = str(tmp_path / "jobs.db")
+    reports = iter(
+        [
+            _report(token_usage=TokenUsage(prompt_tokens=10, completion_tokens=5)),
+            _report(token_usage=TokenUsage(prompt_tokens=100, completion_tokens=35, cost_usd=0.25)),
+            _report(),  # this worker reported nothing
+        ]
+    )
+    ops = BlacksmithOps(db, runner=lambda *a, **k: next(reports))
+    try:
+        for title in ("a", "b", "c"):
+            ops.submit(title, "task", FAKE_REPO)
+        for _ in range(3):
+            ops.dispatch_next()
+    finally:
+        ops.close()
+
+    metrics = compute_metrics(db)
+
+    assert metrics.total_tokens == 150
+    assert metrics.cost_usd == pytest.approx(0.25)
+    assert metrics.cost_metered is True
+    # Two of three jobs metered: the sum is a lower bound and says so.
+    assert "token_usage_partial" in metrics.caveats
+    assert "cost_not_metered" not in metrics.caveats
+    text = format_metrics(metrics)
+    assert "tokens: 150" in text
+    assert "$0.2500" in text
+
+
+def test_metrics_json_is_accepted_by_the_slo_evaluator_unmetered(tmp_path) -> None:
+    db = str(tmp_path / "jobs.db")
+    metrics_file = tmp_path / "metrics.json"
+    runner = CliRunner()
+    emitted = runner.invoke(app, ["forge", "metrics", "--db", db, "--json"])
+    assert emitted.exit_code == 0, emitted.output
+    metrics_file.write_text(emitted.output, encoding="utf-8")
+
+    slo = runner.invoke(app, ["forge", "slo", "--metrics", str(metrics_file), "--cost-cap", "5"])
+
+    assert slo.exit_code == 0, slo.output
+    assert "halt=True" in slo.output
+    assert "cost_not_metered" in slo.output

@@ -88,6 +88,7 @@ from agency.forge.evidence import (
 from agency.forge.external_agent import (
     ExternalAgentReport,
     ExternalAgentStore,
+    TokenUsage,
     run_external_agent,
 )
 from agency.forge.fleet import FleetRunner, is_infrastructure_failure
@@ -278,6 +279,7 @@ __all__ = [
     "SpecBundle",
     "TaskWave",
     "TestReport",
+    "TokenUsage",
     "ToolSpec",
     "TriggerDecision",
     "WorktreeError",
