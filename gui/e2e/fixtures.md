@@ -41,7 +41,7 @@ must match on the exact ID. Only workspace and human IDs are stable literals.
 | Case | How to produce | Used by |
 |---|---|---|
 | Empty | Fresh `AGENCY_E2E_DATA_DIR` (every run; `RUN_ID` in `playwright.config.ts`). | Empty-state assertions across all routes. |
-| Populated | Seeds above plus records created through the real APIs inside a journey (threads, planning items, events, tasks). | `operate.spec.ts`, `unified-core.spec.ts`, `revamp-a11y.spec.ts`, `tasks-board.spec.ts` (101 planning items on its own tasks-desktop/tasks-mobile server pair). |
+| Populated | Seeds above plus records created through the real APIs inside a journey (threads, planning items, events, tasks). | `operate.spec.ts`, `unified-core.spec.ts`, `revamp-a11y.spec.ts`, `tasks-board.spec.ts` (101 planning items on its own tasks-desktop/tasks-mobile server pair), `unified-pilot.spec.ts` (real turns and calculations on its own pilot-desktop/pilot-mobile pair - five-request owner quota). |
 | Restricted | `e2e-viewer` (Viewer role); no owner token; no governance grant; `e2e-operator` before membership. | `workspaces.spec.ts`, `governance.spec.ts`, locked-state checks. |
 | Expired | Capability journey `/expire` (2 s binding deadline); expired grants/proposals in Lattice fixtures. | `collaboration.spec.ts` capability journey, `governance.spec.ts`. |
 | Offline / unavailable | Echo provider with no network keys; sources that report unavailable (Evidence, Blueprints registry, Forge dispatch). | Honesty-state assertions across routes. |

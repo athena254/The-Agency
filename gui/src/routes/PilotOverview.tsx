@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Gauge, Wallet, Wrench } from 'lucide-react'
+import { Gauge, RefreshCw, Wallet, Wrench } from 'lucide-react'
 import { fetchCapabilities, fetchSpending, fetchToolStatus, useCsrf } from '../api/pilot'
 import { useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
@@ -166,7 +166,17 @@ export function SpendingPanel() {
         <h3 className="flex items-center gap-2 text-sm font-semibold text-text-1">
           <Wallet size={14} className="text-text-3" /> Spending
         </h3>
-        <span className="mc-meta">GET /api/pilot/spending</span>
+        <button
+          type="button"
+          className="mc-btn"
+          onClick={() => void spending.refetch()}
+          disabled={spending.isFetching}
+          aria-busy={spending.isFetching}
+          data-testid="spending-refresh"
+        >
+          <RefreshCw size={12} className={spending.isFetching ? 'animate-spin' : ''} aria-hidden="true" />{' '}
+          Refresh
+        </button>
       </div>
 
       {spending.isLoading ? (

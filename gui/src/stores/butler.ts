@@ -22,6 +22,10 @@ export interface PendingSubmission {
   threadId: string
   body: string
   state: 'sending' | 'queued' | 'ambiguous'
+  /** What was sent: an ordinary turn or the bounded integer calculation. */
+  kind?: 'turn' | 'calculation'
+  /** The admitted expression for a calculation (body holds the same text). */
+  expression?: string
   targetAgentId?: string
   replyToMessageId?: string
   taskId?: string
