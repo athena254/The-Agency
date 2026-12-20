@@ -3,6 +3,19 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
+**2026-12-21 - Single-host daily driver §8: expansion table typed, bounded and guarded - local PASS**
+
+* Status: PASS for the offline expansion-table guard; **no Lattice integration slice was performed**. Revision: worktree `sh-expansion` on branch `sh-expansion` from `main` (`555cfb6`).
+* Changed paths: `src/agency/ops/expansion.py` (new), `tests/test_expansion_table.py` (new), `docs/plans/2026-11-29-single-host-daily-driver.md` (§8 table gained `Capacity signal` and `Guard that refuses expansion` columns), `gaps.md`.
+* Choice and why: §8 is documentation-only - an ordered roadmap of Lattice integration slices (agent hierarchy/intake, skills/workflows/tools, Forge inspection, additional autonomous actions), not a host-resource table. No load, channel or workspace metric measures whether an integration slice is ready, so none was invented: the honest capacity signal for each slice is the recorded acceptance of every earlier slice. The plan's table was made real by adding that signal and the guard to it, and the same rows now exist as typed data in `agency.ops.expansion`.
+* What landed:
+  * `EXPANSION_TABLE`: four frozen `ExpansionEntry` rows mirroring §8 exactly (order, integration, first acceptance case, capacity signal, guard), bounded to `MAX_EXPANSION_ENTRIES = 4` and validated at import (contiguous order, unique slices, non-empty text).
+  * `ExpansionLedger.plan`: refuses with a specific reason and records nothing (`unknown_expansion:<name>`, `already_expanded:<slice>`, `prerequisite_not_accepted:<earliest missing>`, `expansion_ledger_full:<max>`) and appends one bounded `ExpansionRecord` when allowed (`expanded:<slice>`). The ledger defaults to `MAX_EXPANSION_RECORDS = 4` and accepts a smaller explicit bound.
+  * `tests/test_expansion_table.py`: parses §8 from the plan and asserts every cell equals the code table (a doc or code edit alone fails), pins order/bounds and that a capacity signal names only earlier slices, and proves a missing prerequisite and a full ledger are refused while an allowed expansion is recorded once (a repeat is refused).
+* Verification (isolated pytest configuration: `PYTHONPATH` pinned to this worktree, `PYTHON_DOTENV_DISABLED=1`, temporary `LOCALAPPDATA`, `LATTICE_SQLITE_PATH`, empty `AGENCY_API_TOKENS`, `-p no:cacheprovider`): `tests/test_expansion_table.py` -> **9 passed**; `tests/ -k "expansion or capacity"` -> **20 passed, 8335 deselected**. `ruff check` and `ruff format --check` -> pass; `mypy` (strict, `MYPYPATH=src`) on the new module and test -> no issues.
+* Remaining risk: `accepted` is supplied by the caller - no acceptance store or production wiring exists yet, so a caller can claim acceptance that no qualifying test produced, and the table records order, not evidence content. Nothing enforces that the first acceptance case actually ran; the doc-honesty test pins text, not behavior. The ledger is in-process (no durability), and the plan's slices themselves remain open.
+* Next task: qualify slice 1 (agent hierarchy and external intake) through its first acceptance case.
+
 **2026-12-20 - Mission Control carry-overs: Calculator page, Calendar record picker, inventory UI-spec test - local PASS**
 
 * Status: PASS for the three implemented carry-overs from the superseded `2026-11-29-mission-control-ux-repair.md`; release stays NO-GO (unrelated live owner gates). Revision: worktree `mc-carryovers` on branch `mc-carryovers` from `main` (`df1d2d7`).
