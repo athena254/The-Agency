@@ -21,7 +21,6 @@ export function ThreadsPage() {
   const [params, setParams] = useSearchParams()
   const selectedThreadId = useButler((s) => s.selectedThreadId)
   const setActiveThread = useButler((s) => s.setActiveThread)
-  const setNewConversationOpen = useButler((s) => s.setNewConversationOpen)
   const threads = useThreadPages(csrf, token)
 
   const threadId = params.get('thread')
@@ -93,7 +92,12 @@ export function ThreadsPage() {
         {thread ? (
           // pb-16 clears the fixed Butler launcher pill (48px tall, 16px from
           // the viewport bottom) so it can never intercept the composer's Send.
-          <div className="flex min-h-0 flex-col gap-2 pb-16">
+          // The reading column is centered and capped at a 68–76 character
+          // measure; the directory keeps its 280–320 px width beside it.
+          <div
+            data-testid="thread-conversation"
+            className="mx-auto flex min-h-0 w-full max-w-[72ch] flex-col gap-2 pb-16"
+          >
             <button
               type="button"
               className="mc-btn self-start md:hidden"
@@ -122,14 +126,10 @@ export function ThreadsPage() {
           <div className="mc-panel hidden flex-col items-center justify-center gap-3 p-6 text-center md:flex">
             <MessageSquareText size={24} className="text-text-3" aria-hidden="true" />
             <p className="text-sm text-text-1">Select a thread to read its messages</p>
-            <button
-              type="button"
-              className="mc-btn"
-              onClick={() => setNewConversationOpen(true)}
-              aria-haspopup="dialog"
-            >
-              New conversation
-            </button>
+            <p className="mc-caption max-w-sm">
+              Search, filter or start a conversation from the directory. The selected
+              conversation opens here with one composer.
+            </p>
           </div>
         )}
       </div>

@@ -49,9 +49,13 @@ test('verified channel thread appears, loads via channel messages, and relays se
   await page.getByRole('link', { name: 'Threads', exact: true }).click()
   await expect(page).toHaveURL(/\/threads/)
 
-  // Verified channel thread is grouped into the directory with ChannelNotice.
+  // Verified channel thread is grouped into the directory; channel state is
+  // an infrequent diagnostic behind its own disclosure.
   const directory = page.getByTestId('thread-directory')
   await expect(directory.getByText(TITLE, { exact: true }).first()).toBeVisible()
+  const diagnostics = directory.getByTestId('thread-channel-diagnostics')
+  await expect(diagnostics).toBeVisible()
+  await diagnostics.locator('summary').click()
   await expect(directory.getByTestId('channel-notice')).toContainText(/Browser · Verified/)
   await expect(directory.getByTestId('thread-channel').first()).toContainText('Verified binding')
 

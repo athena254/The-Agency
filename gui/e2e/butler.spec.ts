@@ -250,7 +250,12 @@ test('retry after an ambiguous response reuses the exact request ID and body', a
     (response) =>
       response.url().endsWith('/api/pilot/tasks') && response.request().method() === 'POST',
   )
-  const retry = page.getByRole('button', { name: /retry|check submission|check status/i }).first()
+  // Scope to the composer: the thread title itself may contain "retry", and
+  // the ⋯ thread-actions trigger is named after the thread.
+  const retry = page
+    .getByTestId('butler-composer-panel')
+    .getByRole('button', { name: /retry|check submission|check status/i })
+    .first()
   if (await retry.count()) await retry.click()
   else await page.locator(T.window).locator(T.send).click()
   const accepted = await second
@@ -347,11 +352,12 @@ test('new conversation opens as one modal dialog, focuses its heading, and Escap
   await expect(newButton).toBeVisible()
   await expect(page.getByTestId('thread-directory')).toHaveCount(1)
 
-  // Visibility is a labelled native select inside the directory.
-  const visibility = page
-    .getByTestId('thread-directory')
-    .getByTestId('thread-visibility')
-    .getByLabel('Visibility')
+  // Filters are an infrequent control behind a disclosure; Visibility is a
+  // labelled native select inside it.
+  const filters = page.getByTestId('thread-directory').getByTestId('thread-filters')
+  const visibility = filters.getByTestId('thread-visibility').getByLabel('Visibility')
+  await expect(visibility).toBeHidden()
+  await filters.locator('summary').click()
   await expect(visibility).toBeVisible()
   await visibility.selectOption('Mine')
   await expect(visibility).toHaveValue('Mine')

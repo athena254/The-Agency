@@ -5,6 +5,7 @@ import { useQueries, useQueryClient, type Query } from '@tanstack/react-query'
 import { AlertTriangle, CornerUpLeft, Send } from 'lucide-react'
 import {
   availabilityReason,
+  channelLabel,
   newRequestId,
   relayChannelMessage,
   submitTurn,
@@ -20,7 +21,7 @@ import {
 import { PilotError, useAuth } from '../../stores/auth'
 import { draftKey, useButler, type PendingSubmission } from '../../stores/butler'
 import { scopeKey, useScope } from './queries'
-import { humanizedTurnError, visibleKind } from './labels'
+import { humanizedTurnError, visibilityLabel, visibleKind } from './labels'
 import { StartCollaboration } from './StartCollaboration'
 
 const SETTLED_TASK_STATES = new Set(['COMPLETED', 'FAILED', 'DENIED', 'CANCELLED', 'UNCERTAIN'])
@@ -61,6 +62,7 @@ export function Composer({
   const setAnnouncement = useButler((s) => s.setAnnouncement)
 
   const kind = visibleKind(thread)
+  const privacy = visibilityLabel(thread)
   // Verified channel-bound threads relay through the channel binding, which
   // accepts exactly {request_id, message}; recipient/reply stay pilot-only.
   const channelBound = Boolean(
@@ -335,6 +337,26 @@ export function Composer({
           ))}
         </select>
       </div>
+
+      {/* Recipient, privacy and destination are restated next to the textarea:
+          a send must never be a surprise about who receives it or where. */}
+      <p className="mc-caption mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5" data-testid="composer-destination">
+        <span>
+          To <span className="font-medium text-text-1">{recipient?.name ?? 'no recipient'}</span>
+        </span>
+        <span aria-hidden="true">·</span>
+        <span>
+          {privacy === 'Unknown' ? 'Privacy not reported' : `${privacy} thread`}
+        </span>
+        {channelBound ? (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="text-amber">
+              Relays to the verified {channelLabel(thread.source_channel)} binding
+            </span>
+          </>
+        ) : null}
+      </p>
 
       <div className="relative">
         <label className="sr-only" htmlFor={`message-${testId}`}>
