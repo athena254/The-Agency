@@ -231,7 +231,7 @@ _BUILTIN_ALWAYS_ON = {
 # and depth-guarded delegation are available to every tool-capable agent by
 # design.
 _ORCHESTRATOR_SEAMS = {"agency_skill", "list_agents", "delegate_task"}
-_ALWAYS_ON = _BUILTIN_ALWAYS_ON | _ORCHESTRATOR_SEAMS | {"read_file", "write_file", "shell"}
+_ALWAYS_ON = _BUILTIN_ALWAYS_ON | _ORCHESTRATOR_SEAMS | {"read_file", "write_file", "shell", "sandbox_exec"}
 
 
 def _factory_stack(
@@ -407,5 +407,7 @@ def test_improve_agent_reversion_keeps_tool_requirements(tmp_path) -> None:
 
 
 def test_default_requirements_cover_builtin_always_on_set() -> None:
-    """The needs catalog default profile matches the builtin always-ons."""
-    assert set(default_requirements()) == _BUILTIN_ALWAYS_ON
+    """The needs catalog default profile covers the builtin always-ons, plus the sandbox."""
+    required = set(default_requirements())
+    assert required >= _BUILTIN_ALWAYS_ON
+    assert "sandbox_exec" in required

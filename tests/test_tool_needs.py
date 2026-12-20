@@ -36,7 +36,7 @@ def test_shipped_catalog_parses() -> None:
     profiles = load_tool_needs()
     assert set(profiles) == {"default", "research", "forge"}
     assert profiles["default"].required == ("memory_query", "memory_write", "utc_time")
-    assert profiles["default"].optional == ("web_search", "web_fetch", "calculator")
+    assert profiles["default"].optional == ("web_search", "web_fetch", "calculator", "sandbox_exec")
     assert profiles["research"].required == ("web_search", "web_fetch")
     assert profiles["research"].optional == ("memory_query", "memory_write")
     assert profiles["forge"].required == ()
@@ -49,6 +49,7 @@ def test_default_requirements_merged_sorted_deduped() -> None:
         "calculator",
         "memory_query",
         "memory_write",
+        "sandbox_exec",
         "utc_time",
         "web_fetch",
         "web_search",

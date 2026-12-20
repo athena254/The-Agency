@@ -20,6 +20,9 @@ profiles:
       - web_search
       - web_fetch
       - calculator
+      # Owner decision 2026-12-19: every agent may run code on the host
+      # (process sandbox backend), like external coding agents do.
+      - sandbox_exec
   research:
     required:
       - web_search
