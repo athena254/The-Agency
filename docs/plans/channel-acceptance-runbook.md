@@ -51,6 +51,7 @@ to prove itself separately.
 | discord | `src/agency/gateway/discord.py` | done | not run |
 | whatsapp | `src/agency/gateway/whatsapp.py` | done | not run |
 | project_shares | `src/agency/gateway/project_shares.py` | done | not run |
+| lease_recovery | `src/agency/gateway/lease_recovery.py` | done | not run |
 
 `Offline` = the offline-provable checks below pass for that adapter.
 `Live` = the owner-only checks in its section; `not run` until each has an
