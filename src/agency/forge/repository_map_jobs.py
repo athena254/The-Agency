@@ -21,12 +21,13 @@ import tempfile
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import structlog
 from pydantic import BaseModel, ConfigDict
 
 from agency.forge.inspection import _rejects_for_name
-from agency.forge.repository_map import normalize_graph
+from agency.forge.repository_map import MAX_GRAPH_BYTES, normalize_graph
 from agency.forge.repository_map_adapter import extract_raw
 from agency.forge.repository_map_config import RepositoryMapConfig
 from agency.forge.repository_map_stage import stage_snapshot
@@ -45,6 +46,7 @@ MAX_SUMMARY_CHARS = 800
 MAX_TRACKED_FILES = 2000
 MAX_SUMMARY_NODES = 8
 MAX_SUMMARY_EDGES = 8
+MAX_SUMMARY_QUERY_CHARS = 400
 
 _SAFE_LABEL_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,60}$")
 # Mirrors the browser-facing path whitelist: snapshot-relative, no control
@@ -53,7 +55,44 @@ _SAFE_LABEL_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,60}$")
 _SAFE_PATH_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._/-]{0,199}\Z")
 _SAFE_RELATION_RE = re.compile(r"^[a-z_]{1,24}$")
 _VERSION_RE = re.compile(r"^[A-Za-z0-9._+\-]{1,64}$")
+_MATCH_SPLIT_RE = re.compile(r"[^0-9A-Za-z_.:/-]+")
 _SCOPE = tuple[str, str, str]
+
+
+def _summary_tokens(query: str) -> frozenset[str]:
+    """Bounded, case-folded words of the work-order text used only for ranking."""
+    return frozenset(
+        token
+        for token in _MATCH_SPLIT_RE.split(query[:MAX_SUMMARY_QUERY_CHARS].casefold())
+        if token
+    )
+
+
+def _rank_nodes(nodes: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
+    """Exact matches first, then canonical path order; deterministic ties.
+
+    A node is an exact match when a query word equals its label, its full path
+    or its file name. The query is never emitted: only the ranking consumes it.
+    """
+    tokens = _summary_tokens(query)
+    needle = query.strip().casefold()
+
+    def rank(node: dict[str, Any]) -> tuple[Any, ...]:
+        label = str(node["label"]).casefold()
+        path = str(node["path"]).casefold()
+        exact = label in tokens or path in tokens or path.rsplit("/", 1)[-1] in tokens
+        if needle and (label == needle or path == needle):
+            exact = True
+        return (
+            0 if exact else 1,
+            path,
+            label,
+            str(node["kind"]),
+            node["line"] or 0,
+            str(node["id"]),
+        )
+
+    return sorted(nodes, key=rank)
 
 
 class RepositoryMapResult(BaseModel):
@@ -305,6 +344,10 @@ class RepositoryMapJobs:
             finally:
                 shutil.rmtree(work, ignore_errors=True)
         except RepositoryMapStoreError:
+            preserved = self._existing_result(scope, attempt, lease_generation, kind, config)
+            if preserved is not None:
+                logger.warning("forge.repository_map_jobs_refused_existing_map_kept", kind=kind)
+                return preserved
             _set_status(self._store, scope, attempt, lease_generation, kind, "failed")
             logger.warning("forge.repository_map_jobs_storage_failed", kind=kind)
             return unavailable.model_copy(update={"status": "failed", "reason": "storage_failed"})
@@ -314,6 +357,52 @@ class RepositoryMapJobs:
                 "forge.repository_map_jobs_unavailable", kind=kind, error=type(exc).__name__
             )
             return unavailable.model_copy(update={"reason": "preparation_unavailable"})
+
+    def _existing_result(
+        self,
+        scope: _SCOPE | None,
+        attempt: int,
+        lease_generation: int,
+        kind: MapKind,
+        config: RepositoryMapConfig,
+    ) -> RepositoryMapResult | None:
+        """Describe the durable map of this attempt when a rebuild was refused.
+
+        A refused publication must never hide a map that is already ready: the
+        caller keeps the published snapshot and its bounded summary.
+        """
+        if scope is None:
+            return None
+        try:
+            if (
+                self._store.status(*scope, attempt, kind, lease_generation=lease_generation)
+                != "ready"
+            ):
+                return None
+            entry = self._store.get(*scope, attempt, kind, lease_generation=lease_generation)
+        except Exception:  # noqa: BLE001 - preserving a map must never raise
+            return None
+        if entry is None:
+            return None
+        snapshot, raw = entry
+        graph_digest = ""
+        try:
+            payload, _ = json.JSONDecoder().raw_decode(raw.decode("utf-8", "replace").lstrip())
+            normalized = normalize_graph(
+                payload,
+                max_bytes=config.max_graph_bytes,
+                pinned_version=snapshot.extractor_version,
+            )
+            graph_digest = str(normalized["digest"])
+        except Exception:  # noqa: BLE001 - the map is ready even if re-reading it failed
+            logger.debug("forge.repository_map_jobs_existing_digest_unavailable", kind=kind)
+        return RepositoryMapResult(
+            kind=kind,
+            status="ready",
+            snapshot_id=snapshot.snapshot_id,
+            source_digest=snapshot.source_digest,
+            graph_digest=graph_digest,
+        )
 
     def summary(
         self,
@@ -326,8 +415,14 @@ class RepositoryMapJobs:
         kind: MapKind = "base",
         config: RepositoryMapConfig | None = None,
         max_chars: int = MAX_SUMMARY_CHARS,
+        query: str = "",
     ) -> str:
-        """Return a capped, source-linked worker summary from durable storage only."""
+        """Return a capped, source-linked worker summary from durable storage only.
+
+        ``query`` is the work-order text, used only to rank exact node matches
+        first; it is never emitted. The configured graph cap applies to this
+        read, so a raised cap still reads the stored map.
+        """
         if config is not None and not config.enabled:
             return ""
         if max_chars < 1:
@@ -348,7 +443,11 @@ class RepositoryMapJobs:
         snapshot, raw = entry
         try:
             payload, _ = json.JSONDecoder().raw_decode(raw.decode("utf-8", "replace").lstrip())
-            normalized = normalize_graph(payload, pinned_version=snapshot.extractor_version)
+            normalized = normalize_graph(
+                payload,
+                max_bytes=config.max_graph_bytes if config is not None else MAX_GRAPH_BYTES,
+                pinned_version=snapshot.extractor_version,
+            )
         except Exception:  # noqa: BLE001 - stale or malformed data is never current
             return ""
         nodes = normalized["nodes"]
@@ -358,7 +457,9 @@ class RepositoryMapJobs:
         )
         lines = [header]
         allowed: set[str] = set()
-        for node in nodes[:MAX_SUMMARY_NODES]:
+        for node in _rank_nodes(nodes, query):
+            if len(allowed) >= MAX_SUMMARY_NODES:
+                break
             label, path = node["label"], node["path"]
             if (
                 not _SAFE_LABEL_RE.fullmatch(label)

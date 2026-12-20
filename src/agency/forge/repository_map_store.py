@@ -3,6 +3,8 @@
 Metadata lives in the Forge SQLite store; capped graph bytes live in a separate
 private directory. Publication is gated by the attempt/lease fence and writes
 bytes before the metadata commit, so a partial record is never readable.
+Storage is retained per job in a bounded window: older snapshots are pruned on
+publication, while active maps are always kept.
 """
 
 from __future__ import annotations
@@ -31,9 +33,31 @@ from agency.forge.repository_map import SUPPORTED_SCHEMA_VERSION
 logger = structlog.get_logger(__name__)
 
 MAX_GRAPH_BYTES = 8 * 1024 * 1024
+# Retention: the newest snapshots of each job stay on disk; older ones are
+# pruned on publication. Active snapshots (the ones a state row points at) are
+# always kept, so a current map is never pruned out from under its reader.
+MAX_SNAPSHOTS_PER_JOB = 8
 
 MapStatus = Literal["unavailable", "building", "ready", "failed"]
 MapKind = Literal["base", "candidate"]
+
+# Durable snapshot identity: what the idempotency key binds plus the frozen
+# Git/context fields. Volatile metadata (created_at, snapshot_id, lease,
+# provenance, status) is excluded so a rebuild of the same attempt replays.
+_IDENTITY_FIELDS = (
+    "workspace_id",
+    "repo_id",
+    "job_id",
+    "attempt",
+    "kind",
+    "git_commit",
+    "source_digest",
+    "extractor_version",
+    "schema_version",
+    "include_policy_hash",
+    "node_count",
+    "edge_count",
+)
 
 _HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -123,6 +147,11 @@ class RepositoryMapSnapshot(BaseModel):
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _identity(snapshot: RepositoryMapSnapshot) -> tuple[object, ...]:
+    """The durable identity of a snapshot, independent of when it was rebuilt."""
+    return tuple(getattr(snapshot, name) for name in _IDENTITY_FIELDS)
 
 
 def _label(value: object, name: str) -> str:
@@ -329,6 +358,46 @@ class RepositoryMapStore:
             (_now(), *scope),
         )
 
+    @staticmethod
+    def _prune(conn: sqlite3.Connection, scope: tuple[str, str, str, str]) -> list[str]:
+        """Delete snapshots beyond the per-job retention window; return their files.
+
+        The window is the ``MAX_SNAPSHOTS_PER_JOB`` newest rows of one job (by
+        insertion order) plus every snapshot a state row still points at. Runs
+        inside the publication transaction; graph files are unlinked by the
+        caller only after the delete commits.
+        """
+        workspace_id, repo_id, job_id, _kind = scope
+        rows = conn.execute(
+            "SELECT idempotency_key, graph_file FROM forge_repository_map_snapshots"
+            " WHERE workspace_id = ? AND repo_id = ? AND job_id = ?"
+            " ORDER BY rowid DESC",
+            (workspace_id, repo_id, job_id),
+        ).fetchall()
+        if len(rows) <= MAX_SNAPSHOTS_PER_JOB:
+            return []
+        active = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT active_key FROM forge_repository_map_state"
+                " WHERE workspace_id = ? AND repo_id = ? AND job_id = ? AND active_key <> ''",
+                (workspace_id, repo_id, job_id),
+            )
+        }
+        keep = {str(row[0]) for row in rows[:MAX_SNAPSHOTS_PER_JOB]} | active
+        stale = [(str(row[0]), str(row[1])) for row in rows if str(row[0]) not in keep]
+        conn.executemany(
+            "DELETE FROM forge_repository_map_snapshots WHERE idempotency_key = ?",
+            [(key,) for key, _ in stale],
+        )
+        return [graph_file for _, graph_file in stale]
+
+    def _unlink_graph(self, name: str) -> None:
+        try:
+            (self._graph_dir / name).unlink(missing_ok=True)
+        except OSError:
+            logger.warning("forge.repository_map_graph_unlink_failed", graph_file=name)
+
     def _write_graph(self, name: str, data: bytes) -> None:
         target = self._graph_dir / name
         fd, tmp_name = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=str(self._graph_dir))
@@ -408,12 +477,18 @@ class RepositoryMapStore:
             ).fetchone()
             if row is not None:
                 stored = RepositoryMapSnapshot.model_validate_json(str(row[1]))
-                if stored.model_dump(exclude={"status"}) != snapshot.model_dump(exclude={"status"}):
+                if _identity(stored) != _identity(snapshot):
                     raise RepositoryMapStoreError("idempotency key fingerprint conflict")
                 if self._read_graph(str(row[2]), str(row[3])) is None:
                     self._write_graph(str(row[2]), raw_bytes)
-                if state is not None and state[2] == "unavailable" and state[3] == key:
-                    self._upsert_state(conn, scope, state[0], state[1], "ready", key)
+                if state is not None and state[3] == key:
+                    # Same attempt rebuilt: keep the durable map, restore it if
+                    # a failed read had hidden it, and record the accepted lease.
+                    status = "ready" if state[2] == "unavailable" else state[2]
+                    next_attempt = max(state[0], snapshot.attempt)
+                    next_lease = max(state[1], snapshot.lease_generation)
+                    if (next_attempt, next_lease, status) != (state[0], state[1], state[2]):
+                        self._upsert_state(conn, scope, next_attempt, next_lease, status, key)
                 current = self._state(conn, scope)
                 return stored.model_copy(
                     update={"status": current[2] if current is not None else "ready"}
@@ -445,9 +520,12 @@ class RepositoryMapStore:
                 self._upsert_state(
                     conn, scope, snapshot.attempt, snapshot.lease_generation, "ready", key
                 )
+                pruned = self._prune(conn, scope)
             except BaseException:
                 (self._graph_dir / graph_file).unlink(missing_ok=True)
                 raise
+        for stale_file in pruned:
+            self._unlink_graph(stale_file)
         logger.info(
             "forge.repository_map_published",
             snapshot_id=snapshot.snapshot_id,
@@ -573,6 +651,7 @@ class RepositoryMapStore:
 
 __all__ = [
     "MAX_GRAPH_BYTES",
+    "MAX_SNAPSHOTS_PER_JOB",
     "RepositoryMapSnapshot",
     "RepositoryMapStore",
     "RepositoryMapStoreError",

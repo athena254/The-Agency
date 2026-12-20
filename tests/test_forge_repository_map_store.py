@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from agency.forge.repository_map import normalize_graph
 from agency.forge.repository_map_store import (
     MAX_GRAPH_BYTES,
+    MAX_SNAPSHOTS_PER_JOB,
     RepositoryMapSnapshot,
     RepositoryMapStore,
     RepositoryMapStoreError,
@@ -535,3 +536,144 @@ def test_concurrent_replay_publishes_one_row(
     assert results[0].snapshot_id == results[1].snapshot_id == SNAPSHOT_ID
     assert len(_rows(private, "forge_repository_map_snapshots")) == 1
     assert len(list((private / "graphs").iterdir())) == 1
+
+
+# ------------------------------------------------------------------ #
+# study fixes: same-attempt rebuilds are idempotent, storage is retained
+# ------------------------------------------------------------------ #
+
+
+def test_same_attempt_rebuild_with_a_new_created_at_is_idempotent(
+    store: RepositoryMapStore, normalized: dict[str, Any], raw_bytes: bytes, private: Path
+) -> None:
+    """A rebuild of the same attempt differs only in volatile metadata (study 4.1)."""
+    first = store.publish(_snapshot(), normalized, raw_bytes, max_graph_bytes=CAP)
+
+    rebuilt = store.publish(
+        _snapshot(created_at="2026-12-20T00:00:00+00:00"),
+        normalized,
+        raw_bytes,
+        max_graph_bytes=CAP,
+    )
+
+    assert rebuilt.snapshot_id == first.snapshot_id
+    assert rebuilt.created_at == first.created_at
+    assert rebuilt.status == "ready"
+    assert len(_rows(private, "forge_repository_map_snapshots")) == 1
+    assert len(list((private / "graphs").iterdir())) == 1
+    result = store.get(WORKSPACE, REPO, JOB, ATTEMPT, KIND, lease_generation=LEASE)
+    assert result is not None and result[1] == raw_bytes
+
+
+def test_same_attempt_rebuild_under_a_new_lease_stays_readable(
+    store: RepositoryMapStore, normalized: dict[str, Any], raw_bytes: bytes
+) -> None:
+    """A re-claim of the same attempt replays the map and records the new lease."""
+    store.publish(_snapshot(), normalized, raw_bytes, max_graph_bytes=CAP)
+
+    rebuilt = store.publish(
+        _snapshot(snapshot_id="2" * 32, lease_generation=LEASE + 1),
+        normalized,
+        raw_bytes,
+        max_graph_bytes=CAP,
+    )
+
+    assert rebuilt.snapshot_id == SNAPSHOT_ID
+    assert rebuilt.status == "ready"
+    assert store.get(WORKSPACE, REPO, JOB, ATTEMPT, KIND, lease_generation=LEASE + 1) is not None
+    assert store.get(WORKSPACE, REPO, JOB, ATTEMPT, KIND, lease_generation=LEASE) is None
+
+
+def test_a_genuinely_different_attempt_creates_its_own_map(
+    store: RepositoryMapStore, normalized: dict[str, Any], raw_bytes: bytes, private: Path
+) -> None:
+    store.publish(_snapshot(), normalized, raw_bytes, max_graph_bytes=CAP)
+
+    second = store.publish(
+        _snapshot(snapshot_id="2" * 32, attempt=ATTEMPT + 1, lease_generation=LEASE + 1),
+        normalized,
+        raw_bytes,
+        max_graph_bytes=CAP,
+    )
+
+    assert second.snapshot_id == "2" * 32
+    assert second.status == "ready"
+    assert (
+        store.get(WORKSPACE, REPO, JOB, ATTEMPT + 1, KIND, lease_generation=LEASE + 1) is not None
+    )
+    assert store.get(WORKSPACE, REPO, JOB, ATTEMPT, KIND, lease_generation=LEASE) is None
+    assert len(_rows(private, "forge_repository_map_snapshots")) == 2
+
+
+def test_retention_keeps_the_most_recent_snapshots_per_job(
+    store: RepositoryMapStore, normalized: dict[str, Any], raw_bytes: bytes, private: Path
+) -> None:
+    total = MAX_SNAPSHOTS_PER_JOB + 2
+    for index in range(total):
+        store.publish(
+            _snapshot(
+                snapshot_id=f"{index + 1:032x}",
+                source_digest=f"{index + 1:064x}",
+                lease_generation=LEASE + index,
+            ),
+            normalized,
+            raw_bytes,
+            max_graph_bytes=CAP,
+        )
+
+    assert len(_rows(private, "forge_repository_map_snapshots")) == MAX_SNAPSHOTS_PER_JOB
+    assert len(list((private / "graphs").iterdir())) == MAX_SNAPSHOTS_PER_JOB
+    current = store.get(WORKSPACE, REPO, JOB, ATTEMPT, KIND, lease_generation=LEASE + total - 1)
+    assert current is not None
+
+
+def test_retention_is_scoped_per_job(
+    store: RepositoryMapStore, normalized: dict[str, Any], raw_bytes: bytes, private: Path
+) -> None:
+    for index in range(MAX_SNAPSHOTS_PER_JOB + 1):
+        store.publish(
+            _snapshot(
+                snapshot_id=f"{index + 1:032x}",
+                source_digest=f"{index + 1:064x}",
+                lease_generation=LEASE + index,
+            ),
+            normalized,
+            raw_bytes,
+            max_graph_bytes=CAP,
+        )
+    store.publish(
+        _snapshot(job_id="job-other", source_digest="f" * 64),
+        normalized,
+        raw_bytes,
+        max_graph_bytes=CAP,
+    )
+
+    conn = sqlite3.connect(private / "forge_repository_map.db")
+    try:
+        other = conn.execute(
+            "SELECT COUNT(*) FROM forge_repository_map_snapshots WHERE job_id = 'job-other'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert other == 1
+
+
+def test_retention_never_prunes_the_active_map_of_a_kind(
+    store: RepositoryMapStore, normalized: dict[str, Any], raw_bytes: bytes
+) -> None:
+    store.publish(_snapshot(), normalized, raw_bytes, max_graph_bytes=CAP)
+    for index in range(MAX_SNAPSHOTS_PER_JOB):
+        store.publish(
+            _snapshot(
+                snapshot_id=f"{index + 1:032x}",
+                kind="candidate",
+                source_digest=f"{index + 1:064x}",
+                lease_generation=LEASE + index,
+            ),
+            normalized,
+            raw_bytes,
+            max_graph_bytes=CAP,
+        )
+
+    base = store.get(WORKSPACE, REPO, JOB, ATTEMPT, KIND, lease_generation=LEASE)
+    assert base is not None and base[0].snapshot_id == SNAPSHOT_ID

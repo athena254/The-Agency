@@ -25,12 +25,13 @@ from agency.forge.external_agent import ExternalAgentReport
 from agency.forge.inspection import InspectionReport
 from agency.forge.merge_queue import MergeQueueStore
 from agency.forge.orchestration import BlacksmithOps, JobState
-from agency.forge.repository_map import normalize_graph
+from agency.forge.repository_map import MAX_GRAPH_BYTES, normalize_graph
 from agency.forge.repository_map_adapter import RepositoryMapUnavailable, _scrubbed_env
 from agency.forge.repository_map_config import RepositoryMapConfig
 from agency.forge.repository_map_jobs import (
     FORGE_WORKSPACE_ID,
     MAX_SUMMARY_CHARS,
+    MAX_SUMMARY_NODES,
     RepositoryMapJobs,
     map_evidence_report_id,
     repo_id_for,
@@ -38,7 +39,11 @@ from agency.forge.repository_map_jobs import (
     store_paths,
 )
 from agency.forge.repository_map_stage import stage_snapshot
-from agency.forge.repository_map_store import RepositoryMapSnapshot, RepositoryMapStore
+from agency.forge.repository_map_store import (
+    RepositoryMapSnapshot,
+    RepositoryMapStore,
+    RepositoryMapStoreError,
+)
 from agency.forge.security_scan import SecurityReport
 from agency.forge.work_order import WorkOrder, render_work_order
 
@@ -604,3 +609,156 @@ def test_scrubbed_env_redirects_windows_appdata_into_scratch_home(
 
     assert env["APPDATA"] == str(tmp_path / "scratch" / "home")
     assert env["LOCALAPPDATA"] == str(tmp_path / "scratch" / "home")
+
+
+# ------------------------------------------------------------------ #
+# 10. study fixes: rebuild replay, summary ranking and the configured cap
+# ------------------------------------------------------------------ #
+
+
+def test_rebuild_for_the_same_attempt_returns_the_existing_map(
+    store: RepositoryMapStore, private: Path, enabled_config: RepositoryMapConfig, tmp_path: Path
+) -> None:
+    """A second request for the same attempt must not lose the first map (study 4.1)."""
+    service = RepositoryMapJobs(store, extractor=_fake_extractor([]))
+    repo = tmp_path / "repo"
+    _write(repo, "pkg/a.py", "def alpha(): pass\n")
+
+    first = service.request_base(
+        JOB, 1, 1, WORKSPACE, REPO_ID, repo, TRACKED, enabled_config, scratch_root_for(private)
+    )
+    rebuilt = service.request_base(
+        JOB, 1, 1, WORKSPACE, REPO_ID, repo, TRACKED, enabled_config, scratch_root_for(private)
+    )
+
+    assert first.status == "ready"
+    assert rebuilt.status == "ready"
+    assert rebuilt.snapshot_id == first.snapshot_id
+    assert rebuilt.reason == ""
+    assert store.status(WORKSPACE, REPO_ID, JOB, 1, "base", lease_generation=1) == "ready"
+    assert store.get(WORKSPACE, REPO_ID, JOB, 1, "base", lease_generation=1) is not None
+
+
+def test_a_refused_rebuild_never_marks_a_ready_map_failed(
+    store: RepositoryMapStore,
+    private: Path,
+    enabled_config: RepositoryMapConfig,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A storage refusal must not downgrade the durable map that already exists."""
+    service = RepositoryMapJobs(store, extractor=_fake_extractor([]))
+    repo = tmp_path / "repo"
+    _write(repo, "pkg/a.py", "def alpha(): pass\n")
+    first = service.request_base(
+        JOB, 1, 1, WORKSPACE, REPO_ID, repo, TRACKED, enabled_config, scratch_root_for(private)
+    )
+    assert first.status == "ready"
+
+    def refuse(*_args: Any, **_kwargs: Any) -> RepositoryMapSnapshot:
+        raise RepositoryMapStoreError("idempotency key fingerprint conflict")
+
+    monkeypatch.setattr(store, "publish", refuse)
+    refused = service.request_base(
+        JOB, 1, 1, WORKSPACE, REPO_ID, repo, TRACKED, enabled_config, scratch_root_for(private)
+    )
+
+    assert refused.status == "ready"
+    assert refused.snapshot_id == first.snapshot_id
+    assert store.status(WORKSPACE, REPO_ID, JOB, 1, "base", lease_generation=1) == "ready"
+    assert store.get(WORKSPACE, REPO_ID, JOB, 1, "base", lease_generation=1) is not None
+
+
+def _labelled_extractor(nodes: list[tuple[str, str]]) -> Callable[..., bytes]:
+    """Extractor returning one node per (path, label); no edges."""
+
+    def extract(_config: RepositoryMapConfig, _snapshot: Path, _scratch: Path) -> bytes:
+        payload = {
+            "graph": {"schema_version": 1, "graphify_version": PINNED_VERSION},
+            "nodes": [
+                {
+                    "id": path,
+                    "label": label,
+                    "file_type": "code",
+                    "source_file": path,
+                    "source_location": "L1",
+                }
+                for path, label in nodes
+            ],
+            "links": [],
+        }
+        return json.dumps(payload, sort_keys=True).encode("utf-8")
+
+    return extract
+
+
+def test_summary_ranks_exact_matches_before_path_order(
+    store: RepositoryMapStore, private: Path, enabled_config: RepositoryMapConfig, tmp_path: Path
+) -> None:
+    """One file must not monopolize the eight summary slots (study 4.2)."""
+    repo = tmp_path / "repo"
+    nodes = [(f"aaa/mod{index}.py", f"ordinary_{index}") for index in range(10)]
+    nodes.append(("zzz/target.py", "target_symbol"))
+    for path, _label in nodes:
+        _write(repo, path, "x = 1\n")
+    service = RepositoryMapJobs(store, extractor=_labelled_extractor(nodes))
+    result = service.request_base(
+        JOB,
+        1,
+        1,
+        WORKSPACE,
+        REPO_ID,
+        repo,
+        tuple(path for path, _ in nodes),
+        enabled_config,
+        scratch_root_for(private),
+    )
+    assert result.status == "ready"
+
+    unranked = service.summary(WORKSPACE, REPO_ID, JOB, 1, 1, kind="base", config=enabled_config)
+    assert "zzz/target.py" not in unranked
+
+    ranked = service.summary(
+        WORKSPACE, REPO_ID, JOB, 1, 1, kind="base", config=enabled_config, query="target_symbol"
+    )
+    assert ranked.splitlines()[1] == "node target_symbol @ zzz/target.py:1"
+    assert len(ranked) <= MAX_SUMMARY_CHARS
+
+    plain = service.summary(
+        WORKSPACE, REPO_ID, JOB, 1, 1, kind="base", config=enabled_config, query="no_such_symbol"
+    )
+    node_lines = [line for line in plain.splitlines() if line.startswith("node ")]
+    assert node_lines == [
+        f"node ordinary_{index} @ aaa/mod{index}.py:1" for index in range(MAX_SUMMARY_NODES)
+    ]
+
+
+def test_summary_honours_the_configured_graph_cap(
+    store: RepositoryMapStore,
+    private: Path,
+    fake_exe: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A raised FORGE_REPO_MAP_MAX_GRAPH_BYTES must reach the summary read (study 4.4)."""
+    raised = MAX_GRAPH_BYTES * 2
+    config = RepositoryMapConfig(enabled=True, executable=str(fake_exe), max_graph_bytes=raised)
+    service = RepositoryMapJobs(store, extractor=_fake_extractor([]))
+    repo = tmp_path / "repo"
+    _write(repo, "pkg/a.py", "def alpha(): pass\n")
+    result = service.request_base(
+        JOB, 1, 1, WORKSPACE, REPO_ID, repo, TRACKED, config, scratch_root_for(private)
+    )
+    assert result.status == "ready"
+
+    real = normalize_graph
+    seen: list[dict[str, Any]] = []
+
+    def spy(payload: Any, **kwargs: Any) -> dict[str, Any]:
+        seen.append(kwargs)
+        return real(payload, **kwargs)
+
+    monkeypatch.setattr(jobs_mod, "normalize_graph", spy)
+    summary = service.summary(WORKSPACE, REPO_ID, JOB, 1, 1, kind="base", config=config)
+    assert summary
+    assert seen and seen[-1]["max_bytes"] == raised
