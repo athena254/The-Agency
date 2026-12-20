@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Bot, RefreshCw } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -30,15 +30,9 @@ import {
   PageHeader,
   TabPanel,
   Tabs,
-  ToggleGroup,
   type Tone,
 } from '../components/ui'
 import { formatAge, formatDateTime } from '../lib/format'
-import {
-  directoryCountLine,
-  directoryPage,
-  type DirectoryCountState,
-} from '../lib/agentDirectory'
 
 /*
   Agent directory. Lifecycle and activity are two independent signals (spec
@@ -65,15 +59,28 @@ type Activity =
   | 'Offline'
   | 'Error'
   | 'Unknown'
-type Filter = 'Active' | 'Inactive / unavailable' | 'Revoked' | 'Unknown' | 'All'
+/**
+ * Runtime freshness is derived from the heartbeat snapshot's fetch time:
+ * a runtime record whose heartbeat is missing or older than the threshold
+ * is Stale, and an identity with no runtime record has no freshness at all -
+ * never a fresh default.
+ */
+type RuntimeFreshness = 'Fresh' | 'Stale' | 'No runtime record'
+type Eligibility = 'Can message' | 'Cannot message' | 'Not reported'
+type LifecycleFilter = 'All' | Lifecycle
+type RuntimeFilter = 'All' | RuntimeFreshness
+type EligibilityFilter = 'All' | Eligibility
 type DetailTab = 'overview' | 'activity' | 'capabilities'
 
 interface Row {
   id: string
   name: string
   domain: string
+  role: string | null
   lifecycle: Lifecycle
   activity: Activity
+  runtime: RuntimeFreshness
+  eligibility: Eligibility
   rawLifecycle: string
   rawRuntime: string
   trust: string
@@ -86,11 +93,16 @@ interface Row {
   canMessage: boolean | null
   messageReason: string | null
   links: { label: string; href: string }[]
+  identitySource: string
   fromObserve: boolean
 }
 
 const STALE_AFTER_MS = 120_000
-const FILTERS: Filter[] = ['Active', 'Inactive / unavailable', 'Revoked', 'Unknown', 'All']
+/** Bounded table window; search always covers every loaded row first. */
+const PAGE_SIZE = 25
+const LIFECYCLE_FILTERS: LifecycleFilter[] = ['All', 'Registered', 'Revoked', 'Unknown']
+const RUNTIME_FILTERS: RuntimeFilter[] = ['All', 'Fresh', 'Stale', 'No runtime record']
+const ELIGIBILITY_FILTERS: EligibilityFilter[] = ['All', 'Can message', 'Cannot message', 'Not reported']
 const DETAIL_TABS: { key: DetailTab; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'activity', label: 'Activity' },
@@ -166,19 +178,16 @@ function toneFor(activity: Activity): 'green' | 'signal' | 'muted' | 'amber' | '
   }
 }
 
-function matchesFilter(row: Row, filter: Filter): boolean {
-  switch (filter) {
-    case 'Active':
-      return row.activity === 'Working' || row.activity === 'Available'
-    case 'Inactive / unavailable':
-      return ['Idle', 'Inactive', 'Draining', 'Offline', 'Error'].includes(row.activity)
-    case 'Revoked':
-      return row.lifecycle === 'Revoked'
-    case 'Unknown':
-      return row.activity === 'Unknown'
-    case 'All':
-      return true
-  }
+function matchesFilters(
+  row: Row,
+  lifecycle: LifecycleFilter,
+  runtime: RuntimeFilter,
+  eligibility: EligibilityFilter,
+): boolean {
+  if (lifecycle !== 'All' && row.lifecycle !== lifecycle) return false
+  if (runtime !== 'All' && row.runtime !== runtime) return false
+  if (eligibility !== 'All' && row.eligibility !== eligibility) return false
+  return true
 }
 
 function detailTab(value: string | null): DetailTab {
@@ -218,8 +227,10 @@ export function AgentsPage() {
   const tab = detailTab(params.get('tab'))
   const sectionKey = capabilitySection(params.get('section'))
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<Filter>('All')
-  const [page, setPage] = useState(1)
+  const [lifecycleFilter, setLifecycleFilter] = useState<LifecycleFilter>('All')
+  const [runtimeFilter, setRuntimeFilter] = useState<RuntimeFilter>('All')
+  const [eligibilityFilter, setEligibilityFilter] = useState<EligibilityFilter>('All')
+  const [limit, setLimit] = useState(PAGE_SIZE)
   const lastTrigger = useRef<HTMLElement | null>(null)
 
   type RosterEntry = {
@@ -229,6 +240,7 @@ export function AgentsPage() {
     status?: string
     role?: string
     parent_id?: string | null
+    identity_source?: string
   }
   const roster = useQuery({
     queryKey: scopeKey(scope, 'agent-roster'),
@@ -301,12 +313,24 @@ export function AgentsPage() {
       const messageReason =
         record?.message_unavailable_reason ??
         (canMessage === null ? 'Eligibility is not reported for this identity.' : null)
+      // Freshness needs a runtime record: an identity with none is "No
+      // runtime record", never Fresh, and a stale heartbeat never reads fresh.
+      const runtime: RuntimeFreshness = record?.runtime_status
+        ? stale
+          ? 'Stale'
+          : 'Fresh'
+        : 'No runtime record'
+      const eligibility: Eligibility =
+        canMessage === true ? 'Can message' : canMessage === false ? 'Cannot message' : 'Not reported'
       return {
         id,
         name: record?.name ?? rosterEntry?.name ?? id,
         domain: record?.domain ?? rosterEntry?.domain ?? '—',
+        role: rosterEntry?.role ?? null,
         lifecycle: lifecycle.label,
         activity: activity.label,
+        runtime,
+        eligibility,
         rawLifecycle: lifecycle.raw,
         rawRuntime: activity.raw,
         trust: record?.trust_level ?? '—',
@@ -319,25 +343,29 @@ export function AgentsPage() {
         canMessage,
         messageReason,
         links: record?.conversation_links ?? [],
+        identitySource: rosterEntry?.identity_source ?? (record ? 'runtime observation' : 'Not reported'),
         fromObserve: Boolean(record),
       }
     })
   }, [observe.data, observe.dataUpdatedAt, roster.data, manifest.data])
 
+  // Search covers every loaded row (name, ID, domain, capability, trust);
+  // the table then renders a bounded window so a large directory cannot
+  // become hundreds of focus stops.
   const visible = rows.filter((row) => {
     const needle = query.trim().toLowerCase()
     const matchesQuery =
       !needle ||
-      [row.name, row.id, row.domain].some((value) => value.toLowerCase().includes(needle))
-    return matchesQuery && matchesFilter(row, filter)
+      [row.name, row.id, row.domain, row.role ?? '', row.trust, ...row.capabilities, ...row.tools].some(
+        (value) => value.toLowerCase().includes(needle),
+      )
+    return (
+      matchesQuery &&
+      matchesFilters(row, lifecycleFilter, runtimeFilter, eligibilityFilter)
+    )
   })
+  const shown = visible.slice(0, limit)
   const selected = rows.find((row) => row.id === selectedId) ?? null
-  const loaded = directoryPage(visible, page)
-  const sourcesSettled = Boolean(roster.data || manifest.data || observe.data)
-  const sourcesFailed = roster.isError || manifest.isError || observe.isError
-  const sourcesPending = roster.isPending || manifest.isPending || observe.isPending
-  const countState: DirectoryCountState =
-    !sourcesSettled && sourcesPending ? 'loading' : !sourcesSettled ? 'unavailable' : 'loaded'
   const updatedAt = observe.dataUpdatedAt
     ? formatDateTime(new Date(observe.dataUpdatedAt).toISOString(), true)
     : null
@@ -356,6 +384,20 @@ export function AgentsPage() {
     setParams(next)
     window.setTimeout(() => lastTrigger.current?.focus(), 0)
   }
+  // Escape closes the open record from anywhere on the page (focus stays on
+  // the row button that opened it) and restores focus to that row.
+  useEffect(() => {
+    if (!selectedId) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const next = new URLSearchParams(params)
+      for (const key of ['agent', 'tab', 'section']) next.delete(key)
+      setParams(next)
+      window.setTimeout(() => lastTrigger.current?.focus(), 0)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [selectedId, params, setParams])
   const setTab = (key: DetailTab) => {
     const next = new URLSearchParams(params)
     next.set('tab', key)
@@ -416,32 +458,70 @@ export function AgentsPage() {
           <input
             id="agent-search"
             className="mc-input max-w-xs"
-            placeholder="Search name, ID or domain"
+            placeholder="Search name, ID, domain or capability"
             value={query}
             onChange={(event) => {
               setQuery(event.target.value)
-              setPage(1)
+              setLimit(PAGE_SIZE)
             }}
           />
-          <ToggleGroup
-            ariaLabel="Agent filters"
-            items={FILTERS.map((item) => ({ key: item, label: item }))}
-            value={filter}
-            onChange={(next) => {
-              setFilter(next)
-              setPage(1)
+          <label className="sr-only" htmlFor="agent-lifecycle-filter">
+            Lifecycle filter
+          </label>
+          <select
+            id="agent-lifecycle-filter"
+            className="mc-select w-auto"
+            value={lifecycleFilter}
+            onChange={(event) => {
+              setLifecycleFilter(event.target.value as LifecycleFilter)
+              setLimit(PAGE_SIZE)
             }}
-          />
-          {token ? (
-            <span
-              data-testid="agents-count"
-              className="mc-value ml-auto text-xs text-text-3"
-            >
-              {directoryCountLine(countState, visible.length, rows.length, sourcesFailed)}
-            </span>
-          ) : (
-            <span className="ml-auto" />
-          )}
+          >
+            {LIFECYCLE_FILTERS.map((item) => (
+              <option key={item} value={item}>
+                Lifecycle: {item}
+              </option>
+            ))}
+          </select>
+          <label className="sr-only" htmlFor="agent-runtime-filter">
+            Runtime freshness filter
+          </label>
+          <select
+            id="agent-runtime-filter"
+            className="mc-select w-auto"
+            value={runtimeFilter}
+            onChange={(event) => {
+              setRuntimeFilter(event.target.value as RuntimeFilter)
+              setLimit(PAGE_SIZE)
+            }}
+          >
+            {RUNTIME_FILTERS.map((item) => (
+              <option key={item} value={item}>
+                Runtime: {item}
+              </option>
+            ))}
+          </select>
+          <label className="sr-only" htmlFor="agent-eligibility-filter">
+            Message eligibility filter
+          </label>
+          <select
+            id="agent-eligibility-filter"
+            className="mc-select w-auto"
+            value={eligibilityFilter}
+            onChange={(event) => {
+              setEligibilityFilter(event.target.value as EligibilityFilter)
+              setLimit(PAGE_SIZE)
+            }}
+          >
+            {ELIGIBILITY_FILTERS.map((item) => (
+              <option key={item} value={item}>
+                Eligibility: {item}
+              </option>
+            ))}
+          </select>
+          <span className="mc-value ml-auto text-xs text-text-3" data-testid="agents-window">
+            Showing {shown.length} of {visible.length} matching · {rows.length} loaded
+          </span>
           <button
             type="button"
             className="mc-icon-btn"
@@ -469,17 +549,10 @@ export function AgentsPage() {
             />
           </div>
         ) : visible.length === 0 ? (
-          query.trim() || filter !== 'All' ? (
-            <EmptyState
-              title="No agents match this view"
-              detail="Change the search or filter. Revoked, inactive, unavailable and unknown identities are included under All."
-            />
-          ) : (
-            <EmptyState
-              title="No agents registered"
-              detail="The roster, the installed-agent manifest and the runtime view returned no identities."
-            />
-          )
+          <EmptyState
+            title="No agents match this view"
+            detail="Change the search or filter. Revoked, inactive, unavailable and unknown identities are included under All."
+          />
         ) : (
           <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Agent directory">
             <table className="w-full text-left" data-testid="agents-table">
@@ -489,13 +562,14 @@ export function AgentsPage() {
                   <th scope="col" className="mc-meta px-4 py-2.5 font-normal">Agent</th>
                   <th scope="col" className="mc-meta px-3 py-2.5 font-normal">Lifecycle</th>
                   <th scope="col" className="mc-meta px-3 py-2.5 font-normal">Activity</th>
+                  <th scope="col" className="mc-meta px-3 py-2.5 font-normal">Eligibility</th>
                   <th scope="col" className="mc-meta px-3 py-2.5 font-normal">Trust</th>
                   <th scope="col" className="mc-meta px-3 py-2.5 font-normal">Last heartbeat</th>
                   <th scope="col" className="mc-meta px-4 py-2.5 font-normal">ID</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {loaded.rows.map((row) => (
+                {shown.map((row) => (
                   <tr
                     key={row.id}
                     id={`agent-row-${row.id}`}
@@ -504,7 +578,7 @@ export function AgentsPage() {
                     <td className="px-4 py-2.5">
                       <button
                         type="button"
-                        className="flex min-h-11 w-full items-center gap-2 text-left text-sm text-text-1 hover:underline"
+                        className="flex items-center gap-2 text-left text-sm text-text-1 hover:underline"
                         onClick={(event) => select(row.id, event.currentTarget)}
                         aria-expanded={selectedId === row.id}
                       >
@@ -527,6 +601,19 @@ export function AgentsPage() {
                         {row.stale ? <Badge tone="amber">stale snapshot</Badge> : null}
                       </div>
                     </td>
+                    <td className="px-3 py-2.5">
+                      <Badge
+                        tone={
+                          row.eligibility === 'Can message'
+                            ? 'green'
+                            : row.eligibility === 'Cannot message'
+                              ? 'amber'
+                              : 'muted'
+                        }
+                      >
+                        {row.eligibility}
+                      </Badge>
+                    </td>
                     <td className="mc-value px-3 py-2.5 mc-text-xs text-text-2">{row.trust}</td>
                     <td className="px-3 py-2.5">
                       <span
@@ -543,37 +630,37 @@ export function AgentsPage() {
             </table>
           </div>
         )}
-        {loaded.pageCount > 1 ? (
-          <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2">
-            <span className="mc-caption">
-              Page {loaded.page} of {loaded.pageCount} · rows {loaded.start}–{loaded.end} of{' '}
-              {loaded.total} loaded
-            </span>
-            <div className="ml-auto flex gap-2">
-              <button
-                type="button"
-                className="mc-btn"
-                disabled={loaded.page <= 1}
-                onClick={() => setPage(loaded.page - 1)}
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                className="mc-btn"
-                disabled={loaded.page >= loaded.pageCount}
-                onClick={() => setPage(loaded.page + 1)}
-              >
-                Next
-              </button>
+        {token && rows.length > 0 ? (
+          <div className="border-t border-line px-4 py-2" data-testid="agents-window-note">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="mc-caption flex-1">
+                Search covers all {rows.length} loaded agents; the table renders {PAGE_SIZE} at a
+                time.
+              </p>
+              {visible.length > limit ? (
+                <button
+                  type="button"
+                  className="mc-btn"
+                  data-testid="agents-load-more"
+                  onClick={() => setLimit((value) => value + PAGE_SIZE)}
+                >
+                  Load more ({visible.length - shown.length} remaining)
+                </button>
+              ) : null}
             </div>
+            {updatedAt ? <div className="mc-caption mt-1">Updated {updatedAt}</div> : null}
           </div>
+        ) : updatedAt ? (
+          <div className="border-t border-line px-4 py-2 mc-caption">Updated {updatedAt}</div>
         ) : null}
-        {updatedAt ? <div className="border-t border-line px-4 py-2 mc-caption">Updated {updatedAt}</div> : null}
       </section>
 
       {selected ? (
-        <aside className="mc-panel p-5" aria-label={`Details for ${selected.name}`} data-testid="agent-detail">
+        <aside
+          className="mc-panel p-5"
+          aria-label={`Details for ${selected.name}`}
+          data-testid="agent-detail"
+        >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="mc-section-title">{selected.name}</h3>
@@ -617,12 +704,21 @@ export function AgentsPage() {
 
           <div className="mt-4 border-t border-line pt-4">
             {directChatEnabled && selected.canMessage === true ? (
-              <button type="button" className="mc-btn mc-btn-primary" data-testid="agent-message" onClick={() => startDirectMessage(selected.id, selected.name)}>
-                Message {selected.name}
-              </button>
+              <>
+                <button type="button" className="mc-btn mc-btn-primary" data-testid="agent-message" onClick={() => startDirectMessage(selected.id, selected.name)}>
+                  Message {selected.name}
+                </button>
+                <p className="mc-caption mt-1">
+                  Opens a draft in Butler. Nothing is sent until you send it there.
+                </p>
+              </>
             ) : (
               <p className="mc-caption">Message unavailable — {!directChatEnabled ? `${directChat.status}: ${directChat.reason}` : (selected.messageReason ?? 'Server did not report eligibility.')}. {selected.lifecycle === 'Revoked' ? 'This identity is revoked.' : ''}</p>
             )}
+            <p className="mc-caption mt-1">
+              Group collaboration runs start from a group thread in Threads and stay read-only
+              here; a requested specialist is never replaced by another worker silently.
+            </p>
           </div>
         </aside>
       ) : null}
@@ -632,13 +728,17 @@ export function AgentsPage() {
 
 function OverviewTab({ row, workspaceLabel, versionLabel }: { row: Row; workspaceLabel: string; versionLabel: string }) {
   const details: [string, ReactNode][] = [
+    ['Purpose (role)', row.role ?? 'Not reported by the server'],
+    ['Provenance', row.identitySource],
     ['Raw lifecycle', row.rawLifecycle],
     ['Raw runtime state', row.rawRuntime],
     ['Version', versionLabel],
     ['Workspace', workspaceLabel],
     ['Trust', row.trust],
-    ['Capabilities', row.capabilities.join(', ') || '—'],
+    ['Capabilities', row.capabilities.join(', ') || 'Not reported'],
     ['Allowed tools', row.tools.join(', ') || 'Not published'],
+    ['Eligibility', `${row.eligibility}${row.messageReason ? ` — ${row.messageReason}` : ''}`],
+    ['Permitted actions', permittedActions(row)],
     ['Last heartbeat', heartbeatText(row.lastHeartbeat)],
     ['Current task', taskLink(row.currentTaskId)],
   ]
@@ -655,6 +755,7 @@ function OverviewTab({ row, workspaceLabel, versionLabel }: { row: Row; workspac
 function ActivityTab({ row }: { row: Row }) {
   const details: [string, ReactNode][] = [
     ['Activity', `${row.activity} (${row.rawRuntime})`],
+    ['Runtime freshness', row.runtime],
     ['Lifecycle', `${row.lifecycle} (${row.rawLifecycle})`],
     ['Last heartbeat', heartbeatText(row.lastHeartbeat)],
     ['Current task', taskLink(row.currentTaskId)],
@@ -835,6 +936,16 @@ function SourceBadge({ source }: { source: string | null | undefined }) {
 
 function heartbeatText(iso: string | null): string {
   return iso ? `${formatDateTime(iso, true)} (${formatAge(iso)})` : 'Not reported'
+}
+
+/** Only actions the server actually reports; everything else is read-only. */
+function permittedActions(row: Row): string {
+  if (row.canMessage === true && row.lifecycle !== 'Revoked') {
+    return 'Draft a direct Butler request; nothing is sent until you send it there'
+  }
+  if (row.lifecycle === 'Revoked') return 'Read-only: this identity is revoked'
+  if (row.canMessage === false) return 'Read-only: the server reports messaging is unavailable'
+  return 'Read-only: message eligibility is not reported'
 }
 
 function taskLink(taskId: string | null): ReactNode {
