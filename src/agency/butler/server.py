@@ -62,6 +62,7 @@ from agency.gateway.channel_ingress import (
 )
 from agency.gateway.channel_jobs import ChannelJobConsumer
 from agency.gateway.contract import AuthorizationError, GatewayStore
+from agency.gateway.lease_recovery import LeaseRecoverySweeper
 from agency.gateway.profiles import KNOWN_PROVIDERS
 from agency.kernel.task_store import TaskStore
 from agency.kernel.tasks import TaskManager
@@ -737,6 +738,19 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     channel_consumer: ChannelJobConsumer | None = None
     channel_store = getattr(application.state, "butler_gateway_store", None)
     channel_secret = getattr(application.state, "channel_secret", None)
+    # Bounded periodic crash recovery for the shared bridge ledger: a claim
+    # whose owner died is finalized (audited uncertain) even when no channel
+    # consumer runs in this process. It calls the store's existing sweep -
+    # never a second recovery mechanism - and a live lease is never touched.
+    lease_sweeper: LeaseRecoverySweeper | None = None
+    if isinstance(channel_store, GatewayStore) and config.lease_sweep_enabled:
+        lease_sweeper = LeaseRecoverySweeper(
+            channel_store,
+            interval=config.lease_sweep_interval,
+            batch=config.lease_sweep_batch,
+        )
+        await lease_sweeper.start()
+        application.state.lease_recovery_sweeper = lease_sweeper
     if (
         isinstance(channel_store, GatewayStore)
         and isinstance(channel_secret, bytes)
@@ -755,6 +769,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             except Exception:
                 log.exception("butler.channel_consumer_stop_failed")
             application.state.channel_job_consumer = None
+        if lease_sweeper is not None:
+            try:
+                await lease_sweeper.stop()
+            except Exception:
+                log.exception("butler.lease_sweeper_stop_failed")
+            application.state.lease_recovery_sweeper = None
         try:
             await service.stop()
         except Exception:

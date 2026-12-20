@@ -33,6 +33,7 @@ from agency.gateway.channel_ingress import (
 )
 from agency.gateway.channel_jobs import ChannelJobConsumer
 from agency.gateway.contract import EventKind, GatewayStore
+from agency.gateway.lease_recovery import LeaseRecoverySweeper
 from agency.gateway.profiles import (
     ChannelConfigSpec,
     account_key,
@@ -909,6 +910,8 @@ def test_butler_lifespan_runs_the_channel_consumer(
     with TestClient(app) as client:
         # One supervised consumer runs inside the private Butler lifespan.
         assert app.state.channel_job_consumer is not None
+        # The bounded lease-recovery timer runs beside it and is stopped on exit.
+        assert app.state.lease_recovery_sweeper is not None
         store: GatewayStore = app.state.butler_gateway_store
         threads: ThreadStore = app.state.butler.thread_store
         _configure(store, threads)
@@ -935,6 +938,7 @@ def test_butler_lifespan_runs_the_channel_consumer(
                 break
             time.sleep(0.2)
         kinds = [event.kind for event in store.events_since(request_id)]
+    assert app.state.lease_recovery_sweeper is None  # lifespan shutdown stopped it
     assert body["state"] == "completed", body
     assert EventKind.RESULT in kinds
 
@@ -1006,6 +1010,125 @@ async def test_consumer_is_a_supervised_task_not_fire_and_forget(tmp_path: Path)
     assert consumer._task is None
     assert task.cancelled() or task.done()
     await consumer.stop()  # idempotent
+
+
+# --------------------------------------------------------------------------- #
+# Bridge-lease recovery timer: the bridge process alone sweeps crashed claims
+# --------------------------------------------------------------------------- #
+
+
+def _admit_and_claim(
+    store: GatewayStore, request_id: str, lease_owner: str, thread_id: str
+) -> None:
+    store.admit_request(
+        request_id=request_id,
+        fingerprint="fp",
+        owner_id=OWNER,
+        platform="telegram",
+        sender_id="42",
+        conversation_id="42",
+        thread_id=thread_id,
+        destination_id="42",
+    )
+    claimed = store.claim_request(request_id, lease_owner=lease_owner, lease_seconds=60)
+    assert claimed is not None and claimed.state == "running"
+
+
+def _expire(store: GatewayStore, request_id: str) -> None:
+    with store.transaction() as conn:
+        conn.execute(
+            "UPDATE gateway_requests SET lease_expires_at = ? WHERE request_id = ?",
+            ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), request_id),
+        )
+
+
+@pytest.mark.asyncio
+async def test_lease_recovery_sweeper_recovers_an_expired_claim_exactly_once(
+    tmp_path: Path,
+) -> None:
+    """The timer is the bridge-alone sweep: one dead claim, one audited recovery.
+
+    A fresh lease means an owner may still be working, so the same timer must
+    leave it running with its owner and deadline intact.
+    """
+    env = _env(tmp_path)
+    _admit_and_claim(env.store, "req-dead", "bridge:dead", env.thread_id)
+    _admit_and_claim(env.store, "req-live", "bridge:live", env.thread_id)
+    _expire(env.store, "req-dead")
+
+    sweeper = LeaseRecoverySweeper(env.store, interval=0.01, batch=10)
+    await sweeper.start()
+    try:
+        for _ in range(500):
+            recovered = env.store.get_request("req-dead")
+            if recovered is not None and recovered.state == "uncertain":
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise AssertionError("the timer never recovered the expired claim")
+        await asyncio.sleep(0.05)  # several further sweeps observe the terminal row
+    finally:
+        await sweeper.stop()
+
+    recovered = env.store.get_request("req-dead")
+    assert recovered is not None
+    assert (recovered.state, recovered.lease_owner, recovered.lease_expires_at) == (
+        "uncertain",
+        None,
+        None,
+    )
+    audits = [e for e in env.store.events_since("req-dead") if e.kind is EventKind.UNCERTAIN]
+    assert len(audits) == 1  # exactly once, no duplicate audit
+    untouched = env.store.get_request("req-live")
+    assert untouched is not None
+    assert (untouched.state, untouched.lease_owner) == ("running", "bridge:live")
+    assert untouched.lease_expires_at is not None  # a live lease is never stolen
+    assert sweeper.sweep_once() == []  # idempotent after recovery
+
+
+@pytest.mark.asyncio
+async def test_lease_recovery_sweeper_respects_the_batch_bound(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    for request_id in ("req-a", "req-b"):
+        _admit_and_claim(env.store, request_id, f"bridge:{request_id}", env.thread_id)
+        _expire(env.store, request_id)
+
+    sweeper = LeaseRecoverySweeper(env.store, interval=60.0, batch=1)
+    assert len(sweeper.sweep_once()) == 1  # one per sweep, never unbounded
+    assert len(sweeper.sweep_once()) == 1
+    assert sweeper.sweep_once() == []
+
+
+def test_lease_recovery_sweeper_rejects_unbounded_settings(tmp_path: Path) -> None:
+    store = GatewayStore(str(tmp_path / "gateway.db"))
+    try:
+        with pytest.raises(ValueError):
+            LeaseRecoverySweeper(store, interval=0)
+        with pytest.raises(ValueError):
+            LeaseRecoverySweeper(store, batch=0)
+        with pytest.raises(ValueError):
+            LeaseRecoverySweeper(store, batch=101)
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_lease_recovery_sweeper_is_a_supervised_task_stopped_cleanly(
+    tmp_path: Path,
+) -> None:
+    env = _env(tmp_path)
+    sweeper = LeaseRecoverySweeper(env.store, interval=0.01)
+    await sweeper.start()
+    task = sweeper._task
+    assert task is not None and not task.done()
+    await sweeper.start()  # idempotent
+    assert sweeper._task is task
+
+    await sweeper.stop()  # awaits the task: no orphan, no pending-task warning
+    assert sweeper._task is None
+    assert task.done() and task.cancelled()
+    assert task not in asyncio.all_tasks()
+    await sweeper.stop()  # idempotent
 
 
 @pytest.mark.asyncio
