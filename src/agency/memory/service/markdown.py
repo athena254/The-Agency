@@ -170,7 +170,9 @@ def parse_markdown(text: str) -> dict[str, Any]:
     if root is None:
         raise MarkdownInvalid("missing_frontmatter")
     fields = _mapping(root)
-    if set(fields) != _FIELDS:
+    # `sources` is optional: a record with no source references renders no
+    # sources block, and that projection must still round-trip through import.
+    if set(fields) - {"sources"} != _FIELDS - {"sources"}:
         raise MarkdownInvalid("unexpected_frontmatter_field")
     if _scalar_value(fields["schema"]) != SCHEMA:
         raise MarkdownInvalid("unsupported_schema")
@@ -201,9 +203,11 @@ def parse_markdown(text: str) -> dict[str, Any]:
         datetime.fromisoformat(updated_at)
     except ValueError as exc:
         raise MarkdownInvalid("invalid_updated_at") from exc
-    sources_node = fields["sources"]
-    if isinstance(sources_node, ScalarNode) and sources_node.value == "":
+    sources_node = fields.get("sources")
+    if sources_node is None:
         sources: list[dict[str, str]] = []
+    elif isinstance(sources_node, ScalarNode) and sources_node.value == "":
+        sources = []
     elif isinstance(sources_node, SequenceNode) and sources_node.tag == "tag:yaml.org,2002:seq":
         sources = []
         for item in sources_node.value:
