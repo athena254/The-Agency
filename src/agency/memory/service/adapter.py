@@ -14,7 +14,7 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 from uuid import uuid4
 
 import aiosqlite
@@ -72,7 +72,7 @@ def _principal_for(agent_id: str) -> MemoryPrincipal:
 class AMSMemoryAdapter:
     """Agency Memory Service-shaped memory backend whose notes live in AMS storage."""
 
-    def __init__(self, db_path: str, embedder: Embedder | None = None) -> None:
+    def __init__(self, db_path: str = ":memory:", embedder: Embedder | None = None) -> None:
         self._db_path = str(db_path)
         self._embedder = embedder
         markdown_root = (
@@ -84,6 +84,13 @@ class AMSMemoryAdapter:
         self._conn: aiosqlite.Connection | None = None
         self._initialized = False
         self._init_lock = asyncio.Lock()
+
+    async def __aenter__(self) -> Self:
+        await self.initialize()
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        await self.close()
 
     @property
     def db_path(self) -> str:
@@ -138,8 +145,31 @@ class AMSMemoryAdapter:
     async def check_ready(self) -> bool:
         """Legacy readiness probe against the AMS store."""
 
+        try:
+            await self.initialize()
+            async with self._meta.execute(
+                "SELECT item_id FROM legacy_memory_meta LIMIT 1"
+            ) as cursor:
+                await cursor.fetchone()
+            return await self._service.store.check_ready()
+        except (OSError, aiosqlite.Error, RuntimeError):
+            return False
+
+    async def _flush_changes(self) -> None:
+        if self._db_path == ":memory:":
+            return
+        try:
+            await self.sync_markdown(limit=10)
+        except (OSError, aiosqlite.Error, RuntimeError):
+            # The database commit already succeeded. Retain pending events for retry.
+            logger.warning("ams_adapter.markdown_deferred")
+
+    async def sync_markdown(self, limit: int = 100) -> dict[str, Any]:
+        """Publish approved notes under the database's managed directory."""
+        if self._db_path == ":memory:":
+            raise ValueError("Markdown sync requires a persistent database")
         await self.initialize()
-        return await self._service.store.check_ready()
+        return await self._service.project_pending(max_events=limit)
 
     # ------------------------------------------------------------ metadata
 
@@ -244,6 +274,7 @@ class AMSMemoryAdapter:
         record_id = str(proposed["record_id"])
         await self._service.approve(principal, record_id, _request_id(), int(proposed["revision"]))
         await self._write_meta(record_id, item)
+        await self._flush_changes()
         logger.debug("ams_adapter.stored", tier=item.tier.value)
         return item
 
@@ -381,15 +412,8 @@ class AMSMemoryAdapter:
         row = await self._meta_by_id(item_id)
         if row is None:
             return None
-        principal = _principal_for(str(row["agent_id"]))
-        view = await self._service.get(principal, str(row["record_id"]))
-        if view is not None:
-            await self._service.revise(
-                principal,
-                str(row["record_id"]),
-                _request_id(),
-                int(view["revision"]),
-            )
+        # Tier is adapter metadata. Aging does not revise the note body
+        # or enqueue a second Markdown publication.
         cursor = await self._meta.execute(
             "UPDATE legacy_memory_meta SET tier = ? WHERE item_id = ?", (tier.value, item_id)
         )
@@ -413,6 +437,7 @@ class AMSMemoryAdapter:
             )
         await self._meta.execute("DELETE FROM legacy_memory_meta WHERE item_id = ?", (item_id,))
         await self._meta.commit()
+        await self._flush_changes()
         logger.debug("ams_adapter.deleted")
         return True
 

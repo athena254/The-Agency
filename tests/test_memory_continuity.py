@@ -15,7 +15,9 @@ from agency.orchestrator import AgencyOrchestrator
 
 
 class TestMemoryPersistence:
-    def test_default_memory_path_is_persistent(self):
+    def test_default_memory_path_is_persistent(self, monkeypatch):
+        monkeypatch.delenv("AGENCY_MEMORY_DB", raising=False)
+        monkeypatch.delenv("AGENCY_MEMORY_DB_PATH", raising=False)
         orch = AgencyOrchestrator()
         assert orch._memory_store.db_path == "data/memory.db"
 

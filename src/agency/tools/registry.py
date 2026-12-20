@@ -410,6 +410,7 @@ class ToolRegistry:
             self._bind_memory_scope(ctx)
         elif ctx.owner_grant is not None:
             raise PilotError("forbidden")
+        refresh_allowed_tools(ctx)
         tool = self._tools.get(name)
         if tool is None:
             safe_name = "unknown" if self._strict else name
@@ -421,7 +422,6 @@ class ToolRegistry:
         # explicit allowlist may only call tools in it. Checked before any
         # validation, policy evaluation, or execution; audited like other
         # denials via _audit_call.
-        refresh_allowed_tools(ctx)
         allowed = ctx.metadata.get("allowed_tools")
         if isinstance(allowed, (frozenset, set)) and name not in allowed:
             result = ToolResult(tool=name, ok=False, error=_NOT_PROVISIONED_ERROR)

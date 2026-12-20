@@ -58,11 +58,40 @@ node --test tests/*.test.mjs
   isolated test runs and review run as one pipeline with SQLite evidence. Forge
   never authorizes its own merge or release. Shipping requires human approval.
 - Versioned agent, skill and workflow registries.
-- Scoped memory (AMS, the Agency Memory Service) with an optional pinned Honcho mirror.
+- Scoped SQLite memory through AMS with local Markdown projections.
 - Two terminal UIs (`agency tui` and `forge`) and a bounded autonomous loop.
 
 Isolation and security are implemented. They have not been independently
 audited. Do not treat this codebase as production-hardened.
+
+## Agent memory
+
+AMS runs inside The Agency. From the project root, use these commands with
+the virtual environment active. Local search requires a runtime agent ID.
+
+```powershell
+agency memory status
+agency memory search "meeting" --local --agent-id "<runtime-id>" --limit 5
+```
+
+The API borrows its orchestrator's store. Butler and the CLI resolve the
+same database using AGENCY_MEMORY_DB, then AGENCY_MEMORY_DB_PATH, then
+`data/memory.db`. An explicit constructor path takes precedence.
+Agent tools bind reads and writes to the executing identity. Butler chat
+and thread history use separate scopes. SQLite holds the authoritative
+records. File-backed agent writes also process pending Markdown copies
+under `memory_markdown` beside the database. Treat that directory and
+backups as private. Full-text retrieval works without an embedding model.
+
+Use `agency.memory.MemoryStore` or `build_memory_backend` for AMS.
+The older `item_store` module remains for compatibility with historical
+databases. Its rows are not assigned to current runtime identities.
+
+## Shared capability management
+
+Use [the capability guide](docs/CAPABILITY_MANAGER.md) to search, create,
+revise and evaluate agent blueprints, leased subagents, skills, workflows
+and Forge tools from one local command group.
 
 ## Agent tool permissions
 

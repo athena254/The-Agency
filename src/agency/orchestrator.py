@@ -64,6 +64,8 @@ from agency.factory.skill_profile import (
     evaluate_skill_call,
 )
 from agency.forge.orchestration import BlacksmithOps, ForgeJob, JobState
+from agency.forge.shared_tools import DEFAULT_CATALOG
+from agency.forge.shared_tools import refresh as refresh_shared_tools
 from agency.gateway.profiles import CHANNEL_TONE_CONTEXT_KEY, TONE_INSTRUCTIONS
 from agency.kernel.audit import AuditEntry, AuditLog, BetaAuditLog
 from agency.kernel.delegation_policy import (
@@ -91,7 +93,7 @@ from agency.kernel.tasks import Task, TaskManager, TaskMessage, TaskStatus
 from agency.lattice import LatticeLease, acquire_lattice
 from agency.lattice.api import Lattice
 from agency.llm.adapter import LLMAdapter
-from agency.memory.factory import build_memory_backend
+from agency.memory.factory import build_memory_backend, memory_path
 from agency.memory.service.embedder import default_embedder
 from agency.memory.service.lifecycle import TieredMemoryEngine
 from agency.memory.service.retrieval import RetrievalEngine
@@ -560,6 +562,9 @@ class AgencyOrchestrator:
         self._factory = factory
         self._tool_factory = self._config.get("agent_factory") or factory
         self._tool_specs = tool_specs
+        self._shared_catalog = Path(
+            self._config.get("forge_tool_catalog", DEFAULT_CATALOG)
+        ).resolve()
         self._permissions_path = Path(
             self._config.get("tool_permissions_path", DEFAULT_POLICY)
         ).resolve()
@@ -655,7 +660,7 @@ class AgencyOrchestrator:
         self._memory_store = build_memory_backend(
             memory_db_path
             if memory_db_path is not None
-            else (self._config.get("memory_db_path") or _DEFAULT_MEMORY_DB),
+            else (self._config.get("memory_db_path") or memory_path(_DEFAULT_MEMORY_DB)),
             embedder=default_embedder(),
         )
         self._memory_lifecycle = TieredMemoryEngine(self._memory_store)
@@ -832,6 +837,8 @@ class AgencyOrchestrator:
 
         registry.register(ListAgentsTool(self._identity_registry))
         registry.register(DelegateTaskTool(self.delegate_task))
+        # Include persisted Forge revisions in the initial capability index.
+        refresh_shared_tools(self._shared_catalog, registry)
         self._tool_registry = registry
         self._tool_driver = ToolDriver(registry=registry, llm=self._llm_adapter)
         self._log.info(
@@ -1286,7 +1293,15 @@ class AgencyOrchestrator:
                 if bp.runtime_agent_id != agent_id or bp.status.value != "ACTIVE":
                     return frozenset()
                 names.update(bp.tool_requirements)
+        shared = (
+            refresh_shared_tools(self._shared_catalog, self._tool_registry)
+            if self._tool_registry is not None
+            else set()
+        )
+        names.update(shared)
         allowed = effective_tools(self._permissions_path, agent_id, names)
+        # A stale or damaged shared revision cannot be restored by a policy grant.
+        allowed = frozenset(n for n in allowed if not n.startswith("shared_") or n in shared)
         cached = self._tool_allowlist_cache.get(agent_id)
         if cached is not None and cached == allowed:
             return cached
@@ -2490,7 +2505,18 @@ class AgencyOrchestrator:
         # agent paid one ~41s tool-loop model call instead of this branch.
         fast_direct = isinstance(context, dict) and context.get("_fast_direct") is True
         tool_driver = self._tool_driver
-        tool_capable = tool_ctx_agent is not None and tool_driver is not None and not fast_direct
+        # Preserve classic planner dispatch for unclassified, non-installed
+        # adapters. Installed agents and all typed roles can use the tool loop.
+        tool_capable = (
+            tool_ctx_agent is not None
+            and (
+                agent_domain in TOOL_CAPABLE_DOMAINS
+                or tool_ctx_agent.role is not Role.UNCLASSIFIED
+                or "prompt_id" in tool_ctx_agent.metadata
+            )
+            and tool_driver is not None
+            and not fast_direct
+        )
         if agent_domain == "forge":
             # The Blacksmith manages builds through BlacksmithOps; forge work
             # never takes the conversational LLM path.

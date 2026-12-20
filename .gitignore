@@ -84,6 +84,7 @@ data/remex_profiles.db-shm
 # Each holds its own .git; committing them would add broken gitlinks with no URL.
 workspace/inbox/
 workspace/agents/
+config/forge_tools.sqlite3*
 
 # Phased agent build prompts and logs
 .agent-prompts/

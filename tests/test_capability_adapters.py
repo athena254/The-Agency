@@ -112,6 +112,30 @@ def test_skill_attested_and_wrong_digest(tmp_path) -> None:
         reg.close()
 
 
+def test_full_size_prompt_projection_binds_all_bytes(tmp_path) -> None:
+    reg = PromptRegistry(str(tmp_path / "prompts.db"))
+    try:
+        reg.seed_builtin(
+            PromptSpec(
+                prompt_id="large",
+                version="1.0.0",
+                name="Large",
+                description="demo",
+                domain="demo",
+                kind=PromptKind.BASE,
+                body="x" * 65536,
+                provenance="builtin:seed",
+                status=PromptStatus.PUBLISHED,
+            ),
+            evidence="seed",
+        )
+        contract = PromptCapabilityAdapter(reg).get("large", "1.0.0")
+        assert "body_sha256" in contract.extra
+        verify_digest(contract)
+    finally:
+        reg.close()
+
+
 def test_prompt_builtin_unattested_and_body_in_extra(tmp_path) -> None:
     reg = PromptRegistry(str(tmp_path / "prompts.db"))
     try:

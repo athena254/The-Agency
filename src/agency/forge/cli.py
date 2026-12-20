@@ -67,6 +67,9 @@ _DELEGATED_COMMANDS = (
     "mcp",
     "code",
     "tools",
+    "build-tool",
+    "tune-tool",
+    "shared-tools",
     "tool",
     "ship",
     "status",
@@ -107,7 +110,7 @@ def main() -> None:
         return
     if argv and argv[0] in ("--help", "-h", "help"):
         print(
-            "forge — Forge TUI (full software factory)\n\nUsage: forge [-yolo] [--model M] [--repo PATH]\n       forge code <task> | forge tools | forge tool <name>\n"
+            "forge — Forge TUI (full software factory)\n\nUsage: forge [-yolo] [--model M] [--repo PATH]\n       forge code <task> | forge tools | forge tool <name>\n       forge build-tool | tune-tool | shared-tools\n"
         )
         return
     model: str | None = None

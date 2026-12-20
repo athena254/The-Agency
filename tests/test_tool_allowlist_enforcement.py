@@ -231,7 +231,9 @@ _BUILTIN_ALWAYS_ON = {
 # and depth-guarded delegation are available to every tool-capable agent by
 # design.
 _ORCHESTRATOR_SEAMS = {"agency_skill", "list_agents", "delegate_task"}
-_ALWAYS_ON = _BUILTIN_ALWAYS_ON | _ORCHESTRATOR_SEAMS | {"read_file", "write_file", "shell", "sandbox_exec"}
+_ALWAYS_ON = (
+    _BUILTIN_ALWAYS_ON | _ORCHESTRATOR_SEAMS | {"read_file", "write_file", "shell", "sandbox_exec"}
+)
 
 
 def _factory_stack(

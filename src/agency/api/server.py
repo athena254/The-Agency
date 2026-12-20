@@ -76,7 +76,7 @@ from agency.autonomy.blacksmith import activate_blacksmith
 from agency.autonomy.factory_auto import AUTO_APPROVAL_PERMISSIONS, AUTO_APPROVER
 from agency.bridges.coordinator import ExternalCoordinator
 from agency.capability.attestation import AttestationStore
-from agency.capability.index import build_capability_index
+from agency.capability.manager import CapabilityManager
 from agency.consensus.fencing_commit import GrantFencingCommit
 from agency.consensus.finality_proof import load_attestation_verifier
 from agency.core.loopback import require_loopback_bind_host
@@ -91,10 +91,6 @@ from agency.kernel.registry import AgentRegistry
 from agency.kernel.task_store import TaskStore
 from agency.kernel.tasks import TaskManager
 from agency.lattice import LatticeLease, acquire_lattice
-from agency.memory.factory import build_memory_backend
-from agency.memory.service.adapter import AMSMemoryAdapter
-from agency.memory.service.lifecycle import TieredMemoryEngine
-from agency.memory.service.retrieval import RetrievalEngine
 from agency.orchestrator import AgencyOrchestrator, service_tool_config
 from agency.risk.engine.engine import RiskEngine
 from agency.risk.engine.models import RiskCategory, RiskModel
@@ -260,12 +256,15 @@ def _build_requested_agent_service(
     kernel_registry: Any,
     runtime_registry: Any,
     workflow_registry: WorkflowRegistry | None = None,
+    skill_registry: SkillRegistry | None = None,
 ) -> RequestedAgentService:
     """Compose the requested-agent entrypoint service from the default stores."""
     if workflow_registry is None:
         workflow_registry = _build_workflow_registry()
     prompts = PromptRegistry(_database_path("AGENCY_PROMPTS_DB", "data/prompts.db"))
-    skills = SkillRegistry(_database_path("AGENCY_SKILL_DB_PATH", "data/skills.db"))
+    skills = skill_registry or SkillRegistry(
+        _database_path("AGENCY_SKILL_DB_PATH", "data/skills.db")
+    )
     approver = governor_approver_from_env()
     governor_authorizer = build_governor_authorizer(approver)
     factory = AgentFactory(
@@ -363,12 +362,11 @@ async def _finish_cleanup(task: asyncio.Task[BaseException | None]) -> None:
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Own one local Lattice lease and roll back every allocated store."""
     evidence_store: EvidenceStore | None = None
-    memory_store: AMSMemoryAdapter | None = None
-    memory_lifecycle: TieredMemoryEngine | None = None
     task_store: TaskStore | None = None
     orchestrator: AgencyOrchestrator | None = None
     fencing_commit: GrantFencingCommit | None = None
     lease: LatticeLease | None = None
+    discovery_factory: AgentFactory | None = None
     skills_registry: SkillRegistry | None = None
     prompts_registry: PromptRegistry | None = None
     attestation_store: AttestationStore | None = None
@@ -395,6 +393,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         "grant_bft_time_ms",
         "fencing_commit",
         "capability_index",
+        "capability_manager",
         "attestation_store",
         "workflow_registry",
         "ide_store",
@@ -430,13 +429,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         await evidence_store.initialize()
         application.state.evidence_store = evidence_store
 
-        memory_store = build_memory_backend(_database_path("AGENCY_MEMORY_DB", ":memory:"))
-        await memory_store.initialize()
-        application.state.memory_store = memory_store
-        memory_lifecycle = TieredMemoryEngine(memory_store)
-        memory_lifecycle.start_periodic()
-        application.state.memory_retrieval = RetrievalEngine(memory_store)
-
         # IDE session surface: one durable store per process and the scoped
         # repository allowlist from host configuration. The owner-only router
         # (mounted in create_app) resolves this service from app.state; worker
@@ -459,7 +451,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             task_manager=application.state.task_manager,
             audit_db_path=_database_path("AGENCY_AUDIT_DB", ":memory:"),
             evidence_db_path=_database_path("AGENCY_EVIDENCE_DB", ":memory:"),
-            memory_db_path=_database_path("AGENCY_MEMORY_DB", ":memory:"),
             config={
                 "skill_auto_publish": os.environ.get("AGENCY_SKILL_AUTO_PUBLISH", "")
                 .strip()
@@ -482,6 +473,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         if _runtime_registry is not None:
             application.state.runtime_registry = _runtime_registry
         await orchestrator.start()
+        # Borrow the dispatcher's initialized AMS and its single lifecycle.
+        application.state.memory_store = getattr(orchestrator, "_memory_store", None)
+        application.state.memory_retrieval = getattr(orchestrator, "_memory_retrieval", None)
         # Dispatcher starts below, after fencing attach + §18b reconcile.
 
         # Workflow registry (C-2): constructed in the lifespan so the
@@ -579,6 +573,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                         kernel_registry,
                         application.state.runtime_registry,
                         workflow_registry=workflow_registry,
+                        skill_registry=getattr(orchestrator, "_skill_registry", None),
                     )
                     attestation_store = getattr(
                         application.state.requested_agent_service, "_attestation_store", None
@@ -598,21 +593,42 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 skills_registry = requested_service._skill_registry
                 prompts_registry = requested_service._prompt_registry
             else:
-                skills_registry = SkillRegistry(
+                skills_registry = getattr(orchestrator, "_skill_registry", None) or SkillRegistry(
                     _database_path("AGENCY_SKILL_DB_PATH", "data/skills.db")
                 )
                 prompts_registry = PromptRegistry(
                     _database_path("AGENCY_PROMPTS_DB", "data/prompts.db")
                 )
-            application.state.capability_index = build_capability_index(
+                # Read native blueprints even when agent-request intake is disabled.
+                discovery_factory = AgentFactory(
+                    _database_path("AGENCY_FACTORY_DB", "data/factory.db")
+                )
+                attestation_store = AttestationStore(
+                    db_path=_database_path("AGENCY_ATTESTATION_DB", "data/attestations.db")
+                )
+            active_factory = getattr(requested_service, "_factory", None) or discovery_factory
+            live_tools = getattr(orchestrator, "_tool_registry", None)
+            if (
+                active_factory is None
+                or workflow_registry is None
+                or live_tools is None
+                or skills_registry is None
+                or prompts_registry is None
+            ):
+                raise RuntimeError("capability registries unavailable")
+            manager = CapabilityManager(
+                factory=active_factory,
+                workflows=workflow_registry,
                 skills=skills_registry,
                 prompts=prompts_registry,
-                tools=getattr(orchestrator, "_tool_registry", None),
-                attestation_lookup=(
-                    attestation_store.lookup if attestation_store is not None else None
-                ),
+                tools=live_tools,
+                attestations=attestation_store,
+                catalog=orchestrator._shared_catalog,
             )
+            application.state.capability_index = manager.index()
+            application.state.capability_manager = manager
         except BaseException as exc:  # noqa: BLE001 - startup must not crash
+            application.state.capability_manager = None
             application.state.capability_index = None
             log.warning("api.startup.capability_index_failed", error_type=type(exc).__name__)
 
@@ -673,10 +689,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             closers.append(close_grant_authority)
             if evidence_store is not None:
                 closers.append(evidence_store.close)
-            if memory_lifecycle is not None:
-                closers.append(memory_lifecycle.stop_periodic)
-            if memory_store is not None:
-                closers.append(memory_store.close)
             if task_store is not None:
                 closers.append(task_store.close)
             if ide_store is not None:
@@ -688,7 +700,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 closers.append(close_ide_store)
 
             async def close_capability_registries() -> None:
-                if skills_registry is not None:
+                if discovery_factory is not None:
+                    discovery_factory.close()
+                if skills_registry is not None and skills_registry is not getattr(
+                    orchestrator, "_skill_registry", None
+                ):
                     skills_registry.close()
                 if prompts_registry is not None:
                     prompts_registry.close()

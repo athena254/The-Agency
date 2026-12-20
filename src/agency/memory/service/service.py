@@ -1193,6 +1193,16 @@ class MemoryService:
                         continue
                     record = await self._store.get_current(record_id)
                     if (
+                        record
+                        and record["lifecycle"] == "active"
+                        and int(record["revision"]) > int(event["revision"])
+                    ):
+                        # A newer committed revision owns publication. Never
+                        # overwrite it with an older queued copy.
+                        await self._store.mark_event(event_id, "superseded")
+                        outcome["processed"] += 1
+                        continue
+                    if (
                         not record
                         or record["lifecycle"] != "active"
                         or int(record["revision"]) != int(event["revision"])

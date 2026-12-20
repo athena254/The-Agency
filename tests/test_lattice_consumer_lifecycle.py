@@ -469,6 +469,8 @@ async def test_real_api_and_orchestrator_release_independently(owners, api_first
         assert len(generation.tokens) == 3
         assert not generation.legacy_pin
         memory, evidence = app.state.memory_store, app.state.evidence_store
+        assert memory is app.state.orchestrator._memory_store
+        assert app.state.memory_retrieval is app.state.orchestrator._memory_retrieval
         if not api_first:
             await orch.stop()
             assert await app.state.lattice.get_node(row) is not None
@@ -548,7 +550,7 @@ async def test_api_failure_rolls_back_and_preserves_primary(
 
     monkeypatch.setattr(server, "EvidenceStore", make_evidence)
 
-    original_build_memory = server.build_memory_backend
+    original_build_memory = orchestrator_module.build_memory_backend
 
     def make_memory(*args, **kwargs):
         if boundary == "memory_construct":
@@ -566,8 +568,8 @@ async def test_api_failure_rolls_back_and_preserves_primary(
         monkeypatch.setattr(store, "initialize", initialize_or_fail)
         return store
 
-    monkeypatch.setattr(server, "build_memory_backend", make_memory)
-    monkeypatch.setattr(server, "build_capability_index", lambda **kwargs: None)
+    monkeypatch.setattr(orchestrator_module, "build_memory_backend", make_memory)
+    monkeypatch.setattr("agency.capability.manager.build_capability_index", lambda **kwargs: None)
     diagnostic = BrokenDiagnostics()
     if boundary == "post_acquire":
 

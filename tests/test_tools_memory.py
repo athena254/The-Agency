@@ -47,11 +47,11 @@ async def test_query_with_agent_id_in_legacy_mode_is_rejected(file_memory_store:
     assert "agent_id" in (result.error or "")
 
 
-async def test_query_requires_query_or_agent_id(file_memory_store: MemoryStore):
+async def test_query_requires_query(file_memory_store: MemoryStore):
     tool = MemoryQueryTool()
     result = await tool.run({}, _ctx(file_memory_store))
     assert result.ok is False
-    assert "query or agent_id required" in (result.error or "")
+    assert "query required" in (result.error or "")
 
 
 async def test_query_with_no_store_is_not_ok():

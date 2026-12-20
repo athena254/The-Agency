@@ -1629,6 +1629,12 @@ class AgentFactory:
             raise KeyError(f"unknown blueprint {(blueprint_id, version)!r}.")
         return self._row_to_blueprint(row)
 
+    def list_ids(self) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT DISTINCT blueprint_id FROM blueprints ORDER BY blueprint_id"
+        )
+        return [row[0] for row in rows]
+
     def list_versions(self, blueprint_id: str) -> list[Blueprint]:
         """Return all versions for blueprint_id sorted by semver."""
         rows = self._conn.execute(

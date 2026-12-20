@@ -144,6 +144,10 @@ async def test_api_lifespan_stores_capability_index(
 
     app = server_module.create_app()
     async with server_module.lifespan(app):
+        manager = app.state.capability_manager
+        assert manager.skills is app.state.orchestrator._skill_registry
+        assert manager.tools is app.state.orchestrator._tool_registry
+        assert manager.workflows is app.state.workflow_registry
         index = app.state.capability_index
         assert isinstance(index, CapabilityIndex)
         assert index.get(CapabilityRef(CapabilityType.SKILL, "summarize-docs", "1.0.0")) is not None
@@ -163,7 +167,7 @@ async def test_api_lifespan_fails_closed_when_capability_index_fails(
     def broken(**kwargs: Any) -> CapabilityIndex:
         raise RuntimeError("construction failed")
 
-    monkeypatch.setattr(server_module, "build_capability_index", broken)
+    monkeypatch.setattr("agency.capability.manager.build_capability_index", broken)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AGENCY_TASKS_DB", str(tmp_path / "tasks.db"))
     monkeypatch.setenv("AGENCY_MEMORY_DB", ":memory:")

@@ -1,7 +1,7 @@
 """The Agency's default memory service (SQLite core + Markdown projection)."""
 
+from agency.memory.service.adapter import AMSMemoryAdapter as MemoryStore
 from agency.memory.service.cpr import ContextCompressor
-from agency.memory.service.item_store import MemoryStore
 from agency.memory.service.lifecycle import TieredMemoryEngine
 from agency.memory.service.models import (
     MemoryConflictError,

@@ -3,7 +3,7 @@
 Covers the profile loader (template resolution, private override, fail-closed
 frontmatter, path safety), the prompt block renderer, executor prompt
 injection (fail-open), and the agent_id memory-isolation guarantees of the
-agent execution write/query paths (AIS spec §10.3).
+agent execution write/query paths (AIS spec Â§10.3).
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ def _make_link(link: Path, target: Path) -> None:
     """Create ``link`` pointing at ``target`` via symlink or Windows junction.
 
     File/directory symlinks need a privilege on Windows; junctions do not,
-    and ``Path.resolve()`` follows them identically — so a junction fallback
+    and ``Path.resolve()`` follows them identically â€” so a junction fallback
     keeps the path-safety tests runnable on stock Windows machines.
     """
     try:
@@ -281,13 +281,22 @@ async def test_orchestrator_pipeline_still_completes_with_injection(tmp_path: Pa
 
 
 # ------------------------------------------------------------------ #
-# Memory isolation (AIS spec §10.3)
+# Memory isolation (AIS spec Â§10.3)
 # ------------------------------------------------------------------ #
 
 
-@pytest.mark.asyncio
-async def test_memory_writes_bind_executing_agent_id() -> None:
+@pytest.fixture
+async def agent_store():
     store = MemoryStore(":memory:")
+    try:
+        yield store
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_memory_writes_bind_executing_agent_id(agent_store: MemoryStore) -> None:
+    store = agent_store
     tool = MemoryWriteTool()
     ctx = ToolContext(agent_id="agent-a", task_id="t1", memory_store=store)
     result = await tool.run({"content": "alpha secret: rotation is weekly"}, ctx)
@@ -309,8 +318,8 @@ async def test_tool_context_binds_agent_id_from_orchestrator() -> None:
 
 
 @pytest.mark.asyncio
-async def test_agent_a_items_never_returned_for_agent_b() -> None:
-    store = MemoryStore(":memory:")
+async def test_agent_a_items_never_returned_for_agent_b(agent_store: MemoryStore) -> None:
+    store = agent_store
     tool = MemoryWriteTool()
     for agent_id, content in (("agent-a", "alpha note"), ("agent-b", "beta note")):
         ctx = ToolContext(agent_id=agent_id, task_id="t", memory_store=store)
@@ -322,8 +331,8 @@ async def test_agent_a_items_never_returned_for_agent_b() -> None:
 
 
 @pytest.mark.asyncio
-async def test_legacy_query_tool_rejects_guessed_agent_id() -> None:
-    store = MemoryStore(":memory:")
+async def test_legacy_query_tool_rejects_guessed_agent_id(agent_store: MemoryStore) -> None:
+    store = agent_store
     await store.store(MemoryItem(agent_id="agent-a", content="alpha secret"))
     query = MemoryQueryTool()
     # Agent B tries to enumerate or search agent A's items by guessing the id.
@@ -336,8 +345,8 @@ async def test_legacy_query_tool_rejects_guessed_agent_id() -> None:
 
 
 @pytest.mark.asyncio
-async def test_scoped_memory_is_principal_bound() -> None:
-    store = MemoryStore(":memory:")
+async def test_scoped_memory_is_principal_bound(agent_store: MemoryStore) -> None:
+    store = agent_store
     principal_a = PrincipalScope(owner_id="owner", transport="local", subject_id="alice")
     principal_b = PrincipalScope(owner_id="owner", transport="local", subject_id="bob")
     assert principal_a.agent_id != principal_b.agent_id
@@ -352,8 +361,8 @@ async def test_scoped_memory_is_principal_bound() -> None:
 
 
 @pytest.mark.asyncio
-async def test_scoped_write_ignores_spoofed_agent_id() -> None:
-    store = MemoryStore(":memory:")
+async def test_scoped_write_ignores_spoofed_agent_id(agent_store: MemoryStore) -> None:
+    store = agent_store
     principal = PrincipalScope(owner_id="owner", transport="local", subject_id="carol")
     scope = PrincipalMemoryScope(store, principal)
     tool = MemoryWriteTool(scoped=True)
@@ -366,8 +375,8 @@ async def test_scoped_write_ignores_spoofed_agent_id() -> None:
 
 
 @pytest.mark.asyncio
-async def test_scoped_query_tool_rejects_guessed_agent_id() -> None:
-    store = MemoryStore(":memory:")
+async def test_scoped_query_tool_rejects_guessed_agent_id(agent_store: MemoryStore) -> None:
+    store = agent_store
     principal_a = PrincipalScope(owner_id="owner", transport="local", subject_id="alice")
     principal_b = PrincipalScope(owner_id="owner", transport="local", subject_id="bob")
     scope_b = PrincipalMemoryScope(store, principal_b)

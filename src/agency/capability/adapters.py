@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from typing import Any, Protocol
@@ -180,7 +181,23 @@ class PromptCapabilityAdapter(_BaseAdapter):
                     "body": spec.body,
                 },
             )
-            return _finalize(contract, self._attestation_lookup, apply_attestation=True)
+            try:
+                return _finalize(contract, self._attestation_lookup, apply_attestation=True)
+            except ValueError:
+                # A valid 64 KiB body can exceed the canonical JSON limit once
+                # escaped and wrapped. Preserve all existing successful digests.
+                body = spec.body.encode("utf-8")
+                if not 0 < len(body) <= 65536:
+                    raise
+                compact = replace(
+                    contract,
+                    extra={
+                        "domain": spec.domain,
+                        "kind": _native_status(spec.kind),
+                        "body_sha256": hashlib.sha256(body).hexdigest(),
+                    },
+                )
+                return _finalize(compact, self._attestation_lookup, apply_attestation=True)
         except Exception as exc:
             if isinstance(exc, (CapabilityNotFoundError, CorruptCapabilityError)):
                 raise

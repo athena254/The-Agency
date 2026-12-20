@@ -17,16 +17,19 @@ from dataclasses import dataclass
 from typing import Any
 
 from agency.capability.adapters import (
+    AgentBlueprintCapabilityAdapter,
     CapabilityAdapter,
     PromptCapabilityAdapter,
     SkillCapabilityAdapter,
     ToolCapabilityAdapter,
+    WorkflowCapabilityAdapter,
 )
 from agency.capability.contract import (
     CapabilityContract,
     CapabilityRef,
     CapabilityType,
 )
+from agency.capability.resolver import CapabilityResolver
 
 _UNVERIFIED_STATES = frozenset(
     {"PUBLISHED_UNATTESTED", "REGISTERED_UNVERIFIED", "DRAFT", "TESTING"}
@@ -144,6 +147,10 @@ class CapabilityIndex:
         if self._now() - self._built_at >= self._ttl_s:
             self.rebuild()
 
+    def resolver(self) -> CapabilityResolver:
+        """Resolve from the same native sources as discovery, bypassing cached results."""
+        return CapabilityResolver(self._adapters)
+
     def rebuild(self) -> IndexBuildReport:
         built: dict[tuple[CapabilityType, str, str], CapabilityContract] = {}
         for adapter in self._adapters:
@@ -223,11 +230,13 @@ def build_capability_index(
     skills: Any,
     prompts: Any,
     tools: Any,
+    factory: Any = None,
+    workflows: Any = None,
     attestation_lookup: Any = None,
     ttl_s: float | None = None,
     clock: Callable[[], float] | None = None,
 ) -> CapabilityIndex:
-    """Project the native skills, prompts and tools registries into one index.
+    """Project the supplied native registries into one index.
 
     ``ttl_s`` defaults to the ``AGENCY_CAPABILITY_INDEX_TTL_S`` env value,
     else :data:`DEFAULT_TTL_S` — the owner-tunable knob for the lazy TTL
@@ -250,6 +259,16 @@ def build_capability_index(
                 prompts, attestation_lookup=attestation_lookup, list_ids=prompt_ids
             ),
             ToolCapabilityAdapter(tools),
+            *(
+                [AgentBlueprintCapabilityAdapter(factory, list_ids=factory.list_ids)]
+                if factory is not None
+                else []
+            ),
+            *(
+                [WorkflowCapabilityAdapter(workflows, list_ids=workflows.list_ids)]
+                if workflows is not None
+                else []
+            ),
         ],
         ttl_s=_ttl_from_env() if ttl_s is None else ttl_s,
         clock=clock,

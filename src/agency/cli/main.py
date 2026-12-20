@@ -88,6 +88,8 @@ bridge_app = typer.Typer(help="Inspect and execute external bridges.", no_args_i
 
 governance_app = typer.Typer(help="Governance proposals and votes.", no_args_is_help=True)
 
+capability_app = typer.Typer(help="Manage local versioned capabilities.", no_args_is_help=True)
+app.add_typer(capability_app, name="capability")
 app.add_typer(agent_app, name="agent")
 app.add_typer(task_app, name="task")
 app.add_typer(memory_app, name="memory")
@@ -760,21 +762,53 @@ def task_status(
 # --------------------------------------------------------------------------- #
 
 
+@memory_app.command("status")
+def memory_status() -> None:
+    """Check the configured local AMS database and its search index."""
+    import sqlite3
+
+    from agency.memory.maintenance import status as ams_status
+
+    try:
+        report = ams_status()
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps(report, indent=2))
+    if not report["ready"]:
+        raise typer.Exit(1)
+
+
 @memory_app.command("search")
 def memory_search(
     query: str = typer.Argument(..., help="Free-text query."),
+    local: bool = typer.Option(False, "--local", help="Search local AMS as the host operator."),
     server_url: str = typer.Option(DEFAULT_SERVER_URL, "--server-url", "-u"),
     agent_id: str | None = typer.Option(None, "--agent-id", help="Scope to one agent."),
     limit: int = typer.Option(10, "--limit", "-n", min=1, max=100),
     output_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
 ) -> None:
     """Search agent memory (full-text)."""
-    base = _server_url(server_url)
-    params: dict[str, Any] = {"q": query, "limit": limit}
-    if agent_id:
-        params["agent_id"] = agent_id
-    with _client(base) as client:
-        payload = _handle_response(client.get("/v1/memory/search", params=params))
+    if local:
+        import asyncio
+        import sqlite3
+
+        from agency.memory.maintenance import search
+
+        if not agent_id:
+            raise typer.BadParameter("--local requires --agent-id")
+        try:
+            with redirect_stdout(sys.stderr):
+                results = asyncio.run(search(agent_id, query, limit))
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        payload: Any = {"query": query, "results": results, "count": len(results)}
+    else:
+        base = _server_url(server_url)
+        params: dict[str, Any] = {"q": query, "limit": limit}
+        if agent_id:
+            params["agent_id"] = agent_id
+        with _client(base) as client:
+            payload = _handle_response(client.get("/v1/memory/search", params=params))
     if output_json:
         _print_json(payload)
         return
@@ -2470,6 +2504,96 @@ def forge_calibrate_score(
 # --------------------------------------------------------------------------- #
 # Forge: reverse-engineering tool catalog
 # --------------------------------------------------------------------------- #
+
+
+def _publish_shared_tool(name: str, source: Path, tests: Path, approve: bool, tune: bool) -> None:
+    from agency.forge.shared_tools import publish
+
+    if not approve:
+        raise typer.BadParameter(
+            "Review both Python files first. Pass --approve to run and publish trusted code."
+        )
+    try:
+        version = publish(
+            name, source.read_text(encoding="utf-8"), tests.read_text(encoding="utf-8"), tune=tune
+        )
+    except (OSError, ValueError, TypeError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(f"Published {name} v{version} to the shared agent catalog.")
+
+
+@capability_app.command("search")
+def capability_search(text: str = "", limit: int = 50) -> None:
+    """Search all local registries, including drafts and unverified records."""
+    from agency.capability.index import CapabilityQuery
+    from agency.capability.manager import local_manager
+
+    with redirect_stdout(sys.stderr), local_manager() as manager:
+        hits = manager.index().search(
+            CapabilityQuery(text=text, limit=limit, include_unverified=True)
+        )
+    typer.echo(json.dumps([hit.to_dict() for hit in hits], indent=2))
+
+
+@capability_app.command("evaluate")
+def capability_evaluate(kind: str, key: str, version: str) -> None:
+    """Check native dependencies, digests, permissions and lifecycle."""
+    from agency.capability.manager import local_manager
+
+    with redirect_stdout(sys.stderr), local_manager() as manager:
+        result = manager.evaluate(kind, key, version)
+    typer.echo(json.dumps(result, indent=2))
+    if result["status"] != "PASSED":
+        raise typer.Exit(1)
+
+
+def _apply_capability(path: Path, evolve: bool, approve: bool) -> None:
+    from agency.capability.manager import Change, local_manager
+
+    try:
+        change = Change.model_validate_json(path.read_bytes())
+        with redirect_stdout(sys.stderr), local_manager() as manager:
+            result = manager.apply(change, evolve=evolve, approve=approve)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps(result))
+
+
+@capability_app.command("create")
+def capability_create(path: Path, approve: bool = typer.Option(False, "--approve")) -> None:
+    """Create a local capability from JSON. Only trusted Python tools need --approve."""
+    _apply_capability(path, False, approve)
+
+
+@capability_app.command("evolve")
+def capability_evolve(path: Path, approve: bool = typer.Option(False, "--approve")) -> None:
+    """Add a new version from a complete replacement specification."""
+    _apply_capability(path, True, approve)
+
+
+@forge_app.command("build-tool")
+def forge_build_tool(
+    name: str, source: Path, tests: Path, approve: bool = typer.Option(False, "--approve")
+) -> None:
+    """Build and publish a trusted shared_NAME Python tool after Forge verification."""
+    _publish_shared_tool(name, source, tests, approve, False)
+
+
+@forge_app.command("tune-tool")
+def forge_tune_tool(
+    name: str, source: Path, tests: Path, approve: bool = typer.Option(False, "--approve")
+) -> None:
+    """Verify and publish a revised implementation of an existing shared tool."""
+    _publish_shared_tool(name, source, tests, approve, True)
+
+
+@forge_app.command("shared-tools")
+def forge_shared_tools() -> None:
+    """List published tool names, revisions and digests."""
+    from agency.forge.shared_tools import inventory
+
+    for name, version, digest in inventory():
+        typer.echo(f"{name} v{version} {digest}")
 
 
 @forge_app.command("tools")

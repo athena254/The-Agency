@@ -6,13 +6,8 @@ Two modes are supported:
   :class:`~agency.memory.service.scope.PrincipalMemoryScope` carried on the tool
   context, or a decision-bound governed scope. Caller-supplied ``agent_id`` is
   rejected and every read/write is bound to the authenticated principal.
-* ``scoped=False`` (legacy single-user runtime): the existing
-  ``ctx.memory_store`` path is retained unchanged for backward compatibility.
-  That path is not tenant-safe and must not be exposed to multiple users.
-
-``MemoryQuery`` has no free-text field, so text queries go through
-``MemoryStore.search_fts`` (the full-text path) with a metadata-filter
-fallback; ``agent_id``-only lookups use ``list_by_agent``.
+* ``scoped=False`` binds both reads and writes to the executing agent.
+  The owner pilot uses the separate principal-bound path above.
 """
 
 from __future__ import annotations
@@ -60,16 +55,13 @@ class MemoryQueryTool:
             "query": {"type": "string"},
             "limit": {"type": "integer", "default": 10},
         }
-        if not scoped:
-            properties["agent_id"] = {"type": "string"}
         self.spec = ToolSpec(
             name="memory_query",
             description=(
                 "Search stored memories. Provide 'query' for full-text search, "
                 "or no arguments to list your own memories."
                 if scoped
-                else "Search stored memories. Provide 'query' for full-text search, "
-                "'agent_id' to list one agent's memories, or both."
+                else "Search your own saved memories with a non-empty query."
             ),
             parameters={
                 "type": "object",
@@ -90,42 +82,23 @@ class MemoryQueryTool:
         if store is None:
             return ToolResult(tool="memory_query", ok=False, error="no memory store available")
         query = args.get("query")
-        agent_id = args.get("agent_id")
-        has_query = isinstance(query, str) and bool(query.strip())
-        has_agent = isinstance(agent_id, str) and bool(agent_id.strip())
-        normalized_agent_id = agent_id.strip() if isinstance(agent_id, str) and has_agent else None
-        if not has_query and not has_agent:
+        if "agent_id" in args:
             return ToolResult(
                 tool="memory_query",
                 ok=False,
-                error="query or agent_id required",
-                duration_ms=int((time.perf_counter() - start) * 1000),
+                error="agent_id is not permitted; scope is executor-bound",
             )
-        if normalized_agent_id is not None:
+        if not ctx.agent_id.strip():
+            return ToolResult(tool="memory_query", ok=False, error="missing executor identity")
+        if not isinstance(query, str) or not query.strip():
+            return ToolResult(tool="memory_query", ok=False, error="query required")
+        q = query.strip()
+        if len(q) > _MAX_QUERY_CHARS:
             return ToolResult(
-                tool="memory_query",
-                ok=False,
-                error=(
-                    "agent_id is not permitted in legacy mode: the legacy memory "
-                    "runtime is not tenant-safe (see memory.py docstring)"
-                ),
-                duration_ms=int((time.perf_counter() - start) * 1000),
+                tool="memory_query", ok=False, error="'query' exceeds the bounded length"
             )
         try:
-            if has_query:
-                assert isinstance(query, str)
-                q = query.strip()
-                if len(q) > _MAX_QUERY_CHARS:
-                    return ToolResult(
-                        tool="memory_query",
-                        ok=False,
-                        error="'query' exceeds the bounded length",
-                        duration_ms=int((time.perf_counter() - start) * 1000),
-                    )
-                items = await store.search_text(q, agent_id=normalized_agent_id, limit=limit)
-            else:
-                assert isinstance(agent_id, str)
-                items = await store.list_by_agent(agent_id.strip(), limit)
+            items = await store.search_text(q, agent_id=ctx.agent_id, limit=limit)
         except Exception:  # noqa: BLE001 — store failure is a redacted tool error
             return ToolResult(
                 tool="memory_query",
@@ -299,6 +272,8 @@ class MemoryWriteTool:
         store = ctx.memory_store
         if store is None:
             return ToolResult(tool="memory_write", ok=False, error="no memory store available")
+        if not ctx.agent_id.strip():
+            return ToolResult(tool="memory_write", ok=False, error="missing executor identity")
         text = content.strip()
         if isinstance(title, str) and title.strip():
             text = f"{title.strip()}\n{text}"

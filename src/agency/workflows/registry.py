@@ -314,6 +314,12 @@ class WorkflowRegistry:
             raise KeyError(f"unknown workflow {workflow_id!r} version {version!r}.")
         return _definition_from_json(row[0])
 
+    def list_ids(self) -> list[str]:
+        rows = self._connection().execute(
+            "SELECT DISTINCT workflow_id FROM workflow_definitions ORDER BY workflow_id"
+        )
+        return [row[0] for row in rows]
+
     def list_versions(self, workflow_id: str) -> list[WorkflowDefinition]:
         """Return versions in insertion order."""
         _check_id(workflow_id, "workflow_id")

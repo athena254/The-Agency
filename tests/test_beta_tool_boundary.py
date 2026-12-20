@@ -304,9 +304,10 @@ async def test_beta_denies_memory_query_cross_user_no_leak(
     registry.register(MemoryQueryTool())
     ctx = _trusted_ctx(memory_store=file_memory_store)
     result = await registry.call("memory_query", {"query": "secret", "agent_id": "owner-B"}, ctx)
-    assert result.ok is False
-    assert "memory" in (result.error or "").lower()
-    assert (await beta_log.count(AuditFilter(target="memory_query"))) == 1
+    assert result.ok is False and result.error == "invalid args"
+    denied = await registry.call("memory_query", {"query": "secret"}, ctx)
+    assert not denied.ok and "memory" in (denied.error or "").lower()
+    assert (await beta_log.count(AuditFilter(target="memory_query"))) == 2
 
 
 async def test_beta_denies_memory_write_no_side_effect(

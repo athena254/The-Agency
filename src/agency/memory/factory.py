@@ -6,9 +6,16 @@ compatibility so the public signature does not change.
 
 from __future__ import annotations
 
+import os
+
 from agency.config.settings import AgencySettings
 from agency.memory.service.adapter import AMSMemoryAdapter
 from agency.memory.service.embedder import Embedder
+
+
+def memory_path(default: str = "data/memory.db") -> str:
+    """Resolve the service setting and the settings CLI alias consistently."""
+    return os.getenv("AGENCY_MEMORY_DB") or os.getenv("AGENCY_MEMORY_DB_PATH") or default
 
 
 def build_memory_backend(
@@ -23,4 +30,4 @@ def build_memory_backend(
     return AMSMemoryAdapter(db_path, embedder=embedder)
 
 
-__all__ = ["build_memory_backend"]
+__all__ = ["build_memory_backend", "memory_path"]
