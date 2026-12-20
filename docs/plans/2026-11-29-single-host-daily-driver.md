@@ -92,12 +92,14 @@ Work from the repository root. The commands below use the repository's Windows `
 
 Use the same acceptance pattern for each action. Start with a named authorized caller and exact scope, add a deny/replay test with an effect counter, enforce at the resource, and show the actual executor and outcome. Reuse the task and grant formats. Keep Lattice records to coordination metadata and references, with content and credentials in their respective protected stores.
 
-| Order | Integration | First acceptance case |
-|---|---|---|
-| 1 | Agent hierarchy and external intake | Implement the linked Agent Factory plan. Test a Domain Agent delegating to its Specialized Agent and a short-lived Subagent inheriting a narrower grant. An authorized external machine client submits through scoped intake and receives its own receipt. Client or worker registration alone provides zero validator power. |
-| 2 | Skills, workflows and approved tools | Resolve exact versions and use the admitted task context. Verify that one read-only workflow with a published skill can pause for a field grant and resume once. Run the boundary check for tool calls within a workflow, including MCP calls, because workflow admission alone cannot authorize them. |
-| 3 | Forge inspection and read-only evidence | Have Blacksmith accept an approved work order and request narrowly scoped access to an evidence record. Show actual assignment, quality check, application decision and result separately. Keep existing ship/merge authority for this slice. |
-| 4 | Additional autonomous actions | For each proposed action such as a repo write or release, require the standing policy to name the exact allowed operation, limits and rollback requirements. Add service-side enforcement, independent tests and a separate release record. Only switch an existing human gate over after the replacement acceptance passes. |
+| Order | Integration | First acceptance case | Capacity signal | Guard that refuses expansion |
+|---|---|---|---|---|
+| 1 | Agent hierarchy and external intake | Implement the linked Agent Factory plan. Test a Domain Agent delegating to its Specialized Agent and a short-lived Subagent inheriting a narrower grant. An authorized external machine client submits through scoped intake and receives its own receipt. Client or worker registration alone provides zero validator power. | none:first_slice | already_expanded |
+| 2 | Skills, workflows and approved tools | Resolve exact versions and use the admitted task context. Verify that one read-only workflow with a published skill can pause for a field grant and resume once. Run the boundary check for tool calls within a workflow, including MCP calls, because workflow admission alone cannot authorize them. | accepted:agent_hierarchy | prerequisite_not_accepted:<earliest_missing> |
+| 3 | Forge inspection and read-only evidence | Have Blacksmith accept an approved work order and request narrowly scoped access to an evidence record. Show actual assignment, quality check, application decision and result separately. Keep existing ship/merge authority for this slice. | accepted:agent_hierarchy,skills_workflows_tools | prerequisite_not_accepted:<earliest_missing> |
+| 4 | Additional autonomous actions | For each proposed action such as a repo write or release, require the standing policy to name the exact allowed operation, limits and rollback requirements. Add service-side enforcement, independent tests and a separate release record. Only switch an existing human gate over after the replacement acceptance passes. | accepted:agent_hierarchy,skills_workflows_tools,forge_inspection | prerequisite_not_accepted:<earliest_missing> |
+
+Every slice is also refused with `expansion_ledger_full:<max>` when the bounded record ledger is full. `agency.ops.expansion` encodes these rows as typed data and records each allowed expansion; `tests/test_expansion_table.py` fails when this table and the code disagree.
 
 ## 9. Release gates and implementation handoff
 
