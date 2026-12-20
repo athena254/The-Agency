@@ -109,6 +109,27 @@ class ButlerConfig(BaseSettings):
         default=None,
         description="Butler gateway ledger DB path; defaults beside forge_db.",
     )
+    lease_sweep_enabled: bool = Field(
+        default=True,
+        description=(
+            "Run the bounded periodic crash-recovery sweep for abandoned bridge "
+            "claim leases. Default on: the only other sweep is the channel "
+            "consumer, which runs only when channel ingress is configured, so "
+            "without this timer a bridge-alone process never recovers a crashed claim."
+        ),
+    )
+    lease_sweep_interval: float = Field(
+        default=30.0,
+        gt=0,
+        le=3600,
+        description="Seconds between bounded bridge-lease recovery sweeps.",
+    )
+    lease_sweep_batch: int = Field(
+        default=20,
+        ge=1,
+        le=100,
+        description="Max expired claims recovered per sweep (the store's own bound).",
+    )
 
     @field_validator("forge_db", "forge_repo", "gateway_db", mode="before")
     @classmethod
