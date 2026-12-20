@@ -89,6 +89,7 @@ from agency.forge.external_agent import (
     ExternalAgentReport,
     ExternalAgentStore,
     TokenUsage,
+    parse_token_usage,
     run_external_agent,
 )
 from agency.forge.fleet import FleetRunner, is_infrastructure_failure
@@ -321,6 +322,7 @@ __all__ = [
     "make_decision_id",
     "mark_rehearsed",
     "missing_tools",
+    "parse_token_usage",
     "plan_deployment",
     "rea_prompt_params",
     "read_task_waves",

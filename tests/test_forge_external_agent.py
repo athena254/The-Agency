@@ -24,6 +24,7 @@ from agency.forge.external_agent import (
     ExternalAgentStore,
     TokenUsage,
     emit_report_json,
+    parse_token_usage,
     render_report_json,
     run_external_agent,
     write_report_json,
@@ -842,3 +843,252 @@ def test_external_agent_store_migrates_legacy_schema_additively(tmp_path: Path) 
     assert "total_tokens" in columns
     assert rows[legacy.report_id] is None
     assert rows[metered.report_id] == 3
+
+
+# --------------------------------------------------------------------------- #
+# Output-seam metering: usage the CLI actually reported, parsed tolerantly
+# --------------------------------------------------------------------------- #
+
+
+def _opencode_step(
+    prompt: int,
+    completion: int,
+    *,
+    cost: float,
+    reasoning: int = 0,
+    cache_read: int = 0,
+    cache_write: int = 0,
+) -> str:
+    """One opencode ``--format json`` step event, in its real part shape."""
+    return json.dumps(
+        {
+            "type": "step_finish",
+            "timestamp": 1730000000000,
+            "sessionID": "ses_fixture",
+            "part": {
+                "type": "step-finish",
+                "reason": "stop",
+                "cost": cost,
+                "tokens": {
+                    "input": prompt,
+                    "output": completion,
+                    "reasoning": reasoning,
+                    "cache": {"read": cache_read, "write": cache_write},
+                },
+            },
+        }
+    )
+
+
+def test_parse_token_usage_sums_opencode_step_finish_events() -> None:
+    stdout = "\n".join(
+        [
+            '{"type":"text","part":{"type":"text","text":"working"}}',
+            _opencode_step(120, 30, cost=0.0012, reasoning=10),
+            _opencode_step(10, 5, cost=0.0008),
+        ]
+    )
+    usage = parse_token_usage(stdout)
+    assert usage is not None
+    assert usage.prompt_tokens == 130
+    assert usage.completion_tokens == 45
+    assert usage.cost_usd == pytest.approx(0.002)
+
+
+def test_parse_token_usage_counts_opencode_cache_and_reasoning_parts() -> None:
+    # Prompt-side = input + cache read + cache write; completion-side =
+    # output + reasoning. Every reported part is counted once.
+    usage = parse_token_usage(
+        _opencode_step(10, 4, cost=0.5, reasoning=1, cache_read=2, cache_write=3)
+    )
+    assert usage is not None
+    assert usage.prompt_tokens == 15
+    assert usage.completion_tokens == 5
+    assert usage.cost_usd == 0.5
+
+
+def test_parse_token_usage_from_claude_result_json() -> None:
+    line = json.dumps(
+        {
+            "type": "result",
+            "subtype": "success",
+            "total_cost_usd": 0.045,
+            "usage": {
+                "input_tokens": 11,
+                "cache_creation_input_tokens": 22,
+                "cache_read_input_tokens": 33,
+                "output_tokens": 44,
+            },
+        }
+    )
+    usage = parse_token_usage(line)
+    assert usage is not None
+    assert usage.prompt_tokens == 66
+    assert usage.completion_tokens == 44
+    assert usage.cost_usd == pytest.approx(0.045)
+
+
+def test_parse_token_usage_from_openai_compatible_usage() -> None:
+    line = json.dumps(
+        {
+            "choices": [{"message": {"content": "ok"}}],
+            "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
+        }
+    )
+    assert parse_token_usage(line) == TokenUsage(prompt_tokens=7, completion_tokens=3)
+
+
+def test_parse_token_usage_from_codex_turn_completed() -> None:
+    line = json.dumps(
+        {
+            "type": "turn.completed",
+            "usage": {"input_tokens": 50, "cached_input_tokens": 20, "output_tokens": 8},
+        }
+    )
+    usage = parse_token_usage(line)
+    assert usage is not None
+    assert usage.prompt_tokens == 50  # cached input is a subset, never added twice
+    assert usage.completion_tokens == 8
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "plain text, no JSON",
+        "[1, 2, 3]",
+        '{"usage": "many"}',
+        '{"usage": {"prompt_tokens": "12", "completion_tokens": true}}',
+        '{"usage": {"prompt_tokens": -5, "completion_tokens": -1}}',
+        '{"usage": {"prompt_tokens": 10.5}}',
+        '{"part": {"tokens": {"input": "x", "cache": "y"}}}',
+        '{"usage": {"prompt_tokens": 10}} trailing garbage',
+        '{"usage": {"prompt_tokens": 99999999999999999999}}',
+        '{"usage": null, "part": null, "tokens": []}',
+        "{" * 200,
+    ],
+)
+def test_parse_token_usage_never_crashes_on_odd_output(text: str) -> None:
+    assert parse_token_usage(text) is None
+
+
+def test_parse_token_usage_absent_is_none_not_zero() -> None:
+    assert parse_token_usage('{"type": "text", "part": {"text": "hi"}}') is None
+    assert parse_token_usage('{"usage": {}}') is None
+
+
+def test_parse_token_usage_keeps_a_reported_zero() -> None:
+    usage = parse_token_usage('{"usage": {"prompt_tokens": 0, "completion_tokens": 0}}')
+    assert usage is not None
+    assert usage.total_tokens == 0
+
+
+def test_parse_token_usage_rejects_non_finite_cost_but_keeps_tokens() -> None:
+    usage = parse_token_usage('{"usage": {"prompt_tokens": 5}, "cost_usd": Infinity}')
+    assert usage == TokenUsage(prompt_tokens=5)
+    assert usage.cost_usd is None
+
+
+def test_parse_token_usage_salvages_a_valid_line_between_junk() -> None:
+    stdout = "garbage {\n" + '{"usage": {"prompt_tokens": 4, "completion_tokens": 2}}' + "\n{broken"
+    assert parse_token_usage(stdout) == TokenUsage(prompt_tokens=4, completion_tokens=2)
+
+
+def test_external_agent_records_reported_usage(tmp_path):
+    repo = _git_repo(tmp_path)
+    usage_line = _opencode_step(10, 4, cost=0.25, reasoning=1)
+    agent = _write_agent(
+        tmp_path,
+        f"""from pathlib import Path
+print({usage_line!r})
+Path("README.md").write_text("hi" + chr(10) + "changed" + chr(10))
+""",
+    )
+
+    report = run_external_agent(
+        str(repo), [sys.executable, str(agent)], "change readme", cleanup=True
+    )
+
+    assert report.gate == "PASS"
+    assert report.token_usage is not None
+    assert report.token_usage.prompt_tokens == 10
+    assert report.token_usage.completion_tokens == 5
+    assert report.token_usage.cost_usd == 0.25
+
+
+def test_external_agent_without_reported_usage_stays_none(tmp_path):
+    repo = _git_repo(tmp_path)
+    agent = _readme_agent(tmp_path)
+
+    report = run_external_agent(
+        str(repo), [sys.executable, str(agent)], "change readme", cleanup=True
+    )
+
+    assert report.gate == "PASS"
+    assert report.token_usage is None
+
+
+def test_external_agent_odd_usage_output_never_fails_the_run(tmp_path):
+    repo = _git_repo(tmp_path)
+    agent = _write_agent(
+        tmp_path,
+        """from pathlib import Path
+print('{"usage": {"prompt_tokens": "many", "completion_tokens": true}}')
+print('{"tokens": {"input": -3}')
+Path("README.md").write_text("hi" + chr(10) + "changed" + chr(10))
+""",
+    )
+
+    report = run_external_agent(
+        str(repo), [sys.executable, str(agent)], "change readme", cleanup=True
+    )
+
+    assert report.gate == "PASS"
+    assert report.token_usage is None
+
+
+def test_external_agent_reads_usage_from_stderr_when_stdout_has_none(tmp_path):
+    repo = _git_repo(tmp_path)
+    usage_line = _opencode_step(3, 1, cost=0.0)
+    agent = _write_agent(
+        tmp_path,
+        f"""import sys
+from pathlib import Path
+sys.stderr.write({usage_line!r} + chr(10))
+Path("README.md").write_text("hi" + chr(10) + "changed" + chr(10))
+""",
+    )
+
+    report = run_external_agent(
+        str(repo), [sys.executable, str(agent)], "change readme", cleanup=True
+    )
+
+    assert report.gate == "PASS"
+    assert report.token_usage is not None
+    assert report.token_usage.prompt_tokens == 3
+
+
+def test_external_agent_parses_usage_before_bounding_output(tmp_path):
+    repo = _git_repo(tmp_path)
+    usage_line = _opencode_step(5, 2, cost=0.0)
+    agent = _write_agent(
+        tmp_path,
+        f"""from pathlib import Path
+print("x" * 3000)
+print({usage_line!r})
+print("y" * 3000)
+Path("README.md").write_text("hi" + chr(10) + "changed" + chr(10))
+""",
+    )
+
+    report = run_external_agent(
+        str(repo), [sys.executable, str(agent)], "change readme", cleanup=True
+    )
+
+    assert report.gate == "PASS"
+    # The stored stdout is bounded and no longer contains the usage line...
+    assert len(report.stdout) < 6000
+    assert "prompt_tokens" not in report.stdout
+    # ...but the full stream was metered before truncation.
+    assert report.token_usage is not None
+    assert report.token_usage.prompt_tokens == 5

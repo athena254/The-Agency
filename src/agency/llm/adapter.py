@@ -68,6 +68,81 @@ _INCEPTION_PROVIDERS = {
 }
 
 
+def _reported_count(value: object) -> int | None:
+    """A token count as the provider reported it; bools and negatives are not counts."""
+    if type(value) is int and value >= 0:
+        return value
+    return None
+
+
+def _usage_counts(usage: dict[str, Any], *keys: str) -> tuple[int, bool]:
+    """Sum the reported counts among *keys*, and whether any was reported."""
+    values = [_reported_count(usage.get(key)) for key in keys]
+    return sum(value for value in values if value is not None), any(
+        value is not None for value in values
+    )
+
+
+def _normalized_usage(usage: object) -> dict[str, int] | None:
+    """Provider usage normalized to the parts it actually reported.
+
+    Only keys the provider sent are included - an unreported side is omitted,
+    never filled with a zero. Cache tokens are prompt-side and count once.
+    """
+    if not isinstance(usage, dict):
+        return None
+    prompt, prompt_reported = _usage_counts(
+        usage,
+        "prompt_tokens",
+        "input_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+    )
+    completion, completion_reported = _usage_counts(usage, "completion_tokens", "output_tokens")
+    normalized: dict[str, int] = {}
+    if prompt_reported:
+        normalized["prompt_tokens"] = prompt
+    if completion_reported:
+        normalized["completion_tokens"] = completion
+    return normalized or None
+
+
+def _openai_usage(data: object) -> dict[str, int] | None:
+    usage = data.get("usage") if isinstance(data, dict) else None
+    return _normalized_usage(usage)
+
+
+def _google_usage(data: object) -> dict[str, int] | None:
+    metadata = data.get("usageMetadata") if isinstance(data, dict) else None
+    if not isinstance(metadata, dict):
+        return None
+    return _normalized_usage(
+        {
+            "prompt_tokens": metadata.get("promptTokenCount"),
+            "completion_tokens": metadata.get("candidatesTokenCount"),
+        }
+    )
+
+
+def _ollama_usage(data: object) -> dict[str, int] | None:
+    if not isinstance(data, dict):
+        return None
+    return _normalized_usage(
+        {
+            "prompt_tokens": data.get("prompt_eval_count"),
+            "completion_tokens": data.get("eval_count"),
+        }
+    )
+
+
+def _report_usage(
+    usage_sink: Callable[[object], None] | None, usage: dict[str, int] | None
+) -> None:
+    """Hand reported usage to the sink; unreported usage is simply not sent."""
+    if usage_sink is not None and usage is not None:
+        usage_sink(usage)
+
+
 class EmptyLLMResponseError(ValueError):
     """Provider returned no visible text (e.g. reasoning-only completion).
 
@@ -465,17 +540,34 @@ class LLMAdapter:
         }
         return defaults.get(self._provider, "openai-fast")
 
-    async def generate(self, prompt: str, context: dict[str, Any] | None = None) -> str:
-        """Generate a response, rotating across the configured key ring."""
+    async def generate(
+        self,
+        prompt: str,
+        context: dict[str, Any] | None = None,
+        *,
+        usage_sink: Callable[[object], None] | None = None,
+    ) -> str:
+        """Generate a response, rotating across the configured key ring.
+
+        ``usage_sink`` (same contract as :meth:`generate_bound`) receives the
+        provider-reported usage of this call, normalized to the parts the
+        provider actually reported. It is never called with a fabricated zero.
+        """
 
         if self._key_ring:
             with self._key_ring_lock:
                 adapter = self._key_ring[self._key_ring_next % len(self._key_ring)]
                 self._key_ring_next += 1
-            return await adapter._generate_single(prompt, context)
-        return await self._generate_single(prompt, context)
+            return await adapter._generate_single(prompt, context, usage_sink=usage_sink)
+        return await self._generate_single(prompt, context, usage_sink=usage_sink)
 
-    async def _generate_single(self, prompt: str, context: dict[str, Any] | None = None) -> str:
+    async def _generate_single(
+        self,
+        prompt: str,
+        context: dict[str, Any] | None = None,
+        *,
+        usage_sink: Callable[[object], None] | None = None,
+    ) -> str:
         """Generate a response from the LLM."""
         import httpx
 
@@ -490,25 +582,29 @@ class LLMAdapter:
         if provider == "codex":
             return await generate_with_codex(prompt, model, self._timeout)
 
+        # Only hand the sink down when one was supplied: existing duck-typed
+        # provider callables (tests, monkeypatched adapters) keep their shape.
+        sink_kwargs: dict[str, Any] = {} if usage_sink is None else {"usage_sink": usage_sink}
+
         attempt = 0
         while True:
             try:
                 if provider == "nous":
-                    return await self._nous_generate(prompt, model)
+                    return await self._nous_generate(prompt, model, **sink_kwargs)
                 elif provider == "openai":
-                    return await self._openai_generate(prompt, model)
+                    return await self._openai_generate(prompt, model, **sink_kwargs)
                 elif provider == "anthropic":
-                    return await self._anthropic_generate(prompt, model)
+                    return await self._anthropic_generate(prompt, model, **sink_kwargs)
                 elif provider == "openrouter":
-                    return await self._openrouter_generate(prompt, model)
+                    return await self._openrouter_generate(prompt, model, **sink_kwargs)
                 elif provider == "google":
-                    return await self._google_generate(prompt, model)
+                    return await self._google_generate(prompt, model, **sink_kwargs)
                 elif provider == "pollinations":
-                    return await self._pollinations_generate(prompt, model)
+                    return await self._pollinations_generate(prompt, model, **sink_kwargs)
                 elif provider in _INCEPTION_PROVIDERS:
-                    return await self._inception_generate(prompt, model)
+                    return await self._inception_generate(prompt, model, **sink_kwargs)
                 elif provider == "ollama":
-                    return await self._ollama_generate(prompt, model)
+                    return await self._ollama_generate(prompt, model, **sink_kwargs)
                 elif provider == "echo":
                     return self._echo_generate(prompt)
                 else:
@@ -586,7 +682,9 @@ class LLMAdapter:
         response = await self.generate(prompt, context)
         yield response
 
-    async def _nous_generate(self, prompt: str, model: str) -> str:
+    async def _nous_generate(
+        self, prompt: str, model: str, *, usage_sink: Callable[[object], None] | None = None
+    ) -> str:
         """Generate via Nous Portal (free tier available)."""
         import httpx
 
@@ -610,10 +708,13 @@ class LLMAdapter:
             )
             resp.raise_for_status()
             data = resp.json()
+        _report_usage(usage_sink, _openai_usage(data))
 
         return _choice_content(data)
 
-    async def _openai_generate(self, prompt: str, model: str) -> str:
+    async def _openai_generate(
+        self, prompt: str, model: str, *, usage_sink: Callable[[object], None] | None = None
+    ) -> str:
         """Generate via OpenAI API."""
         import httpx
 
@@ -634,10 +735,13 @@ class LLMAdapter:
             )
             resp.raise_for_status()
             data = resp.json()
+        _report_usage(usage_sink, _openai_usage(data))
 
         return _choice_content(data)
 
-    async def _anthropic_generate(self, prompt: str, model: str) -> str:
+    async def _anthropic_generate(
+        self, prompt: str, model: str, *, usage_sink: Callable[[object], None] | None = None
+    ) -> str:
         """Generate via Anthropic API."""
         import httpx
 
@@ -658,10 +762,13 @@ class LLMAdapter:
             )
             resp.raise_for_status()
             data = resp.json()
+        _report_usage(usage_sink, _openai_usage(data))
 
         return _response_text(data["content"][0]["text"])
 
-    async def _openrouter_generate(self, prompt: str, model: str) -> str:
+    async def _openrouter_generate(
+        self, prompt: str, model: str, *, usage_sink: Callable[[object], None] | None = None
+    ) -> str:
         """Generate via OpenRouter API."""
         import httpx
 
@@ -682,10 +789,13 @@ class LLMAdapter:
             )
             resp.raise_for_status()
             data = resp.json()
+        _report_usage(usage_sink, _openai_usage(data))
 
         return _choice_content(data)
 
-    async def _google_generate(self, prompt: str, model: str) -> str:
+    async def _google_generate(
+        self, prompt: str, model: str, *, usage_sink: Callable[[object], None] | None = None
+    ) -> str:
         """Generate via Google Gemini (REST generateContent)."""
         import httpx
 
@@ -707,6 +817,7 @@ class LLMAdapter:
             )
             resp.raise_for_status()
             data = resp.json()
+        _report_usage(usage_sink, _google_usage(data))
 
         candidates = data.get("candidates") if isinstance(data, dict) else None
         if not isinstance(candidates, list) or not candidates:
@@ -728,7 +839,9 @@ class LLMAdapter:
             raise ValueError("Google response contained no text")
         return text
 
-    async def _pollinations_generate(self, prompt: str, model: str) -> str:
+    async def _pollinations_generate(
+        self, prompt: str, model: str, *, usage_sink: Callable[[object], None] | None = None
+    ) -> str:
         """Generate via Pollinations — keyless and free."""
         import httpx
 
@@ -742,6 +855,7 @@ class LLMAdapter:
             )
             resp.raise_for_status()
             data = resp.json()
+        _report_usage(usage_sink, _openai_usage(data))
 
         # Tolerate shape variations: some responses carry plain text,
         # some omit choices, some nest differently.
@@ -779,7 +893,9 @@ class LLMAdapter:
             return content
         raise ValueError(f"unexpected Pollinations response shape: {str(data)[:200]}")
 
-    async def _inception_generate(self, prompt: str, model: str) -> str:
+    async def _inception_generate(
+        self, prompt: str, model: str, *, usage_sink: Callable[[object], None] | None = None
+    ) -> str:
         """Generate via Inception Labs (OpenAI-compatible chat completions)."""
         import httpx
 
@@ -801,10 +917,13 @@ class LLMAdapter:
             )
             resp.raise_for_status()
             data = resp.json()
+        _report_usage(usage_sink, _openai_usage(data))
 
         return _choice_content(data)
 
-    async def _ollama_generate(self, prompt: str, model: str) -> str:
+    async def _ollama_generate(
+        self, prompt: str, model: str, *, usage_sink: Callable[[object], None] | None = None
+    ) -> str:
         import httpx
 
         base_url = self._base_url or os.environ.get("OLLAMA_HOST", "http://localhost:11434")
@@ -821,6 +940,7 @@ class LLMAdapter:
             )
             resp.raise_for_status()
             data = resp.json()
+        _report_usage(usage_sink, _ollama_usage(data))
 
         return _response_text(data.get("response", ""))
 

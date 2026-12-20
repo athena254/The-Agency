@@ -20,6 +20,7 @@ from agency.forge.apprentice import (
     run_apprentice,
     run_apprentice_edit,
 )
+from agency.forge.external_agent import TokenUsage
 from agency.forge.reviewer import _lint_check
 from agency.forge.smoke import build_command
 
@@ -57,12 +58,15 @@ class _StubLLM:
     model = "fixture-scaffold-model"
     provider = "fixture"
 
-    def __init__(self, responses: list[str | Exception]) -> None:
+    def __init__(self, responses: list[str | Exception], usage: list[object] | None = None) -> None:
         self.responses = list(responses)
+        self.usage = list(usage) if usage is not None else []
         self.prompts: list[str] = []
 
-    async def generate(self, prompt: str, context: object = None) -> str:
+    async def generate(self, prompt: str, context: object = None, usage_sink: object = None) -> str:
         self.prompts.append(prompt)
+        if callable(usage_sink) and self.usage:
+            usage_sink(self.usage.pop(0))
         item = self.responses.pop(0) if self.responses else ""
         if isinstance(item, Exception):
             raise item
@@ -677,6 +681,124 @@ def test_submit_once_apprentice_scaffold_replays_one_job(tmp_path: Path) -> None
         assert ops.status().total == 1
     finally:
         ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# Native apprentice usage: only what the LLM reported reaches the report
+# --------------------------------------------------------------------------- #
+
+
+class _NoSinkLLM:
+    """Duck-typed LLM without a usage_sink parameter (older/custom adapters)."""
+
+    model = "no-sink-model"
+    provider = "fixture"
+
+    async def generate(self, prompt: str) -> str:
+        return _edits_json([{"op": "write_file", "path": "app.py", "content": "VALUE = 3\n"}])
+
+
+def test_apprentice_records_reported_usage(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    stub = _StubLLM(
+        [
+            _file("VALUE = 41\n"),
+            _file("import app\n\ndef test_value():\n    assert app.VALUE == 41\n"),
+        ],
+        usage=[
+            {"prompt_tokens": 10, "completion_tokens": 3, "cost_usd": 0.25},
+            {"prompt_tokens": 20, "completion_tokens": 7},
+        ],
+    )
+    report = run_apprentice(
+        repo,
+        ["unused"],
+        "build a minimal module",
+        run_tests_flag=True,
+        test_paths=["test_app.py"],
+        run_review_flag=False,
+        llm=stub,
+    )
+    assert report.gate == "PASS", report.failure_detail
+    assert report.token_usage == TokenUsage(prompt_tokens=30, completion_tokens=10, cost_usd=0.25)
+
+
+def test_apprentice_unreported_usage_stays_none(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    stub = _StubLLM(
+        [
+            _file("VALUE = 41\n"),
+            _file("import app\n\ndef test_value():\n    assert app.VALUE == 41\n"),
+        ],
+        usage=[None, {"unreported": "shape"}],
+    )
+    report = run_apprentice(repo, ["unused"], "build", run_review_flag=False, llm=stub)
+    assert report.gate == "PASS", report.failure_detail
+    assert report.token_usage is None
+
+
+def test_apprentice_ignores_invalid_usage_payloads(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    stub = _StubLLM(
+        [
+            _file("VALUE = 41\n"),
+            _file("import app\n\ndef test_value():\n    assert app.VALUE == 41\n"),
+        ],
+        usage=[
+            {"prompt_tokens": True, "completion_tokens": -2},
+            "not-a-dict",
+        ],
+    )
+    report = run_apprentice(repo, ["unused"], "build", run_review_flag=False, llm=stub)
+    assert report.gate == "PASS", report.failure_detail
+    # Bools and negatives are not counts, and odd payloads never raise.
+    assert report.token_usage is None
+
+
+def test_usage_meter_keeps_only_reported_parts() -> None:
+    meter = apprentice_module._UsageMeter()
+    for payload in (
+        None,
+        "not-a-dict",
+        {"prompt_tokens": True, "completion_tokens": -2},
+        {"cost_usd": float("nan")},
+    ):
+        meter.record(payload)
+    assert meter.usage() is None
+    meter.record({"prompt_tokens": 4, "cost_usd": 0.5})
+    assert meter.usage() == TokenUsage(prompt_tokens=4, cost_usd=0.5)
+
+
+def test_apprentice_failed_run_keeps_reported_usage(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    stub = _StubLLM(
+        [_file("VALUE = 41\n"), "prose", "prose"],
+        usage=[{"prompt_tokens": 5, "completion_tokens": 1}] * 3,
+    )
+    report = run_apprentice(repo, ["unused"], "build", run_review_flag=False, llm=stub)
+    assert report.gate == "FAIL"
+    # Usage is recorded on the failure path too - it was really spent.
+    assert report.token_usage == TokenUsage(prompt_tokens=15, completion_tokens=3)
+
+
+def test_apprentice_edit_records_reported_usage(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    (repo / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
+    stub = _StubLLM(
+        [_edits_json([{"op": "write_file", "path": "app.py", "content": "VALUE = 2\n"}])],
+        usage=[{"prompt_tokens": 9, "completion_tokens": 4}],
+    )
+    report = run_apprentice_edit(repo, [], "bump value", run_review_flag=False, llm=stub)
+    assert report.gate == "PASS", report.failure_detail
+    assert report.token_usage == TokenUsage(prompt_tokens=9, completion_tokens=4)
+
+
+def test_apprentice_edit_works_without_a_usage_sink(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    (repo / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
+    report = run_apprentice_edit(repo, [], "bump", run_review_flag=False, llm=_NoSinkLLM())
+    assert report.gate == "PASS", report.failure_detail
+    assert report.token_usage is None
 
 
 def test_submit_once_scaffold_guard_rejects_without_tests(tmp_path: Path) -> None:
