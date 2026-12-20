@@ -49,6 +49,9 @@ async def test_default_agent_executes_local_tools_with_scoped_context(
         advertised = json.loads(llm.prompts[0].rsplit("AVAILABLE TOOLS:\n", 1)[1].splitlines()[0])
         names = {spec["name"] for spec in advertised}
         assert {
+            "read_file",
+            "write_file",
+            "shell",
             "calculator",
             "utc_time",
             "memory_query",

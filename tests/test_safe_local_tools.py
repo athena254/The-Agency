@@ -39,7 +39,14 @@ _LEGACY_TOOLS = ("memory_query", "memory_write", "sandbox_exec", "web_fetch", "w
 # The orchestrator's open registry adds the governed skill tool and the
 # depth-guarded agent-to-agent delegation tool on top of the legacy builtins;
 # the opt-in local tools remain excluded.
-_ORCHESTRATOR_TOOLS = _LEGACY_TOOLS + ("agency_skill", "list_agents", "delegate_task")
+_ORCHESTRATOR_TOOLS = _LEGACY_TOOLS + (
+    "read_file",
+    "write_file",
+    "shell",
+    "agency_skill",
+    "list_agents",
+    "delegate_task",
+)
 _NEW_TOOLS = ("calculator", "utc_time", "forge_read")
 
 # Fixed error vocabulary: callers get a stable message, never their input.
@@ -387,7 +394,7 @@ async def test_beta_constructor_advertises_only_search_and_denies_local_tools() 
         assert (await registry.call(name, {}, _trusted_ctx())).ok is False
 
 
-async def test_orchestrator_legacy_open_registry_does_not_advertise_new_tools() -> None:
+async def test_orchestrator_registry_includes_workspace_but_excludes_opt_in_tools() -> None:
     orchestrator = AgencyOrchestrator(memory_db_path=":memory:")
     orchestrator._build_tool_layer()
     registry = orchestrator._tool_registry

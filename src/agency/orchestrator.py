@@ -18,6 +18,7 @@ from collections.abc import Callable, Coroutine, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -112,6 +113,7 @@ from agency.tools.base import ALLOWED_TOOLS_RESOLVER_KEY, BetaPrincipal, ToolCon
 from agency.tools.builtin import register_all as register_builtin_tools
 from agency.tools.builtin.delegate import DelegateTaskTool
 from agency.tools.driver import ToolDriver
+from agency.tools.permissions import DEFAULT_POLICY, effective_tools
 from agency.tools.registry import ToolRegistry
 
 logger = structlog.get_logger(__name__)
@@ -558,6 +560,9 @@ class AgencyOrchestrator:
         self._factory = factory
         self._tool_factory = self._config.get("agent_factory") or factory
         self._tool_specs = tool_specs
+        self._permissions_path = Path(
+            self._config.get("tool_permissions_path", DEFAULT_POLICY)
+        ).resolve()
         # Resource-side grant fencing (gaps.md #18): commits a fencing token
         # bound to (grant digest, task id) around the consequential execution
         # of a grant-admitted task. ``None`` keeps every grant-admitted task
@@ -800,7 +805,12 @@ class AgencyOrchestrator:
         if self._tool_registry is not None:
             return
         registry = ToolRegistry(audit=self._audit_log)
+        from agency.tools.builtin.workspace import register_workspace_tools
+
         register_builtin_tools(registry)
+        register_workspace_tools(
+            registry, Path(self._config.get("agent_workspace_root", "workspace/agents")).absolute()
+        )
         if self._config.get("tools_enable_optin_local") is True:
             from agency.tools.builtin import register_opt_in_local_tools
 
@@ -1248,35 +1258,23 @@ class AgencyOrchestrator:
         self._tool_factory = factory
         self._tool_allowlist_cache.clear()
 
-    def _resolve_allowed_tools(self, agent_id: str) -> frozenset[str] | None:
-        """Resolve the agent's tool allowlist; None keeps legacy-open behavior.
-
-        Factory-issued agents always get an explicit allowlist (fail closed):
-        blueprint tool requirements ∪ the needs catalog's default profile ∪
-        builtin always-ons, deduplicated. Agents without a reachable factory
-        identity stay unfiltered (backward compatible). Best-effort: no
-        lookup failure ever raises or blocks tool-context construction; a
-        factory agent degrades to a smaller explicit set instead of none.
-        The per-agent cache is advisory and never raises.
-        """
+    def _resolve_allowed_tools(self, agent_id: str) -> frozenset[str]:
+        """Apply owner policy to registered identities only, after lifecycle checks."""
         try:
             agent = self._identity_registry.get(agent_id)
         except Exception:  # noqa: BLE001 - no authority on registry failure
             return frozenset()
-        if agent is None:
-            # A deregistered factory agent must not regain the legacy-open path.
-            return frozenset() if agent_id in self._tool_allowlist_cache else None
-        if agent.revoked:
+        if agent is None or agent.revoked:
             return frozenset()
-        if agent.metadata.get("factory") != "agent-factory-v1":
-            return None
         names: set[str] = set(_TOOL_ALWAYS_ON | _TOOL_ORCHESTRATOR_SEAMS)
         with suppress(Exception):  # the default profile is advisory
             from agency.tools.needs import default_requirements  # lazy: gaps.md #1
 
             names.update(default_requirements())
         with suppress(Exception):  # blueprint lookup is advisory
-            factory = self._tool_factory
+            factory = (
+                self._tool_factory if agent.metadata.get("factory") == "agent-factory-v1" else None
+            )
             blueprint_id = agent.metadata.get("blueprint_id")
             blueprint_version = agent.metadata.get("blueprint_version")
             if (
@@ -1288,10 +1286,10 @@ class AgencyOrchestrator:
                 if bp.runtime_agent_id != agent_id or bp.status.value != "ACTIVE":
                     return frozenset()
                 names.update(bp.tool_requirements)
+        allowed = effective_tools(self._permissions_path, agent_id, names)
         cached = self._tool_allowlist_cache.get(agent_id)
-        if cached is not None and cached == names:
+        if cached is not None and cached == allowed:
             return cached
-        allowed = frozenset(names)
         with suppress(Exception):  # cache is best-effort
             self._tool_allowlist_cache[agent_id] = allowed
         return allowed
@@ -2492,9 +2490,7 @@ class AgencyOrchestrator:
         # agent paid one ~41s tool-loop model call instead of this branch.
         fast_direct = isinstance(context, dict) and context.get("_fast_direct") is True
         tool_driver = self._tool_driver
-        tool_capable = (
-            agent_domain in TOOL_CAPABLE_DOMAINS and tool_driver is not None and not fast_direct
-        )
+        tool_capable = tool_ctx_agent is not None and tool_driver is not None and not fast_direct
         if agent_domain == "forge":
             # The Blacksmith manages builds through BlacksmithOps; forge work
             # never takes the conversational LLM path.

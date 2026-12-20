@@ -64,6 +64,37 @@ node --test tests/*.test.mjs
 Isolation and security are implemented. They have not been independently
 audited. Do not treat this codebase as production-hardened.
 
+## Agent tool permissions
+
+Edit [config/tool_permissions.toml](config/tool_permissions.toml) on the host.
+The orchestrator reads it when an agent starts a task and before every tool
+call. A new grant takes effect on the next task. A revoke also blocks later
+calls in a running task. Calls already underway can finish. An invalid or
+missing policy file blocks tool calls until the file is restored.
+
+Every registered, non-revoked agent using the orchestrator tool loop gets
+`read_file`, `write_file` and `shell`. These three are fixed. For other
+tools the defaults and active blueprint requirements apply, plus global
+and per-agent grants. Any matching revoke takes precedence. A grant only
+works if the service registers the tool. Treat `sandbox_exec` separately.
+The process backend can access host files outside the workspace.
+
+For example, to revoke web fetching for one agent, append this section
+using its runtime ID. Remove the name from the revoke list to restore it.
+
+```toml
+[agents."replace-with-runtime-id"]
+grant = []
+revoke = ["web_fetch"]
+```
+
+Workspace files persist under `workspace/agents/<SHA-256 of runtime ID>/`.
+Use relative paths and UTF-8 text up to 64 KiB per file. The restricted
+shell handles one command per call (`pwd`, `ls`, `cat`, `mkdir`, `echo`,
+and `echo text > file`). It cannot run host programs. Use a trusted
+workspace parent directory. The pilot, beta channels, fast direct replies
+and dedicated Forge builds keep their own execution limits.
+
 ## Repository layout
 
 ```text

@@ -1,0 +1,12 @@
+# Applies to all registered orchestrator agents. Changes take effect on the
+# next task. Revocations also narrow tasks already running, before each call.
+# The baseline is read_file, write_file and shell. Other grants extend the
+# standard builtins and active blueprint requirements. Any revoke wins.
+[global]
+grant = []
+revoke = []
+
+# Use the runtime agent ID as the key (not a display name).
+# [agents."agent-id"]
+# grant = ["forge_read"]
+# revoke = ["web_fetch"]

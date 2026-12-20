@@ -103,7 +103,8 @@ async def test_delegate_task_tool_registered_and_runs() -> None:
     try:
         specs = {spec.name: spec for spec in orch._tool_registry.list_specs()}
         assert "delegate_task" in specs
-        ctx = orch._tool_context("system", "no-parent")
+        caller = await orch.register_agent("caller", "research", ["inspect"])
+        ctx = orch._tool_context(caller.id, "no-parent")
         result = await orch._tool_registry.call(
             "delegate_task",
             {"target_agent_id": "ghost", "task": "do something"},
@@ -124,7 +125,7 @@ async def test_list_agents_tool_discovers_delegation_targets() -> None:
         assert {"list_agents", "delegate_task"} <= specs
         alpha = await orch.register_agent("alpha-worker", "alpha-domain", ["inspect"])
         beta = await orch.register_agent("beta-worker", "beta-domain", ["inspect"])
-        ctx = orch._tool_context("system", "no-parent")
+        ctx = orch._tool_context(alpha.id, "no-parent")
 
         everything = await orch._tool_registry.call("list_agents", {}, ctx)
         assert everything.ok is True

@@ -231,7 +231,7 @@ _BUILTIN_ALWAYS_ON = {
 # and depth-guarded delegation are available to every tool-capable agent by
 # design.
 _ORCHESTRATOR_SEAMS = {"agency_skill", "list_agents", "delegate_task"}
-_ALWAYS_ON = _BUILTIN_ALWAYS_ON | _ORCHESTRATOR_SEAMS
+_ALWAYS_ON = _BUILTIN_ALWAYS_ON | _ORCHESTRATOR_SEAMS | {"read_file", "write_file", "shell"}
 
 
 def _factory_stack(
@@ -335,22 +335,19 @@ def test_factory_issued_agent_without_reachable_blueprint_fails_closed(tmp_path)
         skills.close()
 
 
-def test_legacy_agent_context_has_no_allowlist(tmp_path) -> None:
+def test_legacy_agent_uses_central_allowlist(tmp_path) -> None:
     orch = _orchestrator(None, None)
     legacy = Agent(id="legacy-1", name="Plain", domain="general", capabilities=[])
     orch._identity_registry.register(legacy)
     ctx = orch._tool_context("legacy-1", "task-1")
-    assert "allowed_tools" not in ctx.metadata
-    assert ctx.metadata == {}
-    # Explicit None keeps the same behavior.
-    ctx2 = orch._tool_context("legacy-1", "task-1", allowed_tools=None)
-    assert "allowed_tools" not in ctx2.metadata
+    assert ctx.metadata["allowed_tools"] == _ALWAYS_ON
+    assert "sandbox_exec" not in ctx.metadata["allowed_tools"]
 
 
-def test_unknown_agent_context_has_no_allowlist(tmp_path) -> None:
+def test_unknown_agent_context_fails_closed(tmp_path) -> None:
     orch = _orchestrator(None, None)
     ctx = orch._tool_context("ghost", "task-1")
-    assert "allowed_tools" not in ctx.metadata
+    assert ctx.metadata["allowed_tools"] == frozenset()
 
 
 # --------------------------------------------------------------------- #

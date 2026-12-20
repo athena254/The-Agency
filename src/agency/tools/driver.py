@@ -16,7 +16,8 @@ from agency.llm.metered import (
     MeteredError,
     MeteredModel,
 )
-from agency.tools.base import ALLOWED_TOOLS_RESOLVER_KEY, BetaPrincipal, ToolContext
+from agency.tools.base import BetaPrincipal, ToolContext
+from agency.tools.base import refresh_allowed_tools as _refresh_allowed_tools
 
 logger = structlog.get_logger(__name__)
 
@@ -114,34 +115,6 @@ def _ctx_allowed_tools(ctx: ToolContext) -> frozenset[str] | set[str] | None:
     if isinstance(allowed, (frozenset, set)):
         return allowed
     return None
-
-
-def _refresh_allowed_tools(ctx: ToolContext) -> None:
-    """Narrow the context allowlist from its per-call resolver, if any.
-
-    The orchestrator attaches a resolver beside the task-start snapshot so a
-    revocation, a non-ACTIVE blueprint, or a deregistered agent between tool
-    calls of one task denies the calls that remain. Resolution only narrows:
-    a failing resolver yields an empty allowlist (fail closed, never
-    legacy-open) and a ``None`` result leaves the snapshot untouched.
-    """
-    metadata = getattr(ctx, "metadata", None)
-    if not isinstance(metadata, dict):
-        return
-    resolver = metadata.get(ALLOWED_TOOLS_RESOLVER_KEY)
-    if not callable(resolver):
-        return
-    try:
-        resolved = resolver()
-    except Exception:  # noqa: BLE001 - no authority on resolver failure
-        resolved = frozenset()
-    if resolved is None:
-        return
-    fresh = frozenset(resolved)
-    current = metadata.get("allowed_tools")
-    if isinstance(current, (frozenset, set)):
-        fresh &= frozenset(current)
-    metadata["allowed_tools"] = fresh
 
 
 class ToolDriver:
@@ -420,7 +393,10 @@ class ToolDriver:
                 try:
                     if owner_binding is not None:
                         await self._check_owner(ctx, owner_binding)
-                    _refresh_allowed_tools(ctx)
+                    from agency.tools.registry import ToolRegistry
+
+                    if not isinstance(self._registry, ToolRegistry):
+                        _refresh_allowed_tools(ctx)
                     result = await self._registry.call(tool_name, args, ctx)
                     if owner_binding is not None:
                         await self._check_owner(ctx, owner_binding)

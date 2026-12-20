@@ -340,6 +340,12 @@ def _command_catalog() -> list[str]:
 
 
 def _grants(ctx: _Ctx) -> tuple[frozenset[str] | None, _SOURCE]:
+    orch = getattr(ctx.butler, "_orchestrator", None) or getattr(ctx.butler, "orchestrator", None)
+    resolve = getattr(orch, "_resolve_allowed_tools", None)
+    if callable(resolve):
+        allowed = resolve(ctx.agent_id)
+        if isinstance(allowed, frozenset):
+            return allowed, "workspace policy"
     for key in ("allowed_tools", "tool_grants"):
         listed = _safe_list(ctx.metadata.get(key))
         if listed is not None:
