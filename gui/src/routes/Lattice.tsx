@@ -1,17 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  FileSignature,
-  KeyRound,
-  RefreshCw,
-  ShieldCheck,
-  Vote,
-} from 'lucide-react'
+import { useLocation, useSearchParams } from 'react-router-dom'
+import { FileSignature, KeyRound, RefreshCw, ShieldCheck, Vote } from 'lucide-react'
 import {
   GovError,
   loadProposals,
   parseEnvelope,
   submitBallot,
+  type BallotEnvelope,
   type BallotVerdict,
   type GovernanceProposal,
   type GovernanceVote,
@@ -19,17 +15,35 @@ import {
 import { useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
 import { Notice, PageHeader as Header, Panel } from '../components/ui'
+import { Inspector } from '../components/workspace/Inspector'
+import { selectionForLocation } from '../lib/surfaces'
+import { formatDateTime } from '../lib/format'
+import {
+  deadlineInfo,
+  envelopeBytes,
+  envelopeIdentity,
+  orderProposals,
+  proposalIsOpen,
+  quorumFacts,
+  verdictMatches,
+} from '../lib/latticeInbox'
 import { Chip, LoadingBlock, PanelRow, StateChip } from './PilotShared'
 
 /**
-  Lattice governance panel (Slice D).
+  Lattice governance inbox (R14).
 
-  Shows the open proposals the backend exposes (affected parties, status,
-  evidence) and lets the OWNER cast a real ballot. The panel never signs:
-  the human signs the envelope OUTSIDE the browser with
-  `agency consensus-sign-ballot` (D-06, separate-device attestation), pastes
-  the signed bytes, and the backend's PeerAuthority is the only verifier.
-  No synthetic, default, or demo ballots exist anywhere in this flow.
+  The page is a decision inbox over the proposals the backend exposes: they
+  are ordered by nearest deadline and each shows its affected parties, the
+  server's quorum threshold, recorded votes with their cited evidence and the
+  expiry. Selecting one (?proposal=) opens the shared inspector with the exact
+  proposal and the exact signing payload BEFORE any vote.
+
+  The panel never signs and holds no key material: the human signs the
+  envelope OUTSIDE the browser with `agency consensus-sign-ballot` (D-06,
+  separate-device attestation), pastes the signed bytes, and the backend's
+  PeerAuthority is the only verifier. No synthetic, default, or demo ballots
+  exist anywhere in this flow, and only the server's recorded verdict can
+  change a displayed outcome - a vote count never decides one.
 */
 
 const SIGN_HELPER =
@@ -79,7 +93,11 @@ function GrantGate() {
         <KeyRound size={14} className="text-text-3" />
         <div className="mc-meta">Owner read grant</div>
         <span className="ml-auto">
-          {govGrant ? <Chip tone="green">grant set for session</Chip> : <Chip tone="amber">no grant</Chip>}
+          {govGrant ? (
+            <Chip tone="green">grant set for session</Chip>
+          ) : (
+            <Chip tone="amber">no grant</Chip>
+          )}
         </span>
       </div>
       <p className="mt-2 text-xs leading-relaxed text-text-3">
@@ -93,10 +111,14 @@ function GrantGate() {
       <CommandBlock>
         {SIGN_HELPER} consensus-sign-grant \{'\n'}
         {'  '}--genesis {GENESIS_DEFAULT} \{'\n'}
-        {'  '}--key &lt;owner-private-key-base64&gt; \{'\n'}
+        {'  '}--key $OWNER_KEY \{'\n'}
         {'  '}--task-id &quot;GET /v1/governance/proposals&quot; \{'\n'}
         {'  '}--proposal-id &lt;proposal-id&gt; --json
       </CommandBlock>
+      <p className="mt-1 mc-text-2xs text-text-3">
+        Run the signing commands in your own terminal, where the key lives. This page never asks
+        for a private key and only accepts the public grant and the signed envelope.
+      </p>
       <div className="mt-3 flex items-end gap-2">
         <div className="flex-1">
           <label htmlFor="mc-gov-grant" className="sr-only">
@@ -165,32 +187,216 @@ function VoteRow({ vote }: { vote: GovernanceVote }) {
   )
 }
 
-function BallotComposer({ proposal }: { proposal: GovernanceProposal }) {
-  const [decision, setDecision] = useState<(typeof BALLOT_DECISIONS)[number]>('approve')
+/** Recorded votes with cited evidence, shared by the card and the inspector. */
+function RecordedVotes({ proposal }: { proposal: GovernanceProposal }) {
+  if (proposal.votes.length === 0) {
+    return (
+      <div className="mt-2 mc-text-2xs text-text-3">
+        No votes recorded on the lattice for this proposal yet.
+      </div>
+    )
+  }
+  return (
+    <div className="mt-2 border-t border-line pt-2">
+      <div className="mc-meta mb-1">Recorded votes and cited evidence</div>
+      <ul className="divide-y divide-line">
+        {proposal.votes.map((vote) => (
+          <VoteRow key={`${vote.voter_id}-${vote.timestamp}`} vote={vote} />
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function AffectedParties({ proposal }: { proposal: GovernanceProposal }) {
+  if (proposal.eligible_voters.length === 0) {
+    return <span className="mc-text-2xs text-text-3">none named by the server</span>
+  }
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {proposal.eligible_voters.map((voter) => (
+        <Chip key={voter} tone="muted">
+          {voter}
+        </Chip>
+      ))}
+    </div>
+  )
+}
+
+function ProposalCard({
+  proposal,
+  nowMs,
+  selected,
+  onOpen,
+}: {
+  proposal: GovernanceProposal
+  nowMs: number
+  selected: boolean
+  onOpen: (proposalId: string) => void
+}) {
+  const facts = quorumFacts(proposal)
+  const deadline = deadlineInfo(proposal.expires_at, nowMs)
+  return (
+    <li
+      className="mc-panel px-5 py-4"
+      data-testid="proposal-card"
+      data-proposal-id={proposal.proposal_id}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="mc-value mc-text-xs text-text-1">{proposal.proposal_id}</span>
+        <Chip tone="signal">{proposal.proposal_type}</Chip>
+        <StateChip state={proposal.status} />
+        {selected ? <Chip tone="muted">selected</Chip> : null}
+        <span className="mc-value ml-auto flex-none mc-text-2xs text-text-3">
+          proposer {proposal.proposer_id}
+        </span>
+      </div>
+      <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+        <PanelRow label="Deadline">
+          {deadline.at === null
+            ? deadline.label
+            : `${formatDateTime(proposal.expires_at, true)} · ${deadline.label}`}
+        </PanelRow>
+        <PanelRow label="Quorum threshold">{facts.threshold}</PanelRow>
+        <PanelRow label="Votes recorded">{facts.recordedVotes}</PanelRow>
+        <PanelRow label="Affected parties">
+          {facts.affectedParties > 0 ? `${facts.affectedParties} named` : 'none named'}
+        </PanelRow>
+      </dl>
+      {deadline.state === 'expired' && proposalIsOpen(proposal) ? (
+        <p className="mt-2 text-xs text-amber" role="status">
+          The deadline has passed, but the server still lists this proposal as open. Only its
+          recorded verdict closes it.
+        </p>
+      ) : null}
+      <div className="mt-2">
+        <AffectedParties proposal={proposal} />
+      </div>
+      <RecordedVotes proposal={proposal} />
+      <div className="mt-3">
+        <button
+          type="button"
+          className="mc-btn"
+          aria-label={`Open proposal ${proposal.proposal_id}`}
+          aria-expanded={selected}
+          onClick={() => onOpen(proposal.proposal_id)}
+        >
+          Open proposal
+        </button>
+      </div>
+    </li>
+  )
+}
+
+function VerdictView({
+  verdict,
+  proposalId,
+}: {
+  verdict: BallotVerdict
+  proposalId: string
+}) {
+  const matches = verdictMatches(verdict, proposalId)
+  const tally = verdict.tally ?? { approve: 0, deny: 0, abstain: 0 }
+  return (
+    <div
+      data-testid="ballot-verdict"
+      className={`mt-3 rounded-control border px-3 py-3 ${
+        matches ? 'border-signal/30 bg-signal/10' : 'border-amber/30 bg-amber/10'
+      }`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Chip tone="signal">server verdict</Chip>
+        <span className="text-xs text-text-2">
+          signed by <span className="mc-value">{verdict.voter_peer_id}</span>
+        </span>
+        <Chip tone={decisionTone(verdict.decision)}>{verdict.decision}</Chip>
+        <span className="mc-value mc-text-2xs text-text-3">seq {verdict.ballot_seq}</span>
+      </div>
+      {matches ? null : (
+        <p role="alert" className="mt-2 text-xs leading-relaxed text-amber">
+          This verdict is recorded for proposal{' '}
+          <span className="mc-value">{verdict.proposal_id}</span>, not the selected{' '}
+          <span className="mc-value">{proposalId}</span>. It is shown exactly as the server
+          returned it and changes nothing about the selected proposal.
+        </p>
+      )}
+      <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
+        <PanelRow label="Proposal (server)">
+          <span className="mc-value break-all">{verdict.proposal_id}</span>
+        </PanelRow>
+        <PanelRow label="Peer tally (approve/deny/abstain)">
+          {`${tally.approve}/${tally.deny}/${tally.abstain}`}
+        </PanelRow>
+        <PanelRow label="Quorum required (validators)">
+          {`${verdict.quorum_required} approvals`}
+        </PanelRow>
+        <PanelRow label="Quorum met (server)">
+          {verdict.quorum_met ? 'yes' : 'no'}
+        </PanelRow>
+        <PanelRow label="Outcome (server)">
+          <Chip tone={decisionTone(verdict.outcome)}>{verdict.outcome}</Chip>
+        </PanelRow>
+      </dl>
+      <p className="mt-2 mc-text-2xs text-text-3">
+        Only this recorded verdict reports an outcome; a vote count in the listing never does.
+      </p>
+    </div>
+  )
+}
+
+function BallotSection({
+  proposal,
+  verdict,
+  submitted,
+  onRecorded,
+}: {
+  proposal: GovernanceProposal
+  verdict: BallotVerdict | null
+  submitted: readonly string[]
+  onRecorded: (verdict: BallotVerdict, envelopeIdentity: string) => void
+}) {
+  const [decision, setDecision] = useState<(typeof BALLOT_DECISIONS)[number] | ''>('')
   const [seq, setSeq] = useState(1)
   const [pasted, setPasted] = useState('')
-  const [verdict, setVerdict] = useState<BallotVerdict | null>(null)
 
   const submit = useMutation({
-    mutationFn: submitBallot,
-    onSuccess: (result) => setVerdict(result),
-    onError: () => setVerdict(null),
+    mutationFn: (envelope: BallotEnvelope) => submitBallot(envelope),
+    onSuccess: (result, envelope) => onRecorded(result, envelopeIdentity(envelope)),
   })
 
   const envelope = parseEnvelope(pasted)
   const pasteError = pasted.trim().length > 0 && envelope === null
+  const alreadySubmitted = envelope !== null && submitted.includes(envelopeIdentity(envelope))
+  const open = proposalIsOpen(proposal)
+
+  if (!open) {
+    return (
+      <div className="mt-3 border-t border-line pt-3">
+        <Notice tone="info">
+          <div className="text-xs font-medium">
+            No ballot action for this proposal
+          </div>
+          <p className="mt-1">
+            The server lists it as <span className="mc-value">{proposal.status}</span>, so this
+            page offers no vote. The backend exposes no other approval action for it.
+          </p>
+        </Notice>
+      </div>
+    )
+  }
 
   return (
-    <details className="mt-3 border-t border-line pt-3">
-      <summary className="flex cursor-pointer items-center gap-2 text-xs text-text-2">
-        <FileSignature size={13} className="text-text-3" /> Cast a ballot on this proposal
-      </summary>
+    <div className="mt-3 border-t border-line pt-3">
+      <div className="flex items-center gap-2">
+        <FileSignature size={13} className="text-text-3" />
+        <h3 className="mc-card-title">Cast a ballot on this proposal</h3>
+      </div>
 
       <p className="mt-2 text-xs leading-relaxed text-text-3">
-        Your vote must be a real Ed25519 ballot signed by you, outside this browser — the GUI never
-        holds keys and never fabricates votes. Run the signing command on the machine that holds
-        your owner key, then paste the signed output below. The backend verifies the envelope and
-        its verdict is shown as-is.
+        Your vote must be a real Ed25519 ballot signed by you, outside this browser — the GUI
+        never holds keys and never fabricates votes. Run the signing command on the machine that
+        holds your owner key, then paste the signed output below. The backend verifies the
+        envelope and its verdict is shown as-is.
       </p>
 
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -204,6 +410,9 @@ function BallotComposer({ proposal }: { proposal: GovernanceProposal }) {
             value={decision}
             onChange={(e) => setDecision(e.target.value as (typeof BALLOT_DECISIONS)[number])}
           >
+            <option value="" disabled>
+              Choose a decision
+            </option>
             {BALLOT_DECISIONS.map((option) => (
               <option key={option} value={option}>
                 {option}
@@ -226,18 +435,34 @@ function BallotComposer({ proposal }: { proposal: GovernanceProposal }) {
         </div>
       </div>
 
-      <div className="mc-meta mt-3">Payload to sign — run exactly this, with your key</div>
-      <CommandBlock>
-        {SIGN_HELPER} consensus-sign-ballot \{'\n'}
-        {'  '}--genesis {GENESIS_DEFAULT} \{'\n'}
-        {'  '}--key &lt;owner-private-key-base64&gt; \{'\n'}
-        {'  '}--proposal-id {proposal.proposal_id} \{'\n'}
-        {'  '}--decision {decision} --seq {seq} --json
-      </CommandBlock>
-      <p className="mt-1 mc-text-2xs text-text-3">
-        The envelope binds your peer identity, the proposal id, this decision and seq under the
-        pinned membership epoch — change any of them and the backend rejects the ballot.
-      </p>
+      {decision ? (
+        <>
+          <div className="mc-meta mt-3">The exact proposal and payload you are about to sign</div>
+          <dl className="mt-1 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
+            <PanelRow label="Proposal ID">
+              <span className="mc-value break-all">{proposal.proposal_id}</span>
+            </PanelRow>
+            <PanelRow label="Decision">{decision}</PanelRow>
+            <PanelRow label="Seq">{seq}</PanelRow>
+            <PanelRow label="Genesis">{GENESIS_DEFAULT}</PanelRow>
+          </dl>
+          <CommandBlock>
+            {SIGN_HELPER} consensus-sign-ballot \{'\n'}
+            {'  '}--genesis {GENESIS_DEFAULT} \{'\n'}
+            {'  '}--key $OWNER_KEY \{'\n'}
+            {'  '}--proposal-id {proposal.proposal_id} \{'\n'}
+            {'  '}--decision {decision} --seq {seq} --json
+          </CommandBlock>
+          <p className="mt-1 mc-text-2xs text-text-3">
+            The envelope binds your peer identity, the proposal id, this decision and seq under
+            the pinned membership epoch — change any of them and the backend rejects the ballot.
+          </p>
+        </>
+      ) : (
+        <p className="mt-3 mc-text-2xs text-text-3">
+          Choose a decision to see the exact payload you would sign. Nothing is preselected.
+        </p>
+      )}
 
       <div className="mt-3">
         <label htmlFor={`mc-ballot-envelope-${proposal.proposal_id}`} className="mc-label">
@@ -257,21 +482,37 @@ function BallotComposer({ proposal }: { proposal: GovernanceProposal }) {
           <p className="mt-1 text-xs text-amber" role="alert">
             Could not read an envelope from that paste.
           </p>
+        ) : envelope ? (
+          <p className="mt-1 mc-text-2xs text-text-3" data-testid="envelope-summary">
+            Parsed envelope · {envelope.wire_hex ? 'hex' : 'base64'} ·{' '}
+            {envelopeBytes(envelope)} bytes · submitted unchanged
+          </p>
         ) : null}
       </div>
 
-      <div className="mt-3 flex items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <button
           type="button"
           className="mc-btn mc-btn-primary"
-          disabled={!envelope || submit.isPending}
+          disabled={!envelope || submit.isPending || alreadySubmitted}
           onClick={() => {
             if (envelope) submit.mutate(envelope)
           }}
         >
           <Vote size={13} /> Submit ballot for verification
         </button>
+        <button
+          type="button"
+          className="mc-btn"
+          disabled={!pasted}
+          onClick={() => setPasted('')}
+        >
+          Discard paste
+        </button>
         {submit.isPending ? <Chip tone="muted">verifying…</Chip> : null}
+        {alreadySubmitted ? (
+          <Chip tone="amber">this exact envelope was already submitted</Chip>
+        ) : null}
       </div>
 
       <div aria-live="polite">
@@ -287,96 +528,72 @@ function BallotComposer({ proposal }: { proposal: GovernanceProposal }) {
             </span>
           </div>
         ) : null}
-        {verdict ? <VerdictView verdict={verdict} /> : null}
+        {verdict ? <VerdictView verdict={verdict} proposalId={proposal.proposal_id} /> : null}
       </div>
-    </details>
-  )
-}
-
-function VerdictView({ verdict }: { verdict: BallotVerdict }) {
-  const tally = verdict.tally as unknown as Record<string, number | undefined>
-  const decisionCount = tally[verdict.decision] ?? 0
-  const accepted = decisionCount > 0 || verdict.outcome === 'passed'
-  return (
-    <div
-      className={`mt-3 rounded-control border px-3 py-3 ${
-        accepted ? 'border-green/30 bg-green/10' : 'border-amber/30 bg-amber/10'
-      }`}
-    >
-      <div className="flex items-center gap-2">
-        <Chip tone={accepted ? 'green' : 'amber'}>{accepted ? 'verified' : 'recorded'}</Chip>
-        <span className="text-xs text-text-2">
-          signed by <span className="mc-value">{verdict.voter_peer_id}</span> ·{' '}
-          <Chip tone={decisionTone(verdict.decision)}>{verdict.decision}</Chip> · seq{' '}
-          {verdict.ballot_seq}
-        </span>
-      </div>
-      <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
-        <PanelRow
-          label="Tally (approve/deny/abstain)"
-        >
-          {`${verdict.tally.approve}/${verdict.tally.deny}/${verdict.tally.abstain}`}
-        </PanelRow>
-        <PanelRow label="Quorum">{`${verdict.quorum_required} validators · ${verdict.quorum_met ? 'met' : 'not met'}`}</PanelRow>
-        <PanelRow label="Outcome">
-          <Chip tone={decisionTone(verdict.outcome)}>{verdict.outcome}</Chip>
-        </PanelRow>
-      </dl>
     </div>
   )
 }
 
-function ProposalCard({ proposal }: { proposal: GovernanceProposal }) {
+function ProposalDetail({
+  proposal,
+  nowMs,
+  verdict,
+  submitted,
+  onRecorded,
+}: {
+  proposal: GovernanceProposal
+  nowMs: number
+  verdict: BallotVerdict | null
+  submitted: readonly string[]
+  onRecorded: (verdict: BallotVerdict, envelopeIdentity: string) => void
+}) {
+  const facts = quorumFacts(proposal)
+  const deadline = deadlineInfo(proposal.expires_at, nowMs)
   return (
-    <li className="mc-panel px-5 py-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="mc-value mc-text-xs text-text-1">{proposal.proposal_id}</span>
-        <Chip tone="signal">{proposal.proposal_type}</Chip>
-        <StateChip state={proposal.status} />
-        <span className="mc-value ml-auto flex-none mc-text-2xs text-text-3">
-          proposer {proposal.proposer_id}
-        </span>
-      </div>
-      <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
-        <PanelRow label="Quorum required">{`${Math.round(proposal.quorum_required * 100)}%`}</PanelRow>
-        <PanelRow label="Votes recorded">{proposal.vote_count}</PanelRow>
-        <PanelRow label="Expires at">{proposal.expires_at ?? '—'}</PanelRow>
-        <PanelRow label="Eligible voters">
-          {proposal.eligible_voters.length > 0 ? `${proposal.eligible_voters.length} parties` : 'none recorded'}
+    <div className="space-y-4">
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-2">
+        <PanelRow label="Proposal ID">
+          <span className="mc-value break-all">{proposal.proposal_id}</span>
         </PanelRow>
+        <PanelRow label="Type">{proposal.proposal_type}</PanelRow>
+        <PanelRow label="Status">
+          <StateChip state={proposal.status} />
+        </PanelRow>
+        <PanelRow label="Proposer">{proposal.proposer_id}</PanelRow>
+        <PanelRow label="Deadline">
+          {deadline.at === null
+            ? deadline.label
+            : `${formatDateTime(proposal.expires_at, true)} · ${deadline.label}`}
+        </PanelRow>
+        <PanelRow label="Quorum threshold (listing)">{facts.threshold}</PanelRow>
+        <PanelRow label="Votes recorded (listing)">{facts.recordedVotes}</PanelRow>
       </dl>
-      {proposal.eligible_voters.length > 0 ? (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {proposal.eligible_voters.map((voter) => (
-            <Chip key={voter} tone="muted">
-              {voter}
-            </Chip>
-          ))}
-        </div>
-      ) : null}
-      {proposal.votes.length > 0 ? (
-        <div className="mt-3 border-t border-line pt-2">
-          <div className="mc-meta mb-1">Recorded votes and cited evidence</div>
-          <ul className="divide-y divide-line">
-            {proposal.votes.map((vote) => (
-              <VoteRow key={`${vote.voter_id}-${vote.timestamp}`} vote={vote} />
-            ))}
-          </ul>
-        </div>
-      ) : (
-        <div className="mt-3 mc-text-2xs text-text-3">
-          No votes recorded on the lattice yet. Peer ballots verified by the authority appear in
-          the verdict panel below once cast.
-        </div>
-      )}
-      <BallotComposer proposal={proposal} />
-    </li>
+
+      <div>
+        <div className="mc-meta mb-1">Affected parties</div>
+        <AffectedParties proposal={proposal} />
+      </div>
+
+      <RecordedVotes proposal={proposal} />
+
+      <BallotSection
+        key={proposal.proposal_id}
+        proposal={proposal}
+        verdict={verdict}
+        submitted={submitted}
+        onRecorded={onRecorded}
+      />
+    </div>
   )
 }
 
 function ProposalsPanel({ grant }: { grant: string | null }) {
   const scope = useScope()
+  const token = useAuth((s) => s.ownerToken)
   const queryClient = useQueryClient()
+  const location = useLocation()
+  const [params, setParams] = useSearchParams()
+
   // The grant is part of the key: a new grant is a new authorized read, not a
   // silent refetch of the old one. The authorized read is the probe - no
   // separate health gate decides whether this panel can work.
@@ -396,11 +613,73 @@ function ProposalsPanel({ grant }: { grant: string | null }) {
     refetchInterval: grant ? 15_000 : false,
   })
   const state = proposalsQuery.data
+  // Relative deadline labels are measured against the last successful read
+  // (the server data's own client timestamp), not an impure clock read in
+  // render; the 15 s refetch keeps them current while a grant is set.
+  const nowMs = proposalsQuery.dataUpdatedAt || 0
+
+  // The shared selection registry resolves the URL; an invalid or unpermitted
+  // link is explained by the shared inspector, so this page only acts on a
+  // selection the registry accepted.
+  const { selection } = selectionForLocation(location.pathname, location.search, {
+    ownerToken: Boolean(token),
+  })
+  const selectedId = selection?.kind === 'proposal' ? selection.id : null
+  const ordered = useMemo(
+    () => (state?.kind === 'ok' ? orderProposals(state.proposals, nowMs) : []),
+    [state, nowMs],
+  )
+  const selected = selectedId
+    ? ordered.find((proposal) => proposal.proposal_id === selectedId) ?? null
+    : null
+
+  // Verdicts and submitted envelopes outlive the inspector: a recorded verdict
+  // stays readable after the listing closes the proposal and the paste is
+  // remembered so the same bytes cannot be submitted twice.
+  const [verdicts, setVerdicts] = useState<Record<string, BallotVerdict>>({})
+  const [lastVerdict, setLastVerdict] = useState<BallotVerdict | null>(null)
+  const [submitted, setSubmitted] = useState<string[]>([])
+  const recorded = selectedId ? verdicts[selectedId] ?? null : null
+  // A verdict the server recorded for a DIFFERENT proposal is still shown (the
+  // human pasted those exact bytes), but only with an explicit mismatch
+  // warning and never as the selected proposal's outcome.
+  const shownVerdict =
+    recorded ??
+    (lastVerdict && selectedId && !verdictMatches(lastVerdict, selectedId)
+      ? lastVerdict
+      : null)
+
+  const setParam = (value: string | null) => {
+    const next = new URLSearchParams(params)
+    if (value === null) next.delete('proposal')
+    else next.set('proposal', value)
+    setParams(next)
+  }
+
+  const retry = () => {
+    void proposalsQuery.refetch()
+  }
+
+  let selectionExplanation: string | null = null
+  if (selectedId && !selected) {
+    if (!grant) {
+      selectionExplanation =
+        'A grant is needed to look this proposal up. Paste one above; nothing is requested until then.'
+    } else if (proposalsQuery.isPending) {
+      selectionExplanation = 'Looking it up in the authorized proposals read…'
+    } else if (state?.kind === 'ok') {
+      selectionExplanation =
+        'It is not in the open proposals the server returned. It may have been closed, expired or never existed; nothing else was opened.'
+    } else {
+      selectionExplanation =
+        'It cannot be checked while the proposals read is unavailable. No other proposal was opened.'
+    }
+  }
 
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold text-text-1">Open proposals</h3>
+        <h3 className="text-sm font-semibold text-text-1">Proposals</h3>
         <div className="flex items-center gap-2">
           <span className="mc-meta">GET /v1/governance/proposals</span>
           {state?.kind === 'ok' ? (
@@ -409,7 +688,7 @@ function ProposalsPanel({ grant }: { grant: string | null }) {
           <button
             type="button"
             className="mc-icon-btn"
-            onClick={() => void proposalsQuery.refetch()}
+            onClick={retry}
             disabled={proposalsQuery.isFetching || !grant}
             aria-label="Refresh proposals"
             title="Refresh proposals"
@@ -425,7 +704,9 @@ function ProposalsPanel({ grant }: { grant: string | null }) {
 
       {proposalsQuery.isPending ? (
         <div className="mc-panel" aria-live="polite">
-          <LoadingBlock label={grant ? 'Reading proposals with your grant…' : 'Waiting for a grant…'} />
+          <LoadingBlock
+            label={grant ? 'Reading proposals with your grant…' : 'Waiting for a grant…'}
+          />
         </div>
       ) : proposalsQuery.isError ? (
         <div className="mc-panel p-4" role="alert">
@@ -437,6 +718,9 @@ function ProposalsPanel({ grant }: { grant: string | null }) {
               ? proposalsQuery.error.message
               : String(proposalsQuery.error)}
           </p>
+          <button type="button" className="mc-btn mt-3" onClick={retry} disabled={!grant}>
+            Retry
+          </button>
         </div>
       ) : !state ? (
         <div className="mc-panel" aria-live="polite">
@@ -460,8 +744,19 @@ function ProposalsPanel({ grant }: { grant: string | null }) {
             <p className="mt-1 break-words">{state.detail}</p>
             <p className="mt-2 mc-text-2xs opacity-90">
               This is a permission decision, not an outage. Re-mint the grant with{' '}
-              <span className="mc-value">consensus-sign-grant</span> against the genesis the server
-              loaded, then paste it above.
+              <span className="mc-value">consensus-sign-grant</span> against the genesis the
+              server loaded, then paste it above.
+            </p>
+          </Notice>
+        </Panel>
+      ) : state.kind === 'authority_unavailable' ? (
+        <Panel as="div" variant="section">
+          <Notice tone="warning">
+            <div className="text-xs font-medium">Governance authority unavailable</div>
+            <p className="mt-1 break-words">{state.detail}</p>
+            <p className="mt-2 mc-text-2xs opacity-90">
+              The server has no pinned genesis, grant ledger or committed BFT time, so it cannot
+              verify any grant. This is a server configuration fact, not a refusal of yours.
             </p>
           </Notice>
         </Panel>
@@ -472,15 +767,17 @@ function ProposalsPanel({ grant }: { grant: string | null }) {
             <p className="mt-1 break-words">{state.detail}</p>
             <p className="mt-2 mc-text-2xs opacity-90">
               This is a transport problem, not a permission decision. Start the main API with{' '}
-              <span className="mc-value">agency start</span> on :8000, or open this page through the
-              dev proxy (vite forwards <span className="mc-value">/v1</span> to :8000).
+              <span className="mc-value">agency start</span> on :8000, or open this page through
+              the dev proxy (vite forwards <span className="mc-value">/v1</span> to :8000).
             </p>
           </Notice>
         </Panel>
       ) : state.kind === 'upstream_error' ? (
         <Panel as="div" variant="section">
           <Notice tone="danger">
-            <div className="text-xs font-medium">Governance service error (HTTP {state.status})</div>
+            <div className="text-xs font-medium">
+              Governance service error (HTTP {state.status})
+            </div>
             <p className="mt-1 break-words">{state.detail}</p>
             <p className="mt-2 mc-text-2xs opacity-90">
               {state.status === 404
@@ -490,9 +787,15 @@ function ProposalsPanel({ grant }: { grant: string | null }) {
           </Notice>
         </Panel>
       ) : state.proposals.length > 0 ? (
-        <ul className="space-y-3">
-          {state.proposals.map((proposal) => (
-            <ProposalCard key={proposal.proposal_id} proposal={proposal} />
+        <ul className="space-y-3" aria-label="Open proposals">
+          {ordered.map((proposal) => (
+            <ProposalCard
+              key={proposal.proposal_id}
+              proposal={proposal}
+              nowMs={nowMs}
+              selected={proposal.proposal_id === selectedId}
+              onOpen={setParam}
+            />
           ))}
         </ul>
       ) : (
@@ -502,6 +805,61 @@ function ProposalsPanel({ grant }: { grant: string | null }) {
           to writes by the owner).
         </div>
       )}
+
+      {state?.kind === 'ok' ? (
+        <div className="mc-caption flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span>
+            {state.proposals.length} proposal{state.proposals.length === 1 ? '' : 's'} in this read
+          </span>
+          <span>ordered by nearest deadline</span>
+          <span>
+            client read{' '}
+            {formatDateTime(new Date(proposalsQuery.dataUpdatedAt).toISOString(), true)}
+          </span>
+        </div>
+      ) : null}
+
+      {selectedId && !selected ? (
+        <Panel as="div" variant="section" data-testid="proposal-selection">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="mc-value break-all text-xs text-text-1">{selectedId}</div>
+              <p className="mt-1 text-xs leading-relaxed text-text-2">{selectionExplanation}</p>
+            </div>
+            <button type="button" className="mc-btn flex-none" onClick={() => setParam(null)}>
+              Clear selection
+            </button>
+          </div>
+          {recorded ? <VerdictView verdict={recorded} proposalId={selectedId} /> : null}
+        </Panel>
+      ) : null}
+
+      {selected ? (
+        <Inspector
+          open
+          docked
+          title="Proposal detail"
+          testId="proposal-inspector"
+          onClose={() => setParam(null)}
+        >
+          <ProposalDetail
+            proposal={selected}
+            nowMs={nowMs}
+            verdict={shownVerdict}
+            submitted={submitted}
+            onRecorded={(verdict, identity) => {
+              setVerdicts((previous) => ({ ...previous, [verdict.proposal_id]: verdict }))
+              setLastVerdict(verdict)
+              setSubmitted((previous) =>
+                previous.includes(identity) ? previous : [...previous, identity],
+              )
+              // Read back the listing so a recorded ballot is reflected from
+              // the server, never from local guesswork.
+              void proposalsQuery.refetch()
+            }}
+          />
+        </Inspector>
+      ) : null}
     </section>
   )
 }

@@ -56,6 +56,7 @@ export type SelectionKind =
   | 'agent'
   | 'evidence'
   | 'calendar-date'
+  | 'proposal'
 
 export interface SelectionParam {
   key: string
@@ -251,6 +252,10 @@ export const SURFACES: readonly UiSurface[] = [
     // Proposal reads are grant-gated, but the grant lives in page state, so
     // navigation cannot know the current state. Uncertain stays available.
     availability: { state: 'available' },
+    // The proposal listing is the only record set this surface opens; the
+    // page resolves the ID against the authorized read, the inspector only
+    // explains a link the registry cannot resolve.
+    selection: [{ key: 'proposal', kind: 'proposal', label: 'proposal' }],
     component: LatticePage,
   },
   {
