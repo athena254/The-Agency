@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict
 
 logger = structlog.get_logger(__name__)
 
-_BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/\-]{0,120}$")
+_BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/\-_]{0,120}$")
 
 
 class WorktreeInfo(BaseModel):

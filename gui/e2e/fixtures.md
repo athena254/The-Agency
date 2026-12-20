@@ -31,6 +31,7 @@ must match on the exact ID. Only workspace and human IDs are stable literals.
 | `POST /api/e2e/seed-workspace-channel` | Real pilot thread "E2E channel thread", verified browser channel `e2e-browser-account`, binding shared thread `e2e-shared-thread`, workspace thread resource. | `thread_id`, `shared_thread_id`, `channel_id` |
 | `POST /api/e2e/admit-owner-task` | One admitted owner task (no execution) for the pre-dispatch state. | `task_id`, `state` |
 | `POST /api/e2e/seed-repository-map` | One deterministic Repository Map snapshot for a job/attempt/view. | `snapshot_id`, node/edge counts |
+| `POST /api/e2e/seed-ide-session` | One real IDE session (git worktree), one changed file `app.py` and bounded output events (ANSI/OSC text, status, optional `output_events` filler). | `session_id`, `workspace_id`, `generation`, `file`, `events` |
 | `POST /api/pilot/e2e/capability-journey/start` | Governed hierarchy (domain → specialized → subagent), two skill pins (one available, one retired). | agent IDs |
 | `POST /api/pilot/e2e/capability-journey/evidence` | Delegated child tasks, executed skill, assignment evidence, 2 s binding deadline. | evidence record |
 | `POST /api/pilot/e2e/capability-journey/expire` | Waits out the binding deadline, then proves a post-expiry submit is refused. | `refused`, `error`, task counts |

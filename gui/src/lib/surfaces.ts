@@ -199,7 +199,7 @@ export const SURFACES: readonly UiSurface[] = [
     path: '/ide',
     group: 'build',
     icon: MessagesSquare,
-    description: 'Chat and execution',
+    description: 'IDE sessions, changed files and bounded output · read-only',
     availability: { state: 'available' },
     component: IdePage,
   },
