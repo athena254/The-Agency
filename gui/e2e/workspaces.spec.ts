@@ -48,6 +48,9 @@ test('human workspace sign-in loads directory, members and resources; sign-out g
     page.locator('section[aria-label="Workspace membership and role"]'),
   ).toContainText('e2e-operator')
 
+  // Sign-out states what it clears before the action runs.
+  await expect(page.getByText(/Signing out clears the workspace session/)).toBeVisible()
+
   // Sign-out revokes the cookie session and gates the surfaces again.
   await page.getByRole('button', { name: 'Sign out of workspaces' }).click()
   await expect(page.getByLabel('Human ID')).toBeVisible()

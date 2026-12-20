@@ -34,6 +34,11 @@ import {
   type Tone,
 } from '../components/ui'
 import { formatAge, formatDateTime } from '../lib/format'
+import {
+  directoryCountLine,
+  directoryPage,
+  type DirectoryCountState,
+} from '../lib/agentDirectory'
 
 /*
   Agent directory. Lifecycle and activity are two independent signals (spec
@@ -214,6 +219,7 @@ export function AgentsPage() {
   const sectionKey = capabilitySection(params.get('section'))
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('All')
+  const [page, setPage] = useState(1)
   const lastTrigger = useRef<HTMLElement | null>(null)
 
   type RosterEntry = {
@@ -326,6 +332,12 @@ export function AgentsPage() {
     return matchesQuery && matchesFilter(row, filter)
   })
   const selected = rows.find((row) => row.id === selectedId) ?? null
+  const loaded = directoryPage(visible, page)
+  const sourcesSettled = Boolean(roster.data || manifest.data || observe.data)
+  const sourcesFailed = roster.isError || manifest.isError || observe.isError
+  const sourcesPending = roster.isPending || manifest.isPending || observe.isPending
+  const countState: DirectoryCountState =
+    !sourcesSettled && sourcesPending ? 'loading' : !sourcesSettled ? 'unavailable' : 'loaded'
   const updatedAt = observe.dataUpdatedAt
     ? formatDateTime(new Date(observe.dataUpdatedAt).toISOString(), true)
     : null
@@ -406,17 +418,30 @@ export function AgentsPage() {
             className="mc-input max-w-xs"
             placeholder="Search name, ID or domain"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setPage(1)
+            }}
           />
           <ToggleGroup
             ariaLabel="Agent filters"
             items={FILTERS.map((item) => ({ key: item, label: item }))}
             value={filter}
-            onChange={setFilter}
+            onChange={(next) => {
+              setFilter(next)
+              setPage(1)
+            }}
           />
-          <span className="mc-value ml-auto text-xs text-text-3">
-            {visible.length} of {rows.length}
-          </span>
+          {token ? (
+            <span
+              data-testid="agents-count"
+              className="mc-value ml-auto text-xs text-text-3"
+            >
+              {directoryCountLine(countState, visible.length, rows.length, sourcesFailed)}
+            </span>
+          ) : (
+            <span className="ml-auto" />
+          )}
           <button
             type="button"
             className="mc-icon-btn"
@@ -444,10 +469,17 @@ export function AgentsPage() {
             />
           </div>
         ) : visible.length === 0 ? (
-          <EmptyState
-            title="No agents match this view"
-            detail="Change the search or filter. Revoked, inactive, unavailable and unknown identities are included under All."
-          />
+          query.trim() || filter !== 'All' ? (
+            <EmptyState
+              title="No agents match this view"
+              detail="Change the search or filter. Revoked, inactive, unavailable and unknown identities are included under All."
+            />
+          ) : (
+            <EmptyState
+              title="No agents registered"
+              detail="The roster, the installed-agent manifest and the runtime view returned no identities."
+            />
+          )
         ) : (
           <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Agent directory">
             <table className="w-full text-left" data-testid="agents-table">
@@ -463,7 +495,7 @@ export function AgentsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {visible.map((row) => (
+                {loaded.rows.map((row) => (
                   <tr
                     key={row.id}
                     id={`agent-row-${row.id}`}
@@ -472,7 +504,7 @@ export function AgentsPage() {
                     <td className="px-4 py-2.5">
                       <button
                         type="button"
-                        className="flex items-center gap-2 text-left text-sm text-text-1 hover:underline"
+                        className="flex min-h-11 w-full items-center gap-2 text-left text-sm text-text-1 hover:underline"
                         onClick={(event) => select(row.id, event.currentTarget)}
                         aria-expanded={selectedId === row.id}
                       >
@@ -511,6 +543,32 @@ export function AgentsPage() {
             </table>
           </div>
         )}
+        {loaded.pageCount > 1 ? (
+          <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2">
+            <span className="mc-caption">
+              Page {loaded.page} of {loaded.pageCount} · rows {loaded.start}–{loaded.end} of{' '}
+              {loaded.total} loaded
+            </span>
+            <div className="ml-auto flex gap-2">
+              <button
+                type="button"
+                className="mc-btn"
+                disabled={loaded.page <= 1}
+                onClick={() => setPage(loaded.page - 1)}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="mc-btn"
+                disabled={loaded.page >= loaded.pageCount}
+                onClick={() => setPage(loaded.page + 1)}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        ) : null}
         {updatedAt ? <div className="border-t border-line px-4 py-2 mc-caption">Updated {updatedAt}</div> : null}
       </section>
 

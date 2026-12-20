@@ -39,12 +39,21 @@ import { useAuth } from '../stores/auth'
 import { Panel } from '../components/ui'
 import { Chip, LoadingBlock, PanelRow, PilotErrorNote, PilotGate, StateChip } from './PilotShared'
 import { stateTone, type Tone } from '../components/tones'
+import { formatDateTime } from '../lib/format'
 
 type SectionState =
   | { kind: 'loading' }
   | { kind: 'error'; error: unknown }
   | { kind: 'unavailable'; reason: string | null }
   | { kind: 'ready' }
+
+/** One row of the component summary; `key` is its anchor suffix. */
+interface ComponentEntry {
+  key: string
+  title: string
+  state: SectionState
+  lastSuccess: number | null
+}
 
 function localState(available: boolean, reason: string | null): SectionState {
   return available ? { kind: 'ready' } : { kind: 'unavailable', reason }
@@ -123,22 +132,28 @@ function LimitSelect({
 }
 
 function Section({
+  id,
   title,
   icon: Icon,
   endpoint,
   state,
+  lastSuccess,
   action,
   children,
 }: {
+  /** Anchor the component summary links to. */
+  id: string
   title: string
   icon: LucideIcon
   endpoint: string
   state: SectionState
+  /** Client time of the last successful read for this section, if any. */
+  lastSuccess?: number | null
   action?: ReactNode
   children: ReactNode
 }) {
   return (
-    <Panel variant="padded" className="flex flex-col">
+    <Panel id={id} variant="padded" className="flex scroll-mt-4 flex-col">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold text-text-1">
           <Icon size={14} className="flex-none text-text-3" /> {title}
@@ -146,6 +161,13 @@ function Section({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {action}
           <span className="mc-meta min-w-0 [overflow-wrap:anywhere]" title={endpoint}>{endpoint}</span>
+          {lastSuccess ? (
+            <span className="mc-caption">
+              last success {formatDateTime(new Date(lastSuccess).toISOString(), true)}
+            </span>
+          ) : state.kind === 'error' ? (
+            <span className="mc-caption">no successful read</span>
+          ) : null}
           {state.kind === 'ready' ? <Chip tone="green">available</Chip> : null}
           {state.kind === 'loading' ? <Chip tone="muted">loading</Chip> : null}
           {state.kind === 'error' ? <Chip tone="red">error</Chip> : null}
@@ -518,6 +540,37 @@ export function ObservabilityPage() {
 
   const data = overview.data
 
+  // One descriptor per readable component: the eight overview sections plus
+  // the skills/tools registries and the five direct endpoint views. Counts are
+  // over what has reported - a pending source is never counted as unavailable
+  // or as zero, and a failed source is never counted as readable.
+  const components: ComponentEntry[] = data
+    ? [
+        { key: 'evidence', title: 'Evidence & risk', state: localState(data.evidence.available, data.evidence.reason), lastSuccess: overview.dataUpdatedAt || null },
+        { key: 'runtime', title: 'Runtime', state: localState(true, null), lastSuccess: overview.dataUpdatedAt || null },
+        { key: 'owner', title: 'Owner', state: localState(data.owner.available, data.owner.reason), lastSuccess: overview.dataUpdatedAt || null },
+        { key: 'agents', title: 'Agents', state: localState(data.agents.available, data.agents.reason), lastSuccess: overview.dataUpdatedAt || null },
+        { key: 'tasks', title: 'Tasks', state: localState(data.tasks.available, data.tasks.reason), lastSuccess: overview.dataUpdatedAt || null },
+        { key: 'memories', title: 'Memories', state: localState(data.memories.available, data.memories.reason), lastSuccess: overview.dataUpdatedAt || null },
+        { key: 'audit', title: 'Audit', state: localState(data.audit.available, data.audit.reason), lastSuccess: overview.dataUpdatedAt || null },
+        { key: 'skills', title: 'Skills', state: queryState(skills), lastSuccess: skills.dataUpdatedAt || null },
+        { key: 'tools', title: 'Tools', state: queryState(tools), lastSuccess: tools.dataUpdatedAt || null },
+        { key: 'tasks-direct', title: 'Tasks (direct)', state: queryState(directTasks), lastSuccess: directTasks.dataUpdatedAt || null },
+        { key: 'audit-direct', title: 'Audit (direct)', state: queryState(directAudit), lastSuccess: directAudit.dataUpdatedAt || null },
+        { key: 'memories-direct', title: 'Memories (direct)', state: queryState(directMemories), lastSuccess: directMemories.dataUpdatedAt || null },
+        { key: 'owner-direct', title: 'Owner (direct)', state: queryState(directOwner), lastSuccess: directOwner.dataUpdatedAt || null },
+        { key: 'runtime-direct', title: 'Runtime (direct)', state: directState(directRuntime), lastSuccess: directRuntime.dataUpdatedAt || null },
+      ]
+    : []
+  const reported = components.filter((entry) => entry.state.kind !== 'loading')
+  const readable = reported.filter((entry) => entry.state.kind === 'ready').length
+  const unavailable = reported.filter((entry) => entry.state.kind === 'unavailable').length
+  const failedReads = reported.filter((entry) => entry.state.kind === 'error').length
+  const stillLoading = components.length - reported.length
+  const problems = components.filter(
+    (entry) => entry.state.kind === 'unavailable' || entry.state.kind === 'error',
+  )
+
   const refresh = () => {
     void overview.refetch()
     void skills.refetch()
@@ -582,79 +635,143 @@ export function ObservabilityPage() {
           </div>
         ) : !data ? null : (
           <div className="space-y-4">
+            <Panel variant="padded" aria-label="Component summary" data-testid="observe-summary">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="mc-section-title">Component summary</h3>
+                <Chip tone="muted">read-only</Chip>
+                <span className="ml-auto flex items-center gap-2 text-xs text-text-2">
+                  Runtime health <StateChip state={data.runtime.status} />
+                </span>
+              </div>
+              <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                <PanelRow label="Availability">
+                  {readable} of {reported.length} reported components readable
+                  {unavailable ? ` · ${unavailable} unavailable` : ''}
+                  {failedReads ? ` · ${failedReads} failed to read` : ''}
+                  {stillLoading ? ` · ${stillLoading} still loading` : ''}
+                </PanelRow>
+                <PanelRow label="Last successful read">
+                  {overview.dataUpdatedAt
+                    ? formatDateTime(new Date(overview.dataUpdatedAt).toISOString(), true)
+                    : 'None'}
+                </PanelRow>
+              </dl>
+              <p className="mc-caption mt-2">
+                Health is the runtime status; availability is whether each component answered.
+                They are separate: a started runtime can still have an unreadable component.
+              </p>
+              {problems.length ? (
+                <div className="mt-3 border-t border-line pt-3">
+                  <div className="mc-label mb-2">Needs attention before the logs</div>
+                  <ul className="space-y-1">
+                    {problems.map((entry) => (
+                      <li key={entry.key} className="text-xs text-text-2">
+                        <a className="mc-link" href={`#observe-${entry.key}`}>{entry.title}</a>
+                        <span className="text-text-3">
+                          {' '}—{' '}
+                          {entry.state.kind === 'unavailable'
+                            ? entry.state.reason?.trim() || 'unavailable; the server reported no reason'
+                            : 'the read failed; open the section for the error'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <p className="mc-caption mt-2">Every reported component is readable.</p>
+              )}
+            </Panel>
             <p className="mc-caption" role="status">
               Overview window: each section below shows up to 50 rows (limit 50).
             </p>
             <Section
+              id="observe-evidence"
               title="Evidence & risk"
               icon={ShieldCheck}
               endpoint="GET /api/pilot/observe/overview"
               state={localState(data.evidence.available, data.evidence.reason)}
+              lastSuccess={overview.dataUpdatedAt}
             >
               <EvidenceBody view={data.evidence} />
             </Section>
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
               <Section
+                id="observe-runtime"
                 title="Runtime"
                 icon={Activity}
                 endpoint="GET /api/pilot/observe/overview"
                 state={localState(true, null)}
+                lastSuccess={overview.dataUpdatedAt}
               >
                 <RuntimeBody view={data.runtime} />
               </Section>
               <Section
+                id="observe-owner"
                 title="Owner"
                 icon={Gauge}
                 endpoint="GET /api/pilot/observe/overview"
                 state={localState(data.owner.available, data.owner.reason)}
+                lastSuccess={overview.dataUpdatedAt}
               >
                 <OwnerBody view={data.owner} />
               </Section>
               <Section
+                id="observe-agents"
                 title="Agents"
                 icon={Bot}
                 endpoint="GET /api/pilot/observe/overview"
                 state={localState(data.agents.available, data.agents.reason)}
+                lastSuccess={overview.dataUpdatedAt}
               >
                 <AgentsBody view={data.agents} />
               </Section>
               <Section
+                id="observe-tasks"
                 title="Tasks"
                 icon={FolderKanban}
                 endpoint="GET /api/pilot/observe/overview"
                 state={localState(data.tasks.available, data.tasks.reason)}
+                lastSuccess={overview.dataUpdatedAt}
               >
                 <TasksBody view={data.tasks} />
               </Section>
               <Section
+                id="observe-memories"
                 title="Memories"
                 icon={Brain}
                 endpoint="GET /api/pilot/observe/overview"
                 state={localState(data.memories.available, data.memories.reason)}
+                lastSuccess={overview.dataUpdatedAt}
               >
                 <MemoriesBody view={data.memories} />
               </Section>
               <Section
+                id="observe-audit"
                 title="Audit"
                 icon={ScrollText}
                 endpoint="GET /api/pilot/observe/overview"
                 state={localState(data.audit.available, data.audit.reason)}
+                lastSuccess={overview.dataUpdatedAt}
               >
                 <AuditBody view={data.audit} />
               </Section>
               <Section
+                id="observe-skills"
                 title="Skills"
                 icon={Sparkles}
                 endpoint="GET /api/pilot/observe/skills"
                 state={queryState(skills)}
+                lastSuccess={skills.dataUpdatedAt}
               >
                 {skills.data ? <SkillsBody view={skills.data} /> : null}
               </Section>
               <Section
+                id="observe-tools"
                 title="Tools"
                 icon={Wrench}
                 endpoint="GET /api/pilot/observe/tools"
                 state={queryState(tools)}
+                lastSuccess={tools.dataUpdatedAt}
               >
                 {tools.data ? <ToolsBody view={tools.data} /> : null}
               </Section>
@@ -665,10 +782,12 @@ export function ObservabilityPage() {
               </div>
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <Section
+                  id="observe-tasks-direct"
                   title="Tasks (direct)"
                   icon={FolderKanban}
                   endpoint="GET /api/pilot/observe/tasks"
                   state={queryState(directTasks)}
+                  lastSuccess={directTasks.dataUpdatedAt}
                   action={
                     <>
                       <LimitSelect
@@ -687,10 +806,12 @@ export function ObservabilityPage() {
                   {directTasks.data ? <TasksBody view={directTasks.data} /> : null}
                 </Section>
                 <Section
+                  id="observe-audit-direct"
                   title="Audit (direct)"
                   icon={ScrollText}
                   endpoint="GET /api/pilot/observe/audit"
                   state={queryState(directAudit)}
+                  lastSuccess={directAudit.dataUpdatedAt}
                   action={
                     <>
                       <LimitSelect
@@ -709,10 +830,12 @@ export function ObservabilityPage() {
                   {directAudit.data ? <AuditBody view={directAudit.data} /> : null}
                 </Section>
                 <Section
+                  id="observe-memories-direct"
                   title="Memories (direct)"
                   icon={Brain}
                   endpoint="GET /api/pilot/observe/memories"
                   state={queryState(directMemories)}
+                  lastSuccess={directMemories.dataUpdatedAt}
                   action={
                     <>
                       <LimitSelect
@@ -731,10 +854,12 @@ export function ObservabilityPage() {
                   {directMemories.data ? <MemoriesBody view={directMemories.data} /> : null}
                 </Section>
                 <Section
+                  id="observe-owner-direct"
                   title="Owner (direct)"
                   icon={Gauge}
                   endpoint="GET /api/pilot/observe/owner"
                   state={queryState(directOwner)}
+                  lastSuccess={directOwner.dataUpdatedAt}
                   action={
                     <RefreshButton
                       label="Refresh owner endpoint"
@@ -746,10 +871,12 @@ export function ObservabilityPage() {
                   {directOwner.data ? <OwnerBody view={directOwner.data} /> : null}
                 </Section>
                 <Section
+                  id="observe-runtime-direct"
                   title="Runtime (direct)"
                   icon={Activity}
                   endpoint="GET /api/pilot/observe/runtime"
                   state={directState(directRuntime)}
+                  lastSuccess={directRuntime.dataUpdatedAt}
                   action={
                     <RefreshButton
                       label="Refresh runtime endpoint"

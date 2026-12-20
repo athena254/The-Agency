@@ -206,19 +206,20 @@ test('toggle group (Memory filters): pressed options, one tab stop, arrows move 
   await page.setViewportSize({ width: 1440, height: 900 })
   await signInStay(page)
   await navigateViaSidebar(page, 'Memories', /\/memories$/)
+  // There is no Proposals filter: the memory service indexes only active
+  // records, so a proposed-record filter could never list one (R10).
   await expectToggleGroupKeyboard(page, 'Memory filters', [
     'Search',
     'Decisions',
     'Documents',
     'Checkpoints',
-    'Proposals',
   ])
   // The filter switch is real, not just ARIA state: leaving Search disables
   // the query form, and the helper ends on Home (Search) so it is enabled.
   const query = page.getByTestId('memory-search')
   await expect(query, 'Search keeps the query field enabled').toBeEnabled()
-  await page.getByRole('group', { name: 'Memory filters' }).getByRole('button', { name: 'Proposals', exact: true }).click()
-  await expect(query, 'Proposals switches the dataset off search').toBeDisabled()
+  await page.getByRole('group', { name: 'Memory filters' }).getByRole('button', { name: 'Decisions', exact: true }).click()
+  await expect(query, 'Decisions switches the dataset off search').toBeDisabled()
 })
 
 /* ------------------------------------------------------------------ */

@@ -25,7 +25,7 @@ import {
 import { useCsrf } from '../api/pilot'
 import { useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
-import { Badge, ConfirmDialog, EmptyState, ErrorBlock, FieldError, Notice, PageHeader, Row, ToggleGroup, fieldErrorProps, focusFirstInvalid, parseFieldErrors, type FieldErrors } from '../components/ui'
+import { Badge, ConfirmDialog, EmptyState, ErrorBlock, FieldError, LoadingBlock, Notice, PageHeader, Row, ToggleGroup, fieldErrorProps, focusFirstInvalid, parseFieldErrors, type FieldErrors } from '../components/ui'
 import { formatDateTime } from '../lib/format'
 
 /*
@@ -439,6 +439,9 @@ export function CalendarPage() {
   }
 
   const monthLabel = monthYear.format(new Date(`${date}T00:00:00Z`))
+  const agendaDays = [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b))
+  const entriesUnavailable = Boolean(token) && !calendar.data && calendar.isError
+  const entriesNotRead = !token || (!calendar.data && !calendar.isError)
 
   const gridDays: (string | null)[] = []
   const [startYear, startMonth] = range.start.split('-').map(Number)
@@ -477,7 +480,10 @@ export function CalendarPage() {
             ? `${entry.title} · ${formatZoned(entry.start_at, zone)}`
             : entry.title}
       </span>
-      <Badge tone="muted">{SOURCE_LABELS[entry.source]}</Badge>
+      <Badge tone={entry.source === 'scheduled_run' ? 'signal' : entry.source === 'due_date' ? 'amber' : 'muted'}>
+        {SOURCE_LABELS[entry.source]}
+        {entry.source === 'scheduled_run' ? ' · confirmed' : ''}
+      </Badge>
     </button>
   )
 
@@ -655,9 +661,13 @@ export function CalendarPage() {
       ) : null}
 
       {calendar.isPending && token ? (
-        <div className="mc-panel grid grid-cols-7 gap-1 p-3" role="status" aria-label="Loading calendar">
-          {Array.from({ length: 35 }, (_, index) => <div key={index} className="mc-skeleton h-20" />)}
-        </div>
+        view === 'month' ? (
+          <div className="mc-panel grid grid-cols-7 gap-1 p-3" role="status" aria-label="Loading calendar">
+            {Array.from({ length: 35 }, (_, index) => <div key={index} className="mc-skeleton h-20" />)}
+          </div>
+        ) : (
+          <LoadingBlock label="Loading calendar…" />
+        )
       ) : view === 'month' ? (
         <section data-testid="calendar-month" className="mc-panel p-3" aria-label={`Month of ${monthLabel}`}>
           <div role="grid" aria-label={`Calendar month ${monthLabel}`}>
@@ -700,7 +710,15 @@ export function CalendarPage() {
           </div>
           <div className="mt-3 border-t border-line pt-3">
             <h4 className="mc-card-title mb-2">Agenda for {date}</h4>
-            {(byDate.get(date) ?? []).length === 0 ? (
+            {!calendar.data ? (
+              <p className="mc-caption">
+                {entriesUnavailable
+                  ? 'Entries for this date are unavailable.'
+                  : entriesNotRead
+                    ? 'Add an owner token in Settings to read entries for this date.'
+                    : 'Entries have not loaded.'}
+              </p>
+            ) : (byDate.get(date) ?? []).length === 0 ? (
               <p className="mc-caption">No entries for this date.</p>
             ) : (
               <ul className="space-y-1">{(byDate.get(date) ?? []).map((entry) => <li key={`${entry.source}-${entry.id}`}>{entryView(entry)}</li>)}</ul>
@@ -709,25 +727,38 @@ export function CalendarPage() {
         </section>
       ) : (
         <section data-testid="calendar-agenda" className="mc-panel overflow-hidden" aria-label="Agenda">
-          {[...byDate.entries()].sort(([a], [b]) => a.localeCompare(b)).length === 0 ? (
+          {!calendar.data ? (
+            entriesUnavailable ? (
+              <EmptyState
+                title="Calendar unavailable"
+                detail={calendar.error ? failureLabel(calendar.error) : 'No calendar read has succeeded.'}
+              />
+            ) : (
+              <EmptyState
+                title="Owner token required"
+                detail="Add an owner token in Settings to read owner-scoped calendar records."
+              />
+            )
+          ) : agendaDays.length === 0 ? (
             <EmptyState title="No entries in this window" detail="Create a planned event, or check that the server exposes deadlines and confirmed occurrences." />
           ) : (
-            [...byDate.entries()]
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([day, dayEntries]) => (
-                <div key={day} className="border-b border-line last:border-b-0">
-                  <h4 className="mc-card-title px-4 py-2">{day}</h4>
-                  <ul className="divide-y divide-line px-2 pb-2">
-                    {dayEntries.map((entry) => <li key={`${entry.source}-${entry.id}`}>{entryView(entry)}</li>)}
-                  </ul>
-                </div>
-              ))
+            agendaDays.map(([day, dayEntries]) => (
+              <div key={day} className="border-b border-line last:border-b-0">
+                <h4 className="mc-card-title px-4 py-2">{day}</h4>
+                <ul className="divide-y divide-line px-2 pb-2">
+                  {dayEntries.map((entry) => <li key={`${entry.source}-${entry.id}`}>{entryView(entry)}</li>)}
+                </ul>
+              </div>
+            ))
           )}
         </section>
       )}
 
       {limited ? (
         <p className="mc-caption">Loaded window only — {calendar.data?.entries.length ?? 0} entries in this month. Pagination is not reported.</p>
+      ) : null}
+      {calendar.isError && calendar.data ? (
+        <p className="mc-caption text-amber">Showing the last successful read; the latest refresh failed.</p>
       ) : null}
       {calendar.dataUpdatedAt ? (
         <p className="mc-caption">Updated {formatDateTime(new Date(calendar.dataUpdatedAt).toISOString(), true)} · {zone}</p>
@@ -752,7 +783,16 @@ export function CalendarPage() {
           <dl className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
             <Row label="Source" value={SOURCE_LABELS[selectedEntry.source]} />
             <Row label="Time zone" value={selectedEntry.time_zone ?? (selectedEntry.all_day ? 'date only' : zone)} />
-            <Row label="State" value={selectedEntry.source === 'scheduled_run' ? 'Confirmed by scheduler' : '—'} />
+            <Row
+              label="State"
+              value={
+                selectedEntry.source === 'scheduled_run'
+                  ? 'Confirmed booking (scheduler)'
+                  : selectedEntry.source === 'planned_event'
+                    ? 'Planned event (not a booking)'
+                    : 'Task deadline (not a booking)'
+              }
+            />
             <Row label="Record ID" value={selectedEntry.id} />
           </dl>
           {selectedEntry.related_resource ? (
