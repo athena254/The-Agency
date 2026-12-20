@@ -130,6 +130,10 @@ Enabling without an explicit executable falls back to an absolute `graphify` on 
 * Browser responses are capped at 40 nodes and 96 edges (query <=120 chars, neighborhood depth <=3); work-order context summaries are capped at 800 characters. Static relationships are clues, not verified impact: existing gates keep their authority.
 * Mission Control offers an optional interactive graph view. It uses pinned `d3-force@3.0.1` (ISC) for layout only; Agency renders its own SVG. The list/detail view remains the keyboard and screen-reader path, and the graph is available on mobile.
 
+### Retention
+
+Graph snapshots are retained per job with a bounded window: the eight most recent snapshots of each job (`MAX_SNAPSHOTS_PER_JOB` in `src/agency/forge/repository_map_store.py`) stay on disk, and older snapshots are pruned when a new one is published. Any snapshot a current map still points at is always kept (at most one per kind), so the active base and candidate map of the current attempt are never pruned. Each retained graph is capped by `FORGE_REPO_MAP_MAX_GRAPH_BYTES`, and pruning happens on publication only - there is no separate retention timer or manual purge command. Evidence references to a pruned snapshot remain valid as identifiers but no longer resolve to graph bytes.
+
 ### Egress and isolation
 
 The extractor runs on a staged, approved tracked-file snapshot with credentials stripped and non-loopback sockets blocked. On the qualification host, operator-created Windows Firewall deny-egress rules were **ineffective** (an outbound probe still succeeded); the verifiable denial came from a `sitecustomize.py` socket guard in the disposable extractor venv (connects to `1.1.1.1:443` and `8.8.8.8:53` raise `OSError`; loopback stays available for multiprocessing). **Never run the extractor without a verified egress control.**

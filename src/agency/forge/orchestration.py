@@ -1343,14 +1343,15 @@ class BlacksmithOps:
                         job.lease_gen,
                         kind=kind,
                         config=config,
+                        query=f"{job.title} {job.task}",
                     )
                     if result.status == "ready"
                     else ""
                 )
                 if result.status == "ready":
-                    reference = (
-                        f"repository-map:{kind}:{result.snapshot_id}:{result.graph_digest[:16]}"
-                    )
+                    reference = f"repository-map:{kind}:{result.snapshot_id}"
+                    if result.graph_digest:
+                        reference += f":{result.graph_digest[:16]}"
                     # Existing evidence path, explicitly not a gate result.
                     self.evidence.save(
                         EvidenceReport(
