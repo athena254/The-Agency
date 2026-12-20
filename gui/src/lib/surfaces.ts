@@ -62,6 +62,12 @@ export interface SelectionParam {
   kind: SelectionKind
   /** Human name of the record type, used in explanations. */
   label: string
+  /**
+   * Query parameters that qualify this record link (for example Evidence's
+   * `job`) without naming another record. They are page state on this
+   * surface, never a record link of their own.
+   */
+  qualifiers?: readonly string[]
 }
 
 /**
@@ -238,7 +244,7 @@ export const SURFACES: readonly UiSurface[] = [
     icon: ScrollText,
     description: 'Findings and risk · read-only',
     availability: OWNER_TOKEN_REQUIRED,
-    selection: [{ key: 'evidence', kind: 'evidence', label: 'evidence record' }],
+    selection: [{ key: 'evidence', kind: 'evidence', label: 'evidence record', qualifiers: ['job'] }],
     component: EvidencePage,
   },
   {
@@ -397,9 +403,12 @@ export function selectionForLocation(
   if (!surface) return { selection: null, problem: null }
   const params = new URLSearchParams(search)
   const permitted = surface.selection ?? []
+  // Qualifiers (Evidence's job ID) are page state for a permitted link, never
+  // a record link of their own on this surface.
+  const qualifierKeys = new Set(permitted.flatMap((param) => param.qualifiers ?? []))
   const chosen =
     permitted.find((param) => params.has(param.key))?.key ??
-    [...recordParams().keys()].find((key) => params.has(key)) ??
+    [...recordParams().keys()].find((key) => params.has(key) && !qualifierKeys.has(key)) ??
     null
   if (!chosen) return { selection: null, problem: null }
 

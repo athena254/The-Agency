@@ -26,6 +26,18 @@ export interface ForgeTimelineRow {
   attempt: number | null
 }
 
+/** One check row carried inside an evidence receipt (pipeline or attempt shape). */
+export interface ForgeEvidenceCheck {
+  name: string
+  /** Raw server result; null when the check was explicitly not run. */
+  result: string | null
+  candidate_sha: string | null
+  at: string | null
+  evidence_id: string | null
+  /** True when the server says the check did not run (never rendered as a pass). */
+  explicitly_not_run: boolean
+}
+
 /** Shape of GET /jobs/{id}/evidence/{evidence_id}?job_id=… (forge_records_api). */
 export interface ForgeEvidenceRecord {
   job_id: string | null
@@ -34,6 +46,11 @@ export interface ForgeEvidenceRecord {
   created_at: string | null
   gate: string | null
   candidate_sha: string | null
+  /** Checks recorded on the receipt; an explicitly skipped check stays visible. */
+  checks: ForgeEvidenceCheck[]
+  /** Check names the server says cannot count as evidence (failed, skipped, not run). */
+  missing_evidence: string[]
+  caveats: string[]
   /** Remaining scalar server fields (route, language, reviewed_sha, …). */
   fields: Record<string, string>
 }
@@ -218,6 +235,55 @@ function normalizeCheck(value: unknown): ForgeCheckRow {
   }
 }
 
+/** States that mean "this check produced no evidence", never a pass. */
+const NOT_RUN_RESULTS = new Set(['NOT_RUN', 'NOT RUN', 'NO_EVIDENCE_AVAILABLE', 'MISSING'])
+
+/** String entries of a server list, dropping non-strings and blanks. */
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+    .filter((entry) => entry.length > 0)
+}
+
+/**
+ * One check from a receipt. Pipeline receipts carry `checks` as a
+ * name → state object (`passed`, `failed`, `skipped`, `not_run`); attempt
+ * receipts carry rows. Only an explicit not-run state is relabelled; a failed
+ * check stays failed, and `missing_evidence` is rendered as its own notice.
+ */
+function normalizeEvidenceCheck(name: string, value: unknown): ForgeEvidenceCheck {
+  const row = objectOf(value) ?? {}
+  const raw = first(row.result, row.verdict, row.status, row.gate) ?? first(value)
+  const result = raw && raw.toUpperCase() === 'NO_EVIDENCE_AVAILABLE' ? null : raw
+  const upper = result?.toUpperCase() ?? ''
+  const explicitlyNotRun =
+    row.explicitly_not_run === true || row.not_run === true || NOT_RUN_RESULTS.has(upper)
+  return {
+    name,
+    result: explicitlyNotRun ? null : result,
+    candidate_sha: first(row.candidate_sha, row.sha, row.sha256, row.artifact_sha256),
+    at: first(row.at, row.recorded_at, row.time),
+    evidence_id: first(row.evidence_id, row.evidence_ref, row.result_ref),
+    explicitly_not_run: explicitlyNotRun,
+  }
+}
+
+function normalizeEvidenceChecks(value: unknown): ForgeEvidenceCheck[] {
+  if (Array.isArray(value)) {
+    return value
+      .map((entry, index) => {
+        const row = objectOf(entry) ?? {}
+        const name = first(row.name, row.check, row.kind, row.type) ?? `Check ${index + 1}`
+        return normalizeEvidenceCheck(name, entry)
+      })
+      .filter((row) => row.result !== null || row.explicitly_not_run || row.evidence_id)
+  }
+  const row = objectOf(value)
+  if (!row) return []
+  return Object.entries(row).map(([name, entry]) => normalizeEvidenceCheck(name, entry))
+}
+
 /**
  * Exact-attempt record. The backend route is
  * GET /jobs/{job_id}/attempts/{attempt} (`_attempt_bundle`); there is no
@@ -302,9 +368,16 @@ export async function fetchForgeEvidence(
   )
   if (!raw) return null
   const view = objectOf(raw.evidence) ?? raw
+  const missing = stringList(view.missing_evidence)
   const fields: Record<string, string> = {}
   for (const [key, value] of Object.entries(view)) {
-    if (['job_id', 'kind', 'report_id', 'created_at', 'gate', 'candidate_sha'].includes(key)) continue
+    if (
+      ['job_id', 'kind', 'report_id', 'created_at', 'gate', 'candidate_sha', 'checks', 'missing_evidence', 'caveats'].includes(
+        key,
+      )
+    ) {
+      continue
+    }
     if (typeof value === 'string' && value.trim()) fields[key] = value
     else if (typeof value === 'number' || typeof value === 'boolean') fields[key] = String(value)
   }
@@ -315,6 +388,9 @@ export async function fetchForgeEvidence(
     created_at: first(view.created_at, view.recorded_at),
     gate: first(view.gate),
     candidate_sha: first(view.candidate_sha, view.reviewed_sha),
+    checks: normalizeEvidenceChecks(view.checks),
+    missing_evidence: missing,
+    caveats: stringList(view.caveats),
     fields,
   }
 }

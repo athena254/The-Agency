@@ -273,6 +273,15 @@ export function fetchObserveEvidence(csrf: string | null, limit = 100): Promise<
   return pilotRequest<RiskView>(`/api/pilot/observe/evidence?limit=${limit}`, { csrf })
 }
 
+/**
+ * Whether a findings view is a bounded window rather than the whole store:
+ * the server reports at most `limit` rows, so a full window may hide older
+ * findings. An unavailable source is never a limited window.
+ */
+export function evidenceWindowLimited(view: RiskView): boolean {
+  return view.available && (view.findings.length >= view.limit || view.total > view.findings.length)
+}
+
 export function fetchObserveAudit(csrf: string | null, limit = 50): Promise<AuditView> {
   return pilotRequest<AuditView>(`/api/pilot/observe/audit?limit=${limit}`, { csrf })
 }
