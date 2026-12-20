@@ -14,7 +14,11 @@ from uuid import uuid4
 import pytest
 
 from agency.forge import external_agent as ea
-from agency.forge.collaboration import QualityMeasurement, measure_worker_quality
+from agency.forge.collaboration import (
+    UNTESTED_OFFLINE,
+    QualityMeasurement,
+    measure_worker_quality,
+)
 from agency.forge.external_agent import (
     ExternalAgentReport,
     ExternalAgentStore,
@@ -719,6 +723,15 @@ Path("calc.py").write_text("def add(a, b):" + chr(10) + "    return a * b" + chr
             reviewer="striker",
             messages=chain,
         )
+
+
+def test_qualification_doc_names_every_untested_field() -> None:
+    doc = Path(__file__).resolve().parents[1] / "docs" / "forge-qualification.md"
+    assert doc.is_file(), doc
+    text = doc.read_text(encoding="utf-8")
+    assert "measure_worker_quality" in text
+    missing = [name for name in UNTESTED_OFFLINE if name not in text]
+    assert not missing, f"docs/forge-qualification.md does not name untested fields: {missing}"
 
 
 # --------------------------------------------------------------------------- #
