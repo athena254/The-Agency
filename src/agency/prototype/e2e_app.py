@@ -15,7 +15,7 @@ import tempfile
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -35,7 +35,10 @@ from agency.capability.adapters import SkillCapabilityAdapter
 from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
 from agency.factory.service import AgentFactory, Blueprint, BlueprintStatus
 from agency.factory.skill_profile import ProfileResolution, ResolvedSkillPin
+from agency.forge.external_agent import ExternalAgentReport, ExternalAgentStore
+from agency.forge.inspection import InspectionReport
 from agency.forge.orchestration import BlacksmithOps, ForgeJob
+from agency.forge.pipeline import ForgePipelineReport, ForgePipelineStore
 from agency.forge.repository_map import normalize_graph
 from agency.forge.repository_map_jobs import map_scope_for, store_paths
 from agency.forge.repository_map_store import (
@@ -47,6 +50,7 @@ from agency.forge.repository_map_store import (
 from agency.ide.api import router as ide_router
 from agency.ide.service import IdeService, RepositorySpec, SessionScope
 from agency.ide.store import IdeStore
+from agency.forge.security_scan import SecurityReport
 from agency.kernel.audit import BetaAuditLog
 from agency.kernel.delegation_policy import delegation_replay_key
 from agency.kernel.identity import (
@@ -724,6 +728,16 @@ def create_e2e_app() -> FastAPI:
         # Test-only: create one real IDE session (real git worktree), write one
         # changed file and publish bounded output events through the production
         # fencing path. No turn or worker runs.
+    @app.post("/api/e2e/seed-forge-evidence")
+    async def seed_forge_evidence(request: Request) -> JSONResponse:
+        """Publish synthetic Forge receipts through the production stores.
+
+        Test-only, like seed-repository-map: it writes a real pipeline report and
+        a real external-agent report, then binds them to an existing claimed job
+        exactly as a completed worker would. No gate, verdict, state or approval
+        changes, and no external model runs. Deterministic IDs make repeated
+        seeding of the same job idempotent by readback.
+        """
         await guard_owner_request(
             request, getattr(app.state, "owner_authenticator", None), csrf_token=None
         )
@@ -785,6 +799,93 @@ def create_e2e_app() -> FastAPI:
                 "generation": generation,
                 "file": "app.py",
                 "events": published,
+        if not isinstance(body, dict) or set(body) != {"job_id"}:
+            raise PilotError("invalid_request")
+        job_id = body["job_id"]
+        if not isinstance(job_id, str) or _JOB_ID_RE.fullmatch(job_id) is None:
+            raise PilotError("invalid_request")
+        gateway = app.state.forge_gateway
+        if gateway is None:
+            raise PilotError("disabled")
+        try:
+            job = gateway.raw_job(job_id)
+        except Exception:  # noqa: BLE001 - unknown job is a 404, not a traceback.
+            raise PilotError("not_found") from None
+
+        suffix = job_id[:24]
+        now = datetime.now(UTC)
+        root = str(repository)
+        candidate_sha = hashlib.sha256(f"e2e-evidence-candidate:{job_id}".encode()).hexdigest()
+        inspection_id = f"e2e-inspection-{suffix}"
+        security_id = f"e2e-security-{suffix}"
+        agent_run_id = f"e2e-agent-run-{suffix}"
+        pipeline_id = f"e2e-pipeline-{suffix}"
+
+        inspection = InspectionReport(
+            report_id=inspection_id, created_at=now, root=root, gate="PASS"
+        )
+        security = SecurityReport(
+            report_id=security_id,
+            created_at=now,
+            root=root,
+            gate="PASS",
+            scanned_files=0,
+            skipped_files=0,
+        )
+        agent_run = ExternalAgentReport(
+            report_id=agent_run_id,
+            created_at=now,
+            worktree_path=root,
+            branch="e2e-evidence",
+            inspection=inspection,
+            security=security,
+            gate="PASS",
+            role="striker",
+            route="standard",
+        )
+        # tests/review stay absent: the pipeline then reports them as not_run,
+        # which the Evidence page must show as "Not run", never a pass.
+        pipeline = ForgePipelineReport(
+            report_id=pipeline_id,
+            created_at=now,
+            root=root,
+            gate="PASS",
+            inspection=inspection,
+            security=security,
+            tests=None,
+            review=None,
+        )
+        database = directory / "forge_jobs.db"
+        external_store = ExternalAgentStore(database)
+        try:
+            if external_store.load(agent_run_id) is None:
+                external_store.save(agent_run)
+        finally:
+            external_store.close()
+        pipeline_store = ForgePipelineStore(database)
+        try:
+            if pipeline_store.load(pipeline_id) is None:
+                pipeline_store.save(pipeline)
+        finally:
+            pipeline_store.close()
+
+        # Bind the records to the job exactly as the worker would record them.
+        # This is test glue over the ops connection; state and lease are kept.
+        updated = job.model_copy(
+            update={"report_id": agent_run_id, "artifact_sha256": candidate_sha}
+        )
+        with gateway._ops._transaction() as conn:
+            conn.execute(
+                "UPDATE forge_jobs SET document = ? WHERE job_id = ?",
+                (updated.model_dump_json(), job_id),
+            )
+        return JSONResponse(
+            content={
+                "job_id": job_id,
+                "pipeline_evidence_id": pipeline_id,
+                "check_evidence_id": inspection_id,
+                "agent_run_evidence_id": agent_run_id,
+                "candidate_sha": candidate_sha,
             }
         )
 
