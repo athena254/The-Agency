@@ -76,7 +76,6 @@ export function CalendarPage() {
     viewParam === 'month' || viewParam === 'agenda' ? viewParam : mobileDefault ? 'agenda' : 'month'
 
   const [focusOverride, setFocusOverride] = useState<string | null>(null)
-  const [selectedEntry, setSelectedEntry] = useState<CalendarEntry | null>(null)
   const [form, setForm] = useState<EventForm | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [formVersion, setFormVersion] = useState<number | null>(null)
@@ -96,7 +95,7 @@ export function CalendarPage() {
   })
 
   const focusedDate =
-    focusOverride && focusOverride >= range.start && focusOverride < range.end
+    focusOverride && focusOverride >= range.start && focusOverride <= range.end
       ? focusOverride
       : date
 
@@ -136,6 +135,19 @@ export function CalendarPage() {
   const scheduledSource = calendar.data?.sources?.scheduled_run
   const scheduledAvailable = scheduledSource?.available === true
   const limited = Boolean(calendar.data?.limited || calendar.data?.next_cursor)
+
+  // The selected entry is addressed by stable ID in the URL (`source:id`),
+  // so Back, reload and a shared link reopen the same record. An ID outside
+  // the loaded window selects nothing and is explained, never substituted.
+  const eventKey = params.get('event')
+  const selectedEntry = useMemo(() => {
+    if (!eventKey) return null
+    return (
+      (calendar.data?.entries ?? []).find(
+        (entry) => `${entry.source}:${entry.id}` === eventKey,
+      ) ?? null
+    )
+  }, [eventKey, calendar.data])
 
   const locked = !token
 
@@ -200,7 +212,7 @@ export function CalendarPage() {
     })
     setEditingId(entry.id)
     setFormVersion(entry.version ?? 0)
-    setSelectedEntry(null)
+    setParam('event', null)
     setFormError(null)
     setFieldErrors({})
     setTimeChoice(null)
@@ -375,7 +387,7 @@ export function CalendarPage() {
     try {
       await deleteCalendarEvent(csrf, deleteTarget.id, deleteTarget.version ?? 1)
       setDeleteTarget(null)
-      setSelectedEntry(null)
+      setParam('event', null)
       await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'calendar') })
     } catch (error) {
       setFormError(failureLabel(error))
@@ -405,7 +417,7 @@ export function CalendarPage() {
     if (event.key in deltas) {
       event.preventDefault()
       const next = shiftDate(day, deltas[event.key])
-      if (next >= range.start && next < range.end) {
+      if (next >= range.start && next <= range.end) {
         setFocusOverride(next)
         window.requestAnimationFrame(() => {
           document.querySelector<HTMLButtonElement>(`[data-cal-day="${next}"]`)?.focus()
@@ -435,7 +447,7 @@ export function CalendarPage() {
       setParam('date', day)
       return
     }
-    if (event.key === 'Escape') setSelectedEntry(null)
+    if (event.key === 'Escape') setParam('event', null)
   }
 
   const monthLabel = monthYear.format(new Date(`${date}T00:00:00Z`))
@@ -447,7 +459,7 @@ export function CalendarPage() {
   const [startYear, startMonth] = range.start.split('-').map(Number)
   const firstWeekday = (new Date(Date.UTC(startYear, startMonth - 1, 1)).getUTCDay() + 6) % 7
   for (let i = 0; i < firstWeekday; i += 1) gridDays.push(null)
-  for (let day = range.start; day < range.end; day = shiftDate(day, 1)) gridDays.push(day)
+  for (let day = range.start; day <= range.end; day = shiftDate(day, 1)) gridDays.push(day)
   while (gridDays.length % 7 !== 0) gridDays.push(null)
 
   const editAllowed = (entry: CalendarEntry) =>
@@ -467,7 +479,7 @@ export function CalendarPage() {
       type="button"
       data-testid="calendar-event"
       className="flex w-full items-center gap-2 rounded-control px-2 py-1 text-left hover:bg-ink-1"
-      onClick={() => setSelectedEntry(entry)}
+      onClick={() => setParam('event', `${entry.source}:${entry.id}`)}
     >
       <span
         className={`mc-status-dot ${entry.source === 'due_date' ? 'bg-amber' : entry.source === 'scheduled_run' ? 'bg-purple' : 'bg-signal'}`}
@@ -754,6 +766,18 @@ export function CalendarPage() {
         </section>
       )}
 
+      {eventKey && !selectedEntry && !calendar.isPending && !calendar.error ? (
+        <Notice tone="info">
+          <span className="min-w-0">
+            Calendar entry <span className="mc-value">{eventKey}</span> is not in this month's
+            loaded window. It may belong to another month, be outside the loaded page, or no
+            longer exist. Nothing was selected.
+          </span>
+          <button type="button" className="mc-btn ml-2" onClick={() => setParam('event', null)}>
+            Clear selection
+          </button>
+        </Notice>
+      ) : null}
       {limited ? (
         <p className="mc-caption">Loaded window only — {calendar.data?.entries.length ?? 0} entries in this month. Pagination is not reported.</p>
       ) : null}
@@ -778,7 +802,7 @@ export function CalendarPage() {
                     : 'No date reported'}
               </p>
             </div>
-            <button type="button" className="mc-btn" onClick={() => setSelectedEntry(null)}>Close</button>
+            <button type="button" className="mc-btn" onClick={() => setParam('event', null)}>Close</button>
           </div>
           <dl className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
             <Row label="Source" value={SOURCE_LABELS[selectedEntry.source]} />

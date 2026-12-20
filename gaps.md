@@ -2747,3 +2747,69 @@ pass; `test:e2e -- --workers=2 e2e/ide.spec.ts` 12 passed (desktop + mobile);
 Not verified: file contents, binary/large/removed file bodies, turn/stop/
 terminal controls (out of this phase), live non-echo provider. No screenshots
 were kept; Playwright traces are retained on failure only. Next ID: R10.
+
+## Mission Control U07 - Work, plans, calendar and external requests - 2026-12-20
+
+Branch `mc-u07` from the reconciled Mission Control wave (`346f99d`). Status:
+PASS for the local matrix below; release stays NO-GO (unrelated live owner
+gates). No screenshots were kept; Playwright traces are retained on failure
+only.
+
+What landed:
+- `gui/src/routes/Tasks.tsx`: planning records are now editable in the shared
+  inspector (title, description, due date, priority) through the versioned
+  PATCH. A 409 keeps the edit as a draft, shows the server version and only
+  reapplies on an explicit button, never automatically. The create action is
+  labelled `Save plan`. Incoming requests render as a stacked list on phones
+  and keep the semantic table from `md` up; both open the same record by ID.
+- `gui/src/routes/Calendar.tsx` + `gui/src/api/calendar.ts`: the selected entry
+  is addressed by stable ID in the URL (`source:id`), so Back/reload reopen the
+  same record; an ID outside the loaded window is explained, never substituted.
+  `monthBounds` now returns the last included day because the server treats
+  `end` inclusively - the old exclusive end leaked the next month's first day
+  into the current month.
+- `gui/src/api/intake.ts`: authorized scope refs (`{kind, id}`) render as
+  `repository repo-e2e` instead of `[object Object]`.
+- `src/agency/prototype/e2e_app.py`: the real external-agent intake store lives
+  in the run's disposable directory instead of the default `data/` path.
+- `gui/e2e/unified-work.spec.ts` (new, desktop + mobile): one main landmark and
+  at most one composer with no page overflow; saving a plan dispatches zero
+  execution tasks and the loaded window stays labelled; a stale plan edit never
+  overwrites the server and reapplies explicitly; a stable ID opens its exact
+  record and an unknown ID selects nothing; a fixed clock and UTC prove the
+  December/January boundary, planned deadlines vs planned events and the
+  unavailable scheduled source; an aborted event create keeps the draft and
+  retries to exactly one event; an aborted incoming feed is named while the
+  rest stays usable; an incoming machine request shows identity and scope,
+  decides through the scoped endpoint, rereads the record and never exposes the
+  credential; a stale decision is rejected without a second send; owner task
+  cancellation goes through the task handler and keeps Stop requested and
+  Stopped distinct. Run cancellation stays on the thread surface
+  (`collaboration.spec.ts`).
+
+Commands from `gui/` (`gui/node_modules` was a junction to the main checkout,
+removed afterwards; `AGENCY_PYTHON` pinned to the main checkout venv; ports
+35111-35128):
+- `npm.cmd exec -- tsc -b` -> pass.
+- `npm.cmd run lint` -> 0 errors; pre-existing warnings only (none from the
+  changed files).
+- `npm.cmd run build` -> pass; rebuilt `index.html` and the served bundle.
+- `npm.cmd run test:e2e -- --workers=2 e2e/unified-work.spec.ts` -> **20
+  passed, 0 failed** (10 tests on desktop and mobile).
+- `npm.cmd run test:e2e -- --workers=2 e2e/tasks-board.spec.ts` -> **16 passed,
+  2 skipped, 0 failed** (the skips are the platform-only journeys).
+- `npm.cmd run test:e2e -- --workers=2 e2e/operate.spec.ts -g "calendar owner
+  events|task deadline is linked|generated schedule artifacts|a planning Move
+  to|a task opens in the URL"` -> 8 passed, 2 failed: `a task opens in the URL`
+  depends on a task seeded by the earlier `Board and List` journey, which the
+  grep excluded (pre-existing order dependency). Re-run with
+  `-g "Board and List show the same tasks|a task opens in the URL"` -> **4
+  passed**.
+
+Remaining risk: the stale-decision journey races the 15 s incoming poll while
+the inspector is open (passed on both projects, but a slow host could refresh
+the record first); the interrupted create aborts before the request is sent, so
+a truly ambiguous delivered-but-unreadable response is not simulated; confirmed
+scheduled occurrences are unavailable in the echo fixture and are shown as an
+honest source notice only; the generated hashed bundles stay untracked per the
+HEAD cleanup commit and are rebuilt before every run. Next ID: U08.

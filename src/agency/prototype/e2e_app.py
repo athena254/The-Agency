@@ -504,6 +504,9 @@ def create_e2e_app() -> FastAPI:
     app.state.token_registry = TokenRegistry(
         [(OWNER_TOKEN, Principal(OWNER_ID, "owner", ROLE_SCOPES["owner"]))]
     )
+    # External-agent intake is a real owner surface: keep its durable store in
+    # this run's disposable directory instead of the default data/ path.
+    app.state.agent_intake_db = directory / "agent_intake.db"
     app.include_router(ide_router)
 
     # Test-only human workspace fixture (in-memory store, same as production):

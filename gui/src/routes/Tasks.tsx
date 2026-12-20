@@ -25,6 +25,8 @@ import {
   type BoardCard,
   type OwnerCapabilities,
   type PlanningItem,
+  type PlanningPatch,
+  type PlanningPriority,
 } from '../api/planning'
 import {
   decideIncoming,
@@ -225,6 +227,14 @@ export function TasksPage() {
   const [cancelTarget, setCancelTarget] = useState<BoardCard | null>(null)
   const [pendingMove, setPendingMove] = useState<{ id: string; status: string; label: string } | null>(null)
   const [moveConflict, setMoveConflict] = useState<MoveConflict | null>(null)
+  const [editOpen, setEditOpen] = useState(false)
+  const [editTitle, setEditTitle] = useState('')
+  const [editDescription, setEditDescription] = useState('')
+  const [editDue, setEditDue] = useState('')
+  const [editPriority, setEditPriority] = useState('')
+  const [editPending, setEditPending] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
+  const [editConflict, setEditConflict] = useState<{ server: PlanningItem | null } | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
@@ -259,6 +269,14 @@ export function TasksPage() {
     // Mount-only restore; later URL edits are the owner's explicit choice.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // An edit draft belongs to one record: opening another record discards it
+  // rather than risking a save against the wrong item.
+  useEffect(() => {
+    setEditOpen(false)
+    setEditConflict(null)
+    setEditError(null)
+  }, [selectedId])
 
   const handleAuthFailure = (error: unknown) => {
     if (isPilotAuthFailure(error)) {
@@ -350,6 +368,9 @@ export function TasksPage() {
   }, [execution.data, observedById, planningItems])
 
   const selected = cards.find((card) => card.id === selectedId) ?? null
+  // The full server record behind a selected planning card (the board card is
+  // a projection and does not carry every editable field).
+  const selectedPlan = selected?.source === 'planning' ? planningById.get(selected.id) ?? null : null
   const groups = scope === 'execution' ? EXECUTION_GROUPS : PLANNING_GROUPS
   const planningHasMore = Boolean(planning.hasNextPage)
   const loadedInScope = cards.filter((card) => card.source === scope).length
@@ -474,6 +495,13 @@ export function TasksPage() {
     rememberTasksView({ layout: item })
     setParam('view', item === (isMobile ? 'list' : 'board') ? null : item)
   }
+  const openIncoming = (item: IncomingItem) => {
+    setParam('task', null)
+    setParam('request', item.id)
+    setDecisionDraft(null)
+    setDecisionError(null)
+    setStaleDecision(null)
+  }
 
   const selectCard = (card: BoardCard) => {
     scrollPosition.current = boardRef.current?.scrollTop ?? 0
@@ -522,6 +550,55 @@ export function TasksPage() {
   const applyConflict = async () => {
     if (!moveConflict?.server) return
     await applyMove(moveConflict.id, moveConflict.status, moveConflict.server.version, moveConflict.label)
+  }
+
+  const beginPlanEdit = (item: PlanningItem) => {
+    setEditOpen(true)
+    setEditTitle(item.title)
+    setEditDescription(item.description ?? '')
+    setEditDue(item.due_date ?? '')
+    setEditPriority(item.priority ?? '')
+    setEditError(null)
+    setEditConflict(null)
+  }
+
+  /**
+   * Save the plan details with compare-and-set. A 409 keeps this edit as a
+   * reviewable draft and never retries on its own; the owner must see the
+   * server's version before choosing to reapply.
+   */
+  const savePlanEdit = async (version: number) => {
+    if (!selectedPlan || editPending) return
+    if (!editTitle.trim()) {
+      setEditError('A title is required to save the plan.')
+      return
+    }
+    const patch: PlanningPatch = {
+      title: editTitle.trim(),
+      description: editDescription.trim() || null,
+      due_date: editDue || null,
+      priority: editPriority === '' ? null : (editPriority as PlanningPriority),
+      version,
+    }
+    setEditPending(true)
+    setEditError(null)
+    try {
+      await updatePlanningItem(csrf, selectedPlan.id, patch)
+      setEditOpen(false)
+      setEditConflict(null)
+      void planning.refetch()
+      toast('Plan changes saved. No execution was started.', 'success')
+    } catch (error) {
+      handleAuthFailure(error)
+      if (error instanceof PilotError && error.status === 409) {
+        setEditConflict({ server: conflictRecord(error) })
+        void planning.refetch()
+      } else {
+        setEditError(failureLabel(error))
+      }
+    } finally {
+      setEditPending(false)
+    }
   }
 
   const canDrag = (card: BoardCard) =>
@@ -987,7 +1064,7 @@ export function TasksPage() {
               <div className="sm:col-span-2">
                 <p className="mc-caption mb-2">Scope: owner planning board · saving does not dispatch.</p>
                 <button type="submit" className="mc-btn mc-btn-primary" disabled={busy || !planTitle.trim()}>
-                  Save planning item
+                  Save plan
                 </button>
               </div>
             </form>
@@ -1057,7 +1134,54 @@ export function TasksPage() {
               }
             />
           ) : (
-            <div className="mc-panel mc-table-wrap" tabIndex={0} role="region" aria-label="Incoming requests table">
+            <>
+            {/*
+              Phones get a stacked list: nine table columns cannot fit 412 px,
+              and their min-content width made Chrome shrink the whole page.
+              The table stays the wide-screen layout with the same records.
+            */}
+            <ul
+              data-testid="incoming-list"
+              aria-label="Incoming requests"
+              className="mc-panel divide-y divide-line md:hidden"
+            >
+              {visibleIncoming.map((item) => (
+                <li key={item.id} className="p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm text-text-1">
+                        {item.goal ?? 'No goal reported'}
+                      </p>
+                      <p className="mc-caption mt-1 break-words">
+                        {item.requested_by ?? 'Requester not reported'} ·{' '}
+                        {item.requester_kind ?? 'Requester type not reported'} ·{' '}
+                        {item.source ?? 'Source not reported'}
+                      </p>
+                      <p className="mc-caption break-words">
+                        Task class: {item.work_type ?? 'Not reported'} · Scope:{' '}
+                        {item.scope ?? 'Not reported'}
+                      </p>
+                      <p className="mc-caption">
+                        Submitted: {item.submitted_at ? formatDateTime(item.submitted_at, true) : 'Not reported'}
+                      </p>
+                      <p className="mc-caption">
+                        {decisionSummary(item)} · Status: {item.status}
+                      </p>
+                    </div>
+                    <Badge tone="muted">{item.work_type ?? 'Request'}</Badge>
+                  </div>
+                  <button
+                    type="button"
+                    className="mc-btn mt-2"
+                    aria-label={`Review incoming request ${item.id}`}
+                    onClick={() => openIncoming(item)}
+                  >
+                    Review
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="mc-panel mc-table-wrap hidden md:block" tabIndex={0} role="region" aria-label="Incoming requests table">
               <table data-testid="incoming-table" className="w-full text-left">
                 <caption className="sr-only">Incoming work requests awaiting review</caption>
                 <thead>
@@ -1101,13 +1225,7 @@ export function TasksPage() {
                           type="button"
                           className="mc-btn"
                           aria-label={`Review incoming request ${item.id}`}
-                          onClick={() => {
-                            setParam('task', null)
-                            setParam('request', item.id)
-                            setDecisionDraft(null)
-                            setDecisionError(null)
-                            setStaleDecision(null)
-                          }}
+                          onClick={() => openIncoming(item)}
                         >
                           Review
                         </button>
@@ -1117,6 +1235,7 @@ export function TasksPage() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
           {incoming.data?.next_cursor || incoming.data?.limited ? (
             <p className="mc-caption">Loaded window — additional requests may exist on the server.</p>
@@ -1401,6 +1520,122 @@ export function TasksPage() {
                   ))}
                 </select>
                 <p className="mc-caption mt-1">Keyboard and touch use the same update and failure handling. No execution is started.</p>
+              </div>
+            ) : null}
+
+            {selectedPlan ? (
+              <div className="mt-4 border-t border-line pt-4" data-testid="plan-edit">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="mc-meta">Plan details</div>
+                  {!editOpen ? (
+                    <button
+                      type="button"
+                      className="mc-btn"
+                      data-testid="plan-edit-open"
+                      onClick={() => beginPlanEdit(selectedPlan)}
+                    >
+                      Edit plan
+                    </button>
+                  ) : null}
+                </div>
+                {editOpen ? (
+                  <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="sm:col-span-2">
+                      <label htmlFor="plan-edit-title" className="mc-label mb-1 block">Title</label>
+                      <input
+                        id="plan-edit-title"
+                        className="mc-input"
+                        value={editTitle}
+                        onChange={(event) => setEditTitle(event.target.value)}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="plan-edit-description" className="mc-label mb-1 block">Description</label>
+                      <textarea
+                        id="plan-edit-description"
+                        className="mc-textarea"
+                        value={editDescription}
+                        onChange={(event) => setEditDescription(event.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="plan-edit-due" className="mc-label mb-1 block">Due date</label>
+                      <input
+                        id="plan-edit-due"
+                        type="date"
+                        className="mc-input"
+                        value={editDue}
+                        onChange={(event) => setEditDue(event.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="plan-edit-priority" className="mc-label mb-1 block">Priority</label>
+                      <select
+                        id="plan-edit-priority"
+                        className="mc-select"
+                        value={editPriority}
+                        onChange={(event) => setEditPriority(event.target.value)}
+                      >
+                        <option value="">Not set</option>
+                        <option value="low">low</option>
+                        <option value="medium">medium</option>
+                        <option value="high">high</option>
+                      </select>
+                    </div>
+                    {editConflict ? (
+                      <div className="sm:col-span-2">
+                        <Notice tone="warning">
+                          <span className="min-w-0">
+                            Another editor changed this plan: the server is at version{' '}
+                            {editConflict.server?.version ?? 'an unknown version'}. Your changes
+                            were not applied.
+                          </span>
+                          {editConflict.server ? (
+                            <button
+                              type="button"
+                              className="mc-btn ml-2"
+                              data-testid="plan-edit-reapply"
+                              onClick={() => void savePlanEdit(editConflict.server?.version ?? 0)}
+                            >
+                              Apply my changes to version {editConflict.server.version}
+                            </button>
+                          ) : (
+                            <button type="button" className="mc-btn ml-2" onClick={() => void planning.refetch()}>
+                              Refresh plan
+                            </button>
+                          )}
+                        </Notice>
+                      </div>
+                    ) : null}
+                    {editError ? (
+                      <div className="sm:col-span-2">
+                        <ErrorBlock detail={editError} onRetry={() => setEditError(null)} />
+                      </div>
+                    ) : null}
+                    <div className="flex gap-2 sm:col-span-2">
+                      <button
+                        type="button"
+                        className="mc-btn mc-btn-primary"
+                        data-testid="plan-edit-save"
+                        disabled={editPending}
+                        onClick={() => void savePlanEdit(selectedPlan.version)}
+                      >
+                        {editPending ? 'Saving…' : 'Save plan'}
+                      </button>
+                      <button
+                        type="button"
+                        className="mc-btn"
+                        onClick={() => {
+                          setEditOpen(false)
+                          setEditConflict(null)
+                          setEditError(null)
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
