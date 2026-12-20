@@ -20,7 +20,12 @@ export interface InventoryRow {
 
 export interface InventoryView {
   available: boolean
+  /** Machine reason code; never rendered - show `message` instead. */
   reason: string | null
+  /** Plain-English explanation of the source state. */
+  message?: string | null
+  /** Plain-English next step, or null when available. */
+  fix?: string | null
   version: string | null
   state: string | null
   provenance: string | null
