@@ -43,9 +43,11 @@ def _read_cost(metrics: Mapping[str, object]) -> tuple[bool, int | float | None]
     metered_flag = metrics.get("cost_metered", False)
     if not isinstance(metered_flag, bool):
         raise ValueError("cost_metered must be a bool")  # noqa: TRY004 - API requires ValueError
-    if "cost_usd" not in metrics:
-        return metered_flag, None
-    value = metrics["cost_usd"]
+    value = metrics.get("cost_usd")
+    if value is None:
+        # No price was reported (absent or JSON null): unmetered. A claimed
+        # flag alone can never turn missing cost into a metered zero.
+        return False, None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("cost_usd must be a finite non-negative number")  # noqa: TRY004 - API requires ValueError
     if not math.isfinite(value) or value < 0:

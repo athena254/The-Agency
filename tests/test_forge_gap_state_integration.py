@@ -17,7 +17,7 @@ from typer.testing import CliRunner
 
 from agency.cli.main import app
 from agency.forge.evidence import EvidenceStore
-from agency.forge.external_agent import ExternalAgentReport
+from agency.forge.external_agent import ExternalAgentReport, TokenUsage
 from agency.forge.inspection import InspectionReport
 from agency.forge.integration import propose_integration
 from agency.forge.merge_queue import MergeQueueStore
@@ -246,6 +246,18 @@ def test_traces_carry_duration_and_cost_only_when_reported(tmp_path: Path) -> No
         assert done2.trace.estimated_cost_usd is None
     finally:
         ops2.close()
+
+
+def test_traces_carry_token_usage_only_when_reported() -> None:
+    bare = trace_from_report(SimpleNamespace(phases=()), job_id="j")
+    assert bare.total_tokens is None  # unmetered, never zero
+    assert "token_usage_not_reported" in bare.caveats
+
+    usage = TokenUsage(prompt_tokens=3, completion_tokens=4, cost_usd=0.5)
+    reported = trace_from_report(SimpleNamespace(phases=(), token_usage=usage), job_id="j")
+    assert reported.total_tokens == 7
+    assert reported.estimated_cost_usd == 0.5
+    assert "token_usage_not_reported" not in reported.caveats
 
 
 # ------------------------------------------------------- gap 7: integration gate

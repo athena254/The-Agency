@@ -3,10 +3,13 @@
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -14,12 +17,16 @@ from agency.forge import external_agent as ea
 from agency.forge.collaboration import QualityMeasurement, measure_worker_quality
 from agency.forge.external_agent import (
     ExternalAgentReport,
+    ExternalAgentStore,
+    TokenUsage,
     emit_report_json,
     render_report_json,
     run_external_agent,
     write_report_json,
 )
 from agency.forge.handoff import HandoffEnvelope, make_handoff
+from agency.forge.inspection import InspectionReport
+from agency.forge.security_scan import SecurityReport
 
 
 def _git_repo(tmp_path: Path, extra_files: dict[str, str] | None = None) -> Path:
@@ -712,3 +719,113 @@ Path("calc.py").write_text("def add(a, b):" + chr(10) + "    return a * b" + chr
             reviewer="striker",
             messages=chain,
         )
+
+
+# --------------------------------------------------------------------------- #
+# Worker-seam metering: reported usage only, absent means unmetered
+# --------------------------------------------------------------------------- #
+
+
+def _stored_report(*, token_usage: TokenUsage | None = None) -> ExternalAgentReport:
+    now = datetime.now(UTC)
+    root = "D:/fake/worktree"
+    return ExternalAgentReport(
+        report_id=str(uuid4()),
+        created_at=now,
+        worktree_path=root,
+        branch="blacksmith-test",
+        task="t",
+        inspection=InspectionReport(report_id=str(uuid4()), created_at=now, root=root, gate="PASS"),
+        security=SecurityReport(
+            report_id=str(uuid4()),
+            created_at=now,
+            root=root,
+            gate="PASS",
+            scanned_files=0,
+            skipped_files=0,
+        ),
+        token_usage=token_usage,
+        gate="PASS",
+    )
+
+
+def test_token_usage_totals_only_reported_parts() -> None:
+    usage = TokenUsage(prompt_tokens=3, completion_tokens=4)
+    assert usage.total_tokens == 7
+    assert usage.cost_usd is None  # no price unless the worker reported one
+
+    with pytest.raises(ValueError):
+        TokenUsage(prompt_tokens=-1)
+    with pytest.raises(ValueError):
+        TokenUsage(completion_tokens=-1)
+    with pytest.raises(ValueError):
+        TokenUsage(cost_usd=-0.01)
+
+
+def test_external_agent_store_keeps_absent_usage_null_not_zero(tmp_path: Path) -> None:
+    db = tmp_path / "reports.db"
+    unmetered = _stored_report()
+    metered = _stored_report(token_usage=TokenUsage(prompt_tokens=10, completion_tokens=5))
+    with ExternalAgentStore(db) as store:
+        store.save(unmetered)
+        store.save(metered)
+        assert store.load(unmetered.report_id) == unmetered
+        assert store.load(metered.report_id) == metered
+
+    conn = sqlite3.connect(db)
+    try:
+        rows = dict(
+            conn.execute(
+                "SELECT report_id, total_tokens FROM forge_external_agent_reports"
+            ).fetchall()
+        )
+    finally:
+        conn.close()
+    assert rows[unmetered.report_id] is None  # unmetered, not zero
+    assert rows[metered.report_id] == 15
+
+
+def test_external_agent_store_migrates_legacy_schema_additively(tmp_path: Path) -> None:
+    db = tmp_path / "legacy.db"
+    legacy = _stored_report()
+    conn = sqlite3.connect(db)
+    try:
+        conn.executescript(
+            "CREATE TABLE forge_external_agent_reports ("
+            " report_id TEXT PRIMARY KEY, created_at TEXT NOT NULL,"
+            " gate TEXT NOT NULL, document TEXT NOT NULL);"
+        )
+        conn.execute(
+            "INSERT INTO forge_external_agent_reports"
+            " (report_id, created_at, gate, document) VALUES (?, ?, ?, ?)",
+            (
+                legacy.report_id,
+                legacy.created_at.isoformat(),
+                legacy.gate,
+                legacy.model_dump_json(),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    metered = _stored_report(token_usage=TokenUsage(prompt_tokens=1, completion_tokens=2))
+    with ExternalAgentStore(db) as store:  # migrates the old table in place
+        assert store.load(legacy.report_id) == legacy
+        store.save(metered)
+
+    conn = sqlite3.connect(db)
+    try:
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(forge_external_agent_reports)")
+        }
+        rows = dict(
+            conn.execute(
+                "SELECT report_id, total_tokens FROM forge_external_agent_reports"
+            ).fetchall()
+        )
+    finally:
+        conn.close()
+    assert "total_tokens" in columns
+    assert rows[legacy.report_id] is None
+    assert rows[metered.report_id] == 3
