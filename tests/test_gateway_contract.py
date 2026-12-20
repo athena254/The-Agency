@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -327,3 +328,66 @@ def test_status_is_factual_and_keeps_structured_evidence(store: GatewayStore) ->
     metrics = store.status("req-1")["metrics"]
     assert metrics["repeated_submissions"] == 1
     assert metrics["one_turn_latency_s"] == 1.25
+
+
+def test_late_completion_from_a_superseded_claim_is_fenced(store: GatewayStore) -> None:
+    """A worker that outlives its lease can never overwrite the recovered row."""
+
+    def admit(request_id: str) -> None:
+        store.admit_request(
+            request_id=request_id,
+            fingerprint=f"fp-{request_id}",
+            owner_id="owner-1",
+            platform="local",
+            sender_id="owner-1",
+            conversation_id="local",
+            thread_id="thread-1",
+            destination_id="local",
+        )
+
+    admit("req-late")
+    claimed = store.claim_request("req-late", lease_owner="worker-1", lease_seconds=60)
+    assert claimed is not None and claimed.attempt == 1
+    # Time passes with no renewal: the sweep finalizes the claim as uncertain.
+    with store.transaction() as conn:
+        conn.execute(
+            "UPDATE gateway_requests SET lease_expires_at = ? WHERE request_id = ?",
+            ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), "req-late"),
+        )
+    assert store.recover_expired_lease("req-late") is True
+    recovered = store.get_request("req-late")
+    assert recovered is not None and recovered.state == "uncertain"
+
+    # The worker wakes up and presents the claim it held: refused, never written.
+    assert (
+        store.settle_request(
+            "req-late", state="completed", task_id="task-1", lease_owner="worker-1", attempt=1
+        )
+        is None
+    )
+    late = store.get_request("req-late")
+    assert late is not None
+    assert (late.state, late.task_id) == ("uncertain", None)
+    fenced = [event for event in store.events_since("req-late") if event.kind is EventKind.FENCED]
+    assert len(fenced) == 1
+
+    # No unfenced writer may rewrite the recovered row either.
+    assert (
+        store.update_request("req-late", state="completed", task_id="task-1").state == "uncertain"
+    )
+    assert store.get_request("req-late").task_id is None
+
+    # The owning worker's verdict still lands while its claim is live.
+    admit("req-live")
+    live = store.claim_request("req-live", lease_owner="worker-2", lease_seconds=60)
+    assert live is not None
+    settled = store.settle_request(
+        "req-live",
+        state="completed",
+        task_id="task-2",
+        lease_owner="worker-2",
+        attempt=live.attempt,
+    )
+    assert settled is not None and settled.state == "completed"
+    assert settled.task_id == "task-2"
+    assert settled.lease_owner is None and settled.lease_expires_at is None

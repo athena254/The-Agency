@@ -693,3 +693,56 @@ def test_expired_lease_of_one_organization_is_recovered_without_duplicate_execut
         assert org_b.status().total == 2
     finally:
         org_b.close()
+
+
+def test_late_verdict_after_lease_recovery_is_fenced(tmp_path: Path) -> None:
+    """A worker that outlived its lease never overwrites the recovered row."""
+    db = tmp_path / "late.db"
+    ops = BlacksmithOps(str(db), runner=lambda *_a, **_k: _pass_report())
+    try:
+        job = ops.submit("Late worker", "build", str(tmp_path), scope="docs")
+        claimed = ops._claim_job(job)
+        assert claimed is not None and claimed.state is JobState.DISPATCHED
+        # The worker stalls past its lease: its last heartbeat is far outside
+        # the TTL, so another process reaps the job on reopen.
+        backdated = claimed.model_copy(update={"heartbeat_at": "2020-01-01T00:00:00+00:00"})
+        ops._conn.execute(
+            "UPDATE forge_jobs SET document = ? WHERE job_id = ?",
+            (backdated.model_dump_json(), job.job_id),
+        )
+        ops._conn.commit()
+        reaper = BlacksmithOps(str(db), runner=lambda *_a, **_k: _pass_report())
+        try:
+            recovered = reaper.get(job.job_id)
+            assert recovered.state is JobState.UNCERTAIN
+            # Recovery retires the old lease generation: the dead worker's
+            # tokens can never match the row again.
+            assert recovered.lease_gen == claimed.lease_gen + 1
+        finally:
+            reaper.close()
+
+        # The worker wakes with the tokens it held: the verdict is refused.
+        assert (
+            ops.record_verdict(
+                job.job_id,
+                _pass_report(),
+                lease_gen=claimed.lease_gen,
+                attempt=claimed.attempts,
+                owner=claimed.lease_owner,
+            )
+            is None
+        )
+        # A legacy verdict that omits the tokens is refused by the state guard.
+        assert ops.record_verdict(job.job_id, _pass_report()) is None
+        assert ops.get(job.job_id).state is JobState.UNCERTAIN
+        # The worker's own failure path is compare-and-set fenced as well.
+        assert ops._transition(claimed, JobState.FAILED, "job_failed", "late crash") is None
+        assert ops.get(job.job_id).state is JobState.UNCERTAIN
+
+        # The owning worker's verdict on a live lease still lands.
+        own = ops.submit("Owning worker", "build", str(tmp_path), scope="docs")
+        done = ops.dispatch_next()
+        assert done is not None and done.job_id == own.job_id
+        assert done.state is JobState.AWAITING_HUMAN
+    finally:
+        ops.close()

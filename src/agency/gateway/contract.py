@@ -290,6 +290,8 @@ class EventKind(str, Enum):
     BLOCKED = "blocked"
     UNCERTAIN = "uncertain"
     RELEASE_RECEIPT = "release_receipt"
+    # Same audit name Forge uses for a result refused by a stale lease.
+    FENCED = "result_fenced"
 
 
 @dataclass(frozen=True)
@@ -896,6 +898,15 @@ class GatewayStore:
     def update_request(
         self, request_id: str, *, state: str, task_id: str | None = None
     ) -> RequestRecord:
+        """Move one request, never rewriting a recovered ``uncertain`` row.
+
+        ``uncertain`` is the terminal record of an unknown outcome (a crash
+        recovery, a lost worker): a later writer gets the row back unchanged
+        instead of replacing it. Other rows keep the historical projection
+        behaviour (a completed chat turn can still gain durable Forge work).
+        Workers settling their own claim use :meth:`settle_request`, which
+        fences on the claim tokens.
+        """
         if state not in _REQUEST_STATES:
             raise ValueError("unknown request state")
         request = _require_id(request_id, "request_id")
@@ -908,7 +919,8 @@ class GatewayStore:
             assignments += ", lease_owner = NULL, lease_expires_at = NULL"
         with self._write() as conn:
             cursor = conn.execute(
-                f"UPDATE gateway_requests SET {assignments} WHERE request_id = ?",
+                f"UPDATE gateway_requests SET {assignments} WHERE request_id = ?"
+                " AND state != 'uncertain'",
                 (*params, request),
             )
             if cursor.rowcount:
@@ -918,11 +930,69 @@ class GatewayStore:
                     "UPDATE channel_inbox SET state = ?, updated_at = ? WHERE request_id = ?",
                     (state, now, request),
                 )
-        if cursor.rowcount == 0:
-            raise AuthorizationError("not_found")
         record = self.get_request(request)
-        assert record is not None
+        if record is None:
+            raise AuthorizationError("not_found")
         return record
+
+    def settle_request(
+        self,
+        request_id: str,
+        *,
+        state: str,
+        task_id: str | None = None,
+        lease_owner: str,
+        attempt: int,
+    ) -> RequestRecord | None:
+        """Settle one claimed request with the fencing tokens its worker held.
+
+        ``lease_owner``/``attempt`` are the claim's tokens (``attempt`` is the
+        generation :meth:`claim_request` stamped). The settle is one
+        conditional UPDATE guarded by ``state = 'running'`` and those exact
+        tokens, so a worker that outlived its lease - recovered to a terminal
+        ``uncertain`` row, or superseded by another claim - can never
+        overwrite it. A refused verdict is audited as ``result_fenced`` and
+        writes nothing. Returns the settled record, or ``None`` when fenced.
+        """
+        if state not in _REQUEST_STATES or state == "running":
+            raise ValueError("unknown request state")
+        request = _require_id(request_id, "request_id")
+        owner = _require_id(lease_owner, "lease_owner")
+        if type(attempt) is not int or attempt < 1:
+            raise ValueError("attempt must be a positive int")
+        now = _now()
+        with self._write() as conn:
+            cursor = conn.execute(
+                "UPDATE gateway_requests SET state = ?, task_id = COALESCE(?, task_id),"
+                " lease_owner = NULL, lease_expires_at = NULL, updated_at = ?"
+                " WHERE request_id = ? AND state = 'running'"
+                " AND lease_owner = ? AND attempt = ?",
+                (state, task_id, now, request, owner, attempt),
+            )
+            if cursor.rowcount == 1:
+                conn.execute(
+                    "UPDATE channel_inbox SET state = ?, updated_at = ? WHERE request_id = ?",
+                    (state, now, request),
+                )
+                settled = self.get_request(request)
+                assert settled is not None
+                return settled
+            if (
+                conn.execute(
+                    "SELECT 1 FROM gateway_requests WHERE request_id = ?", (request,)
+                ).fetchone()
+                is not None
+            ):
+                self._insert_event(
+                    conn,
+                    request,
+                    kind=EventKind.FENCED,
+                    text="Late result refused: the claim lease was superseded.",
+                    published=False,
+                    task_id=None,
+                    evidence_ids=(),
+                )
+        return None
 
     def claim_request(
         self,
