@@ -673,6 +673,13 @@ class ButlerService:
         ledger plus Forge's submit-once receipt make a repeated confirm
         return the same job without queueing a second one. Fail closed when
         either gateway is unwired or the draft is unknown to this process.
+
+        Kept deliberately: this is the submission primitive that
+        :meth:`decide_forge_draft` (the HTTP decision surface) delegates to,
+        and the durable replay tests exercise it directly. It performs no
+        revision, digest, thread or expiry validation of its own, so every
+        transport-facing caller must go through :meth:`decide_forge_draft`
+        instead of calling this method.
         """
         if self._forge_gateway is None or self._forge_job_gateway is None:
             raise RuntimeError("forge gateway not configured")
@@ -1093,7 +1100,16 @@ class ButlerService:
         request_id = (
             raw_request_id if isinstance(raw_request_id, str) and raw_request_id.strip() else None
         )
-        if self._forge_gateway is not None and is_bare_affirmation(text):
+        if (
+            # Conversational draft controls are enabled only on channels
+            # with verified bindings: channel_scope is built by the channel
+            # consumer after the route, principal and thread are rechecked.
+            # Every other channel uses the authenticated HTTP draft and
+            # decision surface, so the chat shortcut is retired there.
+            channel_scope is not None
+            and self._forge_gateway is not None
+            and is_bare_affirmation(text)
+        ):
             open_drafts = sorted(rid for (owner, rid) in self._forge_drafts if owner == sender)
             if open_drafts:
                 # Never approve from a bare assent: an exact revision + digest
@@ -1772,6 +1788,12 @@ class ButlerService:
         Drafting, owner approval and release are gateway-surface actions
         (``ButlerGateway``/Forge), not chat-turn work: this turn only returns
         the explicit directive and persists it in the thread (plan §1B row 2).
+
+        Kept as an intent guard, not a draft control: it creates, approves
+        and submits nothing, and it stops a Forge intent from executing as an
+        ordinary task. Channel turns never reach it - inline Forge stays
+        disabled for channel turns (the channel job plan), so they keep the
+        caller's explicit unavailable refusal.
         """
         draft = domain == FORGE_DRAFT_DOMAIN
         response = (

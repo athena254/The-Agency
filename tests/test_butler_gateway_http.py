@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -67,7 +68,7 @@ def wired_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple
         threads.close()
 
 
-def _post(client: TestClient, message: str, request_id: str) -> object:
+def _post(client: TestClient, message: str, request_id: str) -> Any:
     return client.post(
         "/v1/message",
         json={"message": message, "context": {"request_id": request_id}},
@@ -250,7 +251,7 @@ def test_configured_but_missing_forge_parent_fails_closed(
 
 
 @pytest.mark.asyncio
-async def test_draft_persistence_restart_confirm(tmp_path: Path) -> None:
+async def test_draft_persistence_restart_decision_replays(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     forge = ForgeGateway(tmp_path / "forge.db", repo)
@@ -281,7 +282,7 @@ async def test_draft_persistence_restart_confirm(tmp_path: Path) -> None:
             conversation_id="local-owner",
         )
         # The turn performs no Forge work; the gateway surface drafts and the
-        # durable mirror is what a restarted confirm loads.
+        # durable mirror is what a restarted decision loads.
         assert "gateway" in receipt.reply_text.lower()
         draft = gateway.draft_forge_work("req-restart", "build me a weather tool", thread.id)
         decision = next(
@@ -302,13 +303,15 @@ async def test_draft_persistence_restart_confirm(tmp_path: Path) -> None:
             ),
             decision.sequence,
         )
+        revision, digest = decision.sequence, draft.fingerprint()
     finally:
         await svc.stop()
         store.close()
         threads.close()
 
     # Fresh service + fresh store instances over the same files: the
-    # in-memory draft dict is empty, the durable draft row must carry it.
+    # in-memory draft dict is empty, the durable draft row must carry it, and
+    # the replacement decision path (not a direct confirm) must replay.
     threads2 = ThreadStore(threads_db)
     store2 = GatewayStore(gateway_db)
     svc2 = ButlerService(
@@ -321,12 +324,25 @@ async def test_draft_persistence_restart_confirm(tmp_path: Path) -> None:
     binding2 = gateway2.resolve("local", "owner-1", "local")
     try:
         assert svc2._forge_drafts == {}
-        result = svc2.confirm_forge_draft(binding2, "req-restart")
+        result = svc2.decide_forge_draft(
+            binding2,
+            "req-restart",
+            decision="approve",
+            revision=revision,
+            expected_digest=digest,
+        )
         assert result["replayed"] is False
         jobs, _ = forge.list_jobs(None, 10)
         assert len(jobs) == 1
-        replay = svc2.confirm_forge_draft(binding2, "req-restart")
+        replay = svc2.decide_forge_draft(
+            binding2,
+            "req-restart",
+            decision="approve",
+            revision=revision,
+            expected_digest=digest,
+        )
         assert replay["replayed"] is True
+        assert replay["job"]["job_id"] == result["job"]["job_id"]
         jobs, _ = forge.list_jobs(None, 10)
         assert len(jobs) == 1
     finally:
@@ -502,3 +518,56 @@ def test_draft_creation_is_scoped_to_the_requests_organization(two_owner_env: tu
     assert store.events_since(shared_id) == before
     assert client.get(f"/v1/forge/drafts/{shared_id}", headers=headers_a).json() == state
     assert store.load_forge_draft(shared_id, "robin") is None
+
+
+def test_unverified_callers_get_no_forge_draft_control(
+    wired_env: tuple[TestClient, Any, ButlerService, ThreadStore],
+) -> None:
+    """The draft control needs a verified caller: no credential, no state change."""
+    client, app, _service_obj, _threads = wired_env
+    owner = {"Authorization": f"Bearer {OWNER_TOKEN}"}
+    shared_id = "req-no-control"
+    assert _post(client, "build me a weather tool", shared_id).status_code == 200
+    created = client.post(
+        "/v1/forge/drafts",
+        json={"request_id": shared_id, "message": "build me a weather tool"},
+        headers=owner,
+    )
+    assert created.status_code == 202, created.text
+    state = client.get(f"/v1/forge/drafts/{shared_id}", headers=owner).json()
+    store: GatewayStore = app.state.butler_gateway_store
+    before = store.events_since(shared_id)
+    decision = {
+        "decision": "approve",
+        "revision": state["revision"],
+        "expected_digest": state["digest"],
+    }
+    unauthenticated = [
+        ("post", "/v1/forge/drafts", {"request_id": shared_id, "message": "build me a tool"}),
+        ("get", f"/v1/forge/drafts/{shared_id}", None),
+        ("post", f"/v1/forge/drafts/{shared_id}/decision", decision),
+    ]
+    for method, path, body in unauthenticated:
+        # No credential at all: never even reaches the draft surface.
+        missing = getattr(client, method)(path, **({"json": body} if body is not None else {}))
+        assert missing.status_code in (401, 403, 503), (method, path, missing.text)
+        # A wrong bearer is not a verified caller either.
+        forged = getattr(client, method)(
+            path,
+            headers={"Authorization": "Bearer wrong"},
+            **({"json": body} if body is not None else {}),
+        )
+        assert forged.status_code in (401, 403), (method, path, forged.text)
+
+    # Nothing was drafted, approved or submitted, and the owner's draft is
+    # exactly as it was - still decidable by exact revision+digest.
+    assert store.events_since(shared_id) == before
+    assert client.get(f"/v1/forge/drafts/{shared_id}", headers=owner).json() == state
+    rejected = client.post(
+        f"/v1/forge/drafts/{shared_id}/decision",
+        json={**decision, "decision": "reject"},
+        headers=owner,
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["state"] == "rejected"
+    assert rejected.json()["job_id"] is None
