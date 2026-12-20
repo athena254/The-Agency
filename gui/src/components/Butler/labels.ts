@@ -109,6 +109,27 @@ export function viewerDescription(
   return 'The server did not report who can see this thread.'
 }
 
+/** Compact audience phrase for a send/relay destination line. */
+export function audienceLabel(
+  thread: ConversationThread,
+  context: WorkspaceContext | null | undefined,
+): string {
+  const label = visibilityLabel(thread)
+  if (label === 'Private') return 'only you'
+  if (label === 'Workspace') {
+    return `authorized members of ${context?.name ?? 'the selected workspace'}`
+  }
+  if (label === 'Shared') {
+    const names = sharedIds(thread).map(
+      (id) => context?.members.find((member) => member.id === id)?.name ?? id,
+    )
+    return names.length
+      ? names.join(', ')
+      : 'named members (the server did not return their names)'
+  }
+  return 'unknown (the server did not report who can see this thread)'
+}
+
 export interface AuthorInfo {
   label: string
   kind: 'owner' | 'butler' | 'agent' | 'system'

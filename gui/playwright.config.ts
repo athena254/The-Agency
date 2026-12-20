@@ -61,6 +61,12 @@ const isolatedFactory = /factory-flow\.spec\.ts$/
 const REGISTRY_DESKTOP_PORT = FACTORY_MOBILE_PORT + 1
 const REGISTRY_MOBILE_PORT = REGISTRY_DESKTOP_PORT + 1
 const isolatedRegistry = /registry-data\.spec\.ts$/
+// The workspace journeys provision and revoke a machine connection, change
+// workspace membership and seed a channel binding: their own pair keeps that
+// state away from workspaces.spec.ts and channels.spec.ts.
+const WORKSPACE_DESKTOP_PORT = REGISTRY_MOBILE_PORT + 1
+const WORKSPACE_MOBILE_PORT = WORKSPACE_DESKTOP_PORT + 1
+const isolatedWorkspace = /unified-workspace\.spec\.ts$/
 const RUN_ID = `${process.pid}-${Date.now()}`
 const baseURL = (port: number) => `http://127.0.0.1:${port}`
 
@@ -91,8 +97,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
-    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
+    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry, isolatedWorkspace], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
+    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry, isolatedWorkspace], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
     { name: 'governed-desktop', grep: governedJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(GOVERNED_DESKTOP_PORT) } },
     { name: 'governed-mobile', grep: governedJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(GOVERNED_MOBILE_PORT) } },
     { name: 'retry-desktop', grep: retryJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(RETRY_DESKTOP_PORT) } },
@@ -114,6 +120,8 @@ export default defineConfig({
     // empty registry first.
     { name: 'registry-desktop', testMatch: isolatedRegistry, use: { ...devices['Desktop Chrome'], baseURL: baseURL(REGISTRY_DESKTOP_PORT) } },
     { name: 'registry-mobile', testMatch: isolatedRegistry, use: { ...devices['Pixel 7'], baseURL: baseURL(REGISTRY_MOBILE_PORT) } },
+    { name: 'workspace-desktop', testMatch: isolatedWorkspace, use: { ...devices['Desktop Chrome'], baseURL: baseURL(WORKSPACE_DESKTOP_PORT) } },
+    { name: 'workspace-mobile', testMatch: isolatedWorkspace, use: { ...devices['Pixel 7'], baseURL: baseURL(WORKSPACE_MOBILE_PORT) } },
   ],
   webServer: [
     webServer(DESKTOP_PORT, 'desktop'),
@@ -138,5 +146,7 @@ export default defineConfig({
     webServer(FACTORY_MOBILE_PORT, 'factory-mobile'),
     webServer(REGISTRY_DESKTOP_PORT, 'registry-desktop'),
     webServer(REGISTRY_MOBILE_PORT, 'registry-mobile'),
+    webServer(WORKSPACE_DESKTOP_PORT, 'workspace-desktop'),
+    webServer(WORKSPACE_MOBILE_PORT, 'workspace-mobile'),
   ],
 })

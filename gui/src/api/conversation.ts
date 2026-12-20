@@ -112,6 +112,9 @@ export interface ChannelState {
   available: boolean
   verified: boolean
   reason: string
+  /** Server plain-English copy; absent on servers that do not report it. */
+  message?: string
+  fix?: string
 }
 
 export interface ChannelThread {
@@ -135,6 +138,8 @@ export interface ChannelDirectory {
   channels: Record<string, ChannelState> | ChannelState[]
   available: boolean
   reason?: string | null
+  message?: string | null
+  fix?: string | null
 }
 
 export interface ConversationMessage {
@@ -323,7 +328,19 @@ export function fetchChannelThreads(
 const CHANNEL_NAMES: Record<string, string> = {
   browser: 'Browser',
   telegram: 'Telegram (private)',
+  tui: 'TUI',
+  slack: 'Slack',
+  discord: 'Discord',
+  whatsapp: 'WhatsApp',
 }
+
+/**
+ * Channel profiles this workspace may expose. Browser and Telegram are the
+ * verified channels of the channel-binding contract; TUI, Slack, Discord and
+ * WhatsApp stay listed as not exposed until their channel contracts are
+ * implemented and verified.
+ */
+export const PENDING_CHANNEL_PROFILES = ['tui', 'slack', 'discord', 'whatsapp'] as const
 
 export function channelLabel(channel: string | null | undefined): string {
   if (!channel) return 'Unknown channel'
@@ -334,14 +351,23 @@ export function channelStates(directory: ChannelDirectory | null | undefined): C
   const raw = directory?.channels
   if (!raw) return []
   const rows = Array.isArray(raw) ? raw : Object.values(raw)
-  return rows.filter(
-    (row): row is ChannelState =>
-      Boolean(row) &&
-      typeof row.channel === 'string' &&
-      typeof row.available === 'boolean' &&
-      typeof row.verified === 'boolean' &&
-      typeof row.reason === 'string',
-  )
+  return rows
+    .filter(
+      (row): row is ChannelState =>
+        Boolean(row) &&
+        typeof row.channel === 'string' &&
+        typeof row.available === 'boolean' &&
+        typeof row.verified === 'boolean' &&
+        typeof row.reason === 'string',
+    )
+    .map((row) => ({
+      channel: row.channel,
+      available: row.available,
+      verified: row.verified,
+      reason: row.reason,
+      ...(typeof row.message === 'string' && row.message ? { message: row.message } : {}),
+      ...(typeof row.fix === 'string' && row.fix ? { fix: row.fix } : {}),
+    }))
 }
 
 export interface ChannelMessagePage {

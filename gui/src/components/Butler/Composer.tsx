@@ -20,8 +20,8 @@ import {
 } from '../../api/pilot'
 import { PilotError, useAuth } from '../../stores/auth'
 import { draftKey, useButler, type PendingSubmission } from '../../stores/butler'
-import { scopeKey, useScope } from './queries'
-import { humanizedTurnError, visibilityLabel, visibleKind } from './labels'
+import { scopeKey, useScope, useWorkspaceContext } from './queries'
+import { audienceLabel, humanizedTurnError, visibilityLabel, visibleKind } from './labels'
 import { StartCollaboration } from './StartCollaboration'
 
 const SETTLED_TASK_STATES = new Set(['COMPLETED', 'FAILED', 'DENIED', 'CANCELLED', 'UNCERTAIN'])
@@ -63,6 +63,8 @@ export function Composer({
 
   const kind = visibleKind(thread)
   const privacy = visibilityLabel(thread)
+  const workspaceContext = useWorkspaceContext()
+  const audience = audienceLabel(thread, workspaceContext.data)
   // Verified channel-bound threads relay through the channel binding, which
   // accepts exactly {request_id, message}; recipient/reply stay pilot-only.
   const channelBound = Boolean(
@@ -352,7 +354,7 @@ export function Composer({
           <>
             <span aria-hidden="true">·</span>
             <span className="text-amber">
-              Relays to the verified {channelLabel(thread.source_channel)} binding
+              Relays to the verified {channelLabel(thread.source_channel)} binding · audience: {audience}
             </span>
           </>
         ) : null}

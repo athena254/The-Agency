@@ -117,7 +117,9 @@ export function ConversationView({
       {channelBound ? (
         <div className="px-3 pt-2">
           <ChannelNotice
-            channels={channelDirectory.data ? [] : []}
+            // The conversation keeps its own origin line; full channel state
+            // lives in the thread directory diagnostics and Settings.
+            channels={[]}
             reason={channelVerified ? null : 'revoked_or_unverified_channel_binding'}
             thread={effectiveThread}
           />
