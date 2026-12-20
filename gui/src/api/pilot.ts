@@ -187,6 +187,22 @@ export function fetchTask(csrf: string | null, taskId: string, signal?: AbortSig
   return pilotRequest<OwnerTaskView>(`/api/pilot/tasks/${encodeURIComponent(taskId)}`, { csrf, signal })
 }
 
+/**
+ * POST /api/pilot/calculator-tasks - the same bounded integer operation the
+ * Pilot page sends ({request_id, thread_id, expression}). The server validates
+ * the expression with its authoritative parser; the client only pre-checks.
+ */
+export function submitCalculatorTask(
+  csrf: string | null,
+  input: { request_id: string; thread_id: string; expression: string },
+): Promise<OwnerTaskView> {
+  return pilotRequest<OwnerTaskView>('/api/pilot/calculator-tasks', {
+    method: 'POST',
+    body: input,
+    csrf,
+  })
+}
+
 export interface CodingBinding {
   schema_version: string
   owner_id: string

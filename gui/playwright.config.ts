@@ -61,6 +61,11 @@ const isolatedFactory = /factory-flow\.spec\.ts$/
 const REGISTRY_DESKTOP_PORT = FACTORY_MOBILE_PORT + 1
 const REGISTRY_MOBILE_PORT = REGISTRY_DESKTOP_PORT + 1
 const isolatedRegistry = /registry-data\.spec\.ts$/
+// The Pilot-parity journeys submit real owner tasks and calculations, so they
+// own their server pair (and its five-request owner quota) like the others.
+const PILOT_DESKTOP_PORT = REGISTRY_MOBILE_PORT + 1
+const PILOT_MOBILE_PORT = PILOT_DESKTOP_PORT + 1
+const isolatedPilot = /unified-pilot\.spec\.ts$/
 const RUN_ID = `${process.pid}-${Date.now()}`
 const baseURL = (port: number) => `http://127.0.0.1:${port}`
 
@@ -91,8 +96,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
-    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
+    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry, isolatedPilot], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
+    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry, isolatedPilot], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
     { name: 'governed-desktop', grep: governedJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(GOVERNED_DESKTOP_PORT) } },
     { name: 'governed-mobile', grep: governedJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(GOVERNED_MOBILE_PORT) } },
     { name: 'retry-desktop', grep: retryJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(RETRY_DESKTOP_PORT) } },
@@ -114,6 +119,8 @@ export default defineConfig({
     // empty registry first.
     { name: 'registry-desktop', testMatch: isolatedRegistry, use: { ...devices['Desktop Chrome'], baseURL: baseURL(REGISTRY_DESKTOP_PORT) } },
     { name: 'registry-mobile', testMatch: isolatedRegistry, use: { ...devices['Pixel 7'], baseURL: baseURL(REGISTRY_MOBILE_PORT) } },
+    { name: 'pilot-desktop', testMatch: isolatedPilot, use: { ...devices['Desktop Chrome'], baseURL: baseURL(PILOT_DESKTOP_PORT) } },
+    { name: 'pilot-mobile', testMatch: isolatedPilot, use: { ...devices['Pixel 7'], baseURL: baseURL(PILOT_MOBILE_PORT) } },
   ],
   webServer: [
     webServer(DESKTOP_PORT, 'desktop'),
@@ -138,5 +145,7 @@ export default defineConfig({
     webServer(FACTORY_MOBILE_PORT, 'factory-mobile'),
     webServer(REGISTRY_DESKTOP_PORT, 'registry-desktop'),
     webServer(REGISTRY_MOBILE_PORT, 'registry-mobile'),
+    webServer(PILOT_DESKTOP_PORT, 'pilot-desktop'),
+    webServer(PILOT_MOBILE_PORT, 'pilot-mobile'),
   ],
 })

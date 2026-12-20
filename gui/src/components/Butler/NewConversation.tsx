@@ -8,15 +8,30 @@ import {
   canShareThread,
   createConversation,
   newRequestId,
+  submitTurn,
   type AgentCandidate,
   workspaceErrorReason,
 } from '../../api/conversation'
 import { useCsrf } from '../../api/pilot'
 import { useAuth } from '../../stores/auth'
-import { useButler } from '../../stores/butler'
+import { draftKey, useButler } from '../../stores/butler'
 import { scopeKey, useAgentDirectory, useScope, useWorkspaceContext } from './queries'
 
 type Kind = 'butler' | 'direct' | 'group'
+
+/** One-line excerpt for a thread title: no control characters, bounded. */
+function safeThreadTitle(message: string): string {
+  const clean = [...message]
+    .map((char) => {
+      const code = char.charCodeAt(0)
+      return code < 32 || code === 127 ? ' ' : char
+    })
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!clean) return ''
+  return clean.length > 80 ? `${clean.slice(0, 77)}…` : clean
+}
 
 export function NewConversation({
   compact,
@@ -37,6 +52,11 @@ export function NewConversation({
   const scope = useScope()
   const queryClient = useQueryClient()
   const requestId = useRef(newRequestId())
+  // Separate stable IDs per intent: the thread and its first message are two
+  // writes. A retry of the message never creates a second thread.
+  const taskRequestId = useRef(newRequestId())
+  const taskIntent = useRef('')
+  const createdThreadId = useRef<string | null>(null)
   const canShare = canShareThread(contextQuery.data)
 
   const [visibility, setVisibility] = useState<'private' | 'workspace' | 'members'>('private')
@@ -45,11 +65,14 @@ export function NewConversation({
   const [title, setTitle] = useState(
     directTarget?.agentName ? `Conversation with ${directTarget.agentName}` : '',
   )
+  const [firstMessage, setFirstMessage] = useState('')
   const [directId, setDirectId] = useState(directTarget?.agentId ?? '')
   const [groupIds, setGroupIds] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [replayed, setReplayed] = useState(false)
+  // The thread exists but its first message was not admitted: one safe action.
+  const [partial, setPartial] = useState<{ threadId: string; message: string } | null>(null)
 
   const agents = agentsQuery.data?.agents ?? []
   const eligible = agents.filter((agent) => agent.canMessage)
@@ -72,24 +95,53 @@ export function NewConversation({
     onBusyChange?.(true)
     setError(null)
     setReplayed(false)
+    const message = firstMessage.trim()
     const name =
       title.trim() ||
-      (kind === 'direct'
-        ? `Conversation with ${chosen[0]?.name ?? 'agent'}`
-        : 'Butler conversation')
+      (kind === 'butler'
+        ? safeThreadTitle(message) || 'Butler conversation'
+        : kind === 'direct'
+          ? `Conversation with ${chosen[0]?.name ?? 'agent'}`
+          : 'Butler conversation')
     try {
-      const result = await createConversation(csrf, {
-        request_id: requestId.current,
-        title: name,
-        kind,
-        participant_agent_ids: kind === 'butler' ? undefined : chosen.map((agent) => agent.id),
-        visibility,
-        shared_with_principal_ids: visibility === 'members' ? memberIds : undefined,
-        workspace_id: visibility === 'private' ? undefined : (scope.workspaceId ?? undefined),
-      })
-      setReplayed(result.request.replayed)
-      await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'threads') })
-      onCreated(result.thread.id)
+      let threadId = createdThreadId.current
+      if (!threadId) {
+        const result = await createConversation(csrf, {
+          request_id: requestId.current,
+          title: name,
+          kind,
+          participant_agent_ids: kind === 'butler' ? undefined : chosen.map((agent) => agent.id),
+          visibility,
+          shared_with_principal_ids: visibility === 'members' ? memberIds : undefined,
+          workspace_id: visibility === 'private' ? undefined : (scope.workspaceId ?? undefined),
+        })
+        setReplayed(result.request.replayed)
+        createdThreadId.current = result.thread.id
+        threadId = result.thread.id
+        await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'threads') })
+      }
+      if (kind === 'butler' && message) {
+        // A changed message is a new intent; an unchanged one keeps its ID so
+        // a retry can never create a second durable task.
+        if (taskIntent.current !== message) {
+          taskIntent.current = message
+          taskRequestId.current = newRequestId()
+        }
+        try {
+          await submitTurn(csrf, {
+            request_id: taskRequestId.current,
+            thread_id: threadId,
+            message,
+          })
+        } catch (err) {
+          setPartial({ threadId, message })
+          setError(
+            `The conversation was created, but its first message was not admitted: ${availabilityReason(err)}`,
+          )
+          return
+        }
+      }
+      onCreated(threadId)
     } catch (err) {
       setError(
         `${kind === 'butler' ? 'Could not create the conversation' : 'Conversation with participants is unavailable'}: ${availabilityReason(err)}`,
@@ -98,6 +150,16 @@ export function NewConversation({
       setBusy(false)
       onBusyChange?.(false)
     }
+  }
+
+  const openPartial = () => {
+    if (!partial) return
+    // Keep the message as a draft and open the thread that already exists:
+    // the one safe recovery, with no automatic second submission.
+    useButler
+      .getState()
+      .setDraft(draftKey(scope.session, scope.workspace, partial.threadId), { text: partial.message })
+    onCreated(partial.threadId)
   }
 
   const toggleGroup = (agent: AgentCandidate) => {
@@ -261,7 +323,30 @@ export function NewConversation({
             onChange={(event) => setTitle(event.target.value)}
           />
         </div>
-      ) : null}
+      ) : (
+        <div>
+          <label className="mc-label mb-1 block" htmlFor={compact ? 'butler-first-message' : 'page-first-message'}>
+            First message (optional)
+          </label>
+          <textarea
+            id={compact ? 'butler-first-message' : 'page-first-message'}
+            data-testid="new-conversation-first-message"
+            className="mc-textarea"
+            rows={2}
+            maxLength={8000}
+            value={firstMessage}
+            placeholder="Ask Butler something; the conversation is titled from it"
+            onChange={(event) => {
+              setFirstMessage(event.target.value)
+              setPartial(null)
+            }}
+          />
+          <p className="mc-caption mt-1">
+            The conversation is created first, then this message is sent as a separate task.
+            If only the message fails, the conversation is kept.
+          </p>
+        </div>
+      )}
 
       <div className="border border-line px-3 py-2 text-xs text-text-2">
         <div className="mc-label mb-1">Before creating</div>
@@ -292,6 +377,11 @@ export function NewConversation({
         <div className="mc-notice mc-notice-warning" role="alert">
           <AlertTriangle size={14} className="mt-0.5 flex-none" aria-hidden="true" />
           <span>{error}</span>
+          {partial ? (
+            <button type="button" className="mc-btn ml-auto flex-none" onClick={openPartial}>
+              Open conversation
+            </button>
+          ) : null}
         </div>
       ) : null}
       {replayed ? (

@@ -192,6 +192,7 @@ export function ConversationView({
               testId={`${prefix}-transcript`}
             />
             <Composer
+              key={`${prefix}-${effectiveThread.id}-channel`}
               thread={effectiveThread}
               participants={participants}
               agents={agents}
@@ -239,6 +240,7 @@ export function ConversationView({
                 testId={`${prefix}-transcript`}
               />
               <Composer
+                key={`${prefix}-${thread.id}`}
                 thread={thread}
                 participants={participants}
                 agents={agents}
