@@ -24,11 +24,15 @@ here survives between runs.
 Resource IDs are server-minted UUIDs; tests read them from the API response and
 must match on the exact ID. Only workspace and human IDs are stable literals.
 
+The external-agent intake store is pinned to `AGENCY_E2E_DATA_DIR`
+(`agent-intake.db`) by `e2e_app.py`, so connections minted through Settings are
+disposable and never touch the checkout's `data/agent_intake.sqlite3`.
+
 ## Seed endpoints (owner-token authorized unless stated)
 
 | Endpoint | Seeds | Returns |
 |---|---|---|
-| `POST /api/e2e/seed-workspace-channel` | Real pilot thread "E2E channel thread", verified browser channel `e2e-browser-account`, binding shared thread `e2e-shared-thread`, workspace thread resource. | `thread_id`, `shared_thread_id`, `channel_id` |
+| `POST /api/e2e/seed-workspace-channel` | Real pilot thread "E2E channel thread", verified browser channel `e2e-browser-account`, binding shared thread `e2e-shared-thread`, workspace thread resource. `?variant=<slug>` seeds a second independent binding ("E2E channel thread <slug>", shared `e2e-shared-thread-<slug>`) for cross-channel privacy journeys. | `thread_id`, `shared_thread_id`, `channel_id` |
 | `POST /api/e2e/admit-owner-task` | One admitted owner task (no execution) for the pre-dispatch state. | `task_id`, `state` |
 | `POST /api/e2e/seed-repository-map` | One deterministic Repository Map snapshot for a job/attempt/view. | `snapshot_id`, node/edge counts |
 | `POST /api/e2e/seed-ide-session` | One real IDE session (git worktree), one changed file `app.py` and bounded output events (ANSI/OSC text, status, optional `output_events` filler). | `session_id`, `workspace_id`, `generation`, `file`, `events` |

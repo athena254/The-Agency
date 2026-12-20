@@ -37,12 +37,12 @@ export function ChannelNotice({
             channel.available && channel.verified ? (
               <span key={channel.channel} className="flex items-center gap-1 text-xs">
                 <ShieldCheck size={13} aria-hidden="true" />
-                {channelLabel(channel.channel)} · Verified
+                {channelLabel(channel.channel)} · Verified · can read history and relay
               </span>
             ) : (
               <span key={channel.channel} className="flex items-center gap-1 text-xs">
                 <AlertTriangle size={13} aria-hidden="true" />
-                {channelLabel(channel.channel)} · Unverified: {reasonText(channel.reason)}
+                {channelLabel(channel.channel)} · Unverified: {channel.message ?? reasonText(channel.reason)} · no relay
               </span>
             ),
           )}
@@ -57,7 +57,9 @@ export function ChannelNotice({
       {threadChannel ? (
         <span className="mc-caption">
           Source: {channelLabel(threadChannel)} ·{' '}
-          {threadBinding === 'verified' ? 'Verified binding' : 'Unverified binding'}
+          {threadBinding === 'verified'
+            ? 'Verified binding · history and relay permitted'
+            : 'Unverified binding · no history, no relay'}
         </span>
       ) : null}
       {!compact && unverified.length ? (

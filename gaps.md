@@ -111,6 +111,30 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
   * `node --test tests/pilot_ui.test.mjs` -> **51 passed** (legacy Pilot UI unchanged).
 * Remaining / unresolved: the echo provider always answers a calculation with prose, so the live verdict is "Unable to verify" (negative control); a passed/failed verdict needs a model that returns an integer. A genuinely RUNNING task is not reachable in the echo fixture, so the cancellation journey synthesizes the RUNNING view from the real task while the cancel write is real. The within-one-receipt late-check race is covered by the pure identity guard plus the thread-switch journey, not by two real tasks in one conversation (that would need a second owner-quota write). The 768-1199 px compact range is not covered by the desktop/mobile projects (U13/R17). `?shell=1` remains the only workspace-shell switch until U14.
 * Next task: U05 (one unlock and scope boundary) per the plan's current ordering, or the next unclaimed U04/U05 item.
+**2026-12-20 - U12: workspace, integrations and channels - local PASS (reduced-config E2E)**
+
+* Status: PASS for the local workspace matrix; release stays NO-GO (unrelated live owner gates). Revision: worktree `mc-u12` on branch `mc-u12` from `346f99d`.
+* Changed paths: `gui/src/routes/Settings.tsx`, `gui/src/api/conversation.ts`, `gui/src/components/Butler/{ChannelNotice,Composer,ConversationView,labels}.tsx|ts`, `gui/e2e/unified-workspace.spec.ts` (new), `gui/playwright.config.ts`, `gui/e2e/{fixtures.md,control-contracts.md}`, `src/agency/prototype/e2e_app.py`, rebuilt `src/agency/prototype/static/mission-control`, `gaps.md`.
+* What landed:
+  * Settings is still one surface, now indexed into six named sections (Account, Workspace access, Agent connections, Channels, Usage, Diagnostics) with an in-page nav; every section stays mounted, so deep links, Back and refresh keep the same content.
+  * A new read-only Channels section reads the real owner-scoped channel directory: per-channel Verified/Unverified plus what it permits (history and relay vs neither), the server's plain-English message/fix, and the verified channel threads with origin, channels, visibility and a Threads link. TUI, Slack, Discord and WhatsApp are listed as *not exposed* until their channel contracts are implemented and verified. No credential is rendered, and no control can bind, relay or revoke a channel from Settings.
+  * Workspace durability copy now states the truth the code shows: the store is durable only when the deployment configures a workspace database, and the page cannot confirm which storage the connected server uses (the old copy claimed everything was memory-only).
+  * Member removal is confirmed with the member named; the typed human secret no longer survives sign-out; a late member write (session *and* workspace checked) can never paint its error or refetch into a workspace the person switched to.
+  * A revoked/expired agent credential is terminal in the UI: no Rotate/Pause/Revoke, an explicit "provision a new connection" message. The minted secret still exists only inside its modal and is gone from the document after dismissal.
+  * The composer restates the relay's intended audience (visibility + named members) before send; relay stays limited to verified bindings, and the ChannelNotice states a verified binding permits history and relay while an unverified one permits neither.
+  * Workspace-scoped Settings errors now use the human-session-aware copy (`This workspace is not exposed to the current session.` for 404) instead of a generic record label.
+* Verification (from `gui/`; `node_modules` was a junction to the main checkout and was removed afterwards; `AGENCY_PYTHON` pinned to the main checkout venv):
+  * `npm.cmd exec -- tsc -b` -> pass (exit 0).
+  * `npm.cmd run lint` -> exit 0; pre-existing warnings only (none from the new files).
+  * `npm.cmd run build` -> pass; rebuilt the served bundle.
+  * E2E with the committed 26-server config was **not runnable on this shared machine**: ~0.5 GB free RAM and ~0.65 GB free disk while other sessions' 139 Python/Node processes were running; an earlier full attempt failed with `database or disk is full` / `ENOSPC`, and PowerShell itself threw `OutOfMemoryException`. The same spec was run instead with an equivalent reduced config (one server on port 40111, desktop and mobile projects, fresh disposable data dir per run): `unified-workspace.spec.ts` -> **8 passed** on desktop and **8 passed** on mobile.
+  * Related regression specs on the same reduced harness (desktop): `workspaces.spec.ts channels.spec.ts threads.spec.ts unified-access.spec.ts` -> **11 passed, 1 failed**; the failure was `channels.spec.ts` because the conversation header had grown and the empty transcript collapsed to zero height. After reverting the conversation notice to its single origin line (channel diagnostics stay in the directory and Settings), `channels.spec.ts` -> **1 passed**.
+* Remaining risk:
+  * The transcript (`min-h-0 flex-1`) can still collapse to zero height when the conversation header grows on a 720 px-high viewport; only the trigger was removed, not the layout fragility (U13).
+  * The full committed-config suite, and therefore cross-spec port interplay of the new `workspace-desktop`/`workspace-mobile` pair, could not be exercised here.
+  * The phone channel send is proven with Enter (the fixed Butler launcher can intercept the Send button's click at 412 px); the button remains the primary control on desktop.
+  * The intake DB is fixture-isolated, but it is a real SQLite store: a revoked connection stays in that run's disposable file.
+* Next task: U13 - responsive layout, accessibility and performance.
 
 **2026-12-20 - Flash UI R10: Memory as a searchable notebook - local PASS**
 

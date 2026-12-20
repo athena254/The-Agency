@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, Plus } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -37,10 +37,14 @@ import {
   signOutHuman,
   workspaceErrorReason,
   workspaceResourceHref,
+  type WorkspaceMember,
   type WorkspaceResource,
+  PENDING_CHANNEL_PROFILES,
+  channelLabel,
+  channelStates,
 } from '../api/conversation'
 import { useAuth } from '../stores/auth'
-import { scopeKey, useScope } from '../components/Butler/queries'
+import { scopeKey, useChannelDirectory, useScope } from '../components/Butler/queries'
 import { UnlockPanel } from './Locked'
 import { formatDateTime } from '../lib/format'
 import {
@@ -68,6 +72,39 @@ import {
 */
 
 const REPO_GUIDANCE = 'https://github.com/athena254/The-Agency/blob/main/README.md'
+
+/*
+  One Settings inspector, six named sections. The index never hides a panel:
+  every section stays on the page so a deep link, Back and a mid-page refresh
+  keep the same content, and a section that cannot load says why in place.
+*/
+const SETTINGS_SECTIONS = [
+  { id: 'settings-account', label: 'Account' },
+  { id: 'settings-workspace-access', label: 'Workspace access' },
+  { id: 'settings-agent-connections', label: 'Agent connections' },
+  { id: 'settings-channels', label: 'Channels' },
+  { id: 'settings-usage', label: 'Usage' },
+  { id: 'settings-diagnostics', label: 'Diagnostics' },
+] as const
+
+function SettingsSection({
+  id,
+  title,
+  children,
+}: {
+  id: (typeof SETTINGS_SECTIONS)[number]['id']
+  title: string
+  children: ReactNode
+}) {
+  return (
+    <section id={id} aria-labelledby={`${id}-title`} className="scroll-mt-24 space-y-4">
+      <h2 id={`${id}-title`} className="mc-section-title border-b border-line pb-1">
+        {title}
+      </h2>
+      {children}
+    </section>
+  )
+}
 
 interface SubsystemRow {
   label: string
@@ -223,6 +260,7 @@ export function SettingsPage() {
   const [memberRole, setMemberRole] = useState('Operator')
   const [memberBusy, setMemberBusy] = useState(false)
   const [memberError, setMemberError] = useState<string | null>(null)
+  const [memberTarget, setMemberTarget] = useState<WorkspaceMember | null>(null)
   const [selectedResource, setSelectedResource] = useState<WorkspaceResource | null>(null)
   const dismissRef = useRef<HTMLButtonElement>(null)
   const secretDialogRef = useRef<HTMLDivElement>(null)
@@ -254,10 +292,19 @@ export function SettingsPage() {
     setConnectionWorkspaceDraft(null)
     setMemberDraft('')
     setMemberError(null)
+    setMemberTarget(null)
   }, [scope.session, scope.workspace])
 
   /** True while the session captured before an await is still the live one. */
   const stillCurrent = (session: string) => useAuth.getState().sessionId === session
+  /**
+   * True while both the session and the workspace captured before an await
+   * are still live. A write started in workspace A must never paint its
+   * result or error into workspace B after a switch.
+   */
+  const stillCurrentScope = (session: string, workspaceAtStart: string) =>
+    useAuth.getState().sessionId === session &&
+    (useAuth.getState().workspaceId ?? '') === workspaceAtStart
 
   // Workspace context rides the human cookie session (conversation.ts), not
   // the owner bearer: agent-connections CRUD below stays on the owner token.
@@ -292,6 +339,9 @@ export function SettingsPage() {
     queryFn: () => fetchAgentConnections(csrf),
     enabled: Boolean(ownerToken && csrf),
   })
+  // Verified channel state is owner-scoped and read-only here: identities and
+  // bindings are provisioned by trusted server code, never by this page.
+  const channelDirectory = useChannelDirectory(csrf, ownerToken)
 
   const health = useQuery({
     queryKey: scopeKey(scope, 'health'),
@@ -444,6 +494,8 @@ export function SettingsPage() {
   }))
 
   const subsystemRows = SUBSYSTEMS.map((row) => ({ row, result: statusFor(row) }))
+  const channelStateRows = channelStates(channelDirectory.data)
+  const channelThreads = channelDirectory.data?.threads ?? []
   const countFor = (status: CapabilityStatus) =>
     subsystemRows.filter(({ result }) => result.status === status).length
   const summaryChips = (
@@ -464,7 +516,16 @@ export function SettingsPage() {
     if (context.isPending || context.error || !context.data) return false
     return hasConnectionAction(context.data, action)
   }
+  const connectionState = (row: AgentConnection) => row.credential_status.toLowerCase()
+  /**
+   * A revoked (or expired) credential is terminal: the server refuses every
+   * change, so the row offers no action and says what to do instead. State is
+   * checked before authority, never after.
+   */
+  const connectionTerminal = (row: AgentConnection) =>
+    ['revoked', 'expired', 'disabled'].includes(connectionState(row))
   const rowCan = (row: AgentConnection, action: string) =>
+    !connectionTerminal(row) &&
     can(action) &&
     (row.available_actions.length === 0 ||
       row.available_actions.some(
@@ -482,7 +543,7 @@ export function SettingsPage() {
               false,
               isWorkspaceAuthFailure(context.error)
                 ? 'No human workspace session is active. Sign in to workspaces to continue.'
-                : failureLabel(context.error),
+                : workspaceErrorReason(context.error),
             )
         : can('manage_agent_connections')
           ? { status: 'Available', reason: 'The server reports workspace management actions.' }
@@ -585,6 +646,9 @@ export function SettingsPage() {
       setWorkspaceId(null)
       setWorkspaceDraft(null)
       setSelectedResource(null)
+      // The typed secret never outlives the session it was entered for.
+      setSecretDraft('')
+      setHumanDraft('')
       setHumanBusy(false)
       dropWorkspaceQueries()
       setParams((previous) => {
@@ -599,33 +663,36 @@ export function SettingsPage() {
     event.preventDefault()
     if (memberBusy || !memberDraft.trim() || !workspace) return
     const session = useAuth.getState().sessionId
+    const workspaceAtStart = workspace
     setMemberBusy(true)
     setMemberError(null)
     try {
-      await addWorkspaceMember(workspace, memberDraft.trim(), memberRole)
-      if (!stillCurrent(session)) return
+      await addWorkspaceMember(workspaceAtStart, memberDraft.trim(), memberRole)
+      if (!stillCurrentScope(session, workspaceAtStart)) return
       setMemberDraft('')
       void context.refetch()
       void membersQuery.refetch()
     } catch (error) {
-      if (stillCurrent(session)) setMemberError(workspaceErrorReason(error))
+      if (stillCurrentScope(session, workspaceAtStart)) setMemberError(workspaceErrorReason(error))
     } finally {
       setMemberBusy(false)
     }
   }
 
-  const submitRemoveMember = async (memberHumanId: string) => {
+  const submitRemoveMember = async (member: WorkspaceMember) => {
     if (memberBusy || !workspace) return
     const session = useAuth.getState().sessionId
+    const workspaceAtStart = workspace
     setMemberBusy(true)
     setMemberError(null)
     try {
-      await removeWorkspaceMember(workspace, memberHumanId)
-      if (!stillCurrent(session)) return
+      await removeWorkspaceMember(workspaceAtStart, member.id)
+      if (!stillCurrentScope(session, workspaceAtStart)) return
+      setMemberTarget(null)
       void context.refetch()
       void membersQuery.refetch()
     } catch (error) {
-      if (stillCurrent(session)) setMemberError(workspaceErrorReason(error))
+      if (stillCurrentScope(session, workspaceAtStart)) setMemberError(workspaceErrorReason(error))
     } finally {
       setMemberBusy(false)
     }
@@ -799,25 +866,21 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Settings" detail="Owner connection, authorized integration health and capability availability." />
+      <PageHeader title="Settings" detail="Account, workspace access, agent connections, channels, usage and diagnostics in one place." />
 
-      <nav aria-label="Settings sections" className="mc-panel px-5 py-3">
-        <ul className="flex flex-wrap gap-x-4 gap-y-2">
-          {[
-            { id: 'settings-group-connection', label: 'Connection' },
-            { id: 'settings-group-workspace', label: 'Workspace' },
-            { id: 'settings-group-integrations', label: 'Integrations' },
-            { id: 'settings-group-diagnostics', label: 'Advanced diagnostics' },
-          ].map((group) => (
-            <li key={group.id}>
-              <a className="mc-link text-xs" href={`#${group.id}`}>{group.label}</a>
+      <nav aria-label="Settings sections" className="mc-panel px-3 py-2">
+        <ul className="flex flex-wrap gap-2">
+          {SETTINGS_SECTIONS.map((section) => (
+            <li key={section.id}>
+              <a className="mc-btn" href={`#${section.id}`}>
+                {section.label}
+              </a>
             </li>
           ))}
         </ul>
       </nav>
 
-      <h2 id="settings-group-connection" className="mc-section-title scroll-mt-4 pt-2">Connection</h2>
-
+      <SettingsSection id="settings-account" title="Account">
       <Panel variant="section">
         <h3 className="mc-section-title mb-3">Owner connection</h3>
         <p className="mb-3 text-xs leading-relaxed text-text-3">
@@ -856,9 +919,9 @@ export function SettingsPage() {
           <div className="mt-2"><Notice tone="warning">{authNotice}</Notice></div>
         ) : null}
       </Panel>
+      </SettingsSection>
 
-      <h2 id="settings-group-workspace" className="mc-section-title scroll-mt-4 pt-2">Workspace</h2>
-
+      <SettingsSection id="settings-workspace-access" title="Workspace access">
       <section className="mc-panel px-5 py-4" aria-label="Human workspace sign-in" id="human-workspace-signin">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="mc-section-title">Human workspace sign-in</h3>
@@ -868,29 +931,23 @@ export function SettingsPage() {
         </div>
         <p className="mb-3 text-xs leading-relaxed text-text-3">
           Human workspaces use their own cookie session, separate from the owner token above. The
-          secret is sent once at sign-in and is never stored in this page. Workspace sessions,
-          members and shares are held in memory by the server today and do not survive a server
-          restart.
+          secret is sent once at sign-in and is never stored in this page. Whether sessions,
+          members and shares survive a restart depends on this deployment: a server configured
+          with a workspace database keeps them, an in-memory server does not. This page cannot
+          confirm which storage the connected server uses.
         </p>
         {humanId ? (
-          <>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm text-text-1">Signed in as {humanId}</span>
-              <button
-                type="button"
-                className="mc-btn mc-btn-danger min-h-11"
-                disabled={humanBusy}
-                onClick={() => void submitHumanSignOut()}
-              >
-                Sign out of workspaces
-              </button>
-            </div>
-            <p className="mc-caption mt-2">
-              Signing out clears the workspace session cookie, the selected workspace and
-              workspace-scoped results, selections, previews and drafts in this tab. Your owner
-              token stays set. Use “Lock all” above to clear every authority.
-            </p>
-          </>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-text-1">Signed in as {humanId}</span>
+            <button
+              type="button"
+              className="mc-btn mc-btn-danger min-h-11"
+              disabled={humanBusy}
+              onClick={() => void submitHumanSignOut()}
+            >
+              Sign out of workspaces
+            </button>
+          </div>
         ) : (
           <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void submitHumanSignIn(event)}>
             <div className="min-w-[10rem] flex-1">
@@ -951,7 +1008,7 @@ export function SettingsPage() {
           </div>
           <button type="submit" className="mc-btn">Use workspace</button>
         </form>
-        <p className="mc-caption">The selected workspace is kept in the URL and used by Tasks → Incoming and agent connections. Sessions, members, shares and channel bindings are kept in memory by the server today and do not survive a server restart.</p>
+        <p className="mc-caption">The selected workspace is kept in the URL and used by Tasks → Incoming and agent connections. Workspace sessions, members, shares and channel bindings survive a restart only when this deployment runs with a workspace database; otherwise they are held in memory. This page cannot confirm which storage the connected server uses.</p>
         {!humanId ? (
           <div className="mt-3">
             <Notice tone="info">
@@ -973,7 +1030,7 @@ export function SettingsPage() {
               </Notice>
             </div>
           ) : (
-            <div className="mt-3"><ErrorBlock detail={failureLabel(context.error)} onRetry={() => void context.refetch()} /></div>
+            <div className="mt-3"><ErrorBlock detail={workspaceErrorReason(context.error)} onRetry={() => void context.refetch()} /></div>
           )
         ) : (
           <div className="mt-3 space-y-3">
@@ -1014,7 +1071,7 @@ export function SettingsPage() {
                               className="mc-btn min-h-11"
                               disabled={memberBusy}
                               aria-label={`Remove member ${member.name}`}
-                              onClick={() => void submitRemoveMember(member.id)}
+                              onClick={() => setMemberTarget(member)}
                             >
                               Remove
                             </button>
@@ -1083,7 +1140,7 @@ export function SettingsPage() {
                 isWorkspaceAuthFailure(sharesQuery.error) ? (
                   <Notice tone="warning">Your human workspace session is no longer active. <a className="mc-link" href="#human-workspace-signin">Sign in to workspaces</a> to continue.</Notice>
                 ) : (
-                  <ErrorBlock detail={failureLabel(sharesQuery.error)} onRetry={() => void sharesQuery.refetch()} />
+                  <ErrorBlock detail={workspaceErrorReason(sharesQuery.error)} onRetry={() => void sharesQuery.refetch()} />
                 )
               ) : !(sharesQuery.data ?? []).length ? (
                 <p className="mc-caption">No shares are recorded for this workspace.</p>
@@ -1124,7 +1181,7 @@ export function SettingsPage() {
                 isWorkspaceAuthFailure(resourcesQuery.error) ? (
                   <Notice tone="warning">Your human workspace session is no longer active. <a className="mc-link" href="#human-workspace-signin">Sign in to workspaces</a> to continue.</Notice>
                 ) : (
-                  <ErrorBlock detail={failureLabel(resourcesQuery.error)} onRetry={() => void resourcesQuery.refetch()} />
+                  <ErrorBlock detail={workspaceErrorReason(resourcesQuery.error)} onRetry={() => void resourcesQuery.refetch()} />
                 )
               ) : !(resourcesQuery.data ?? []).length ? (
                 <p className="mc-caption">No resources are visible to this session in this workspace.</p>
@@ -1184,7 +1241,7 @@ export function SettingsPage() {
                     isWorkspaceAuthFailure(resourceDetail.error) ? (
                       <Notice tone="warning">Your human workspace session is no longer active. <a className="mc-link" href="#human-workspace-signin">Sign in to workspaces</a> to continue.</Notice>
                     ) : (
-                      <ErrorBlock detail={failureLabel(resourceDetail.error)} onRetry={() => void resourceDetail.refetch()} />
+                      <ErrorBlock detail={workspaceErrorReason(resourceDetail.error)} onRetry={() => void resourceDetail.refetch()} />
                     )
                   ) : (
                     <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-3">
@@ -1222,9 +1279,9 @@ export function SettingsPage() {
           </div>
         )}
       </Panel>
+      </SettingsSection>
 
-      <h2 id="settings-group-integrations" className="mc-section-title scroll-mt-4 pt-2">Integrations</h2>
-
+      <SettingsSection id="settings-agent-connections" title="Agent connections">
       <Panel variant="section" aria-label="Agent connections">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1322,26 +1379,36 @@ export function SettingsPage() {
                       {row.last_accepted_activity ? formatDateTime(row.last_accepted_activity, true) : 'No accepted activity reported'}
                     </td>
                     <td className="px-2 py-2">
-                      <Badge tone={row.credential_status.toLowerCase() === 'paused' ? 'amber' : row.credential_status.toLowerCase() === 'revoked' ? 'muted' : 'green'}>
+                      <Badge tone={connectionTerminal(row) ? 'red' : connectionState(row) === 'paused' ? 'amber' : 'green'}>
                         {row.credential_status}
                       </Badge>
                     </td>
                     <td className="px-2 py-2">
                       <div className="flex flex-wrap gap-1">
-                        {rowCan(row, 'rotate_agent_connection') ? (
-                          <button type="button" className="mc-btn" disabled={busy} onClick={() => void rotateConnection(row)}>Rotate</button>
-                        ) : null}
-                        {rowCan(row, 'pause_agent_connection') ? (
-                          <button type="button" className="mc-btn" disabled={busy} onClick={() => void togglePause(row)}>
-                            {row.credential_status.toLowerCase() === 'paused' ? 'Resume' : 'Pause'}
-                          </button>
-                        ) : null}
-                        {rowCan(row, 'revoke_agent_connection') ? (
-                          <button type="button" className="mc-btn mc-btn-danger" disabled={busy} onClick={() => setRevokeTarget(row)}>Revoke</button>
-                        ) : null}
-                        {!rowCan(row, 'rotate_agent_connection') && !rowCan(row, 'pause_agent_connection') && !rowCan(row, 'revoke_agent_connection') ? (
-                          <span className="mc-caption">Requires authority</span>
-                        ) : null}
+                        {connectionTerminal(row) ? (
+                          <span className="mc-caption">
+                            {connectionState(row) === 'expired' || connectionState(row) === 'disabled'
+                              ? 'This credential is no longer usable. Provision a new connection instead.'
+                              : 'This credential is revoked and cannot be used. Provision a new connection instead.'}
+                          </span>
+                        ) : (
+                          <>
+                            {rowCan(row, 'rotate_agent_connection') ? (
+                              <button type="button" className="mc-btn" disabled={busy} onClick={() => void rotateConnection(row)}>Rotate</button>
+                            ) : null}
+                            {rowCan(row, 'pause_agent_connection') ? (
+                              <button type="button" className="mc-btn" disabled={busy} onClick={() => void togglePause(row)}>
+                                {row.credential_status.toLowerCase() === 'paused' ? 'Resume' : 'Pause'}
+                              </button>
+                            ) : null}
+                            {rowCan(row, 'revoke_agent_connection') ? (
+                              <button type="button" className="mc-btn mc-btn-danger" disabled={busy} onClick={() => setRevokeTarget(row)}>Revoke</button>
+                            ) : null}
+                            {!rowCan(row, 'rotate_agent_connection') && !rowCan(row, 'pause_agent_connection') && !rowCan(row, 'revoke_agent_connection') ? (
+                              <span className="mc-caption">Requires authority</span>
+                            ) : null}
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1351,7 +1418,171 @@ export function SettingsPage() {
           </div>
         )}
       </Panel>
+      </SettingsSection>
 
+      <SettingsSection id="settings-channels" title="Channels">
+      <Panel variant="section" aria-label="Channels">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="mc-section-title">Channels</h3>
+            <p className="mc-caption mt-1">
+              Verified browser and Telegram bindings. Read-only: channel identities and bindings are
+              provisioned by trusted server code, and no credential is ever shown here.
+            </p>
+          </div>
+          {ownerToken ? (
+            <button
+              type="button"
+              className="mc-btn"
+              onClick={() => void channelDirectory.refetch()}
+              disabled={channelDirectory.isFetching}
+            >
+              Refresh channels
+            </button>
+          ) : null}
+        </div>
+        {!ownerToken ? (
+          <Notice tone="info">Sign in with the owner token to read channel state.</Notice>
+        ) : channelDirectory.isPending ? (
+          <LoadingBlock label="Loading channel state…" />
+        ) : channelDirectory.error ? (
+          <ErrorBlock
+            detail={failureLabel(channelDirectory.error)}
+            onRetry={() => void channelDirectory.refetch()}
+          />
+        ) : (
+          <>
+            <div className="mb-2 flex flex-wrap items-baseline gap-2">
+              <span className="mc-caption">Source: /api/pilot/channels/threads · owner session</span>
+              {channelDirectory.dataUpdatedAt ? (
+                <span className="mc-caption">
+                  · loaded {formatDateTime(new Date(channelDirectory.dataUpdatedAt).toISOString(), true)}
+                </span>
+              ) : null}
+            </div>
+            {!channelDirectory.data?.available ? (
+              <div className="mb-2">
+                <Notice tone="warning">
+                  {channelDirectory.data?.message ??
+                    humanizeReasonCode(channelDirectory.data?.reason ?? 'channel directory unavailable')}
+                  {channelDirectory.data?.fix ? ` ${channelDirectory.data.fix}` : ''}
+                </Notice>
+              </div>
+            ) : null}
+            {channelStateRows.length ? (
+              <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Channel profiles table">
+                <table className="w-full text-left" data-testid="channel-profiles-table">
+                  <caption className="sr-only">Channel profiles, verification and what each permits</caption>
+                  <thead>
+                    <tr className="border-b border-line">
+                      <th scope="col" className="mc-meta px-2 py-2 font-normal">Channel</th>
+                      <th scope="col" className="mc-meta px-2 py-2 font-normal">State</th>
+                      <th scope="col" className="mc-meta px-2 py-2 font-normal">Permits</th>
+                      <th scope="col" className="mc-meta px-2 py-2 font-normal">Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {channelStateRows.map((row) => {
+                      const verified = row.available && row.verified
+                      return (
+                        <tr key={row.channel}>
+                          <td className="px-2 py-2 text-xs text-text-1">{channelLabel(row.channel)}</td>
+                          <td className="px-2 py-2">
+                            <Badge tone={verified ? 'green' : 'muted'}>
+                              {verified ? 'Verified' : 'Unverified'}
+                            </Badge>
+                          </td>
+                          <td className="px-2 py-2 text-xs text-text-2">
+                            {verified ? 'History and relay through its binding' : 'No history · no relay'}
+                          </td>
+                          <td className="px-2 py-2 text-xs text-text-2">
+                            {row.message ?? humanizeReasonCode(row.reason)}
+                            {row.fix ? ` ${row.fix}` : null}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="mc-caption">The server did not report any channel profile.</p>
+            )}
+            <p className="mc-caption mt-2">
+              Not exposed here: {PENDING_CHANNEL_PROFILES.map((channel) => channelLabel(channel)).join(', ')}.
+              Each stays out of this workspace until its channel contract is implemented and
+              verified; nothing on this page changes a permission or a memory scope.
+            </p>
+            <h4 className="mc-label mb-2 mt-4">Verified channel threads</h4>
+            {channelThreads.length ? (
+              <div className="mc-table-wrap">
+                <table className="w-full text-left" data-testid="channel-threads-table">
+                  <caption className="sr-only">Verified channel threads visible to this session</caption>
+                  <thead>
+                    <tr className="border-b border-line">
+                      <th scope="col" className="mc-meta px-2 py-2 font-normal">Thread</th>
+                      <th scope="col" className="mc-meta px-2 py-2 font-normal">Origin</th>
+                      <th scope="col" className="mc-meta px-2 py-2 font-normal">Channels</th>
+                      <th scope="col" className="mc-meta px-2 py-2 font-normal">Visibility</th>
+                      <th scope="col" className="mc-meta px-2 py-2 font-normal">Open</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {channelThreads.map((row) => (
+                      <tr key={row.shared_thread_id}>
+                        <td className="px-2 py-1.5 text-xs text-text-1">{row.title}</td>
+                        <td className="px-2 py-1.5 text-xs text-text-2">{channelLabel(row.source_channel)}</td>
+                        <td className="px-2 py-1.5 text-xs text-text-2">
+                          {row.channels.length ? row.channels.map((channel) => channelLabel(channel)).join(', ') : 'Not reported'}
+                        </td>
+                        <td className="px-2 py-1.5 text-xs text-text-2">{row.visibility ?? 'Not reported'}</td>
+                        <td className="px-2 py-1.5">
+                          <Link className="mc-btn min-h-11" to={`/threads?thread=${encodeURIComponent(row.id)}`}>
+                            Open
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="mc-caption">No verified channel threads are visible to this session.</p>
+            )}
+            <p className="mc-caption mt-2">
+              Sending inside a verified channel thread relays through its binding; this page cannot
+              relay, bind or revoke anything itself.
+            </p>
+          </>
+        )}
+      </Panel>
+      </SettingsSection>
+
+      <SettingsSection id="settings-usage" title="Usage">
+      <Panel variant="section">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h3 className="mc-section-title">Runtime</h3>
+          <span className="mc-caption">
+            {runtime.data
+              ? `butler ${runtime.data.butler_started ? 'started' : 'not started'} · pilot ${runtime.data.pilot_started ? 'started' : 'not started'}`
+              : runtime.error
+                ? failureLabel(runtime.error)
+                : 'not loaded'}
+          </span>
+        </div>
+        <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
+          <Row label="Status" value={health.isPending ? (ownerToken ? '—' : 'token required') : (health.data?.status ?? (isAuthRequired(health.error) ? 'token required' : 'unavailable'))} />
+          <Row label="Version" value={health.data?.version ?? 'not reported'} />
+          <Row label="Provider ready" value={capabilities.data ? String(capabilities.data.provider_ready) : '—'} />
+          <Row label="Pilot configured" value={runtime.data ? String(runtime.data.pilot_configured) : '—'} />
+        </dl>
+        {capabilities.error ? (
+          <div className="mt-3"><ErrorBlock detail={failureLabel(capabilities.error)} onRetry={() => void capabilities.refetch()} /></div>
+        ) : null}
+      </Panel>
+      </SettingsSection>
+
+      <SettingsSection id="settings-diagnostics" title="Diagnostics">
       <Panel variant="section" aria-label="Authorized integration health">
         <h3 className="mc-section-title mb-3">Authorized tool guards</h3>
         {!ownerToken ? (
@@ -1392,30 +1623,6 @@ export function SettingsPage() {
             </table>
           </div>
         )}
-      </Panel>
-
-      <h2 id="settings-group-diagnostics" className="mc-section-title scroll-mt-4 pt-2">Advanced diagnostics</h2>
-
-      <Panel variant="section">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h3 className="mc-section-title">Runtime</h3>
-          <span className="mc-caption">
-            {runtime.data
-              ? `butler ${runtime.data.butler_started ? 'started' : 'not started'} · pilot ${runtime.data.pilot_started ? 'started' : 'not started'}`
-              : runtime.error
-                ? failureLabel(runtime.error)
-                : 'not loaded'}
-          </span>
-        </div>
-        <dl className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
-          <Row label="Status" value={health.isPending ? (ownerToken ? '—' : 'token required') : (health.data?.status ?? (isAuthRequired(health.error) ? 'token required' : 'unavailable'))} />
-          <Row label="Version" value={health.data?.version ?? 'not reported'} />
-          <Row label="Provider ready" value={capabilities.data ? String(capabilities.data.provider_ready) : '—'} />
-          <Row label="Pilot configured" value={runtime.data ? String(runtime.data.pilot_configured) : '—'} />
-        </dl>
-        {capabilities.error ? (
-          <div className="mt-3"><ErrorBlock detail={failureLabel(capabilities.error)} onRetry={() => void capabilities.refetch()} /></div>
-        ) : null}
       </Panel>
 
       <Panel variant="section" aria-label="Capability availability">
@@ -1503,6 +1710,7 @@ export function SettingsPage() {
           <li className="flex gap-2"><span className="mc-status-dot mt-1.5 bg-green" />Owner decisions D-01–D-05 are approved and recorded.</li>
         </ul>
       </Panel>
+      </SettingsSection>
 
       {minted ? (
         <div className="fixed inset-0 z-[var(--mc-z-overlay)] flex items-center justify-center p-4">
@@ -1553,6 +1761,18 @@ export function SettingsPage() {
         busy={busy}
         onConfirm={() => void confirmRevoke()}
         onCancel={() => setRevokeTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={memberTarget !== null}
+        title="Remove this workspace member?"
+        body={`Remove ${memberTarget?.name ?? ''} (${memberTarget?.id ?? ''}) from ${workspace || 'this workspace'}. Their existing session loses access to this workspace; resources they own stay in it.`}
+        confirmLabel="Remove member"
+        busy={memberBusy}
+        onConfirm={() => {
+          if (memberTarget) void submitRemoveMember(memberTarget)
+        }}
+        onCancel={() => setMemberTarget(null)}
       />
     </div>
   )

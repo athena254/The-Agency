@@ -67,7 +67,7 @@ from agency.kernel.policies import ActionClass
 from agency.llm.adapter import LLMAdapter
 from agency.llm.config import LLMConfig, ProviderKind
 from agency.orchestrator import AgencyOrchestrator
-from agency.prototype import channels_api, workspaces_api
+from agency.prototype import agent_intake_api, channels_api, workspaces_api
 from agency.prototype.app import create_app
 from agency.prototype.forge_api import ForgeGateway
 from agency.prototype.owner_guard import guard_owner_request
@@ -516,6 +516,10 @@ def create_e2e_app() -> FastAPI:
     # journey, seeded resources (task + forge job) and one share record.
     ws_store = workspaces_api.WorkspaceStore()
     app.state[workspaces_api.STORE_ATTR] = ws_store
+    # Keep the owner-reviewed intake store inside this run's disposable data
+    # directory: agent connections created through the Settings UI must never
+    # land in the checkout's default data/agent_intake.sqlite3.
+    app.state[agent_intake_api.DB_ATTR] = directory / "agent-intake.db"
     ws_store.add_human("e2e-admin", "e2e-admin-secret", "E2E Admin")
     ws_store.add_human("e2e-viewer", "e2e-viewer-secret", "E2E Viewer")
     ws_store.add_human("e2e-operator", "e2e-operator-secret", "E2E Operator")
@@ -571,9 +575,16 @@ def create_e2e_app() -> FastAPI:
         # Test-only: create a real pilot thread, register a verified browser
         # channel for the owner in workspace A, bind the thread to it, and
         # add the workspace thread resource the human-authorize path needs.
+        # ?variant=<slug> seeds a second independent binding so a journey can
+        # prove one channel thread never shows another's transcript.
         _, principal, _ = await _boundary(request, write=True)
+        variant = (request.query_params.get("variant") or "").strip()
+        if variant and not re.fullmatch(r"[a-z0-9]{1,8}", variant):
+            raise PilotError("invalid_request")
+        suffix = f"-{variant}" if variant else ""
+        title = f"E2E channel thread{' ' + variant if variant else ''}"
         _receipt, thread = await pilot.create_thread(
-            principal, "e2e-channel-thread-seed", "E2E channel thread"
+            principal, f"e2e-channel-thread-seed{suffix}", title
         )
         ch_store = channels_api.store_for(app)
         identity = ch_store.register_channel(
@@ -584,7 +595,7 @@ def create_e2e_app() -> FastAPI:
         )
         binding = ch_store.bind_thread(
             identity.channel_id,
-            shared_thread_id="e2e-shared-thread",
+            shared_thread_id=f"e2e-shared-thread{suffix}",
             thread_id=thread.id,
             visibility="workspace",
             participant_names=("E2E Admin",),
@@ -600,7 +611,7 @@ def create_e2e_app() -> FastAPI:
             ws_store.add_resource(
                 "e2e-workspace-a",
                 "thread",
-                "E2E channel thread",
+                title,
                 owner_human_id="e2e-admin",
                 visibility="workspace",
                 payload={"pilot_id": thread.id},
