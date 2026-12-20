@@ -439,7 +439,12 @@ def create_e2e_app() -> FastAPI:
 
     operations.register("e2e.count", harmless_count)
     orchestrator = AgencyOrchestrator(
-        config={"max_delegation_depth": 2, "skill_authorizer": lambda _agent, _permission: True},
+        config={
+            "max_delegation_depth": 2,
+            "skill_authorizer": lambda _agent, _permission: True,
+            # Declared permissions the Skills catalogue fixture may register.
+            "skill_allowed_permissions": ("filesystem.read", "network.egress"),
+        },
         llm=LLMAdapter(provider="echo", model="echo"),
         memory_db_path=":memory:",
         skill_db_path=str(directory / "e2e-skills.db"),
@@ -994,6 +999,78 @@ def create_e2e_app() -> FastAPI:
         return JSONResponse(
             {"refused": refused, "error": error, "tasks_before": before, "tasks_after": after}
         )
+
+    @app.post("/api/pilot/e2e/skills/seed")
+    async def e2e_skills_seed(request: Request) -> JSONResponse:
+        """Test-only: register real skill versions for the Skills catalogue spec."""
+        denied = journey_guard(request)
+        if denied is not None:
+            return denied
+        if journey.get("skills_seeded") is not None:
+            return JSONResponse({"skills": journey["skills_seeded"]})
+        registry = orchestrator.skill_registry
+        if registry is None:
+            return JSONResponse({"detail": "skill_registry_unavailable"}, status_code=503)
+
+        def register(
+            skill_id: str,
+            version: str,
+            name: str,
+            description: str,
+            permissions: tuple[str, ...] = (),
+        ) -> dict[str, Any]:
+            registry.register(
+                SkillSpec(
+                    skill_id=skill_id,
+                    version=version,
+                    name=name,
+                    description=description,
+                    permissions=permissions,
+                    implementation="e2e.count",
+                    provenance="e2e seed manifest",
+                    status=SkillStatus.DRAFT,
+                )
+            )
+            return {
+                "skill_id": skill_id,
+                "version": version,
+                "name": name,
+                "description": description,
+                "status": SkillStatus.DRAFT.value,
+                "permissions": list(permissions),
+            }
+
+        long_name = (
+            "Accessibility review with an extraordinarily long descriptive name that must wrap "
+            "in the catalogue instead of hiding behind a hover tooltip"
+        )
+        long_description = (
+            "Reviews one interface against the accessibility checklist and reports every "
+            "finding with its evidence. "
+        ) * 6
+        seeded = [
+            register("e2e-two-versions", "1.0.0", "Two versions one", "First registered version."),
+            register("e2e-two-versions", "2.0.0", "Two versions two", "Second registered version."),
+            register(
+                "e2e-long-name",
+                "1.0.0",
+                long_name,
+                long_description.strip(),
+                ("filesystem.read", "network.egress"),
+            ),
+        ]
+        # Real lifecycle writes: version one reaches PUBLISHED, version two
+        # stops at APPROVED, so the catalogue has two versions of one ID in
+        # different states. Publishing never means executable.
+        registry.transition("e2e-two-versions", "1.0.0", SkillStatus.TESTING, "e2e seed")
+        registry.transition("e2e-two-versions", "1.0.0", SkillStatus.APPROVED, "e2e seed")
+        registry.publish("e2e-two-versions", "1.0.0", "e2e seed")
+        registry.transition("e2e-two-versions", "2.0.0", SkillStatus.TESTING, "e2e seed")
+        registry.transition("e2e-two-versions", "2.0.0", SkillStatus.APPROVED, "e2e seed")
+        seeded[0]["status"] = SkillStatus.PUBLISHED.value
+        seeded[1]["status"] = SkillStatus.APPROVED.value
+        journey["skills_seeded"] = seeded
+        return JSONResponse({"skills": seeded})
 
     return app
 

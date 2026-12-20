@@ -81,6 +81,23 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 * Real bugs fixed by the fleet: a tampered capability bundle could be read back under an old approval (cap53); `POST /v1/forge/drafts` was not organization-scoped (f09).
 
 
+**2026-12-20 - Flash UI R11: Skills as a capability catalogue - local PASS**
+
+* Status: PASS for the local catalogue matrix; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r11` from `main` (merged fleet) plus this working tree.
+* Changed paths: `gui/src/routes/Skills.tsx` (rewritten), `gui/src/lib/skillCatalogue.ts` (new), `gui/e2e/registry-data.spec.ts` (new), `gui/playwright.config.ts`, `src/agency/prototype/e2e_app.py` (test-only seed endpoint and declared permissions), `gui/e2e/control-contracts.md`, rebuilt `src/agency/prototype/static/mission-control`, `gaps.md`.
+* What landed:
+  * `lib/skillCatalogue.ts`: pure rules - a row is `skill_id@version` (two versions of one ID stay distinct), case-insensitive name/ID search, the status filter combined with search, a vanished status falls back to All, and `N of M` counts filtered rows against the loaded window (never a total).
+  * `routes/Skills.tsx`: searchable name/ID filter and a lifecycle ToggleGroup; a named source line (`/api/pilot/observe/skills`, owner-session scope, loaded time); a "Metadata only" badge; a table of registered versions; and the shared `Inspector` as the detail drawer with the full description (wrapping, no hover tooltip), stable ID, version, lifecycle, provenance, declared permissions, an "Execution: Not offered here" row and an explicit published-is-not-runnable notice. Loading, transport error, `available:false`, empty, filtered-empty and rows are distinct states; both unavailable states carry Retry.
+  * `e2e_app.py` (test-only): an idempotent `POST /api/pilot/e2e/skills/seed` registers real registry rows (two versions of one ID - one PUBLISHED, one APPROVED - and a long-named record declaring `filesystem.read`/`network.egress`); the orchestrator config allows those declared permissions. No production code changed.
+  * `registry-data.spec.ts`: pure-rule tests plus live journeys on a dedicated registry-desktop/registry-mobile pair - fresh empty registry then seeded rows; search/status/clear; drawer ID+version+lifecycle+provenance+permissions, two versions distinct, long name and description in full, zero Run/Execute actions, Close and Escape restore row focus; aborted transport, `available:false (not_configured)` and Retry recovery; refresh issues GETs only, zero writes, and the registry body is identical before and after.
+* Verification (commands from `gui/`; `gui/node_modules` was a junction to the main checkout and was removed afterwards; `AGENCY_PYTHON` pinned to the main checkout venv):
+  * `npm.cmd exec -- tsc -b` -> pass.
+  * `npm.cmd run lint` -> 0 errors; warnings only (all pre-existing, none from the changed files).
+  * `npm.cmd run build` -> rebuilt the served bundle the E2E suite runs against.
+  * `npm.cmd run test:e2e -- --workers=2 registry-data.spec.ts` -> **18 passed, 0 failed** (registry-desktop + registry-mobile).
+  * `npm.cmd run test:e2e -- --workers=2 pages.spec.ts shell.spec.ts` (free loopback range 24731+) -> **22 passed, 0 failed**. A first attempt on the default ports was environmental: a concurrent session's Playwright servers held 8211-8218/18951-18957, so the run was repeated on free ports.
+* Remaining / unresolved: `/api/pilot/observe/skills` exposes no per-skill execution eligibility, so an eligibility denial cannot be inspected; the page shows metadata only and offers no Run action (contract gap documented, not invented). `event_count` is always null today, so lifecycle-event history is not shown. The 200-row truncation and the 30 s auto-refetch are not seeded/asserted; the 401 expiry path belongs to R02.
+* Next task: R12 - Inventory as a registry explorer.
 **2026-12-20 - Flash UI R06: Tasks as a Jira-inspired board - local PASS**
 
 * Status: PASS for the local task matrix; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r06` plus this working tree.
