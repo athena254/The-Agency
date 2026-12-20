@@ -72,6 +72,11 @@ const isolatedWorkspace = /unified-workspace\.spec\.ts$/
 const PILOT_DESKTOP_PORT = WORKSPACE_MOBILE_PORT + 1
 const PILOT_MOBILE_PORT = PILOT_DESKTOP_PORT + 1
 const isolatedPilot = /unified-pilot\.spec\.ts$/
+// The R16 inventory walks every route in locked and unlocked states and
+// asserts an empty-registry baseline, so it owns its server pair (and quota).
+const INVENTORY_DESKTOP_PORT = PILOT_MOBILE_PORT + 1
+const INVENTORY_MOBILE_PORT = INVENTORY_DESKTOP_PORT + 1
+const isolatedInventory = /control-inventory\.spec\.ts$/
 const RUN_ID = `${process.pid}-${Date.now()}`
 const baseURL = (port: number) => `http://127.0.0.1:${port}`
 
@@ -102,8 +107,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry, isolatedPilot, isolatedAgents, isolatedWorkspace], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
-    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry, isolatedPilot, isolatedAgents, isolatedWorkspace], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
+    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry, isolatedPilot, isolatedAgents, isolatedWorkspace, isolatedInventory], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
+    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry, isolatedPilot, isolatedAgents, isolatedWorkspace, isolatedInventory], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
     { name: 'governed-desktop', grep: governedJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(GOVERNED_DESKTOP_PORT) } },
     { name: 'governed-mobile', grep: governedJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(GOVERNED_MOBILE_PORT) } },
     { name: 'retry-desktop', grep: retryJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(RETRY_DESKTOP_PORT) } },
@@ -131,6 +136,9 @@ export default defineConfig({
     { name: 'workspace-mobile', testMatch: isolatedWorkspace, use: { ...devices['Pixel 7'], baseURL: baseURL(WORKSPACE_MOBILE_PORT) } },
     { name: 'pilot-desktop', testMatch: isolatedPilot, use: { ...devices['Desktop Chrome'], baseURL: baseURL(PILOT_DESKTOP_PORT) } },
     { name: 'pilot-mobile', testMatch: isolatedPilot, use: { ...devices['Pixel 7'], baseURL: baseURL(PILOT_MOBILE_PORT) } },
+    // The R16 inventory asserts the empty fixture baseline on every route.
+    { name: 'inventory-desktop', testMatch: isolatedInventory, use: { ...devices['Desktop Chrome'], baseURL: baseURL(INVENTORY_DESKTOP_PORT) } },
+    { name: 'inventory-mobile', testMatch: isolatedInventory, use: { ...devices['Pixel 7'], baseURL: baseURL(INVENTORY_MOBILE_PORT) } },
   ],
   webServer: [
     webServer(DESKTOP_PORT, 'desktop'),
@@ -161,5 +169,7 @@ export default defineConfig({
     webServer(WORKSPACE_MOBILE_PORT, 'workspace-mobile'),
     webServer(PILOT_DESKTOP_PORT, 'pilot-desktop'),
     webServer(PILOT_MOBILE_PORT, 'pilot-mobile'),
+    webServer(INVENTORY_DESKTOP_PORT, 'inventory-desktop'),
+    webServer(INVENTORY_MOBILE_PORT, 'inventory-mobile'),
   ],
 })
