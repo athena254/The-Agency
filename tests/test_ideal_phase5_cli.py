@@ -130,6 +130,65 @@ def test_forge_run_keeps_concurrency_when_queue_is_deep(monkeypatch, tmp_path) -
     assert "capped" not in result.output
 
 
+def test_forge_run_load_harness_caps_to_admitted_jobs_and_names_the_reason(
+    monkeypatch, tmp_path
+) -> None:
+    captured = _wire_forge_run(monkeypatch, {"QUEUED": 2})
+
+    result = RUNNER.invoke(
+        app,
+        ["forge", "run", "--db", str(tmp_path / "jobs.db"), "--limit", "4", "--max-jobs", "5"],
+    )
+
+    assert result.exit_code == 0, result.output
+    # Two dispatchable jobs remain, so at most two workers may start.
+    assert captured == {"limit": 2, "max_jobs": 5}
+    assert "concurrency capped 4 -> 2" in result.output
+    # The refusal carries its specific reason, not only the smaller number.
+    assert "shed_load" in result.output
+    assert "reject_rate=0.50" in result.output
+
+
+def test_forge_run_load_harness_applies_a_throttle_recommendation(monkeypatch, tmp_path) -> None:
+    from agency.forge import load_harness
+
+    # The real probe's admitter has no latency, so THROTTLE can only be reached
+    # at this seam by injecting the report; the cap itself stays cap_concurrency's.
+    report = load_harness.LoadReport(
+        submitted=4,
+        accepted=4,
+        rejected=0,
+        p50_ms=900.0,
+        p95_ms=1200.0,
+        max_ms=1300.0,
+        backpressure=load_harness.Backpressure.THROTTLE,
+        recommendation=(
+            "throttle: p95=1200ms >= 1000ms; reduce submission rate until tail latency recovers"
+        ),
+    )
+    probed: dict[str, int] = {}
+
+    def fake_probe(_admit: object, *, max_jobs: int) -> load_harness.LoadReport:
+        probed["max_jobs"] = max_jobs
+        return report
+
+    monkeypatch.setattr(load_harness, "run_load_probe", fake_probe)
+    captured = _wire_forge_run(monkeypatch, {"QUEUED": 9})
+
+    result = RUNNER.invoke(
+        app,
+        ["forge", "run", "--db", str(tmp_path / "jobs.db"), "--limit", "4", "--max-jobs", "5"],
+    )
+
+    assert result.exit_code == 0, result.output
+    # One synthetic job per worker slot, and THROTTLE halves the worker count.
+    assert probed == {"max_jobs": 4}
+    assert captured == {"limit": 2, "max_jobs": 5}
+    assert "concurrency capped 4 -> 2" in result.output
+    assert "throttle" in result.output
+    assert "p95=1200ms" in result.output
+
+
 def test_pipeline_cli_lists_missing_evidence_for_a_diagnostic_run(tmp_path) -> None:
     (tmp_path / "ok.py").write_text("x = 1\n", encoding="utf-8")
 
