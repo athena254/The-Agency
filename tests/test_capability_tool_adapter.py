@@ -135,6 +135,35 @@ def test_same_name_different_digest_never_shares_provenance() -> None:
     assert _call(registry, "probe_tool") == "second"
 
 
+def test_refused_competing_revision_keeps_the_old_projection() -> None:
+    registry = ToolRegistry()
+    first = _ProbeTool("probe_tool", "first")
+    registry.register(first)
+    digest_a = _digest("a")
+    assert (
+        registry.record_revision("probe_tool", digest_a, version="1.0.0", tool=first)
+        == "REGISTERED"
+    )
+    assert registry.record_provenance("probe_tool", digest_a, _payload("pack-a", "1.0.0"))
+    adapter = ToolCapabilityAdapter(registry)
+    before = adapter.get("probe_tool", "1.0.0")
+
+    second = _ProbeTool("probe_tool", "second", description="A different probe tool")
+    digest_b = _digest("b")
+    assert (
+        registry.record_revision("probe_tool", digest_b, version="1.0.1", tool=second) == "CONFLICT"
+    )
+    assert registry.record_provenance("probe_tool", digest_b, _payload("pack-b", "1.0.1")) is False
+
+    after = adapter.get("probe_tool", "1.0.0")
+    assert after == before  # the refused revision never shares the old provenance
+    assert after.implementation_ref == digest_a
+    assert after.provenance.source_digest == digest_a
+    assert after.provenance.source_id == "pack-a"
+    verify_digest(after)
+    assert _call(registry, "probe_tool") == "first"
+
+
 def test_projection_behavior_digest_and_provenance_agree_across_restart(
     tmp_path: Path,
 ) -> None:

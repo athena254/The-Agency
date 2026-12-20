@@ -3,6 +3,14 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
+**2026-12-20 - Tool import provenance is bound to the live entry (capability plan 5.1) - local PASS**
+
+* Status: PASS for the same-name/different-digest import guard; the tool capability adapter was audited and needed no change. Revision: worktree `cap51-provenance` on branch `cap51-provenance`.
+* Changed paths: `src/agency/tools/importing.py`, `tests/test_tool_import.py`, `tests/test_capability_tool_adapter.py`, `gaps.md`.
+* What landed: the idempotent-replay branch of `import_tool` no longer trusts the ledger digest alone. A live entry satisfies a replay only when it carries the provenance recorded for that digest; otherwise the import is `DIGEST_CONFLICT` and the old artifact, digest and provenance stay untouched. With `approve_revision=True` the verified artifact replaces the unproven live entry instead of being reported as a replay. `ToolCapabilityAdapter` already binds its projection to the active ledger digest and keeps the old contract after a refused competing revision (new pin test).
+* Verification: `pytest tests/test_tool_import.py tests/test_capability_tool_adapter.py` -> 27 passed; `ruff check`, `ruff format --check` and `mypy src/agency/tools/importing.py` -> pass.
+* Remaining risk: a registry can still be made inconsistent outside the import path (a direct `register` after restart, or a manual `record_revision`), and the adapter cannot bind a live Tool object to a digest - it projects the ledger. The live-provenance check is evidence (the mutable `import_provenance` attribute), not proof of executed bytes. A duck-typed registry that returns `REPLAY` without replacing the tool on an approved replay would defeat the approved path; `ToolRegistry` replaces it.
+
 **2026-12-20 - Flash UI R16: prove button and data coverage - local PASS (inventory gate; 39 items unverified)**
 
 * Status: PASS for the rendered control/data inventory gate on the full committed config; release stays NO-GO (unrelated live owner gates). Revision: worktree `mc-r16` on branch `mc-r16`.

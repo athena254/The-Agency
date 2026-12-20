@@ -488,6 +488,48 @@ def test_activation_conflict_fails_closed(tmp_path: Path) -> None:
     assert registry.list_specs() == []
 
 
+def test_live_entry_with_another_provenance_is_not_an_idempotent_replay(
+    tmp_path: Path,
+) -> None:
+    """A same-name entry carrying different provenance never satisfies a replay."""
+    data_a, files_a = _manifest_data()
+    tool_b = TOOL_PY.replace(
+        'int(args.get("a", 0)) + int(args.get("b", 0))',
+        'int(args.get("a", 0)) - int(args.get("b", 0))',
+    )
+    test_b = TEST_PY.replace('== {"result": 5}', '== {"result": -1}')
+    data_b, files_b = _manifest_data(version="1.0.1", tool_py=tool_b, test_py=test_b)
+    registry = ToolRegistry()
+    assert _import(tmp_path, data_b, files_b, registry=registry).state == "REGISTERED"
+    live_b = registry.get("mini_add")
+    assert _call(registry, 5, 2) == {"result": 3}
+
+    # The ledger is re-pointed at A's vetted artifact while B stays live.
+    digest_a = "sha256:" + hashlib.sha256(files_a["tool.py"]).hexdigest()
+    payload_a = {"manifest_name": "demo-pack", "manifest_version": "1.0.0", "source": SOURCE}
+    assert (
+        registry.record_revision("mini_add", digest_a, version="1.0.0", approved=True)
+        == "ACTIVATED"
+    )
+    assert registry.record_provenance("mini_add", digest_a, payload_a)
+
+    refused = _import(tmp_path, data_a, files_a, registry=registry)
+
+    assert refused.state == "DIGEST_CONFLICT"
+    assert registry.get("mini_add") is live_b  # the old artifact stays live
+    assert registry.active_digest("mini_add") == digest_a
+    assert registry.active_provenance("mini_add") == payload_a  # provenance untouched
+    assert _call(registry, 5, 2) == {"result": 3}
+
+    approved = _import(tmp_path, data_a, files_a, registry=registry, approve_revision=True)
+
+    assert approved.state == "REGISTERED"
+    assert registry.get("mini_add") is not live_b
+    assert registry.active_digest("mini_add") == digest_a
+    assert registry.active_provenance("mini_add")["manifest_version"] == "1.0.0"
+    assert _call(registry, 5, 2) == {"result": 7}  # A's behavior is the one that runs
+
+
 def test_live_tool_without_digest_evidence_is_not_an_idempotent_replay(
     tmp_path: Path,
 ) -> None:
