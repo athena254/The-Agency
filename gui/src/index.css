@@ -469,6 +469,7 @@
 
   .mc-notice {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: 8px;
     padding: 10px 12px;
