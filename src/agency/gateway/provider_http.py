@@ -45,8 +45,11 @@ log = structlog.get_logger(__name__)
 
 
 class _ProviderReply(Protocol):
-    body: dict[str, Any] | None
-    status_code: int
+    @property
+    def body(self) -> dict[str, Any] | None: ...
+
+    @property
+    def status_code(self) -> int: ...
 
 
 async def read_bounded_body(request: Request) -> bytes:
