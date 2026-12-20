@@ -147,6 +147,21 @@ export function pilotErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/**
+ * Pilot parity: a not-ready server disables submission with the reason.
+ * Shared by every surface that admits owner tasks (composer, calculator).
+ */
+export function pilotReadinessProblem(caps: PilotCapabilitiesView | undefined): string | null {
+  if (!caps) return null
+  if (!caps.enabled) return 'The pilot is not enabled on this server.'
+  if (!caps.ready) return 'The pilot reports that it is not ready; task submission is disabled.'
+  if (!caps.provider_ready) return 'The provider is not ready; task submission is disabled.'
+  if (caps.uncertainty_blocked) {
+    return 'An unresolved uncertain execution blocks new tasks; reconcile it before sending.'
+  }
+  return null
+}
+
 export function fetchCapabilities(csrf: string | null): Promise<PilotCapabilitiesView> {
   return pilotRequest<PilotCapabilitiesView>('/api/pilot/capabilities', { csrf })
 }

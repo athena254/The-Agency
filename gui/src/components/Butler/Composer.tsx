@@ -15,10 +15,10 @@ import {
   fetchCapabilities,
   isPilotAuthFailure,
   pilotErrorMessage,
+  pilotReadinessProblem,
   submitCalculatorTask,
   useCsrf,
   type OwnerTaskView,
-  type PilotCapabilitiesView,
 } from '../../api/pilot'
 import { PilotError, useAuth } from '../../stores/auth'
 import { draftKey, useButler, type PendingSubmission } from '../../stores/butler'
@@ -40,18 +40,6 @@ interface ReceiptSeed {
   kind: 'turn' | 'calculation'
   recipientId?: string
   recipientName?: string
-}
-
-/** Pilot parity: a not-ready server disables submission with the reason. */
-function readinessProblem(caps: PilotCapabilitiesView | undefined): string | null {
-  if (!caps) return null
-  if (!caps.enabled) return 'The pilot is not enabled on this server.'
-  if (!caps.ready) return 'The pilot reports that it is not ready; task submission is disabled.'
-  if (!caps.provider_ready) return 'The provider is not ready; task submission is disabled.'
-  if (caps.uncertainty_blocked) {
-    return 'An unresolved uncertain execution blocks new tasks; reconcile it before sending.'
-  }
-  return null
 }
 
 export function Composer({
@@ -142,7 +130,7 @@ export function Composer({
     enabled: Boolean(token && csrf),
     staleTime: 60_000,
   })
-  const blockedReason = readinessProblem(capabilities.data)
+  const blockedReason = pilotReadinessProblem(capabilities.data)
 
   const match = text.match(/(^|\s)@([\w.-]*)$/)
   const mentionQuery = mode === 'message' ? (match?.[2] ?? null) : null

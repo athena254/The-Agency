@@ -14,6 +14,7 @@ import {
   Activity,
   Bot,
   Brain,
+  Calculator,
   CalendarDays,
   Code,
   FolderKanban,
@@ -27,6 +28,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { AgentsPage } from '../routes/Agents'
+import { CalculatorPage } from '../routes/Calculator'
 import { CalendarPage } from '../routes/Calendar'
 import { CodingPage } from '../routes/Coding'
 import { DashboardPage } from '../routes/Dashboard'
@@ -176,6 +178,16 @@ export const SURFACES: readonly UiSurface[] = [
     availability: { state: 'available' },
     selection: [{ key: 'date', kind: 'calendar-date', label: 'date' }],
     component: CalendarPage,
+  },
+  {
+    id: 'calculator',
+    label: 'Calculator',
+    path: '/calculator',
+    group: 'work',
+    icon: Calculator,
+    description: 'Bounded integer arithmetic · server-computed',
+    availability: OWNER_TOKEN_REQUIRED,
+    component: CalculatorPage,
   },
   {
     id: 'forge',

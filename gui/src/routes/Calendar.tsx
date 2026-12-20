@@ -26,6 +26,7 @@ import { useCsrf } from '../api/pilot'
 import { useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
 import { Badge, ConfirmDialog, EmptyState, ErrorBlock, FieldError, LoadingBlock, Notice, PageHeader, Row, ToggleGroup, fieldErrorProps, focusFirstInvalid, parseFieldErrors, type FieldErrors } from '../components/ui'
+import { RecordPicker } from '../components/calendar/RecordPicker'
 import { formatDateTime } from '../lib/format'
 
 /*
@@ -646,6 +647,13 @@ export function CalendarPage() {
               <label htmlFor="event-related-id" className="mc-label mb-1 block">Linked record ID</label>
               <input id="event-related-id" className="mc-input" value={form.relatedId} disabled={locked} onChange={(e) => setForm({ ...form, relatedId: e.target.value })} />
             </div>
+            <RecordPicker
+              kind={form.relatedKind}
+              selectedId={form.relatedId}
+              onSelect={(id) => setForm((current) => (current ? { ...current, relatedId: id } : current))}
+              csrf={csrf}
+              token={token}
+            />
           </div>
           {timeChoice ? (
             <div className="mc-notice mc-notice-warning mt-3" role="status">
