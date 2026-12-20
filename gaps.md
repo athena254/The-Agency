@@ -161,6 +161,24 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 * Next task: R06 - Tasks as a Jira-inspired board.
 
 
+**2026-12-20 - Flash UI R14: Lattice as a decision inbox - local PASS**
+
+* Status: PASS for the local inbox matrix; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r14` from `main` `73011d5` plus this working tree.
+* Changed paths: `gui/src/{api/governance.ts,lib/latticeInbox.ts,lib/surfaces.ts,routes/Lattice.tsx}`, `gui/e2e/{governance.spec.ts,control-contracts.md}`, rebuilt `src/agency/prototype/static/mission-control`, `gaps.md`.
+* What landed:
+  * `lib/latticeInbox.ts` (new, pure): deadline state from an injected clock, decision-inbox ordering (decidable by nearest deadline, then open-but-expired, then closed; missing deadlines last; stable ID tie-break), quorum reported only as facts (`threshold`, votes recorded, affected parties - never "met"), stable envelope identity for duplicate prevention, and verdict↔proposal binding.
+  * `api/governance.ts`: the backend overloads 503 for a refused/expired grant, a server without peer authority, and a dead proxy. The detail string now classifies them into `denied`, `authority_unavailable`, `proxy_unavailable` or `upstream_error`; an unrecognized 503 is an upstream error, never a permission decision or a clean bill of health.
+  * `lib/surfaces.ts`: Lattice registers `proposal` as its record parameter; `SelectionKind` gains `proposal`, so invalid/foreign links get the shared inspector explanations.
+  * `routes/Lattice.tsx`: proposals are a deadline-ordered inbox - per card the full ID, type, server status, proposer, absolute+relative deadline, quorum threshold, votes recorded, affected parties, every recorded vote with cited evidence (or "no evidence cited"). Grant entry stays its own panel and external signing is unchanged. `?proposal=` opens the selected record in the shared Inspector (docked on desktop, overlay on phones) with the exact proposal and signing payload before any vote. The decision select starts empty (nothing preselected) and the exact command only appears after a choice. Submit sends the parsed envelope unchanged; the same bytes cannot be resubmitted in the session; "Discard paste" and closing send nothing. The verdict view shows only server fields (server proposal ID, peer tally, validator approvals, quorum met, outcome) and no acceptance is inferred from a vote count. A successful ballot refetches the listing for readback; a verdict for another proposal is shown only with an explicit mismatch warning. Expired deadline is not pre-judged: the server status stays authoritative.
+* Verification (commands from `gui/`; `gui/node_modules` was a junction to the main checkout and was removed afterwards; `AGENCY_PYTHON` pinned to the main checkout venv; ports 20951/20952 because other sessions held the defaults):
+  * `npm.cmd exec -- tsc -b` -> pass (exit 0).
+  * `npm.cmd run lint` -> 0 errors; warnings only (pre-existing classes; the one Lattice warning is the pre-existing grant-preview effect pattern).
+  * `npm.cmd run build` -> rebuilt the served bundle the E2E suite runs against.
+  * `npm.cmd run test:e2e -- --workers=2 governance.spec.ts` -> **38 passed, 0 failed** (desktop + mobile: inbox facts, no grant, empty, refused/expired grant, missing authority, proxy down, upstream error, ordering/facts, selection/payload/Back, unresolvable and invalid links, exact envelope + duplicate prevention + readback, discard/close, rejected signature, foreign verdict, closed proposal, server-closed selection with retained verdict, no key request).
+  * `npm.cmd run test:e2e -- --workers=2 pages.spec.ts operate.spec.ts -g "Lattice"` -> **4 passed** (existing Lattice journeys intact).
+  * `npm.cmd run test:e2e -- --workers=2 unified-navigation.spec.ts` -> **22 passed** (shared selection model intact; run before the final decision-select tweak, which does not touch selection).
+* Remaining / unresolved: the browser fixture returns a canned verdict - real Ed25519 verification, duplicate-seq and equivocation rejection live in the backend suite. The 503 classification depends on the backend's detail strings (pinned in the spec, not a typed contract). `GET /v1/governance/proposals/{id}/decision` is not consumed: the listing status plus the ballot verdict are the recorded outcome shown. A closed proposal drops out of the open listing, so its recorded verdict stays readable only through the selection notice. Mobile uses the shared inspector as a full-screen overlay (the 768-1199 compact layout remains U13/R17 work).
+* Next task: R15 - complete the supporting screens.
 
 **2026-12-20 - Flash UI R04: Dashboard as hero - local PASS**
 

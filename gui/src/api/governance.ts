@@ -88,16 +88,49 @@ export interface ProposalsResponse {
  * Outcome of one authorized proposals read. Every arm is a distinct fact:
  * - `ok`             the read succeeded; the list may legitimately be empty
  * - `no_grant`       nothing was requested because no grant is configured
- * - `denied`         the grant was refused (401/403) — a permission decision
+ * - `denied`         the grant was refused (401/403, or the backend's 503
+ *                    grant rejection) — a permission decision
+ * - `authority_unavailable` the server has no pinned peer authority/grant
+ *                    ledger (503) — a configuration fact, not the grant's fault
  * - `proxy_unavailable` the /v1 proxy or network is down (503/network)
  * - `upstream_error` the governance service answered with another error
+ *
+ * The backend overloads 503 for the middle three, so the exact detail string
+ * decides; an unrecognized 503 is reported as an upstream error, never as a
+ * permission decision and never as a clean bill of health.
  */
 export type ProposalsState =
   | { kind: 'ok'; proposals: GovernanceProposal[] }
   | { kind: 'no_grant' }
   | { kind: 'denied'; status: number; detail: string }
+  | { kind: 'authority_unavailable'; detail: string }
   | { kind: 'proxy_unavailable'; detail: string }
   | { kind: 'upstream_error'; status: number; detail: string }
+
+/** Exact grant-refusal details raised by require_peer_authority (all 503). */
+const GRANT_REFUSAL_PREFIXES = [
+  'grant rejected',
+  'signed grant is required',
+  'malformed signed grant',
+  'grant is not scoped',
+] as const
+
+function classify503(detail: string): ProposalsState {
+  const lowered = detail.trim().toLowerCase()
+  if (GRANT_REFUSAL_PREFIXES.some((prefix) => lowered.startsWith(prefix))) {
+    return { kind: 'denied', status: 503, detail }
+  }
+  if (
+    lowered.startsWith('peer authorization is unavailable') ||
+    lowered.startsWith('no committed bft time')
+  ) {
+    return { kind: 'authority_unavailable', detail }
+  }
+  if (lowered.includes('governance upstream unavailable')) {
+    return { kind: 'proxy_unavailable', detail }
+  }
+  return { kind: 'upstream_error', status: 503, detail }
+}
 
 export interface BallotTally {
   approve: number
@@ -168,7 +201,7 @@ export async function loadProposals(grant: string | null): Promise<ProposalsStat
   if (res.status === 401 || res.status === 403) {
     return { kind: 'denied', status: res.status, detail }
   }
-  if (res.status === 503) return { kind: 'proxy_unavailable', detail }
+  if (res.status === 503) return classify503(detail)
   return { kind: 'upstream_error', status: res.status, detail }
 }
 
