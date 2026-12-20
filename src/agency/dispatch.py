@@ -85,6 +85,7 @@ class TaskDispatcher:
         # for tasks that have not been claimed yet. Pruned event_ttl seconds
         # after completion so long-running servers do not accumulate them.
         self._done_events: dict[str, asyncio.Event] = {}
+        self._waiters: dict[str, int] = {}
 
     def _resolve_heartbeat_interval(self, requested: float | None) -> float:
         """Heartbeat cadence: explicit > store lease/3 > conservative default."""
