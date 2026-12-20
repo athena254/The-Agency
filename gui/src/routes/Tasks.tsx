@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Check, Plus, RefreshCw } from 'lucide-react'
+import { Check, Filter, Plus, RefreshCw, X } from 'lucide-react'
 import {
   cancelTask,
   fetchCapabilities,
@@ -18,7 +18,6 @@ import {
   createPlanningItem,
   executionGroup,
   failureLabel,
-  fetchPlanningItem,
   fetchPlanningItems,
   planningCard,
   plainExcerpt,
@@ -35,10 +34,11 @@ import {
   type IncomingDecision,
   type IncomingItem,
 } from '../api/intake'
-import { useAuth, pilotRequest } from '../stores/auth'
+import { PilotError, pilotRequest, useAuth } from '../stores/auth'
 import { scopeKey, useRuns, useScope } from '../components/Butler/queries'
 import { useToast } from '../components/toast'
-import { Badge, ConfirmDialog, EmptyState, ErrorBlock, FieldError, LoadingBlock, Notice, ToggleGroup, fieldErrorProps, focusFirstInvalid, parseFieldErrors, useModalDialog, type FieldErrors } from '../components/ui'
+import { Badge, ConfirmDialog, EmptyState, ErrorBlock, FieldError, LoadingBlock, Notice, ToggleGroup, fieldErrorProps, focusFirstInvalid, parseFieldErrors, type FieldErrors } from '../components/ui'
+import { Inspector } from '../components/workspace/Inspector'
 import { RunDetailPanel } from '../components/RunDetailPanel'
 import { formatDateTime } from '../lib/format'
 import { PilotGate } from './PilotShared'
@@ -68,6 +68,20 @@ interface StaleDecision {
   item: IncomingItem | null
 }
 
+/** A rejected versioned planning move, kept for review until resolved. */
+interface MoveConflict {
+  id: string
+  status: string
+  label: string
+  /** The server's current record from the 409 body, when it returned one. */
+  server: PlanningItem | null
+}
+
+interface StoredTasksView {
+  scope?: Scope
+  layout?: Layout
+}
+
 interface Group {
   key: string
   label: string
@@ -79,6 +93,7 @@ const EXECUTION_GROUPS: Group[] = [
   { key: 'running', label: 'Running', tone: 'signal' },
   { key: 'attention', label: 'Needs attention', tone: 'amber' },
   { key: 'stop', label: 'Stop requested', tone: 'amber' },
+  { key: 'stopped', label: 'Stopped', tone: 'muted' },
   { key: 'completed', label: 'Completed', tone: 'green' },
   { key: 'closed', label: 'Closed', tone: 'muted' },
   { key: 'other', label: 'Other', tone: 'muted' },
@@ -90,6 +105,64 @@ const PLANNING_GROUPS: Group[] = [
   { key: 'done', label: 'Done', tone: 'green' },
   { key: 'other', label: 'Other', tone: 'muted' },
 ]
+
+/*
+  Presentation choices are not data: remember the last authorized scope and
+  Board/List position for this browser session so returning to Tasks puts the
+  owner back where they left. Nothing private is stored - the URL still carries
+  the authoritative scope, filters and selection.
+*/
+const TASKS_VIEW_KEY = 'mc:tasks-view'
+
+function readStoredTasksView(): StoredTasksView {
+  try {
+    const raw = window.sessionStorage.getItem(TASKS_VIEW_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const scope =
+      parsed.scope === 'execution' || parsed.scope === 'planning' || parsed.scope === 'incoming'
+        ? parsed.scope
+        : undefined
+    const layout =
+      parsed.layout === 'board' || parsed.layout === 'list' ? parsed.layout : undefined
+    return { scope, layout }
+  } catch {
+    return {}
+  }
+}
+
+function rememberTasksView(next: StoredTasksView): void {
+  try {
+    window.sessionStorage.setItem(TASKS_VIEW_KEY, JSON.stringify({ ...readStoredTasksView(), ...next }))
+  } catch {
+    // Storage unavailable (private mode / quota): remembering is a nicety.
+  }
+}
+
+/** Link to a planning item's related record on the surface that owns it. */
+function relatedHref(related: { kind: string; id: string }): string {
+  switch (related.kind) {
+    case 'thread':
+      return `/threads?thread=${encodeURIComponent(related.id)}`
+    case 'forge_job':
+      return `/forge?job=${encodeURIComponent(related.id)}`
+    case 'planning_item':
+      return `/tasks?scope=planning&task=${encodeURIComponent(related.id)}`
+    default:
+      return `/tasks?task=${encodeURIComponent(related.id)}`
+  }
+}
+
+/** The record a 409 planning response carries for review, when present. */
+function conflictRecord(error: PilotError): PlanningItem | null {
+  try {
+    const body = JSON.parse(error.body) as { item?: PlanningItem }
+    return body.item ?? null
+  } catch {
+    return null
+  }
+}
+
 export function TasksPage() {
   const mcScope = useScope()
   const token = useAuth((s) => s.ownerToken)
@@ -101,17 +174,34 @@ export function TasksPage() {
   const selectedWorkspace = useAuth((state) => state.workspaceId)
   const setSelectedWorkspace = useAuth((state) => state.setWorkspaceId)
 
+  const stored = useMemo(() => readStoredTasksView(), [])
   const rawScope = params.get('scope')
-  const scope: Scope = rawScope === 'planning' || rawScope === 'incoming' ? rawScope : 'execution'
-  const mobileDefault =
+  const scope: Scope =
+    rawScope === 'planning' || rawScope === 'incoming' || rawScope === 'execution'
+      ? rawScope
+      : stored.scope ?? 'execution'
+  const isMobile =
     typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
   const viewParam = params.get('view')
   const layout: Layout =
-    viewParam === 'board' || viewParam === 'list' ? viewParam : mobileDefault ? 'list' : 'board'
+    viewParam === 'board' || viewParam === 'list'
+      ? viewParam
+      : isMobile
+        ? 'list'
+        : stored.layout ?? 'board'
+  // Date-only planning deadlines carry no offset; name the display zone so a
+  // reader never assumes the value is in another timezone.
+  const timeZone = useMemo(() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time'
+    } catch {
+      return 'local time'
+    }
+  }, [])
   const selectedId = params.get('task')
   const search = params.get('q') ?? ''
   const statusFilter = params.get('status') ?? ''
-  const agentFilter = params.get('agent') ?? ''
+  const agentFilter = params.get('assignee') ?? ''
   const typeFilter = params.get('type') ?? ''
   const workspace = selectedWorkspace ?? params.get('workspace') ?? ''
   const incomingStatus = params.get('incoming_status') ?? ''
@@ -119,7 +209,6 @@ export function TasksPage() {
   const connectionFilter = params.get('connection') ?? ''
   const selectedIncomingId = params.get('request')
 
-  const [cursor, setCursor] = useState<string | null>(null)
   const [newOpen, setNewOpen] = useState(false)
   const [newMode, setNewMode] = useState<'plan' | 'run' | null>(null)
   const [planTitle, setPlanTitle] = useState('')
@@ -135,7 +224,10 @@ export function TasksPage() {
   const [reasonFieldError, setReasonFieldError] = useState<string | null>(null)
   const [cancelTarget, setCancelTarget] = useState<BoardCard | null>(null)
   const [pendingMove, setPendingMove] = useState<{ id: string; status: string; label: string } | null>(null)
-  const [moveError, setMoveError] = useState<string | null>(null)
+  const [moveConflict, setMoveConflict] = useState<MoveConflict | null>(null)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
   const [decisionDraft, setDecisionDraft] = useState<{
     item: IncomingItem
     decision: IncomingDecision
@@ -148,10 +240,6 @@ export function TasksPage() {
   const boardRef = useRef<HTMLDivElement>(null)
   const scrollPosition = useRef(0)
   const cardRefs = useRef(new Map<string, HTMLButtonElement>())
-  const taskDetailRef = useRef<HTMLElement>(null)
-  const incomingDetailRef = useRef<HTMLElement>(null)
-  const taskHeadingRef = useRef<HTMLHeadingElement>(null)
-  const incomingHeadingRef = useRef<HTMLHeadingElement>(null)
 
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params)
@@ -159,6 +247,18 @@ export function TasksPage() {
     else next.set(key, value)
     setParams(next)
   }
+
+  // Restore the remembered scope into the URL once (replace, so Back is not
+  // polluted) when this entry arrived without one. Execution is the default,
+  // so it needs no parameter.
+  useEffect(() => {
+    if (rawScope || !stored.scope || stored.scope === 'execution') return
+    const next = new URLSearchParams(params)
+    next.set('scope', stored.scope)
+    setParams(next, { replace: true })
+    // Mount-only restore; later URL edits are the owner's explicit choice.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const handleAuthFailure = (error: unknown) => {
     if (isPilotAuthFailure(error)) {
@@ -179,12 +279,20 @@ export function TasksPage() {
     enabled: Boolean(token && csrf),
     refetchInterval: 15_000,
   })
-  const planning = useQuery({
-    queryKey: [...scopeKey(mcScope, 'planning-items'), cursor],
-    queryFn: () => fetchPlanningItems(csrf, { limit: 100, cursor }),
+  const planning = useInfiniteQuery({
+    // Distinct from Dashboard's plain planning list: this cache holds
+    // InfiniteData ({pages}), and sharing one key across two shapes crashes.
+    queryKey: [...scopeKey(mcScope, 'planning-items'), 'infinite'],
+    queryFn: ({ pageParam }) => fetchPlanningItems(csrf, { limit: 100, cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? null,
     enabled: Boolean(token && csrf),
     placeholderData: (previous) => previous,
   })
+  const planningItems = useMemo(
+    () => planning.data?.pages.flatMap((page) => page.items) ?? [],
+    [planning.data],
+  )
   const incoming = useQuery({
     queryKey: [...scopeKey(mcScope, 'incoming'), workspace, incomingStatus, requesterKind, connectionFilter],
     queryFn: () =>
@@ -228,26 +336,24 @@ export function TasksPage() {
   }, [observed.data])
   const planningById = useMemo(() => {
     const map = new Map<string, PlanningItem>()
-    for (const item of planning.data?.items ?? []) map.set(item.id, item)
+    for (const item of planningItems) map.set(item.id, item)
     return map
-  }, [planning.data])
+  }, [planningItems])
 
   const cards = useMemo<BoardCard[]>(() => {
     const list: BoardCard[] = []
     if (execution.data) {
       for (const task of execution.data.tasks) list.push(executionGroup(task, observedById.get(task.task_id)))
     }
-    if (planning.data) for (const item of planning.data.items) list.push(planningCard(item))
+    for (const item of planningItems) list.push(planningCard(item))
     return list
-  }, [execution.data, observedById, planning.data])
+  }, [execution.data, observedById, planningItems])
 
   const selected = cards.find((card) => card.id === selectedId) ?? null
   const groups = scope === 'execution' ? EXECUTION_GROUPS : PLANNING_GROUPS
-  const limited = Boolean(
-    planning.data?.limited ||
-      planning.data?.next_cursor ||
-      (execution.data?.tasks.length ?? 0) >= 100,
-  )
+  const planningHasMore = Boolean(planning.hasNextPage)
+  const loadedInScope = cards.filter((card) => card.source === scope).length
+  const hasRecordsInScope = cards.some((card) => card.source === scope)
   const visible = cards.filter((card) => {
     if (card.source !== scope) return false
     if (statusFilter && card.group !== statusFilter) return false
@@ -308,7 +414,66 @@ export function TasksPage() {
   const incomingConnections = [...new Set(attributionItems.map((item) => item.connector_id).filter(
     (value): value is string => Boolean(value),
   ))].sort()
-  const visibleIncoming = allIncoming
+  const incomingNeedle = search.trim().toLowerCase()
+  const visibleIncoming = allIncoming.filter(
+    (item) =>
+      !incomingNeedle ||
+      [item.id, item.goal ?? '', item.requested_by ?? '', item.status].some((value) =>
+        value.toLowerCase().includes(incomingNeedle),
+      ),
+  )
+
+  const statusKey = scope === 'incoming' ? 'incoming_status' : 'status'
+  const statusValue = scope === 'incoming' ? incomingStatus : statusFilter
+  const appliedFilters: { key: string; label: string; display: string }[] = []
+  if (search) appliedFilters.push({ key: 'q', label: 'Search', display: search })
+  if (statusValue) {
+    appliedFilters.push({
+      key: statusKey,
+      label: 'Status',
+      display:
+        scope === 'incoming'
+          ? statusValue
+          : groups.find((group) => group.key === statusValue)?.label ?? statusValue,
+    })
+  }
+  if (scope === 'incoming') {
+    if (requesterKind) appliedFilters.push({ key: 'requester_kind', label: 'Requester', display: requesterKind })
+    if (connectionFilter) appliedFilters.push({ key: 'connection', label: 'Connector', display: connectionFilter })
+    if (workspace) appliedFilters.push({ key: 'workspace', label: 'Workspace', display: workspace })
+  } else {
+    if (agentFilter) appliedFilters.push({ key: 'assignee', label: 'Agent', display: agentFilter })
+    if (typeFilter) appliedFilters.push({ key: 'type', label: 'Type', display: typeFilter })
+  }
+
+  const removeFilter = (key: string) => {
+    if (key === 'workspace') setSelectedWorkspace(null)
+    setParam(key, null)
+  }
+  const clearFilters = () => {
+    const next = new URLSearchParams(params)
+    for (const key of ['q', 'status', 'assignee', 'type', 'incoming_status', 'requester_kind', 'connection', 'workspace']) {
+      next.delete(key)
+    }
+    if (params.has('workspace')) setSelectedWorkspace(null)
+    setParams(next)
+  }
+  const chooseScope = (item: Scope) => {
+    rememberTasksView({ scope: item })
+    const next = new URLSearchParams(params)
+    if (item === 'execution') next.delete('scope')
+    else next.set('scope', item)
+    if (item === 'incoming') {
+      next.delete('task')
+      setNewMode(null)
+      setMoveConflict(null)
+    } else next.delete('request')
+    setParams(next)
+  }
+  const chooseLayout = (item: Layout) => {
+    rememberTasksView({ layout: item })
+    setParam('view', item === (isMobile ? 'list' : 'board') ? null : item)
+  }
 
   const selectCard = (card: BoardCard) => {
     scrollPosition.current = boardRef.current?.scrollTop ?? 0
@@ -318,10 +483,9 @@ export function TasksPage() {
   const closeDetail = () => {
     setSelectedRunId(null)
     setParam('task', null)
-    const id = selectedId
+    const position = scrollPosition.current
     window.requestAnimationFrame(() => {
-      if (boardRef.current) boardRef.current.scrollTop = scrollPosition.current
-      if (id) cardRefs.current.get(id)?.focus()
+      if (boardRef.current) boardRef.current.scrollTop = position
     })
   }
 
@@ -329,7 +493,7 @@ export function TasksPage() {
   const effectiveThread = draftThread || threads.data?.threads[0]?.id || ''
 
   const applyMove = async (id: string, status: string, version: number, label: string) => {
-    setMoveError(null)
+    setMoveConflict(null)
     setPendingMove({ id, status, label })
     try {
       await updatePlanningItem(csrf, id, {
@@ -340,31 +504,59 @@ export function TasksPage() {
       void planning.refetch()
       toast(`Moved to ${label}. No execution was started.`, 'success')
     } catch (error) {
+      setPendingMove(null)
       handleAuthFailure(error)
-      if (error && typeof error === 'object' && 'status' in error && error.status === 409) {
-        setMoveError('This item changed on the server. Refresh and reapply the move.')
+      if (error instanceof PilotError && error.status === 409) {
+        // Another editor won the version race: show the server position and
+        // keep this move as a reviewable draft. Never retry it automatically.
+        setMoveConflict({ id, status, label, server: conflictRecord(error) })
+        setParam('task', id)
+        void planning.refetch()
       } else {
-        setMoveError(failureLabel(error))
+        toast(failureLabel(error), 'danger')
       }
     }
   }
 
-  const reapplyMove = async () => {
-    if (!pendingMove) return
-    try {
-      const fresh = await fetchPlanningItem(csrf, pendingMove.id)
-      await updatePlanningItem(csrf, pendingMove.id, {
-        status: pendingMove.status as 'backlog' | 'ready' | 'in_progress' | 'done',
-        version: fresh.version,
-      })
-      setPendingMove(null)
-      setMoveError(null)
-      void planning.refetch()
-      toast(`Moved to ${pendingMove.label}.`, 'success')
-    } catch (error) {
-      handleAuthFailure(error)
-      setMoveError(failureLabel(error))
+  /** Explicit overwrite after the owner reviewed the refreshed server version. */
+  const applyConflict = async () => {
+    if (!moveConflict?.server) return
+    await applyMove(moveConflict.id, moveConflict.status, moveConflict.server.version, moveConflict.label)
+  }
+
+  const canDrag = (card: BoardCard) =>
+    scope === 'planning' &&
+    layout === 'board' &&
+    card.source === 'planning' &&
+    card.version !== undefined &&
+    !pendingMove
+
+  const onCardDragStart = (event: DragEvent<HTMLButtonElement>, card: BoardCard) => {
+    if (!canDrag(card)) {
+      event.preventDefault()
+      return
     }
+    event.dataTransfer.setData('text/plain', card.id)
+    event.dataTransfer.effectAllowed = 'move'
+    setDraggingId(card.id)
+  }
+
+  const onGroupDragOver = (event: DragEvent<HTMLElement>, group: Group) => {
+    if (scope !== 'planning' || !draggingId || group.key === 'other') return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    setDropTarget(group.key)
+  }
+
+  const onGroupDrop = (event: DragEvent<HTMLElement>, group: Group) => {
+    event.preventDefault()
+    const id = event.dataTransfer.getData('text/plain') || draggingId
+    setDraggingId(null)
+    setDropTarget(null)
+    const card = cards.find((entry) => entry.id === id)
+    if (!card || card.source !== 'planning' || card.version === undefined) return
+    if (card.group === group.key || group.key === 'other') return
+    void applyMove(card.id, group.key, card.version, group.label)
   }
 
   const createPlan = async () => {
@@ -464,29 +656,8 @@ export function TasksPage() {
     setStaleDecision(null)
   }
 
-  // Drawer focus discipline (non-modal side/full-screen drawers): focus
-  // lands on the heading, Escape closes, and focus returns to the invoking
-  // card / Review button captured by the shared hook. The page behind a
-  // desktop side drawer stays usable, so no inert background or Tab trap.
-  // A nested modal (e.g. cancel ConfirmDialog) owns Escape while open.
-  const drawerEscape = (close: () => void) => () => {
-    if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
-    close()
-  }
-  useModalDialog(taskDetailRef, {
-    active: Boolean(selected),
-    initialFocusRef: taskHeadingRef,
-    inertBackground: false,
-    trapTab: false,
-    onEscape: drawerEscape(closeDetail),
-  })
-  useModalDialog(incomingDetailRef, {
-    active: Boolean(selectedIncoming),
-    initialFocusRef: incomingHeadingRef,
-    inertBackground: false,
-    trapTab: false,
-    onEscape: drawerEscape(closeIncoming),
-  })
+  // The shared Inspector owns drawer focus discipline (heading focus, Escape,
+  // nested-modal guard, focus restoration); the page keeps only the URL state.
 
   const applyDecision = async (
     target: { id: string; version: number },
@@ -560,6 +731,35 @@ export function TasksPage() {
       ? incoming.error
       : ((scope === 'execution' ? execution.error : planning.error) ?? observed.error)
 
+  // One conflict surface, rendered where the owner is looking: inside the
+  // open record when it matches, otherwise as a page notice.
+  const conflictNotice = moveConflict ? (
+    <div data-testid="move-conflict">
+      <Notice tone="warning">
+        <span className="min-w-0">
+          Another editor changed <span className="mc-value">{moveConflict.id}</span> on the
+          server
+          {moveConflict.server ? (
+            <>
+              : it is now <strong>{moveConflict.server.status}</strong> at version{' '}
+              {moveConflict.server.version}
+            </>
+          ) : null}
+          . Your move to <strong>{moveConflict.label}</strong> was not applied, and the board
+          shows the server position.
+        </span>
+        {moveConflict.server ? (
+          <button type="button" className="mc-btn ml-2" onClick={() => void applyConflict()}>
+            Apply my move to version {moveConflict.server.version}
+          </button>
+        ) : null}
+        <button type="button" className="mc-btn ml-2" onClick={() => setMoveConflict(null)}>
+          Discard my move
+        </button>
+      </Notice>
+    </div>
+  ) : null
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -602,24 +802,14 @@ export function TasksPage() {
             { key: 'incoming', label: 'Incoming', testId: 'incoming-tab' },
           ]}
           value={scope}
-          onChange={(item) => {
-            const next = new URLSearchParams(params)
-            if (item === 'execution') next.delete('scope')
-            else next.set('scope', item)
-            if (item === 'incoming') {
-              next.delete('task')
-              setNewMode(null)
-              setMoveError(null)
-            } else next.delete('request')
-            setParams(next)
-          }}
+          onChange={chooseScope}
         />
         {scope === 'incoming' ? null : (
           <ToggleGroup
             ariaLabel="Task layout"
             items={[{ key: 'board', label: 'Board' }, { key: 'list', label: 'List' }]}
             value={layout}
-            onChange={(item) => setParam('view', item === (mobileDefault ? 'list' : 'board') ? null : item)}
+            onChange={chooseLayout}
           />
         )}
         <button
@@ -639,66 +829,128 @@ export function TasksPage() {
         </button>
       </div>
 
-      {scope === 'incoming' ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="incoming-requester" className="sr-only">Filter incoming requests by requester</label>
-          <select id="incoming-requester" className="mc-select w-auto" value={requesterKind} onChange={(event) => setParam('requester_kind', event.target.value)}>
-            <option value="">All requesters</option>
-            <option value="human">Human</option>
-            <option value="external_agent">External agent</option>
-          </select>
-          <label htmlFor="incoming-connection" className="sr-only">Filter incoming requests by connector instance</label>
-          <select id="incoming-connection" className="mc-select w-auto" value={connectionFilter} onChange={(event) => setParam('connection', event.target.value)}>
-            <option value="">All connector instances</option>
-            {incomingConnections.map((id) => <option key={id} value={id}>{id}</option>)}
-          </select>
-          <label htmlFor="incoming-status" className="sr-only">Filter incoming requests by status</label>
-          <select id="incoming-status" className="mc-select w-auto" value={incomingStatus} onChange={(event) => setParam('incoming_status', event.target.value)}>
-            <option value="">All statuses</option>
-            {incomingStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
-          </select>
-          <label htmlFor="incoming-workspace" className="sr-only">Workspace for incoming requests</label>
-          <input
-            id="incoming-workspace"
-            className="mc-input max-w-[14rem]"
-            placeholder="Workspace ID (optional)"
-            value={workspace}
-            onChange={(event) => {
-              const value = event.target.value.trim()
-              setSelectedWorkspace(value || null)
-              setParam('workspace', value || null)
-            }}
-          />
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="task-search" className="sr-only">Search tasks</label>
-          <input
-            id="task-search"
-            className="mc-input max-w-xs"
-            placeholder="Search title, excerpt or ID"
-            value={search}
-            onChange={(event) => setParam('q', event.target.value)}
-          />
-          <label htmlFor="task-status" className="sr-only">Filter by status</label>
-          <select id="task-status" className="mc-select w-auto" value={statusFilter} onChange={(event) => setParam('status', event.target.value)}>
-            <option value="">All statuses</option>
-            {groups.map((group) => <option key={group.key} value={group.key}>{group.label}</option>)}
-          </select>
-          <label htmlFor="task-agent" className="sr-only">Filter by agent</label>
-          <select id="task-agent" className="mc-select w-auto" value={agentFilter} onChange={(event) => setParam('agent', event.target.value)}>
-            <option value="">All agents</option>
-            {availableAgents.map((id) => <option key={id} value={id}>{id}</option>)}
-          </select>
-          <label htmlFor="task-type" className="sr-only">Filter by item type</label>
-          <select id="task-type" className="mc-select w-auto" value={typeFilter} onChange={(event) => setParam('type', event.target.value)}>
-            <option value="">All types</option>
-            <option value="execution">Execution</option>
-            <option value="run">Run</option>
-            <option value="planning">Planning</option>
-          </select>
-        </div>
-      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor="task-search" className="sr-only">Search tasks</label>
+        <input
+          id="task-search"
+          className="mc-input max-w-xs"
+          placeholder={scope === 'incoming' ? 'Search loaded requests' : 'Search title, excerpt or ID'}
+          value={search}
+          onChange={(event) => setParam('q', event.target.value)}
+        />
+        <label htmlFor="task-status" className="sr-only">Filter by status</label>
+        <select
+          id="task-status"
+          data-testid="task-status-filter"
+          className="mc-select w-auto"
+          value={statusValue}
+          onChange={(event) => setParam(statusKey, event.target.value)}
+        >
+          <option value="">All statuses</option>
+          {scope === 'incoming'
+            ? incomingStatuses.map((status) => <option key={status} value={status}>{status}</option>)
+            : groups.map((group) => <option key={group.key} value={group.key}>{group.label}</option>)}
+        </select>
+        <button
+          type="button"
+          className="mc-btn"
+          aria-expanded={filtersOpen}
+          aria-controls="task-filter-drawer"
+          onClick={() => setFiltersOpen((open) => !open)}
+        >
+          <Filter size={13} aria-hidden="true" /> Filters
+          {appliedFilters.length ? ` (${appliedFilters.length})` : ''}
+        </button>
+      </div>
+
+      {filtersOpen ? (
+        <section
+          id="task-filter-drawer"
+          data-testid="task-filter-drawer"
+          aria-label="Task filters"
+          className="mc-panel p-4"
+        >
+          <div className="flex flex-wrap items-end gap-3">
+            {scope === 'incoming' ? (
+              <>
+                <div>
+                  <label htmlFor="incoming-requester" className="mc-label mb-1 block">Requester</label>
+                  <select id="incoming-requester" className="mc-select" value={requesterKind} onChange={(event) => setParam('requester_kind', event.target.value)}>
+                    <option value="">All requesters</option>
+                    <option value="human">Human</option>
+                    <option value="external_agent">External agent</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="incoming-connection" className="mc-label mb-1 block">Connector instance</label>
+                  <select id="incoming-connection" className="mc-select" value={connectionFilter} onChange={(event) => setParam('connection', event.target.value)}>
+                    <option value="">All connector instances</option>
+                    {incomingConnections.map((id) => <option key={id} value={id}>{id}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="incoming-workspace" className="mc-label mb-1 block">Workspace</label>
+                  <input
+                    id="incoming-workspace"
+                    className="mc-input max-w-[14rem]"
+                    placeholder="Workspace ID (optional)"
+                    value={workspace}
+                    onChange={(event) => {
+                      const value = event.target.value.trim()
+                      setSelectedWorkspace(value || null)
+                      setParam('workspace', value || null)
+                    }}
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <label htmlFor="task-agent" className="mc-label mb-1 block">Agent</label>
+                  <select id="task-agent" className="mc-select" value={agentFilter} onChange={(event) => setParam('assignee', event.target.value)}>
+                    <option value="">All agents</option>
+                    {availableAgents.map((id) => <option key={id} value={id}>{id}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="task-type" className="mc-label mb-1 block">Item type</label>
+                  <select id="task-type" className="mc-select" value={typeFilter} onChange={(event) => setParam('type', event.target.value)}>
+                    <option value="">All types</option>
+                    <option value="execution">Execution</option>
+                    <option value="run">Run</option>
+                    <option value="planning">Planning</option>
+                  </select>
+                </div>
+              </>
+            )}
+            <button type="button" className="mc-btn" onClick={clearFilters} disabled={appliedFilters.length === 0}>
+              Clear all filters
+            </button>
+          </div>
+          <p className="mc-caption mt-2">
+            Filters live in the URL, so closing the details or using Back keeps them.
+          </p>
+        </section>
+      ) : null}
+
+      {appliedFilters.length ? (
+        <ul aria-label="Applied filters" className="flex flex-wrap gap-1">
+          {appliedFilters.map((chip) => (
+            <li key={chip.key}>
+              <button
+                type="button"
+                data-testid="filter-chip"
+                className="mc-badge inline-flex items-center gap-1 border-line bg-ink-1 text-text-2 hover:text-text-1"
+                aria-label={`Remove filter ${chip.label}: ${chip.display}`}
+                onClick={() => removeFilter(chip.key)}
+              >
+                {chip.label}: {chip.display}
+                <X size={10} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       {newMode ? (
         <section className="mc-panel p-5" aria-label={newMode === 'plan' ? 'Plan work' : 'Run with Butler'}>
@@ -771,16 +1023,7 @@ export function TasksPage() {
         </section>
       ) : null}
 
-      {moveError ? (
-        <Notice tone="warning">
-          {moveError}{' '}
-          {pendingMove ? (
-            <button type="button" className="mc-btn ml-2" onClick={() => void reapplyMove()}>
-              Refresh and reapply
-            </button>
-          ) : null}
-        </Notice>
-      ) : null}
+      {moveConflict && moveConflict.id !== selectedId ? conflictNotice : null}
 
       {scope === 'execution' && !runsAvailable ? (
         <p className="mc-caption">
@@ -917,6 +1160,23 @@ export function TasksPage() {
         </Notice>
       ) : null}
 
+      {token ? (
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+          <p className="mc-caption" data-testid="tasks-window-note">
+            {scope === 'execution'
+              ? `Execution window: ${execution.data?.tasks.length ?? 0} loaded (up to 100)${
+                  (execution.data?.tasks.length ?? 0) >= 100 ? '; the server may hold more' : ''
+                }.`
+              : `Planning window: ${planningItems.length} loaded${
+                  planningHasMore ? '; more exist on the server' : ''
+                }.`}
+          </p>
+          <p className="mc-caption" data-testid="tasks-count">
+            Showing {visible.length} of {loadedInScope} loaded.
+          </p>
+        </div>
+      ) : null}
+
       {!token ? (
         // Queries are token-gated, so without a token the loading branch
         // would never resolve — show the sign-in gate instead (as Threads does).
@@ -925,129 +1185,194 @@ export function TasksPage() {
         </PilotGate>
       ) : (scope === 'execution' ? execution.isPending : planning.isPending) ? (
         <LoadingBlock label="Loading tasks…" />
-      ) : grouped.every((group) => group.items.length === 0) && !sourceError ? (
-        <EmptyState
-          title={scope === 'execution' ? 'No execution items' : 'No planning items'}
-          detail={
-            scope === 'execution'
-              ? 'Submitted owner tasks will appear here. A source outage hides only the affected type.'
-              : 'Plan work from New task. Saving a planning item never starts execution.'
-          }
-        />
+      ) : grouped.every((group) => group.items.length === 0) ? (
+        hasRecordsInScope ? (
+          <EmptyState
+            title="No tasks match the current search and filters"
+            detail={`${loadedInScope} item${loadedInScope === 1 ? '' : 's'} loaded in this scope; nothing matches the applied filters. Counts describe the loaded window, not the server total.`}
+            action={
+              <button type="button" className="mc-btn" onClick={clearFilters}>
+                Clear filters
+              </button>
+            }
+          />
+        ) : sourceError ? null : (
+          <EmptyState
+            title={scope === 'execution' ? 'No execution items' : 'No planning items'}
+            detail={
+              scope === 'execution'
+                ? 'Submitted owner tasks will appear here. A source outage hides only the affected type.'
+                : 'Plan work from New task. Saving a planning item never starts execution.'
+            }
+          />
+        )
       ) : (
-        <div
-          ref={boardRef}
-          data-testid={layout === 'board' ? 'tasks-board' : 'tasks-list'}
-          className={layout === 'board' ? 'grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3' : 'space-y-3'}
-        >
-          {grouped.map((group) => (
-            <section key={group.key} className="mc-panel overflow-hidden" aria-label={group.label}>
-              <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
-                <h3 className="mc-card-title">{group.label}</h3>
-                <span className="mc-meta">
-                  {scope === 'execution'
-                    ? `Loaded window (up to 100) `
-                    : limited
-                      ? 'Loaded '
-                      : ''}
-                  {group.items.length}
-                </span>
-              </div>
-              {group.items.length === 0 ? (
-                <p className="px-3 py-4 text-xs text-text-3">No items in this group.</p>
-              ) : (
-                <ul className="divide-y divide-line">
-                  {group.items.map((card) => (
-                    <li key={card.id} className="px-3 py-2.5">
-                      <button
-                        ref={(node) => {
-                          if (node) cardRefs.current.set(card.id, node)
-                          else cardRefs.current.delete(card.id)
-                        }}
-                        type="button"
-                        data-testid="task-card"
-                        className="w-full rounded-control px-1 py-1 text-left hover:bg-ink-1"
-                        aria-expanded={selectedId === card.id}
-                        onClick={() => selectCard(card)}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="min-w-0 flex-1 truncate text-sm text-text-1">{card.title}</span>
-                          <Badge tone={group.tone}>{card.status}</Badge>
-                        </div>
-                        {card.excerpt ? (
-                          <p className="mt-1 line-clamp-2 text-xs text-text-2">{plainExcerpt(card.excerpt)}</p>
-                        ) : null}
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2 mc-caption">
-                          <Badge tone="muted">{card.type}</Badge>
-                          {card.actualAgent ? (
-                            <span>Actual: {card.actualAgent.label}</span>
-                          ) : card.plannedAgent ? (
-                            <span>Planned: {card.plannedAgent}</span>
-                          ) : (
-                            <span>Assignee unknown</span>
-                          )}
-                          {card.dueDate ? <span>Due {card.dueDate}</span> : null}
-                          {card.priority ? <span>Priority {card.priority}</span> : null}
-                          {card.stopRequested ? <Badge tone="amber">Stop requested</Badge> : null}
-                        </div>
-                        {card.reason || card.outcome ? (
-                          <p className="mt-1 mc-text-xs text-amber">
-                            {card.reason ?? card.outcome}
-                          </p>
-                        ) : null}
-                        {attributionById.get(card.id) ? (
-                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 mc-caption">
-                            {attributionById.get(card.id)?.requestedBy ? (
-                              <span>Requested by: {attributionById.get(card.id)?.requestedBy}</span>
-                            ) : null}
-                            {attributionById.get(card.id)?.routedTo ? (
-                              <span>Routed to: {attributionById.get(card.id)?.routedTo}</span>
-                            ) : null}
-                            {attributionById.get(card.id)?.executedBy ? (
-                              <span>Executed by: {attributionById.get(card.id)?.executedBy}</span>
-                            ) : null}
-                            {attributionById.get(card.id)?.reviewedBy ? (
-                              <span>Reviewed by: {attributionById.get(card.id)?.reviewedBy}</span>
+        <>
+          {scope === 'planning' ? (
+            <p id="planning-drag-hint" className="sr-only">
+              Drag a planning card to another planning column, or open it and use Move to.
+              Execution cards cannot be moved.
+            </p>
+          ) : null}
+          <div
+            ref={boardRef}
+            data-testid={layout === 'board' ? 'tasks-board' : 'tasks-list'}
+            className={layout === 'board' ? 'grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3' : 'space-y-3'}
+          >
+            {grouped.map((group) => (
+              <section
+                key={group.key}
+                data-testid="task-group"
+                data-group-key={group.key}
+                className={`mc-panel overflow-hidden${dropTarget === group.key ? ' ring-2 ring-signal' : ''}`}
+                aria-label={group.label}
+                onDragOver={scope === 'planning' ? (event) => onGroupDragOver(event, group) : undefined}
+                onDragLeave={
+                  scope === 'planning'
+                    ? () => setDropTarget((current) => (current === group.key ? null : current))
+                    : undefined
+                }
+                onDrop={scope === 'planning' ? (event) => onGroupDrop(event, group) : undefined}
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+                  <h3 className="mc-card-title">{group.label}</h3>
+                  <span className="mc-meta" data-testid="task-group-count">
+                    {group.items.length}
+                  </span>
+                </div>
+                {group.items.length === 0 ? (
+                  <p className="px-3 py-4 text-xs text-text-3">No items in this group.</p>
+                ) : (
+                  <ul className="divide-y divide-line">
+                    {group.items.map((card) => (
+                      <li key={card.id} className="px-3 py-2.5">
+                        <button
+                          ref={(node) => {
+                            if (node) cardRefs.current.set(card.id, node)
+                            else cardRefs.current.delete(card.id)
+                          }}
+                          type="button"
+                          data-testid="task-card"
+                          data-task-id={card.id}
+                          draggable={canDrag(card)}
+                          onDragStart={(event) => onCardDragStart(event, card)}
+                          onDragEnd={() => {
+                            setDraggingId(null)
+                            setDropTarget(null)
+                          }}
+                          aria-describedby={
+                            scope === 'planning' && layout === 'board' ? 'planning-drag-hint' : undefined
+                          }
+                          className="w-full rounded-control px-1 py-1 text-left hover:bg-ink-1"
+                          aria-expanded={selectedId === card.id}
+                          onClick={() => selectCard(card)}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="min-w-0 flex-1 truncate text-sm text-text-1">{card.title}</span>
+                            <Badge tone={group.tone}>{card.status}</Badge>
+                          </div>
+                          {card.excerpt ? (
+                            <p className="mt-1 line-clamp-2 text-xs text-text-2">{plainExcerpt(card.excerpt)}</p>
+                          ) : null}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 mc-caption">
+                            <Badge tone="muted">{card.type}</Badge>
+                            {card.actualAgent ? (
+                              <span>Actual: {card.actualAgent.label}</span>
+                            ) : card.plannedAgent ? (
+                              <span>Planned: {card.plannedAgent}</span>
+                            ) : (
+                              <span>Assignee unknown</span>
+                            )}
+                            {card.dueDate ? <span>Due {card.dueDate} · {timeZone}</span> : null}
+                            {card.priority ? <span>Priority {card.priority}</span> : null}
+                            {card.stopRequested ? <Badge tone="amber">Stop requested</Badge> : null}
+                            {card.related ? (
+                              <span className="min-w-0 truncate" title={card.related.id}>
+                                Source: {card.related.kind} {card.related.id}
+                              </span>
                             ) : null}
                           </div>
+                          {card.reason || card.outcome ? (
+                            <p className="mt-1 mc-text-xs text-amber">
+                              {card.reason ?? card.outcome}
+                            </p>
+                          ) : null}
+                          {attributionById.get(card.id) ? (
+                            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 mc-caption">
+                              {attributionById.get(card.id)?.requestedBy ? (
+                                <span>Requested by: {attributionById.get(card.id)?.requestedBy}</span>
+                              ) : null}
+                              {attributionById.get(card.id)?.routedTo ? (
+                                <span>Routed to: {attributionById.get(card.id)?.routedTo}</span>
+                              ) : null}
+                              {attributionById.get(card.id)?.executedBy ? (
+                                <span>Executed by: {attributionById.get(card.id)?.executedBy}</span>
+                              ) : null}
+                              {attributionById.get(card.id)?.reviewedBy ? (
+                                <span>Reviewed by: {attributionById.get(card.id)?.reviewedBy}</span>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </button>
+                        {card.source === 'planning' && card.version !== undefined ? (
+                          // Touch and keyboard use this explicit move; drag stays
+                          // an optional desktop shortcut with the same mutation.
+                          <div className="mt-1.5 md:hidden">
+                            <label htmlFor={`move-${card.id}`} className="mc-label mb-1 block">
+                              Move {card.title}
+                            </label>
+                            <select
+                              id={`move-${card.id}`}
+                              data-testid="task-move-mobile"
+                              data-task-id={card.id}
+                              className="mc-select"
+                              value={card.group}
+                              disabled={Boolean(pendingMove)}
+                              onChange={(event) => {
+                                const next = PLANNING_GROUPS.find((entry) => entry.key === event.target.value)
+                                if (next && next.key !== card.group && card.version !== undefined) {
+                                  void applyMove(card.id, next.key, card.version, next.label)
+                                }
+                              }}
+                            >
+                              {PLANNING_GROUPS.filter((entry) => entry.key !== 'other').map((entry) => (
+                                <option key={entry.key} value={entry.key}>{entry.label}</option>
+                              ))}
+                            </select>
+                          </div>
                         ) : null}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          ))}
-        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ))}
+          </div>
+        </>
       )}
         </>
       )}
 
-      {scope !== 'incoming' && planning.data?.next_cursor ? (
+      {scope === 'planning' && planningHasMore ? (
         <button
           type="button"
           className="mc-btn"
-          onClick={() => setCursor(planning.data?.next_cursor ?? null)}
+          disabled={planning.isFetchingNextPage}
+          onClick={() => void planning.fetchNextPage()}
         >
-          Load next page of planning items
+          {planning.isFetchingNextPage ? 'Loading more planning items…' : 'Load more planning items'}
         </button>
       ) : null}
 
-      {selected ? (
-        <aside
-          ref={taskDetailRef}
-          data-testid="task-detail"
-          aria-label={`Details for ${selected.title}`}
-          className="fixed inset-0 z-40 overflow-y-auto bg-ink-1 p-5 md:inset-y-0 md:left-auto md:right-0 md:w-[min(480px,50vw)] md:border-l md:border-line md:p-4"
-        >
+      <Inspector
+        open={Boolean(selected)}
+        title={selected?.title ?? 'Task details'}
+        onClose={closeDetail}
+        testId="task-detail"
+      >
+        {selected ? (
           <div className="mc-panel p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h3 ref={taskHeadingRef} tabIndex={-1} className="mc-section-title break-words">{selected.title}</h3>
-                <p className="mc-caption mt-1">{selected.id} · {selected.type}</p>
-              </div>
-              <button type="button" className="mc-btn" onClick={closeDetail}>Close details</button>
-            </div>
+            <p className="mc-caption">{selected.id} · {selected.type}</p>
 
             <div className="mt-4 flex flex-wrap gap-2">
               <Badge tone="signal">Status: {selected.status}</Badge>
@@ -1079,6 +1404,8 @@ export function TasksPage() {
               </div>
             ) : null}
 
+            {moveConflict?.id === selected.id ? <div className="mt-4">{conflictNotice}</div> : null}
+
             <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
               <Detail label="Actual agent" value={selected.actualAgent?.label ?? 'Not reported'} />
               <Detail label="Requested by" value={attributionById.get(selected.id)?.requestedBy ?? 'Not reported'} />
@@ -1086,7 +1413,19 @@ export function TasksPage() {
               <Detail label="Executed by" value={attributionById.get(selected.id)?.executedBy ?? selected.actualAgent?.label ?? 'Not reported'} />
               <Detail label="Reviewed by" value={attributionById.get(selected.id)?.reviewedBy ?? 'Not reported'} />
               <Detail label="Planned assignee" value={selected.plannedAgent ?? 'None saved'} />
-              <Detail label="Due date" value={selected.dueDate ?? 'Not saved'} />
+              <Detail label="Due date" value={selected.dueDate ? `${selected.dueDate} · ${timeZone}` : 'Not saved'} />
+              <Detail
+                label="Linked source"
+                value={
+                  selected.related ? (
+                    <Link className="mc-link" to={relatedHref(selected.related)}>
+                      {selected.related.kind} · {selected.related.id}
+                    </Link>
+                  ) : (
+                    'None reported'
+                  )
+                }
+              />
               <Detail label="Priority" value={selected.priority ?? 'Not saved'} />
               <Detail label="Updated" value={selected.updatedAt ? formatDateTime(selected.updatedAt, true) : '—'} />
               <Detail label="Raw status" value={selected.status} />
@@ -1210,26 +1549,20 @@ export function TasksPage() {
               />
             ) : null}
           </div>
-        </aside>
-      ) : null}
+        ) : null}
+      </Inspector>
 
-      {selectedIncoming ? (
-        <aside
-          ref={incomingDetailRef}
-          data-testid="incoming-detail"
-          aria-label={`Incoming request ${selectedIncoming.id}`}
-          className="fixed inset-0 z-40 overflow-y-auto bg-ink-1 p-5 md:inset-y-0 md:left-auto md:right-0 md:w-[min(480px,50vw)] md:border-l md:border-line md:p-4"
-        >
+      <Inspector
+        open={Boolean(selectedIncoming)}
+        title={selectedIncoming?.goal ?? 'Incoming request'}
+        onClose={closeIncoming}
+        testId="incoming-detail"
+      >
+        {selectedIncoming ? (
           <div className="mc-panel p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h3 ref={incomingHeadingRef} tabIndex={-1} className="mc-section-title break-words">{selectedIncoming.goal ?? 'Incoming request'}</h3>
-                <p className="mc-caption mt-1">
-                  {selectedIncoming.id} · {selectedIncoming.work_type ?? 'Task class not reported'}
-                </p>
-              </div>
-              <button type="button" className="mc-btn" onClick={closeIncoming}>Close details</button>
-            </div>
+            <p className="mc-caption">
+              {selectedIncoming.id} · {selectedIncoming.work_type ?? 'Task class not reported'}
+            </p>
 
             <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
               <Detail label="Requested by" value={selectedIncoming.requested_by ?? 'Not reported'} />
@@ -1392,8 +1725,8 @@ export function TasksPage() {
               </div>
             ) : null}
           </div>
-        </aside>
-      ) : null}
+        ) : null}
+      </Inspector>
 
       <ConfirmDialog
         open={cancelTarget !== null}
