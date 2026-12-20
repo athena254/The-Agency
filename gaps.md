@@ -2907,3 +2907,27 @@ a truly ambiguous delivered-but-unreadable response is not simulated; confirmed
 scheduled occurrences are unavailable in the echo fixture and are shown as an
 honest source notice only; the generated hashed bundles stay untracked per the
 HEAD cleanup commit and are rebuilt before every run. Next ID: U08.
+
+**2026-12-20 - Flash UI R17/U13: compact rail, width matrix, axe and performance budgets - local PASS**
+
+* Status: PASS for the local proof below; release stays NO-GO (unrelated owner gates). Revision: branch `mc-r17-u13` (worktree of `main` at `1b60561`).
+* Changed paths: `gui/src/components/Sidebar.tsx`, `gui/src/index.css`, `gui/src/routes/{Threads,Lattice}.tsx`, `gui/e2e/{a11y,responsive,operate}.spec.ts`, rebuilt `src/agency/prototype/static/mission-control`, `gaps.md`.
+* What landed:
+  * **768-1199 px compact layout.** The rail used to be drawer-only below 1024 px and a full 240 px rail from 1024 px. It is now a 64 px icon rail from 768 px (`md`), the full labelled rail from 1200 px (`wide`), and the drawer only below 768 px; the "Open navigation" trigger exists only where the drawer does. Labels stay in the accessibility tree (`sr-only`, restored by `wide:not-sr-only`), so every link keeps its accessible name and the icon-only rail is not nameless. The docked inspector already switched to its overlay at the same 1200 px breakpoint, so 768-1199 gets the overlay inspector the plan asks for.
+  * **Real issues found by the new matrix and fixed:** Threads' directory grid item lacked `min-w-0` (67 px main-pane overflow at 320 px) - `gui/src/routes/Threads.tsx:80`; Lattice's command `<pre>` was a scrollable region without keyboard access - `gui/src/routes/Lattice.tsx:71`; `.mc-notice` did not wrap, pushing its link 4 px past the main pane on Calendar at 320 px - `gui/src/index.css:472`.
+  * `a11y.spec.ts`: axe (WCAG 2.0-2.2 A/AA) on **every registry route at 1440/1024/768/390/320**, signed in, read from the rendered registry so a new surface cannot be skipped; main-pane overflow per route; the open navigation dialog below 768 px; and performance budgets - JS 300,000 B transferred, CSS 40,000 B, first paint 2,000 ms, FCP 2,500 ms (measured baseline 243,278 B / 30,647 B / 0.54-1.25 s / 1.46-1.96 s, recorded in the test annotation).
+  * `responsive.spec.ts`: a 320-1920 px shell matrix (drawer <768, compact rail 768-1199, full rail >=1200, label visually hidden vs restored, no main-pane overflow) and 200% zoom journeys (960 px keeps the compact rail usable; 384 px falls back to the drawer).
+  * `operate.spec.ts`: 768x1024 added to the existing axe loop; the reduced-motion journey now also checks 960x540 (1920 px at 200% zoom) in the compact rail.
+* Verification (from `gui/`; `gui/node_modules` was a junction to the main checkout and was removed afterwards; `AGENCY_PYTHON` pinned to the main checkout venv; committed config, ports 42111-42134):
+  * `npm.cmd exec -- tsc -b` -> pass.
+  * `npm.cmd run lint` -> 0 errors, 10 warnings (all pre-existing; none from the changed files).
+  * `npm.cmd run build` -> pass; the served bundle was rebuilt (JS 896.58 kB / 245.89 kB gzip, CSS 87.27 kB / 31.05 kB gzip).
+  * `npm.cmd run test:e2e -- --workers=2 a11y.spec.ts responsive.spec.ts` -> **56 passed, 4 skipped, 0 failed** (the filename filter is a substring, so revamp-a11y/ux-a11y ran too; the 4 skips are their pre-existing skips). All five width-matrix tests passed on both projects.
+  * `npm.cmd run test:e2e -- --workers=2 operate.spec.ts -g "axe: shell and key pages|reduced motion"` -> **12 passed, 0 failed** (axe at 1440/1024/768/390/320 on both projects plus both zoom journeys).
+* Remaining / unresolved:
+  * Manual screen-reader passes (NVDA on Windows, VoiceOver/TalkBack on a phone) were **not** performed - no assistive technology is available in this environment. Automated axe alone does not close U13.
+  * Virtual keyboard, forced colors, long labels, mixed scripts and 128-character IDs in Settings/System, and 400% zoom were not exercised.
+  * Large-data measurements (long conversation, 300+ agents, 100 tasks, before/after request counts) were not run; only the initial bundle and first-paint budgets are recorded here.
+  * axe was run at the requested 1440/1024/768/390/320; 1366 and 1920 are covered only by the width matrix and the unchanged >=1200 rail.
+  * The full rail stays 240 px and is not collapsible (the R17 direction names a 216 px collapsible rail); both Pilot axe findings (`static/pilot.html`) and the workspace-shell default entry stay with their own tasks.
+* Next task: the remaining R17/R18 accessibility evidence above, or R18 release and rollback once owner gates allow.

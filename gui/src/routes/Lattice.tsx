@@ -68,7 +68,10 @@ function decisionTone(decision: string): 'green' | 'red' | 'muted' | 'amber' {
 
 function CommandBlock({ children }: { children: ReactNode }) {
   return (
-    <pre className="mc-value mt-2 overflow-x-auto rounded-control border border-line bg-ink-1 px-3 py-2 mc-text-2xs leading-relaxed text-text-2">
+    <pre
+      tabIndex={0}
+      className="mc-value mt-2 overflow-x-auto rounded-control border border-line bg-ink-1 px-3 py-2 mc-text-2xs leading-relaxed text-text-2"
+    >
       {children}
     </pre>
   )

@@ -77,7 +77,7 @@ export function ThreadsPage() {
       </div>
 
       <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-[320px_minmax(0,1fr)]">
-        <div className={`min-h-0 flex-col ${thread ? 'hidden md:flex' : 'flex'}`}>
+        <div className={`min-w-0 min-h-0 flex-col ${thread ? 'hidden md:flex' : 'flex'}`}>
           <ThreadDirectory
             testId="thread-directory"
             search={search}
@@ -96,7 +96,7 @@ export function ThreadsPage() {
           // measure; the directory keeps its 280–320 px width beside it.
           <div
             data-testid="thread-conversation"
-            className="mx-auto flex min-h-0 w-full max-w-[72ch] flex-col gap-2 pb-16"
+            className="mx-auto flex min-h-0 min-w-0 w-full max-w-[72ch] flex-col gap-2 pb-16"
           >
             <button
               type="button"

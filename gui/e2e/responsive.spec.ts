@@ -83,3 +83,82 @@ test('owner-token form wraps instead of overflowing at 320px', async ({ page }) 
   })
   expect(overflow, 'owner-token form overflows horizontally at 320px').toBeLessThanOrEqual(1)
 })
+
+/*
+  R17/U13 shell matrix: below 768 px navigation is the drawer; 768-1199 px is
+  the compact icon rail; from 1200 px the full labelled rail returns. The main
+  pane must never scroll horizontally at any of these widths.
+*/
+const SHELL_WIDTHS = [320, 390, 767, 768, 1024, 1199, 1200, 1366, 1920]
+
+test('the shell switches from the drawer to a compact rail at 768 and the full rail at 1200', async ({
+  page,
+}) => {
+  await gotoMC(page)
+  for (const width of SHELL_WIDTHS) {
+    await page.setViewportSize({ width, height: 900 })
+    const rail = page.locator('aside').first()
+    const trigger = page.getByRole('button', { name: 'Open navigation' })
+
+    if (width < 768) {
+      await expect(trigger, `${width}: drawer trigger`).toBeVisible()
+      await expect(rail, `${width}: the static rail is collapsed`).toBeHidden()
+    } else {
+      await expect(trigger, `${width}: the rail replaces the trigger`).toBeHidden()
+      await expect(rail, `${width}: the static rail is present`).toBeVisible()
+      const box = await rail.boundingBox()
+      expect(box, `${width}: rail box`).not.toBeNull()
+      if (width < 1200) {
+        expect(box!.width, `${width}: compact rail width`).toBeGreaterThanOrEqual(56)
+        expect(box!.width, `${width}: compact rail width`).toBeLessThanOrEqual(72)
+      } else {
+        expect(box!.width, `${width}: full rail width`).toBeGreaterThanOrEqual(216)
+      }
+      // An icon-only rail must still expose every destination by name.
+      // Locked destinations append their gate to the name, so match the prefix.
+      await expect(rail.getByRole('link', { name: /^Observability/ })).toBeVisible()
+      const settingsLink = rail.getByRole('link', { name: 'Settings', exact: true })
+      await expect(settingsLink).toBeVisible()
+      // The text label is visually hidden in the compact rail (sr-only keeps
+      // it as the accessible name) and visibly restored from 1200 px.
+      const label = settingsLink.locator('span.flex-1').first()
+      const labelBox = await label.boundingBox()
+      expect(labelBox, `${width}: label box`).not.toBeNull()
+      if (width < 1200) {
+        expect(labelBox!.width, `${width}: label is visually hidden`).toBeLessThanOrEqual(2)
+      } else {
+        expect(labelBox!.width, `${width}: label is visible`).toBeGreaterThan(10)
+      }
+    }
+    expect(await mainOverflow(page), `${width}: main pane horizontal overflow`).toBeLessThanOrEqual(1)
+  }
+})
+
+test('200% zoom keeps the compact rail usable at 960 px and the drawer at 384 px', async ({
+  page,
+}) => {
+  // Browser zoom is emulated by halving the CSS viewport (the documented
+  // approach in shell.spec.ts): 1920 px at 200% is 960 px (compact rail) and
+  // 768 px at 200% is 384 px (drawer).
+  await page.setViewportSize({ width: 960, height: 540 })
+  await gotoMC(page)
+  await expect(page.locator('aside').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open navigation' })).toBeHidden()
+  await page
+    .locator('aside')
+    .first()
+    .getByRole('link', { name: 'Calendar', exact: true })
+    .click()
+  await expect(page).toHaveURL(/\/calendar/)
+  expect(await mainOverflow(page), '200% zoom at 1920: main pane').toBeLessThanOrEqual(1)
+
+  await page.setViewportSize({ width: 384, height: 512 })
+  const trigger = page.getByRole('button', { name: 'Open navigation' })
+  await expect(trigger).toBeVisible()
+  await trigger.click()
+  const drawer = page.getByRole('dialog', { name: 'Navigation' })
+  await expect(drawer).toBeVisible()
+  await drawer.getByRole('link', { name: 'Settings', exact: true }).click()
+  await expect(page).toHaveURL(/\/settings/)
+  expect(await mainOverflow(page), '200% zoom at 768: main pane').toBeLessThanOrEqual(1)
+})

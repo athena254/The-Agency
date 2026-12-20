@@ -915,6 +915,7 @@ test('Settings capability table shows honest states and never displays the beare
 const VIEWPORTS = [
   { width: 1440, height: 900 },
   { width: 1024, height: 768 },
+  { width: 768, height: 1024 },
   { width: 390, height: 844 },
   { width: 320, height: 720 },
 ]
@@ -1044,6 +1045,21 @@ test('reduced motion removes Butler animation and 200% zoom keeps the shell usab
   expect(overflow).toBeLessThanOrEqual(2)
   await expect(page.locator(T.launcher)).toBeVisible()
   await expect(page.locator(T.composer)).toBeVisible()
+
+  // R17: 1920x1080 at 200% zoom is 960x540 CSS px - inside the 768-1199
+  // compact rail range. The rail must be usable and the shell must not
+  // overflow at that zoom level.
+  await page.setViewportSize({ width: 960, height: 540 })
+  const rail = page.locator('nav[aria-label="Primary"]').first()
+  await expect(rail).toBeVisible()
+  await expect(rail.getByRole('link', { name: 'Settings', exact: true })).toBeVisible()
+  const zoomedOverflow = await page.evaluate(() => {
+    const scope = globalThis as unknown as {
+      document: { documentElement: { scrollWidth: number }; defaultView: { innerWidth: number } }
+    }
+    return scope.document.documentElement.scrollWidth - scope.document.defaultView.innerWidth
+  })
+  expect(zoomedOverflow, 'no horizontal overflow at 200% zoom in the compact range').toBeLessThanOrEqual(2)
 })
 
 test('touch targets are at least 44px and status is carried by text, not colour alone', async ({ page }) => {
