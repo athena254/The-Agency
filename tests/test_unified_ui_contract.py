@@ -64,6 +64,7 @@ E2E_EXCLUSIONS: dict[tuple[str | None, str], str] = {
         ("POST", "/api/pilot/e2e/capability-journey/start"),
         ("POST", "/api/pilot/e2e/capability-journey/evidence"),
         ("POST", "/api/pilot/e2e/capability-journey/expire"),
+        ("POST", "/api/pilot/e2e/skills/seed"),
     )
 }
 
