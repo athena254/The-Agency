@@ -22,6 +22,29 @@ Ordered by production risk. **Avoid these patterns; all agents are free to fix t
 * Real bugs fixed by the fleet: a tampered capability bundle could be read back under an old approval (cap53); `POST /v1/forge/drafts` was not organization-scoped (f09).
 
 
+**2026-12-20 - Flash UI R05: Threads as the conversation home (U06) - local PASS**
+
+* Status: PASS for the local matrix below; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r05` from the merged `mc-r03`/`mc-r04` line plus this working tree.
+* Changed paths: `gui/src/routes/Threads.tsx`, `gui/src/components/Butler/{ThreadDirectory,ConversationView,Transcript,Composer,CalculationCard}.tsx`, `gui/src/components/Butler/ThreadActionsMenu.tsx` (new), `gui/e2e/threads.spec.ts` (new), `gui/e2e/{butler,channels}.spec.ts`, `gui/e2e/control-contracts.md`, rebuilt `src/agency/prototype/static/mission-control`, `gaps.md`.
+* What landed:
+  * `routes/Threads.tsx`: the conversation column is centered at `max-w-[72ch]` (68-76 character measure) beside the 320 px directory, and the empty pane no longer offers a second New conversation action - the directory header is the single one.
+  * `ThreadDirectory.tsx`: search stays visible; kind filters and the Visibility select sit in a `Filters` disclosure whose summary says `· active` when a non-default filter is applied; channel state sits in a `Channel diagnostics` disclosure that only renders when the server reports channel state.
+  * `ConversationView.tsx` + new `ThreadActionsMenu.tsx`: a ⋯ menu named `Thread actions for <title>` with only supported actions (`Copy link`, `Copy thread ID`), roving arrow keys, Escape returning focus to the trigger, and a status line that announces the copy or keeps the value when the clipboard is denied. Destructive actions stay absent until the server has a confirmed contract.
+  * `Composer.tsx`: the active recipient, thread privacy and any channel-relay destination are restated next to the textarea before send. `Transcript.tsx`: one small decorative identity mark per author (label remains the accessible name), a labelled `Working`/`Stopping` badge plus the server-reported current agent in the run strip, and a real stable-scroll fix - loading older pages now anchors on the first row instead of the total scrollHeight delta, which included the footer caption and drifted the reading position by 34 px. `CalculationCard.tsx`: typed receipt details (task binding, request, schema, reason, criteria/output hashes) in an expandable disclosure beside the raw message.
+* Verification (commands from `gui/`; `gui/node_modules` was a junction to the main checkout and was removed afterwards; `AGENCY_PYTHON` pinned to the main checkout venv; E2E ports 18951/18952 then 18981/18982 because other agents' servers held the defaults):
+  * `npm.cmd exec -- tsc -b` -> pass.
+  * `npm.cmd run lint` -> 0 errors; pre-existing warnings only (none from the new files).
+  * `npm.cmd run build` -> pass; rebuilt the served bundle the E2E suite runs against.
+  * `npm.cmd run test:e2e -- --workers=2 threads.spec.ts` -> **8 passed, 0 failed** (desktop + mobile: layout/measure/one composer, actions menu + clipboard, 100-message paging with stable reading position, slow echo reply with one composer).
+  * `npm.cmd run test:e2e -- --workers=2 butler.spec.ts channels.spec.ts` -> **30 passed, 2 failed** on the first run; both failures were the retry journey, where the thread title "E2E retry …" made the new ⋯ trigger match the test's generic `/retry/` locator. After scoping that locator to `butler-composer-panel`: retry-desktop **1 passed**, retry-mobile **1 passed**.
+  * `npm.cmd run test:e2e -- --workers=2 unified-core.spec.ts` -> **2 passed**.
+  * `npm.cmd run test:e2e -- --workers=2 collaboration.spec.ts -g "Research and Coding turns"` -> **2 passed** (group attribution).
+  * One intermediate run crashed during server startup with a host OOM (several other agents' Playwright suites running at once); it produced no test result and was re-run after cleaning only this worktree's leftover servers.
+* Remaining / unresolved: channel diagnostics and the relay destination are covered through the seeded verified channel; the unverified channel branch is still exercised only where the directory reports it. Group handoff events still need the governed fixture. The `?thread=` deep link is selection only - the server remains the authority for an unlisted ID, and the directory stays the only title source. Visibility changes stay gated on workspace authorization. The 68-76ch measure is asserted in CSS pixels at desktop width; 200% zoom keeps R17's responsive work.
+* Next task: R06 - Tasks as a Jira-inspired board.
+
+
+
 **2026-12-20 - Flash UI R04: Dashboard as hero - local PASS**
 
 * Status: PASS for the local dashboard matrix; release stays NO-GO (unrelated live owner gates). Revision: branch `mc-r04` from `mc-r03` (`17d6dc3`) plus this working tree.

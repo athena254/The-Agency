@@ -12,7 +12,7 @@ import {
 import { fetchTask, fetchVerification, useCsrf, type VerificationView } from '../../api/pilot'
 import { useAuth } from '../../stores/auth'
 import { formatDateTime } from '../../lib/format'
-import { EmptyState, Notice } from '../ui'
+import { Badge, EmptyState, Notice } from '../ui'
 import { RunDetailPanel } from '../RunDetailPanel'
 import {
   authorOf,
@@ -36,12 +36,30 @@ interface TurnMessage extends ConversationMessage {
   error_code?: string | null
 }
 
+/** One small identity mark per author; the accessible name is the label text. */
+const MARK_TONES: Record<string, string> = {
+  owner: 'border-signal/40 bg-signal-dim text-signal-strong',
+  butler: 'border-purple/40 bg-purple/10 text-purple',
+  agent: 'border-green/40 bg-green/10 text-green',
+  system: 'border-line bg-ink-2 text-text-3',
+}
+
 function inlineTaskState(message: ConversationMessage): string | null {
   const turn = message as TurnMessage
   return turn.task_state ?? turn.state ?? null
 }
 
-function RunStrip({ threadId, poll }: { threadId: string; poll: boolean }) {
+function RunStrip({
+  threadId,
+  poll,
+  agents,
+  participants,
+}: {
+  threadId: string
+  poll: boolean
+  agents: AgentCandidate[]
+  participants: { id: string; name: string }[]
+}) {
   const csrf = useCsrf()
   const token = useAuth((s) => s.ownerToken)
   const scope = useScope()
@@ -63,11 +81,21 @@ function RunStrip({ threadId, poll }: { threadId: string; poll: boolean }) {
   if (!run) return null
   const state = String(run.state ?? 'unknown').toLowerCase()
   const stopRequested = acknowledged === run.id || run.stop_requested === true
+  const working = activeRun(run) && !stopRequested
+  // Who the server says is working now, never the requested recipient.
+  const currentAgent = run.current_agent_id
+    ? (agents.find((agent) => agent.id === run.current_agent_id)?.name ??
+      participants.find((p) => p.id === run.current_agent_id)?.name ??
+      run.current_agent_id)
+    : null
   return (
     <div className="mx-3 mt-2 rounded-control border border-line bg-ink-1 px-2 py-1.5" data-testid="run-strip">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="mc-meta">Run {run.id}</span>
         <span className="mc-caption">{state}</span>
+        {working ? <Badge tone="amber">Working</Badge> : null}
+        {stopRequested ? <Badge tone="muted">Stopping</Badge> : null}
+        {working && currentAgent ? <span className="mc-caption">by {currentAgent}</span> : null}
         {typeof run.completed_turns === 'number' ? (
           <span className="mc-caption">turns {run.completed_turns}</span>
         ) : null}
@@ -153,8 +181,15 @@ export function Transcript({
   const seen = useRef(rows.length)
   const first = useRef(true)
   // Anchor captured when the reader asks for older messages: after the page
-  // prepends, the scroll offset moves by the height added above the viewport.
-  const restore = useRef<{ first: string | null; height: number; top: number } | null>(null)
+  // prepends, the scroll offset moves by the height added above the anchor.
+  // The anchor row is tracked by ID because total scrollHeight also changes
+  // below the list (footers), which would shift the reading position.
+  const restore = useRef<{
+    first: string | null
+    rowTop: number | null
+    height: number
+    top: number
+  } | null>(null)
 
   // DENIED/FAILED state, response text and error_code live on the task view,
   // not the message row. Fetch each distinct non-owner turn's task once
@@ -230,6 +265,16 @@ export function Transcript({
     return byTask
   }, [ownerTaskIds, verificationResults])
 
+  /** Content offset of one message row inside the scroller, or null. */
+  const rowTop = (element: HTMLDivElement, id: string | null): number | null => {
+    if (!id) return null
+    const row = [...element.querySelectorAll<HTMLElement>('[data-message-id]')].find(
+      (item) => item.dataset.messageId === id,
+    )
+    if (!row) return null
+    return row.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop
+  }
+
   useEffect(() => {
     const element = scroller.current
     if (!element) return
@@ -237,7 +282,11 @@ export function Transcript({
     if (pending) {
       restore.current = null
       if (firstRowId !== pending.first) {
-        element.scrollTop = pending.top + (element.scrollHeight - pending.height)
+        const next = rowTop(element, pending.first)
+        element.scrollTop =
+          next !== null && pending.rowTop !== null
+            ? pending.top + (next - pending.rowTop)
+            : pending.top + (element.scrollHeight - pending.height)
         seen.current = rows.length
         return
       }
@@ -260,6 +309,7 @@ export function Transcript({
     if (element) {
       restore.current = {
         first: firstRowId,
+        rowTop: rowTop(element, firstRowId),
         height: element.scrollHeight,
         top: element.scrollTop,
       }
@@ -277,7 +327,12 @@ export function Transcript({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col" data-testid={testId}>
-      <RunStrip threadId={threadId} poll={participants.length >= 2} />
+      <RunStrip
+        threadId={threadId}
+        poll={participants.length >= 2}
+        agents={agents}
+        participants={participants}
+      />
       {hasOlder ? (
         <div className="border-b border-line px-3 py-2 text-center">
           <button
@@ -349,9 +404,16 @@ export function Transcript({
                     ? calculatorReceiptFor(verification, message.task_id)
                     : null
                 return (
-                  <li key={message.id}>
+                  <li key={message.id} data-message-id={message.id}>
                     <article className="rounded-control border border-line bg-ink-1 px-3 py-2" aria-label={`Message from ${author.label}`}>
                       <div className="flex flex-wrap items-baseline gap-2">
+                        <span
+                          aria-hidden="true"
+                          data-testid="author-mark"
+                          className={`flex h-5 w-5 flex-none items-center justify-center self-center rounded-full border text-[10px] font-semibold ${MARK_TONES[author.kind] ?? MARK_TONES.system}`}
+                        >
+                          {author.label.slice(0, 1).toUpperCase()}
+                        </span>
                         <span className="text-xs font-semibold text-text-1">{author.label}</span>
                         <span
                           className="mc-value mc-text-2xs text-text-3"

@@ -24,6 +24,7 @@ import { participantsOf, visibleKind } from './labels'
 import { Transcript } from './Transcript'
 import { Composer } from './Composer'
 import { ThreadVisibility } from './ThreadVisibility'
+import { ThreadActionsMenu } from './ThreadActionsMenu'
 import { Badge } from '../ui'
 import { ChannelNotice } from './ChannelNotice'
 
@@ -108,6 +109,7 @@ export function ConversationView({
         {participants.length ? (
           <span className="mc-caption truncate">{participants.map((p) => p.name).join(', ')}</span>
         ) : null}
+        <ThreadActionsMenu thread={effectiveThread} />
       </div>
 
       <ThreadVisibility thread={effectiveThread} />

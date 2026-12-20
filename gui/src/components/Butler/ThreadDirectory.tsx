@@ -332,51 +332,66 @@ export function ThreadDirectory({
               placeholder="Search threads"
               onChange={(event) => onSearch(event.target.value)}
             />
-            <div className="flex flex-wrap gap-1" role="group" aria-label="Thread filters">
-              {filters.map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={`mc-btn ${filter === value ? 'mc-btn-primary' : ''}`}
-                  aria-pressed={filter === value}
-                  onClick={() => onFilter(value)}
-                >
-                  {value}
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center gap-2" data-testid="thread-visibility">
-              <label
-                htmlFor={compact ? 'butler-thread-visibility' : 'page-thread-visibility'}
-                className="mc-label flex-none"
-              >
-                Visibility
-              </label>
-              <select
-                id={compact ? 'butler-thread-visibility' : 'page-thread-visibility'}
-                className="mc-select min-w-0 flex-1"
-                value={visibility}
-                onChange={(event) => setVisibility(event.target.value as VisibilityFilter)}
-              >
-                {VISIBILITY_FILTERS.map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {visibility !== 'All accessible' && !visibilityKnown ? (
-              <p className="mc-caption" role="status">
-                Visibility metadata is not exposed by this server. No threads can be classified.
-              </p>
+            <details data-testid="thread-filters">
+              <summary className="mc-caption cursor-pointer select-none py-1">
+                Filters
+                {filter !== 'All' || visibility !== 'All accessible' ? ' · active' : ''}
+              </summary>
+              <div className="mt-1 space-y-2">
+                <div className="flex flex-wrap gap-1" role="group" aria-label="Thread filters">
+                  {filters.map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={`mc-btn ${filter === value ? 'mc-btn-primary' : ''}`}
+                      aria-pressed={filter === value}
+                      onClick={() => onFilter(value)}
+                    >
+                      {value}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2" data-testid="thread-visibility">
+                  <label
+                    htmlFor={compact ? 'butler-thread-visibility' : 'page-thread-visibility'}
+                    className="mc-label flex-none"
+                  >
+                    Visibility
+                  </label>
+                  <select
+                    id={compact ? 'butler-thread-visibility' : 'page-thread-visibility'}
+                    className="mc-select min-w-0 flex-1"
+                    value={visibility}
+                    onChange={(event) => setVisibility(event.target.value as VisibilityFilter)}
+                  >
+                    {VISIBILITY_FILTERS.map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {visibility !== 'All accessible' && !visibilityKnown ? (
+                  <p className="mc-caption" role="status">
+                    Visibility metadata is not exposed by this server. No threads can be classified.
+                  </p>
+                ) : null}
+              </div>
+            </details>
+            {channels.length || channelQuery.error || channelQuery.data?.reason ? (
+              <details data-testid="thread-channel-diagnostics">
+                <summary className="mc-caption cursor-pointer select-none py-1">
+                  Channel diagnostics
+                </summary>
+                <div className="min-w-0 [&>div]:mt-0 [&>div]:py-1.5">
+                  <ChannelNotice
+                    compact
+                    channels={channels}
+                    reason={channelQuery.error ? availabilityReason(channelQuery.error) : channelQuery.data?.reason}
+                  />
+                </div>
+              </details>
             ) : null}
-            <div className="min-w-0 [&>div]:mt-0 [&>div]:py-1.5">
-              <ChannelNotice
-                compact
-                channels={channels}
-                reason={channelQuery.error ? availabilityReason(channelQuery.error) : channelQuery.data?.reason}
-              />
-            </div>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto">
@@ -408,18 +423,6 @@ export function ThreadDirectory({
                     : visibility !== 'All accessible' && !visibilityKnown
                       ? 'The server did not report thread ownership or sharing metadata.'
                       : 'Adjust the search or filter to see more threads.'
-                }
-                action={
-                  all.length === 0 ? (
-                    <button
-                      type="button"
-                      className="mc-btn mc-btn-primary"
-                      onClick={openNewConversation}
-                      aria-haspopup="dialog"
-                    >
-                      <Plus size={13} aria-hidden="true" /> Start a conversation
-                    </button>
-                  ) : undefined
                 }
               />
             ) : (
