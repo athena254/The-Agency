@@ -376,6 +376,29 @@ def _active_digest(registry: Any, name: str) -> str | None:
     return digest if isinstance(digest, str) else None
 
 
+def _active_provenance(registry: Any, name: str) -> dict[str, Any] | None:
+    lookup = getattr(registry, "active_provenance", None)
+    if not callable(lookup):
+        return None
+    try:
+        payload = lookup(name)
+    except Exception:  # noqa: BLE001 - an unreadable ledger never proves a replay
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _live_provenance(registry: Any, name: str) -> Any:
+    """The provenance attached to the tool that is actually registered now."""
+    lookup = getattr(registry, "get", None)
+    if not callable(lookup):
+        return None
+    try:
+        tool = lookup(name)
+    except Exception:  # noqa: BLE001 - an unreadable live entry never proves a replay
+        return None
+    return getattr(tool, "import_provenance", None)
+
+
 def import_tool(
     manifest_path: str | Path,
     *,
@@ -400,9 +423,11 @@ def import_tool(
     ``build_tool`` path used for Forge-built tools; provenance metadata is
     attached as ``import_provenance`` on each registered tool object, or
     carried in the result detail when attachment is impossible. A replay of
-    the same artifact digest keeps the registered tool and its provenance;
-    a different digest under the same name is a ``DIGEST_CONFLICT`` unless
-    ``approve_revision=True`` explicitly activates the new revision.
+    the same artifact digest keeps the registered tool and its provenance only
+    when the live entry actually carries the recorded provenance; a different
+    digest (or an unproven live entry) under the same name is a
+    ``DIGEST_CONFLICT`` unless ``approve_revision=True`` explicitly activates
+    the verified revision.
     """
     if fetch is None:
         raise ValueError(
@@ -511,6 +536,7 @@ def import_tool(
     unattached: list[str] = []
     if registry is not None:
         for entry in manifest.tools:
+            activated_over_unproven = False
             result = build_tool(
                 entry.name,
                 tool_code,
@@ -566,8 +592,29 @@ def import_tool(
                             "import stays quarantined"
                         ),
                     )
-                registered.append(f"{entry.name} (idempotent replay; provenance preserved)")
-                continue
+                # A live entry only satisfies the request when it carries the
+                # recorded provenance of this digest: a same-name tool with a
+                # different (or unknown) digest must never be treated as one.
+                recorded = _active_provenance(registry, entry.name)
+                if recorded is not None and _live_provenance(registry, entry.name) == recorded:
+                    registered.append(f"{entry.name} (idempotent replay; provenance preserved)")
+                    continue
+                if approve_revision is not True:
+                    return ToolImportResult(
+                        name=manifest.name,
+                        state="DIGEST_CONFLICT",
+                        report_ids=tuple(report_ids_list),
+                        review=verdict,
+                        detail=(
+                            f"idempotent replay for {entry.name} is unproven: the live tool "
+                            "does not carry the recorded provenance for the fetched "
+                            "implementation; an approved revision is required; import stays "
+                            "quarantined"
+                        ),
+                    )
+                # An explicitly approved revision may replace the unproven live
+                # entry with the verified artifact; activation happens below.
+                activated_over_unproven = True
             record = getattr(registry, "record_provenance", None)
             if callable(record):
                 try:
@@ -610,7 +657,11 @@ def import_tool(
                     )
             else:
                 registry.register(result.tool)
-            registered.append(f"{entry.name} ({result.detail})")
+            registered.append(
+                f"{entry.name} (approved revision activated over an unproven live entry)"
+                if activated_over_unproven
+                else f"{entry.name} ({result.detail})"
+            )
             if not _attach_provenance(registry.get(entry.name), payload):
                 unattached.append(entry.name)
         detail = "registered " + ", ".join(registered)
