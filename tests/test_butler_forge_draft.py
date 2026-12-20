@@ -17,7 +17,7 @@ import pytest_asyncio
 
 from agency.butler.config import ButlerConfig
 from agency.butler.router import MessageRouter
-from agency.butler.service import ButlerService
+from agency.butler.service import ButlerService, ChannelTurnScope
 from agency.butler.threads import ThreadStore
 from agency.forge.orchestration import JobState
 from agency.gateway.bridge import ButlerGateway, ForgeDraft
@@ -702,7 +702,14 @@ async def test_bare_yes_with_open_drafts_requests_clarification(
             state = svc.begin_forge_draft(binding, rid, "build me a weather tool", thread.id)
             assert state["revision"] >= 1
 
-        turn = await svc.handle_message_turn("yes please", "owner-1", {})
+        # Only a channel with a verified binding (channel_scope, built after
+        # the route/principal/thread recheck) gets the conversational control.
+        turn = await svc.handle_message_turn(
+            "yes please",
+            "owner-1",
+            {"thread_id": thread.id},
+            channel_scope=ChannelTurnScope(allowed_domains=frozenset({"research"})),
+        )
         assert turn.status == "clarification"
         assert turn.receipt_state == "clarification"
         assert "req-one" in turn.text and "req-two" in turn.text
@@ -713,6 +720,44 @@ async def test_bare_yes_with_open_drafts_requests_clarification(
             assert not any(e.kind is EventKind.DECISION_NEEDED and e.published for e in events)
         jobs, _has_more = forge.list_jobs(None, 10)
         assert jobs == []
+    finally:
+        await svc.stop()
+        forge.close()
+        store.close()
+        threads.close()
+
+
+@pytest.mark.asyncio
+async def test_bare_yes_without_a_verified_channel_gets_no_draft_control(
+    tmp_path: Path,
+) -> None:
+    """No channel_scope means no verified binding: the chat control is retired.
+
+    The bare assent must not be intercepted (no draft references disclosed),
+    must not approve or submit anything, and must leave the draft decidable
+    on the authenticated decision surface.
+    """
+    svc, _gateway, store, forge, threads, binding = await _wired(tmp_path)
+    try:
+        _admit_record(store, "req-open")
+        state = svc.begin_forge_draft(binding, "req-open", "build me a weather tool", "")
+        turn = await svc.handle_message_turn("yes please", "owner-1", {})
+        assert turn.status != "clarification"
+        assert "req-open" not in turn.text
+        assert not any(
+            e.kind is EventKind.DECISION_NEEDED and e.published
+            for e in store.events_since("req-open")
+        )
+        jobs, _has_more = forge.list_jobs(None, 10)
+        assert jobs == []
+        # The draft is untouched and still decidable by exact revision+digest.
+        assert svc.forge_draft_state(binding, "req-open") == {
+            "request_id": "req-open",
+            "revision": state["revision"],
+            "digest": state["digest"],
+            "product": state["product"],
+            "decision": state["decision"],
+        }
     finally:
         await svc.stop()
         forge.close()
