@@ -654,6 +654,7 @@ class BlacksmithOps:
                 JobState.UNCERTAIN,
                 "job_uncertain",
                 "stale or missing lease; not resumed",
+                retire_lease=True,
             )
 
     def heartbeat(
@@ -1891,7 +1892,10 @@ class BlacksmithOps:
             fenced = True
         if owner and job.lease_owner != owner:
             fenced = True
-        if (lease_gen is not None or attempt is not None) and job.state is not JobState.DISPATCHED:
+        # A verdict is only ever valid for a live dispatched attempt: a
+        # terminal or crash-recovered row never accepts one, even from a
+        # legacy caller that presents no fencing tokens.
+        if job.state is not JobState.DISPATCHED:
             fenced = True
         if fenced:
             self._fenced(
@@ -2116,7 +2120,13 @@ class BlacksmithOps:
             )
 
     def _transition(
-        self, job: ForgeJob, to_state: JobState, event: str, detail: str = ""
+        self,
+        job: ForgeJob,
+        to_state: JobState,
+        event: str,
+        detail: str = "",
+        *,
+        retire_lease: bool = False,
     ) -> ForgeJob | None:
         """Compare-and-set state transition; None means a newer write won.
 
@@ -2125,10 +2135,20 @@ class BlacksmithOps:
         the attempt that superseded its lease. The state column is not part
         of this guard because older callers may have written it without
         updating the document; the claim's CAS checks state explicitly.
+
+        ``retire_lease`` advances the generation in the same guarded write:
+        recovery ends the lease, so the dead worker's tokens stop matching
+        every later write from that worker.
         """
         from_state = job.state.value
         expected_owner = job.lease_owner if job.state is JobState.DISPATCHED else None
-        updated = job.model_copy(update={"state": to_state, "updated_at": _now()})
+        updated = job.model_copy(
+            update={
+                "state": to_state,
+                "updated_at": _now(),
+                **({"lease_gen": job.lease_gen + 1} if retire_lease else {}),
+            }
+        )
         stored: tuple[object, ...] | None = None
         with self._transaction() as conn:
             # lease_owner lives in the document, so verify it under the same

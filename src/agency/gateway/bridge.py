@@ -345,12 +345,10 @@ class ButlerGateway:
             )
 
         lease_owner = f"bridge:{uuid.uuid4().hex}"
-        if (
-            self._store.claim_request(
-                request_id, lease_owner=lease_owner, lease_seconds=DEFAULT_LEASE_SECONDS
-            )
-            is None
-        ):
+        claim = self._store.claim_request(
+            request_id, lease_owner=lease_owner, lease_seconds=DEFAULT_LEASE_SECONDS
+        )
+        if claim is None:
             # A cancellation (or another writer) won the claim: never execute.
             current = self._store.get_request(request_id)
             if current is None:
@@ -390,7 +388,13 @@ class ButlerGateway:
             )
         except BaseException:
             # The claim is over with no known outcome; keep the ledger honest.
-            self._store.update_request(request_id, state="uncertain")
+            # Fenced: a sweep may have recovered the row already.
+            self._store.settle_request(
+                request_id,
+                state="uncertain",
+                lease_owner=lease_owner,
+                attempt=claim.attempt,
+            )
             raise
         state = {
             "completed": "completed",
@@ -419,14 +423,13 @@ class ButlerGateway:
         ]
         # Shared contexts receive only approved/published facts.
         published = audience != "shared"
-        event = self._store.append_event(
+        settled = self._store.settle_request(
             request_id,
-            kind=kind,
-            text=turn.text,
-            published=published,
+            state=state,
             task_id=turn.task_id,
+            lease_owner=lease_owner,
+            attempt=claim.attempt,
         )
-        record = self._store.update_request(request_id, state=state, task_id=turn.task_id)
         # One route produced this turn, so a present agent is the executor the
         # response names. Kept as a cheap counter, never as a permission grant.
         self._store.record_turn_metrics(
@@ -434,10 +437,32 @@ class ButlerGateway:
             latency_s=max(0.0, time.monotonic() - started),
             route_agreement=turn.agent is not None,
         )
+        if settled is None:
+            # A sweep recovered this row while the turn ran: the late result is
+            # fenced (audited) and never becomes the request's outcome.
+            record = self._store.get_request(request_id) or claim
+            events = self._store.events_since(request_id, shared=audience == "shared")
+            return TurnReceipt(
+                request_id=request_id,
+                status_link=status_link(request_id),
+                state=record.state,
+                reply_text=render_events(events),
+                agent_id=None,
+                task_id=record.task_id,
+                events=tuple(events),
+                replayed=False,
+            )
+        event = self._store.append_event(
+            request_id,
+            kind=kind,
+            text=turn.text,
+            published=published,
+            task_id=turn.task_id,
+        )
         return TurnReceipt(
             request_id=request_id,
             status_link=status_link(request_id),
-            state=record.state,
+            state=settled.state,
             reply_text=turn.text,
             agent_id=turn.agent.id if turn.agent is not None else None,
             task_id=turn.task_id,
