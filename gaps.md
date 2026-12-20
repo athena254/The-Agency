@@ -2524,3 +2524,29 @@ Remaining release requirements (not code-fixable here):
 - Pilot live turns: local budget exhausted until ~2026-12-16T15:05Z.
 - Release approval and packaging: named human approval.
 
+
+## Mission Control R09 - IDE workbench - 2026-12-20
+
+Branch `mc-r09`. The IDE is now a read-only workbench over the owner-only IDE
+service (`/api/pilot/ide`): session explorer and preview, changed-path list,
+bounded event output, shared-inspector details, phone Back flow, and honest
+locked / unlisted / cross-workspace / stale-file states. No file-contents read
+contract exists, so there is no editor, tabs, line numbers, find, Ctrl/Cmd+P,
+Save, Run or Terminal, and no `ide-files.spec.ts`; those wait for the reviewed
+path-constrained read contract.
+
+Paths: `gui/src/routes/Ide.tsx`, `gui/src/api/ide.ts`,
+`gui/src/lib/workbench.ts`, `gui/e2e/ide.spec.ts`,
+`src/agency/prototype/e2e_app.py` (mounts the checked IDE router with a
+disposable git fixture and a seed endpoint), `src/agency/forge/worktree.py`
+(git-legal underscores accepted so `ide/ide_<hex>` branches can be created),
+`tests/test_forge_worktree.py`, `gui/e2e/fixtures.md`.
+
+Commands (worktree `mc-r09`, 2026-12-20): `tsc -b` pass; `npm run lint`
+pass (pre-existing warnings only, none in the new files); `npm run build`
+pass; `test:e2e -- --workers=2 e2e/ide.spec.ts` 12 passed (desktop + mobile);
+`e2e/a11y.spec.ts` 10 passed; `tests/test_forge_worktree.py` 2 passed.
+
+Not verified: file contents, binary/large/removed file bodies, turn/stop/
+terminal controls (out of this phase), live non-echo provider. No screenshots
+were kept; Playwright traces are retained on failure only. Next ID: R10.

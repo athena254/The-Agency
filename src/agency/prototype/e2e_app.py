@@ -8,7 +8,9 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
+import subprocess
 import tempfile
 import threading
 from collections.abc import AsyncIterator
@@ -26,6 +28,7 @@ from agency.admission.budget import OwnerBudgetAdapter
 from agency.admission.models import OwnerTaskRequest, PilotError
 from agency.admission.service import OwnerPilotService
 from agency.admission.store import OwnerPilotStore
+from agency.api.auth import Principal, ROLE_SCOPES, TokenRegistry
 from agency.butler.service import ButlerService
 from agency.butler.threads import ThreadStore
 from agency.capability.adapters import SkillCapabilityAdapter
@@ -41,6 +44,9 @@ from agency.forge.repository_map_store import (
     RepositoryMapStore,
     RepositoryMapStoreError,
 )
+from agency.ide.api import router as ide_router
+from agency.ide.service import IdeService, RepositorySpec, SessionScope
+from agency.ide.store import IdeStore
 from agency.kernel.audit import BetaAuditLog
 from agency.kernel.delegation_policy import delegation_replay_key
 from agency.kernel.identity import (
@@ -224,6 +230,50 @@ def _data_dir() -> Path:
     directory = Path(tempfile.mkdtemp(prefix="agency-e2e-")).resolve()
     atexit.register(shutil.rmtree, directory, ignore_errors=True)
     return directory
+
+
+_IDE_FIXTURE_LOCK = threading.Lock()
+
+
+def _ensure_ide_repository(path: Path) -> None:
+    """Create the disposable IDE git fixture once, on first seed.
+
+    The twelve Playwright web servers start together; initializing a git
+    repository in every one at import time competed for host resources. The
+    fixture is only needed by the IDE journey, so it is built lazily and
+    idempotently under a lock.
+    """
+    with _IDE_FIXTURE_LOCK:
+        if (path / ".git").is_dir():
+            head = subprocess.run(
+                ["git", "-C", str(path), "rev-parse", "--verify", "HEAD"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if head.returncode == 0:
+                return
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "README.md").write_text("E2E IDE fixture repository\n", encoding="utf-8")
+        (path / "app.py").write_text("value = 1\n", encoding="utf-8")
+        subprocess.run(["git", "init", "-q", str(path)], check=True)
+        subprocess.run(["git", "-C", str(path), "add", "."], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(path),
+                "-c",
+                "user.name=E2E Fixture",
+                "-c",
+                "user.email=e2e@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "E2E IDE fixture",
+            ],
+            check=True,
+        )
 
 
 def _register_agents(orchestrator: AgencyOrchestrator) -> None:
@@ -430,6 +480,22 @@ def create_e2e_app() -> FastAPI:
     _butler_gateway = getattr(app.state, "butler_gateway", None)
     if _butler_gateway is not None:
         butler.attach_forge_gateway(_butler_gateway, app.state.forge_gateway)
+
+    # Owner-only IDE service (R09): mount the production router on this fixture
+    # app so Mission Control reads sessions, changed paths and bounded events
+    # through the real contract. The approved repository is a disposable git
+    # fixture created lazily by the seed endpoint (no source checkout is
+    # registered, and app startup stays cheap for every Playwright project).
+    ide_repository = directory / "ide-repository"
+    app.state.ide_service = IdeService(
+        IdeStore(directory / "ide.db"),
+        repositories=[RepositorySpec("e2e-repository", ide_repository, "HEAD")],
+        worktree_root=directory / "ide-worktrees",
+    )
+    app.state.token_registry = TokenRegistry(
+        [(OWNER_TOKEN, Principal(OWNER_ID, "owner", ROLE_SCOPES["owner"]))]
+    )
+    app.include_router(ide_router)
 
     # Test-only human workspace fixture (in-memory store, same as production):
     # two workspaces so the selector renders, an Administrator + a Viewer in
@@ -645,6 +711,75 @@ def create_e2e_app() -> FastAPI:
                 "view": kind,
                 "nodes": published.node_count,
                 "edges": published.edge_count,
+            }
+        )
+
+    @app.post("/api/e2e/seed-ide-session")
+    async def seed_ide_session(request: Request) -> JSONResponse:
+        # Test-only: create one real IDE session (real git worktree), write one
+        # changed file and publish bounded output events through the production
+        # fencing path. No turn or worker runs.
+        await guard_owner_request(
+            request, getattr(app.state, "owner_authenticator", None), csrf_token=None
+        )
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001 - malformed body must fail closed.
+            raise PilotError("invalid_request") from None
+        if body is None:
+            body = {}
+        if not isinstance(body, dict) or set(body) - {"workspace_id", "output_events"}:
+            raise PilotError("invalid_request")
+        workspace_id = body.get("workspace_id", "default")
+        if (
+            not isinstance(workspace_id, str)
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", workspace_id) is None
+        ):
+            raise PilotError("invalid_request")
+        output_events = body.get("output_events", 0)
+        if type(output_events) is not int or not 0 <= output_events <= 60:
+            raise PilotError("invalid_request")
+        service: IdeService = app.state.ide_service
+        _ensure_ide_repository(ide_repository)
+        scope = SessionScope(OWNER_ID, workspace_id)
+        created, _replayed = service.create_session(
+            scope,
+            f"e2e-ide-{secrets.token_hex(8)}",
+            repository_id="e2e-repository",
+            profile_id="agency-coding",
+        )
+        row = created["session"]
+        worktree = Path(row["worktree_ref"])
+        changed = worktree / "app.py"
+        changed.write_text("value = 2\n", encoding="utf-8")
+        generation = int(row["generation"])
+        published = 0
+        for kind, payload in (
+            ("output", {"text": "\u001b[31mE2E red output\u001b[0m\r\n"}),
+            ("output", {"text": "\u001b]0;e2e-window\u0007plain output line\n"}),
+            ("status", {"phase": "running", "exit_code": None}),
+        ):
+            seq = service.publish_output(
+                row["id"], generation=generation, kind=kind, payload=payload
+            )
+            if seq is not None:
+                published += 1
+        for index in range(output_events):
+            seq = service.publish_output(
+                row["id"],
+                generation=generation,
+                kind="output",
+                payload={"text": f"filler line {index + 1}\n"},
+            )
+            if seq is not None:
+                published += 1
+        return JSONResponse(
+            {
+                "session_id": row["id"],
+                "workspace_id": workspace_id,
+                "generation": generation,
+                "file": "app.py",
+                "events": published,
             }
         )
 

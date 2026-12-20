@@ -1,311 +1,740 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Send } from 'lucide-react'
-import { currentCacheScope, type ChatResponse } from '../api/client'
-import { fetchCapabilities, useCsrf } from '../api/pilot'
+import { useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { ArrowLeft, RefreshCw } from 'lucide-react'
+import {
+  fetchIdeChanges,
+  fetchIdeEvents,
+  fetchIdeOptions,
+  fetchIdeSession,
+  fetchIdeSessions,
+  ideProblem,
+  type IdeEvent,
+} from '../api/ide'
 import { scopeKey, useScope } from '../components/Butler/queries'
+import { Inspector } from '../components/workspace/Inspector'
+import { Badge, ErrorBlock, LoadingBlock, Notice, Row } from '../components/ui'
+import { formatDateTime } from '../lib/format'
+import { sanitizeWorkbenchText, WORKBENCH_LIMITS, workbenchLabel } from '../lib/workbench'
 import { useAuth } from '../stores/auth'
-import { LoadingBlock, Notice, Panel, Row } from '../components/ui'
 
-interface Message {
-  id: string
-  role: 'user' | 'assistant'
-  content: string
-  assessment?: ChatResponse['assessment']
-  pending?: boolean
+/*
+  IDE workbench (R09).
+
+  Backed by the owner-only IDE service (``/api/pilot/ide``), in its supported
+  read-only mode: session directory, session detail, the bounded event window
+  and changed-file inspection. File *contents* have no reviewed read contract
+  yet, so the Explorer lists changed paths and the Preview explains the gap
+  instead of showing an empty editor with inert Save/Run/Terminal actions.
+  Turns, stop and terminal traffic are separate write contracts and are not
+  offered here.
+
+  Editor tabs, line numbers, find, quick-open (Ctrl/Cmd+P with an accessible
+  alternative) and a selected file revision wait for that read contract;
+  ``ide-files.spec.ts`` is added only for supported file modes. Every server
+  string goes through ``sanitizeWorkbenchText`` so terminal control sequences
+  never reach the DOM, and the output pane has a fixed line/character budget.
+*/
+
+const MAX_SESSIONS = 8
+const MAX_CHANGED_FILES = 100
+
+function label(value: unknown, maxChars: number): string {
+  return workbenchLabel(value, maxChars)
 }
 
-let counter = 0
-function nextId() {
-  counter += 1
-  return `m${counter}`
+/** Owner-facing text of one event: known fields only, never a raw payload dump. */
+function eventLine(event: IdeEvent): string {
+  const payload = event.payload ?? {}
+  if (typeof payload.text === 'string' && payload.text) {
+    return `#${event.seq} ${event.kind}: ${payload.text}`
+  }
+  const facts: string[] = []
+  for (const key of ['phase', 'exit_code', 'state', 'outcome', 'message', 'reason']) {
+    const value = payload[key]
+    if (value === null || value === undefined) continue
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+      facts.push(`${key}=${String(value)}`)
+    }
+  }
+  return `#${event.seq} ${event.kind}: ${facts.length ? facts.join(' ') : 'No text was reported for this event.'}`
 }
 
-/** Human, honest error text — never a raw status/body dump. */
-function chatErrorText(status: number): string {
-  if (status === 403) return 'Request rejected (missing or invalid CSRF token). Try again.'
-  if (status === 413) return 'Message exceeds the maximum allowed length.'
-  if (status === 502) return 'The Butler could not complete this turn.'
-  if (status === 503) return 'Chat is unavailable in this configuration.'
-  if (status === 504) return 'The Butler timed out before replying. Try again.'
-  return `Request failed (HTTP ${status}).`
+function shortId(id: string): string {
+  return id.length > 24 ? `${id.slice(0, 23)}…` : id
 }
 
 export function IdePage() {
   const scope = useScope()
   const scopeId = `${scope.session}|${scope.workspace}`
-  const [renderedScope, setRenderedScope] = useState(scopeId)
-  const [messages, setMessages] = useState<Message[]>([])
-  const [input, setInput] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const csrf = useCsrf()
-  const token = useAuth((s) => s.ownerToken)
-  const capabilities = useQuery({
-    queryKey: scopeKey(scope, 'pilot-capabilities'),
-    queryFn: () => fetchCapabilities(csrf),
-    enabled: Boolean(token && csrf),
-    staleTime: 60_000,
-  })
-  // Locked (no bearer in memory) the composer must not look alive: the
-  // capabilities query above is token-gated, so it cannot report anything.
-  // The owner-pilot runtime also hard-disables this legacy chat endpoint; its
-  // own capabilities report is the existing state that says so (no guessing).
-  // While capabilities are still resolving after unlock, stay unavailable
-  // rather than briefly looking sendable on a pilot-configured server.
-  const locked = !token
-  const pilotMode = capabilities.data?.mode === 'single_owner_pilot'
-  const capabilitiesPending = Boolean(token && csrf && capabilities.isPending)
-  const chatUnavailable = locked || pilotMode || capabilitiesPending
-  const queryClient = useQueryClient()
-  const endRef = useRef<HTMLDivElement | null>(null)
+  const token = useAuth((state) => state.ownerToken)
+  const [params, setParams] = useSearchParams()
+  const requestedSessionId = params.get('session')
+  const requestedFile = params.get('file')
 
+  const [renderedScope, setRenderedScope] = useState(scopeId)
+  const [outputOpen, setOutputOpen] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const outputToggle = useRef<HTMLButtonElement>(null)
+
+  // A new owner generation drops page-local panels before the next paint.
+  // The URL keeps only opaque IDs as intent; no private content renders
+  // without the current session's reads.
   if (renderedScope !== scopeId) {
     setRenderedScope(scopeId)
-    setMessages([])
-    setInput('')
-    setBusy(false)
-    setError(null)
+    setOutputOpen(false)
+    setDetailsOpen(false)
   }
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
-
-  const send = useCallback(async () => {
-    const text = input.trim()
-    if (!text || busy || chatUnavailable) return
-    const scopeAtSend = scopeId
-    setInput('')
-    setError(null)
-    const userMessage: Message = { id: nextId(), role: 'user', content: text }
-    const pending: Message = { id: nextId(), role: 'assistant', content: '', pending: true }
-    setMessages((prev) => [...prev, userMessage, pending])
-    setBusy(true)
-
-    try {
-      const result = await fetch('/api/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(csrf ? { 'X-Prototype-CSRF': csrf } : {}),
-        },
-        body: JSON.stringify({ message: text, session_id: scopeId }),
-      })
-      if (!result.ok) {
-        if (result.status === 403) {
-          // The cached CSRF token was rejected — refresh it for the next turn.
-          void queryClient.invalidateQueries({ queryKey: ['csrf'] })
-        }
-        throw new Error(chatErrorText(result.status))
-      }
-      const data = (await result.json()) as ChatResponse
-      if (currentCacheScope() !== scopeAtSend) return
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === pending.id
-            ? { ...m, content: data.response, assessment: data.assessment, pending: false }
-            : m,
-        ),
-      )
-    } catch (err) {
-      if (currentCacheScope() !== scopeAtSend) return
-      const message = err instanceof Error ? err.message : String(err)
-      setError(message)
-      setMessages((prev) => prev.filter((m) => m.id !== pending.id))
-    } finally {
-      setBusy(false)
+  const update = (patch: Record<string, string | null>) => {
+    const next = new URLSearchParams(params)
+    for (const [key, value] of Object.entries(patch)) {
+      if (value) next.set(key, value)
+      else next.delete(key)
     }
-  }, [busy, input, csrf, queryClient, scopeId, chatUnavailable])
-
-  // Owner pilot: the legacy isolated-chat endpoint is hard-disabled by
-  // design. Show an honest explainer with a real next action instead of a
-  // dead composer and an all-dashes assessment panel.
-  if (pilotMode) {
-    return (
-      <Panel variant="padded" className="flex flex-col items-start gap-3">
-        <h2 className="text-sm font-semibold text-text-1">Isolated chat is off in the owner pilot</h2>
-        <p className="max-w-xl text-sm leading-relaxed text-text-2">
-          Pilot conversations run through governed Threads — durable conversations with Butler
-          and agents, with receipts you can check. This page talks to a prototype-only chat
-          endpoint, and that endpoint is disabled here by design, so there is nothing to send
-          on this page.
-        </p>
-        <Link className="mc-btn mc-btn-primary" to="/threads">
-          Open Threads
-        </Link>
-      </Panel>
-    )
+    setParams(next)
   }
+
+  const sessions = useQuery({
+    queryKey: scopeKey(scope, 'ide-sessions'),
+    queryFn: ({ signal }) => fetchIdeSessions(scope.workspaceId, signal),
+    enabled: Boolean(token),
+    retry: false,
+  })
+  const options = useQuery({
+    queryKey: scopeKey(scope, 'ide-options'),
+    queryFn: ({ signal }) => fetchIdeOptions(signal),
+    enabled: Boolean(token),
+    retry: false,
+  })
+  const session = useQuery({
+    queryKey: scopeKey(scope, 'ide-session', requestedSessionId),
+    queryFn: ({ signal }) =>
+      fetchIdeSession(scope.workspaceId, requestedSessionId as string, signal),
+    enabled: Boolean(token && requestedSessionId),
+    retry: false,
+  })
+  const changes = useQuery({
+    queryKey: [...scopeKey(scope, 'ide-changes', requestedSessionId), session.data?.generation ?? 0],
+    queryFn: ({ signal }) => fetchIdeChanges(scope.workspaceId, requestedSessionId as string, signal),
+    enabled: Boolean(token && requestedSessionId && session.isSuccess),
+    retry: false,
+  })
+  const events = useQuery({
+    queryKey: [...scopeKey(scope, 'ide-events', requestedSessionId), session.data?.generation ?? 0],
+    queryFn: ({ signal }) =>
+      fetchIdeEvents(scope.workspaceId, requestedSessionId as string, 0, 200, signal),
+    enabled: Boolean(token && requestedSessionId && session.isSuccess),
+    retry: false,
+  })
+
+  const sessionRows = sessions.data?.sessions ?? []
+  const visibleSessions = sessionRows.slice(0, MAX_SESSIONS)
+  const changedFiles = changes.data?.files ?? []
+  const visibleFiles = changedFiles.slice(0, MAX_CHANGED_FILES)
+  const listed = requestedSessionId
+    ? (sessionRows.find((row) => row.id === requestedSessionId) ?? null)
+    : null
+  const unlisted =
+    Boolean(requestedSessionId) &&
+    !listed &&
+    sessions.isSuccess &&
+    !sessions.error
+  const fileInChangeSet = requestedFile ? changedFiles.includes(requestedFile) : false
+
+  const eventsText = sanitizeWorkbenchText((events.data?.events ?? []).map(eventLine).join('\n'), {
+    maxLines: WORKBENCH_LIMITS.outputLines,
+    maxChars: WORKBENCH_LIMITS.outputChars,
+  })
+  const outputState = !requestedSessionId
+    ? 'No session is selected; there is no output to read.'
+    : !token
+      ? 'Locked: unlock to read session output.'
+      : events.isPending
+        ? 'Reading the bounded event window…'
+        : events.error
+          ? ideProblem(events.error).message
+          : eventsText.text || 'The event window is empty for this session.'
+
+  const sessionProblem = session.error ? ideProblem(session.error) : null
+  const sessionsProblem = sessions.error ? ideProblem(sessions.error) : null
+  const optionsProblem = options.error ? ideProblem(options.error) : null
+
+  const fetchedAt = (updatedAt: number) =>
+    updatedAt ? formatDateTime(new Date(updatedAt).toISOString(), true) : null
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 lg:flex-row">
-      {/* Chat column */}
-      <section className="mc-panel flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3">
-          <div>
-            <h2 className="text-sm font-semibold text-text-1">Isolated chat</h2>
-            <div className="mc-meta mt-0.5">model-only · no tools · no memory store</div>
-          </div>
-          <span className="mc-value mc-text-xs text-text-3">in-session context</span>
-        </div>
-
-        {locked ? (
-          <div className="border-b border-line px-5 py-3">
-            <Notice tone="warning">
-              Chat is locked.{' '}
-              <Link className="mc-link" to="/settings">
-                Add your owner token in Settings
-              </Link>{' '}
-              to unlock this composer. The token stays in memory for this session only.
-            </Notice>
-          </div>
-        ) : null}
-
-        {capabilitiesPending && !locked ? (
-          <div className="flex flex-1 items-center justify-center">
-            <LoadingBlock label="Checking chat availability…" />
-          </div>
-        ) : (
-          <>
-        <div
-          className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
-          role="log"
-          aria-live="polite"
-          aria-relevant="additions text"
-        >
-          {messages.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center text-center">
-              <div className="text-sm text-text-2">Start a conversation</div>
-              <div className="mt-1 max-w-sm text-xs text-text-3">
-                This is the isolated prototype path: it runs the model without tools, memory,
-                or Lattice mirroring. The governed task path arrives with peer authority.
-                Replies can see the earlier turns of this page session (kept in memory only,
-                gone on reload).
-              </div>
-            </div>
-          ) : (
-            <ul className="space-y-4">
-              {messages.map((m) => (
-                <li key={m.id} className="flex gap-3">
-                  <span
-                    className={`mt-1 h-2 w-2 flex-none rounded-full ${
-                      m.role === 'user' ? 'bg-signal' : 'bg-text-3'
-                    }`}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="mc-meta mb-1">{m.role === 'user' ? 'you' : 'Butler'}</div>
-                    {m.pending ? (
-                      <div className="flex items-center gap-2 text-sm text-text-3">
-                        <span className="mc-status-dot bg-signal animate-pulse" />
-                        thinking
-                      </div>
-                    ) : (
-                      <div className="whitespace-pre-wrap text-sm text-text-1">{m.content}</div>
-                    )}
-                  </div>
+    <div className="flex min-h-0 flex-col gap-3" data-testid="ide-workbench">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <nav aria-label="Breadcrumb" className="min-w-0">
+          <ol className="flex min-w-0 items-center gap-1 text-xs text-text-3">
+            <li>
+              <Link className="mc-link" to="/ide">
+                IDE
+              </Link>
+            </li>
+            {session.data ? (
+              <>
+                <li aria-hidden="true">/</li>
+                <li className="truncate">{label(session.data.repository_id, 32)}</li>
+                <li aria-hidden="true">/</li>
+                <li className="mc-value truncate">{shortId(session.data.id)}</li>
+              </>
+            ) : null}
+            {requestedFile ? (
+              <>
+                <li aria-hidden="true">/</li>
+                <li aria-current="page" className="truncate text-text-1">
+                  {label(requestedFile.split(/[\\/]/).filter(Boolean).pop() || requestedFile, 48)}
                 </li>
-              ))}
-            </ul>
-          )}
-          <div ref={endRef} />
-        </div>
+              </>
+            ) : (
+              <li aria-current="page" className="truncate text-text-1">
+                {session.data ? 'Session' : 'Repository overview'}
+              </li>
+            )}
+          </ol>
+        </nav>
+        <Badge tone="muted">Read-only workbench</Badge>
+      </div>
 
-        <div className="border-t border-line p-4">
-          {error ? (
-            <div className="mb-2 text-xs text-red" role="alert">
-              {error}
-            </div>
-          ) : null}
-          <label htmlFor="mc-ide-input" className="sr-only">
-            Message the Butler
-          </label>
-          <p id="mc-ide-input-hint" className="sr-only">
-            Press Enter to send, Shift+Enter to add a new line.
-          </p>
-          <div className="flex items-end gap-2">
-            <textarea
-              id="mc-ide-input"
-              className="mc-textarea flex-1"
-              placeholder="Message the Butler…"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              disabled={chatUnavailable}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  void send()
-                }
-              }}
-              aria-busy={busy}
-              aria-describedby="mc-ide-input-hint"
-            />
+      <div className="flex min-h-0 flex-col gap-3 lg:flex-row">
+        <aside
+          aria-labelledby="ide-explorer-title"
+          className={`mc-panel min-w-0 flex-none p-4 lg:w-64 ${requestedSessionId ? 'hidden lg:block' : ''}`}
+          data-testid="ide-explorer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="ide-explorer-title" className="mc-section-title">
+              Explorer
+            </h2>
+            {token ? (
+              <button
+                type="button"
+                className="mc-icon-btn"
+                aria-label="Refresh sessions"
+                onClick={() => void sessions.refetch()}
+              >
+                <RefreshCw
+                  size={12}
+                  aria-hidden="true"
+                  className={sessions.isFetching ? 'animate-spin' : undefined}
+                />
+              </button>
+            ) : null}
+          </div>
+
+          <section className="mt-4" aria-labelledby="ide-sessions-title">
+            <h3 id="ide-sessions-title" className="mc-meta">
+              Sessions
+            </h3>
+            {!token ? (
+              <div className="mt-2 text-xs leading-relaxed text-text-2" data-testid="ide-sessions-locked">
+                Sessions need the owner token.{' '}
+                <Link className="mc-link" to="/settings">
+                  Unlock sessions in Settings
+                </Link>
+                .
+              </div>
+            ) : sessions.isPending ? (
+              <LoadingBlock label="Loading sessions…" />
+            ) : sessionsProblem ? (
+              <div className="mt-2">
+                <ErrorBlock
+                  title="Sessions unavailable"
+                  detail={label(sessionsProblem.message, 200)}
+                  onRetry={() => void sessions.refetch()}
+                />
+              </div>
+            ) : sessionRows.length === 0 ? (
+              <p className="mt-2 text-xs leading-relaxed text-text-2">
+                No IDE sessions yet. A session is created by the IDE service when development work
+                starts; this workbench only reads them.
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-0.5" aria-label="IDE sessions" data-testid="ide-sessions-list">
+                {visibleSessions.map((row) => {
+                  const active = row.id === requestedSessionId
+                  return (
+                    <li key={row.id}>
+                      <button
+                        type="button"
+                        data-session-id={row.id}
+                        aria-pressed={active}
+                        className={`flex min-h-8 w-full min-w-0 flex-col rounded-control px-2 py-1 text-left text-xs ${
+                          active ? 'bg-signal-dim text-text-1' : 'text-text-2 hover:bg-ink-3'
+                        }`}
+                        onClick={() => update({ session: row.id, file: null })}
+                      >
+                        <span className="mc-value w-full truncate">{label(row.repository_id, 32)}</span>
+                        <span className="mc-meta truncate">
+                          {shortId(row.id)} · {label(row.connection, 16)} · g{row.generation}
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+            {sessionRows.length > MAX_SESSIONS ? (
+              <p className="mc-caption mt-2" data-testid="ide-sessions-window">
+                Showing {MAX_SESSIONS} of {sessionRows.length} loaded sessions.
+              </p>
+            ) : null}
+            {fetchedAt(sessions.dataUpdatedAt) ? (
+              <p className="mc-caption mt-1" data-testid="ide-sessions-meta">
+                Fetched {fetchedAt(sessions.dataUpdatedAt)} · {sessionRows.length} loaded
+              </p>
+            ) : null}
+          </section>
+        </aside>
+
+        <section
+          aria-labelledby="ide-preview-title"
+          className="mc-panel min-w-0 flex-1 p-5"
+          data-testid="ide-preview"
+        >
+          {requestedSessionId ? (
             <button
               type="button"
-              className="mc-btn mc-btn-primary flex-none"
-              onClick={() => void send()}
-              disabled={busy || chatUnavailable || !input.trim()}
-              aria-label="Send message"
+              className="mc-btn mb-3 lg:hidden"
+              data-testid="ide-back"
+              onClick={() => update({ session: null, file: null })}
             >
-              <Send size={13} aria-hidden="true" />
-              {busy ? 'Sending…' : 'Send'}
+              <ArrowLeft size={13} aria-hidden="true" /> Back to sessions
             </button>
-          </div>
+          ) : null}
+
+          {!requestedSessionId ? (
+            <div data-testid="ide-overview">
+              <h2 id="ide-preview-title" className="mc-section-title">
+                Repository overview
+              </h2>
+              <p className="mc-caption mt-1">
+                What this workbench can read right now, and where each record actually lives.
+              </p>
+
+              {!token ? (
+                <div className="mt-4">
+                  <Notice tone="info">
+                    The IDE service needs the owner token.{' '}
+                    <Link className="mc-link" to="/settings">
+                      Unlock in Settings
+                    </Link>{' '}
+                    to read sessions, changed paths and bounded output.
+                  </Notice>
+                </div>
+              ) : options.isPending ? (
+                <LoadingBlock label="Reading IDE options…" />
+              ) : optionsProblem ? (
+                <div className="mt-4">
+                  <Notice tone="warning">
+                    {label(optionsProblem.message, 200)} No repository or profile is assumed.{' '}
+                    <Link className="mc-link" to="/forge">
+                      Open Forge
+                    </Link>{' '}
+                    to inspect repository maps meanwhile.
+                  </Notice>
+                </div>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  {options.data?.reason ? (
+                    <Notice tone="warning">
+                      The IDE service reports <span className="mc-value">{label(options.data.reason, 80)}</span>.
+                      No repository is assumed available.
+                    </Notice>
+                  ) : null}
+                  <div>
+                    <div className="mc-meta mb-1">Approved repositories</div>
+                    {options.data?.repositories.length ? (
+                      <ul className="divide-y divide-line">
+                        {options.data.repositories.map((repo) => (
+                          <li key={repo.id} className="flex items-center justify-between gap-2 py-2">
+                            <span className="mc-value text-xs text-text-1">{label(repo.id, 80)}</span>
+                            <Badge tone={repo.available ? 'green' : 'muted'}>
+                              {repo.available ? 'Available' : 'Unavailable'}
+                            </Badge>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mc-caption">No approved repository is registered.</p>
+                    )}
+                  </div>
+                  <div>
+                    <div className="mc-meta mb-1">Approved profiles</div>
+                    {options.data?.profiles.length ? (
+                      <ul className="divide-y divide-line">
+                        {options.data.profiles.map((profile) => (
+                          <li key={profile.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                            <span className="mc-value text-xs text-text-1">{label(profile.id, 48)}</span>
+                            <span className="mc-caption">
+                              {label(profile.executor, 24)} · {label(profile.adapter || 'no adapter', 32)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mc-caption">No launch profile is registered.</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <ul className="mt-4 divide-y divide-line" data-testid="ide-overview-sources">
+                <li className="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <div className="min-w-0">
+                    <div className="text-sm text-text-1">File contents</div>
+                    <div className="mc-caption">
+                      The IDE service exposes changed paths and session output. It does not expose
+                      file contents, so no editor is shown.
+                    </div>
+                  </div>
+                  <Badge tone="muted">Unavailable</Badge>
+                </li>
+                <li className="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <div className="min-w-0">
+                    <div className="text-sm text-text-1">Repository map metadata</div>
+                    <div className="mc-caption">
+                      Job-scoped snapshot with paths, symbols and relationships.{' '}
+                      <Link className="mc-link" to="/forge">
+                        Open Forge
+                      </Link>
+                    </div>
+                  </div>
+                  <Badge tone="muted">Available with a job</Badge>
+                </li>
+                <li className="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <div className="min-w-0">
+                    <div className="text-sm text-text-1">Coding receipts</div>
+                    <div className="mc-caption">
+                      Bounded task, objective status and checks.{' '}
+                      <Link className="mc-link" to="/coding">
+                        Open Coding
+                      </Link>
+                    </div>
+                  </div>
+                  <Badge tone="muted">Owner token required</Badge>
+                </li>
+                <li className="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <div className="min-w-0">
+                    <div className="text-sm text-text-1">Conversations</div>
+                    <div className="mc-caption">
+                      Durable sessions with receipts.{' '}
+                      <Link className="mc-link" to="/threads">
+                        Open Threads
+                      </Link>
+                    </div>
+                  </div>
+                  <Badge tone="muted">Owner token required</Badge>
+                </li>
+              </ul>
+
+              <div className="mt-4">
+                <Notice tone="info">
+                  Editing, commands and terminals are not part of this workbench. A file preview
+                  appears only after the server publishes a reviewed, path-constrained read
+                  contract.
+                </Notice>
+              </div>
+            </div>
+          ) : !token ? (
+            <div data-testid="ide-session-locked">
+              <h2 id="ide-preview-title" className="mc-section-title">
+                Session locked
+              </h2>
+              <Notice tone="info">
+                The owner token is needed to read this session.{' '}
+                <Link className="mc-link" to="/settings">
+                  Unlock in Settings
+                </Link>
+                . The session ID stays in the address bar; nothing is read until the token is
+                verified.
+              </Notice>
+            </div>
+          ) : session.isPending ? (
+            <LoadingBlock label="Reading session…" />
+          ) : sessionProblem ? (
+            <div data-testid="ide-session-problem">
+              <h2 id="ide-preview-title" className="mc-section-title">
+                Session unavailable
+              </h2>
+              <Notice tone="warning">
+                {label(sessionProblem.message, 200)} This session is not opened for the current
+                owner and workspace; no output or changed path is requested.
+              </Notice>
+              <button
+                type="button"
+                className="mc-btn mt-3"
+                onClick={() => update({ session: null, file: null })}
+              >
+                Back to sessions
+              </button>
+            </div>
+          ) : session.data ? (
+            <div data-testid="ide-session-preview">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 id="ide-preview-title" className="mc-section-title break-words">
+                    {label(session.data.repository_id, 80)} · {shortId(session.data.id)}
+                  </h2>
+                  <p className="mc-caption mt-1">
+                    Read-only session metadata from the owner IDE service.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  <Badge tone="muted">{label(session.data.connection, 24)}</Badge>
+                  <Badge tone="muted">{label(session.data.interaction, 24)}</Badge>
+                  <Badge tone="muted">evidence: {label(session.data.evidence, 16)}</Badge>
+                </div>
+              </div>
+
+              {unlisted ? (
+                <div className="mt-3">
+                  <Notice tone="info">
+                    Session <span className="mc-value">{shortId(requestedSessionId ?? '')}</span> is
+                    not in the loaded directory. It is opened by ID; the server decides whether you
+                    can read it.
+                  </Notice>
+                </div>
+              ) : null}
+
+              <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                <Row label="Session" value={label(session.data.id, WORKBENCH_LIMITS.field)} />
+                <Row label="Repository" value={label(session.data.repository_id, WORKBENCH_LIMITS.field)} />
+                <Row label="Profile" value={label(session.data.profile_id, WORKBENCH_LIMITS.field)} />
+                <Row label="Executor" value={label(session.data.executor, WORKBENCH_LIMITS.field)} />
+                <Row label="Base ref" value={label(session.data.base_ref, WORKBENCH_LIMITS.field)} />
+                <Row label="Base commit" value={label(session.data.base_commit || 'not resolved', WORKBENCH_LIMITS.field)} />
+                <Row label="Generation" value={String(session.data.generation)} />
+                <Row label="Updated" value={label(session.data.updated_at, WORKBENCH_LIMITS.field)} />
+              </dl>
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button type="button" className="mc-btn" onClick={() => setDetailsOpen(true)}>
+                  Session details
+                </button>
+                <button
+                  type="button"
+                  className="mc-btn"
+                  onClick={() => {
+                    void changes.refetch()
+                    void events.refetch()
+                  }}
+                >
+                  <RefreshCw size={13} aria-hidden="true" /> Refresh files and output
+                </button>
+              </div>
+
+              {requestedFile ? (
+                <section
+                  aria-labelledby="ide-file-title"
+                  className="mt-5 border-t border-line pt-4"
+                  data-testid="ide-file-preview"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 id="ide-file-title" className="mc-card-title break-all">
+                      {label(requestedFile, 240)}
+                    </h3>
+                    <Badge tone={fileInChangeSet ? 'green' : 'amber'}>
+                      {fileInChangeSet ? 'In change set' : 'Not in change set'}
+                    </Badge>
+                  </div>
+                  <p className="mc-caption mt-1">
+                    Changed path reported by the session worktree. File contents are not readable:
+                    the IDE service exposes paths and bounded output only.
+                  </p>
+                  <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                    <Row label="Session" value={shortId(session.data.id)} />
+                    <Row label="Generation" value={String(changes.data?.generation ?? session.data.generation)} />
+                    <Row label="Owner" value="Current owner and workspace only" />
+                    <Row label="Revision" value="Not selectable in this build" />
+                  </dl>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="mc-btn"
+                      onClick={() => update({ file: null })}
+                    >
+                      Back to session
+                    </button>
+                    <Link className="mc-btn" to="/forge">
+                      Inspect repository maps in Forge
+                    </Link>
+                  </div>
+                </section>
+              ) : null}
+
+              <section className="mt-5" aria-labelledby="ide-changes-title" data-testid="ide-changes">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 id="ide-changes-title" className="mc-card-title">
+                    Changed files
+                  </h3>
+                  <span className="mc-caption">
+                    {changes.isPending
+                      ? 'reading…'
+                      : changes.error
+                        ? 'unavailable'
+                        : `${changedFiles.length} reported`}
+                  </span>
+                </div>
+                {changes.error ? (
+                  <div className="mt-2">
+                    <ErrorBlock
+                      title="Changed files unavailable"
+                      detail={label(ideProblem(changes.error).message, 200)}
+                      onRetry={() => void changes.refetch()}
+                    />
+                  </div>
+                ) : changes.isPending ? (
+                  <p className="mc-caption mt-2">Reading the session worktree…</p>
+                ) : changedFiles.length === 0 ? (
+                  <p className="mc-caption mt-2">No changed path is recorded for this session.</p>
+                ) : (
+                  <>
+                    <ul className="mt-2 divide-y divide-line" aria-label="Changed files">
+                      {visibleFiles.map((path) => {
+                        const active = path === requestedFile
+                        return (
+                          <li key={path}>
+                            <button
+                              type="button"
+                              data-file-path={path}
+                              aria-pressed={active}
+                              className={`flex min-h-8 w-full items-center gap-2 rounded-control px-2 py-1 text-left mc-value mc-text-xs ${
+                                active ? 'bg-signal-dim text-text-1' : 'text-text-2 hover:bg-ink-3'
+                              }`}
+                              onClick={() => update({ file: path })}
+                            >
+                              {label(path, 240)}
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                    {changedFiles.length > MAX_CHANGED_FILES ? (
+                      <p className="mc-caption mt-1">
+                        Showing {MAX_CHANGED_FILES} of {changedFiles.length} changed paths.
+                      </p>
+                    ) : null}
+                    {requestedFile && !fileInChangeSet ? (
+                      <p className="mc-caption mt-1" data-testid="ide-stale-file">
+                        The requested path is not in the current change set. It may have been
+                        reverted since the link was made; nothing is opened.
+                      </p>
+                    ) : null}
+                    {fetchedAt(changes.dataUpdatedAt) ? (
+                      <p className="mc-caption mt-1">Fetched {fetchedAt(changes.dataUpdatedAt)}</p>
+                    ) : null}
+                  </>
+                )}
+              </section>
+
+              <p className="mc-caption mt-4">
+                Turns, stop and terminal input are separate write contracts and are not offered in
+                this read-only workbench.
+              </p>
+            </div>
+          ) : null}
+        </section>
+      </div>
+
+      <section className="mc-panel" aria-label="Checks and output" data-testid="ide-output-panel">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+          <button
+            ref={outputToggle}
+            type="button"
+            className="mc-btn"
+            aria-expanded={outputOpen}
+            aria-controls="ide-output"
+            onClick={() => setOutputOpen((open) => !open)}
+          >
+            Checks / Output
+          </button>
+          <span className="mc-meta">
+            {requestedSessionId ? 'Bounded event window' : 'No session selected'}
+          </span>
         </div>
-          </>
-        )}
+        <div id="ide-output">
+          {outputOpen ? (
+            <div className="border-t border-line px-4 py-3">
+              {requestedSessionId && events.data ? (
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="mc-caption">
+                    {events.data.events.length} events loaded · next after {events.data.next_after}
+                  </span>
+                  <button
+                    type="button"
+                    className="mc-btn"
+                    onClick={() => void events.refetch()}
+                  >
+                    <RefreshCw size={12} aria-hidden="true" /> Refresh output
+                  </button>
+                </div>
+              ) : null}
+              {events.data?.truncated ? (
+                <Notice tone="warning">
+                  Older output was pruned by the server. This is a bounded reconnect window, not
+                  the full history.
+                </Notice>
+              ) : null}
+              <pre
+                tabIndex={0}
+                aria-label="Workbench output"
+                className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap mc-value mc-text-xs text-text-2"
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape') return
+                  event.preventDefault()
+                  setOutputOpen(false)
+                  outputToggle.current?.focus()
+                }}
+              >
+                {outputState}
+              </pre>
+              {eventsText.truncated ? (
+                <p className="mc-caption mt-1">
+                  Display is bounded to {WORKBENCH_LIMITS.outputLines} lines /{' '}
+                  {WORKBENCH_LIMITS.outputChars} characters; the event window above remains the
+                  source.
+                </p>
+              ) : null}
+              <p className="mc-caption mt-1">
+                Output is plain text: terminal control sequences are removed before rendering.
+              </p>
+            </div>
+          ) : null}
+        </div>
       </section>
 
-      {/* Context column — available state only: hidden while locked (single
-          explainer panel, no all-dashes assessment), while capabilities are
-          pending, and in pilot mode (that branch returns without it). */}
-      {locked || capabilitiesPending ? null : (
-      <aside className="mc-panel w-full flex-none overflow-y-auto p-5 lg:w-80">
-        <h2 className="text-sm font-semibold text-text-1">Last assessment</h2>
-        <div className="mc-meta mt-0.5">honest status, not verification</div>
-        <dl className="mt-4 space-y-3">
-          <Row label="Execution">
-            <ToneText
-              value={messages.find((m) => m.assessment)?.assessment?.execution_status ?? '—'}
-            />
-          </Row>
-          <Row label="Verification">
-            <ToneText
-              value={messages.find((m) => m.assessment)?.assessment?.verification ?? '—'}
-            />
-          </Row>
-          <Row label="Risk">
-            <ToneText
-              value={messages.find((m) => m.assessment)?.assessment?.risk_status ?? '—'}
-            />
-          </Row>
-          <Row label="Independently verified">
-            <ToneText
-              value={
-                messages.find((m) => m.assessment)?.assessment?.independently_verified
-                  ? 'yes'
-                  : 'no'
-              }
-            />
-          </Row>
-        </dl>
-        <div className="mt-5 border-t border-line pt-4 text-xs leading-relaxed text-text-3">
-          A provider reply is not task success. Independent checks and durable authorization
-          are separate gates.
-        </div>
-      </aside>
-      )}
+      <Inspector
+        open={Boolean(detailsOpen && session.data)}
+        docked
+        title="Session details"
+        testId="ide-session-inspector"
+        onClose={() => setDetailsOpen(false)}
+      >
+        {session.data ? (
+          <div data-testid="ide-session-detail">
+            <p className="mc-card-title break-all">{label(session.data.repository_id, 80)}</p>
+            <dl className="mt-4 space-y-2">
+              <Row label="Session" value={label(session.data.id, WORKBENCH_LIMITS.field)} />
+              <Row label="Connection" value={label(session.data.connection, WORKBENCH_LIMITS.field)} />
+              <Row label="Interaction" value={label(session.data.interaction, WORKBENCH_LIMITS.field)} />
+              <Row label="Evidence" value={label(session.data.evidence, WORKBENCH_LIMITS.field)} />
+              <Row label="Adapter" value={`${label(session.data.adapter, 32)} ${label(session.data.adapter_version, 16)}`} />
+              <Row label="Profile revision" value={String(session.data.profile_revision)} />
+              <Row label="Created" value={label(session.data.created_at, WORKBENCH_LIMITS.field)} />
+            </dl>
+            <p className="mc-caption mt-4">
+              The worktree reference is a server-side path and is deliberately not shown. The exact
+              session ID above is the selection identity.
+            </p>
+            <Link className="mc-btn mt-3" to="/coding">
+              Open Coding
+            </Link>
+          </div>
+        ) : null}
+      </Inspector>
     </div>
   )
-}
-
-function ToneText({ value }: { value: string }) {
-  const tone =
-    value === 'completed' || value === 'available'
-      ? 'text-green'
-      : value === 'not_performed' || value === 'not_assessed' || value === 'no'
-        ? 'text-amber'
-        : 'text-text-2'
-  return <span className={tone}>{value}</span>
 }
