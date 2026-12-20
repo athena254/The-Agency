@@ -60,16 +60,16 @@ const isolatedFactory = /factory-flow\.spec\.ts$/
 // registry first, so it gets its own server pair like dashboard.
 const REGISTRY_DESKTOP_PORT = FACTORY_MOBILE_PORT + 1
 const REGISTRY_MOBILE_PORT = REGISTRY_DESKTOP_PORT + 1
-const isolatedRegistry = /registry-data\.spec\.ts$
+const isolatedRegistry = /registry-data\.spec\.ts$/
 const AGENTS_DESKTOP_PORT = REGISTRY_MOBILE_PORT + 1
 const AGENTS_MOBILE_PORT = AGENTS_DESKTOP_PORT + 1
-const isolatedAgents = /unified-agents\.spec\.ts$
+const isolatedAgents = /unified-agents\.spec\.ts$/
 const WORKSPACE_DESKTOP_PORT = AGENTS_MOBILE_PORT + 1
 const WORKSPACE_MOBILE_PORT = WORKSPACE_DESKTOP_PORT + 1
 const isolatedWorkspace = /unified-workspace\.spec\.ts$/
 // The Pilot-parity journeys submit real owner tasks and calculations, so they
 // own their server pair (and its five-request owner quota) like the others.
-const PILOT_DESKTOP_PORT = REGISTRY_MOBILE_PORT + 1
+const PILOT_DESKTOP_PORT = WORKSPACE_MOBILE_PORT + 1
 const PILOT_MOBILE_PORT = PILOT_DESKTOP_PORT + 1
 const isolatedPilot = /unified-pilot\.spec\.ts$/
 const RUN_ID = `${process.pid}-${Date.now()}`
