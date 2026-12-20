@@ -56,6 +56,7 @@ export type SelectionKind =
   | 'agent'
   | 'evidence'
   | 'calendar-date'
+  | 'memory-record'
 
 export interface SelectionParam {
   key: string
@@ -231,6 +232,7 @@ export const SURFACES: readonly UiSurface[] = [
     icon: Brain,
     description: 'Workspace-scoped recall, proposals and Markdown files',
     availability: OWNER_TOKEN_REQUIRED,
+    selection: [{ key: 'record', kind: 'memory-record', label: 'memory record' }],
     component: MemoriesPage,
   },
   {

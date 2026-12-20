@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState, type FormEvent } from 'react'
-import { Download, RefreshCw } from 'lucide-react'
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useLocation, useSearchParams } from 'react-router-dom'
+import { Download, RefreshCw, X } from 'lucide-react'
 import { pilotErrorMessage, useCsrf } from '../api/pilot'
 import {
   BROWSE_QUERY,
@@ -39,6 +40,7 @@ import {
   type Tone,
 } from '../components/ui'
 import { formatAge, formatDateTime } from '../lib/format'
+import { selectionForLocation } from '../lib/surfaces'
 import { PilotError, useAuth } from '../stores/auth'
 import { PilotGate } from './PilotShared'
 
@@ -49,7 +51,12 @@ import { PilotGate } from './PilotShared'
   scope — the bearer and CSRF token are read by the client at call time only.
 */
 
-type Tab = 'search' | 'decisions' | 'documents' | 'checkpoints' | 'proposals'
+/*
+  There is no Proposals tab: the service indexes only active records for
+  lexical search, so a tab that filtered the sweep for proposed records could
+  never return one. Proposals are opened by exact ID or from the saved notice.
+*/
+type Tab = 'search' | 'decisions' | 'documents' | 'checkpoints'
 
 interface TabDef {
   id: Tab
@@ -62,7 +69,6 @@ const TABS: TabDef[] = [
   { id: 'decisions', label: 'Decisions', kind: 'decision' },
   { id: 'documents', label: 'Documents', kind: 'document' },
   { id: 'checkpoints', label: 'Checkpoints', kind: 'checkpoint' },
-  { id: 'proposals', label: 'Proposals' },
 ]
 
 const EMPTY_PROPOSAL = {
@@ -72,6 +78,13 @@ const EMPTY_PROPOSAL = {
   body_md: '',
   refs: '',
 }
+
+/*
+  One page of search results. The service merges at most 60 candidates per
+  lane (MAX_CANDIDATES), so a 50-row page is guaranteed to leave a next page
+  whenever more candidates exist; a 100-row request could never page.
+*/
+const MEMORY_PAGE_SIZE = 50
 
 const SOURCE_KINDS = new Set(['message', 'file', 'forge_job', 'evidence', 'thread', 'task', 'source'])
 
@@ -132,6 +145,29 @@ function sourceLabel(refs: SourceRef[]): string {
   return refs.length > 1 ? `${first} +${refs.length - 1}` : first
 }
 
+/** A proposal is not accepted knowledge; say so wherever a record is named. */
+function lifecycleTone(lifecycle: string): Tone {
+  switch (lifecycle) {
+    case 'proposed':
+      return 'amber'
+    case 'active':
+      return 'green'
+    case 'withdrawn':
+      return 'red'
+    default:
+      return 'muted'
+  }
+}
+
+function isDenied(error: unknown): boolean {
+  return error instanceof PilotError && (error.status === 401 || error.status === 403)
+}
+
+/** Denials name only the session and the link; never whether a record exists. */
+function denialDetail(error: unknown): string {
+  return `${memoryReason(error)}. This token or workspace does not authorize the request; no record was shown.`
+}
+
 function parseRefs(value: string): SourceRef[] | null {
   const parts = value
     .split(',')
@@ -155,20 +191,66 @@ export function MemoriesPage() {
   const token = useAuth((state) => state.ownerToken)
   const csrf = useCsrf()
   const client = useQueryClient()
+  const location = useLocation()
+  const [params, setParams] = useSearchParams()
 
   const [tab, setTab] = useState<Tab>('search')
   const [term, setTerm] = useState('')
   const [submitted, setSubmitted] = useState('')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [showSources, setShowSources] = useState(false)
   const [forgetting, setForgetting] = useState(false)
   const [correction, setCorrection] = useState<{ title: string; body_md: string } | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [noticeRecordId, setNoticeRecordId] = useState<string | null>(null)
   const [proposal, setProposal] = useState(EMPTY_PROPOSAL)
   const [proposalError, setProposalError] = useState<string | null>(null)
   const [proposalFieldErrors, setProposalFieldErrors] = useState<FieldErrors>({})
   const [bundle, setBundle] = useState<ExportBundle | null>(null)
+
+  // Record selection is URL intent, resolved by the same rule set as the
+  // shared inspector: a parameter this surface does not own, or an invalid ID,
+  // is explained there and never fetched here.
+  const resolution = selectionForLocation(location.pathname, location.search, {
+    ownerToken: Boolean(token),
+  })
+  const selectedId =
+    resolution.selection?.kind === 'memory-record' ? resolution.selection.id : null
+  const requestedRecord = params.get('record')
+
+  /*
+    A new owner session or workspace is a new private scope. Drop the prior
+    selection, previews, drafts and notices before the browser paints it, so
+    nothing from the old scope is ever restored over the new one.
+  */
+  const scopeStamp = `${scope.session}|${scope.workspace}`
+  const previousScope = useRef(scopeStamp)
+  useLayoutEffect(() => {
+    if (previousScope.current === scopeStamp) return
+    previousScope.current = scopeStamp
+    setParams(
+      (previous) => {
+        if (!previous.has('record')) return previous
+        const next = new URLSearchParams(previous)
+        next.delete('record')
+        return next
+      },
+      { replace: true },
+    )
+    setTab('search')
+    setTerm('')
+    setSubmitted('')
+    setShowSources(false)
+    setForgetting(false)
+    setCorrection(null)
+    setDownloadError(null)
+    setNotice(null)
+    setNoticeRecordId(null)
+    setProposal(EMPTY_PROPOSAL)
+    setProposalError(null)
+    setProposalFieldErrors({})
+    setBundle(null)
+  }, [scopeStamp, setParams])
 
   const active = TABS.find((entry) => entry.id === tab) ?? TABS[0]
   const hasQuery = tab !== 'search' || submitted.length > 0
@@ -187,10 +269,11 @@ export function MemoriesPage() {
         {
           query: tab === 'search' ? submitted : BROWSE_QUERY,
           kind: active.kind,
-          limit: 100,
+          limit: MEMORY_PAGE_SIZE,
           cursor: typeof pageParam === 'string' && pageParam ? pageParam : undefined,
         },
         signal,
+        scope.workspaceId,
       ),
     initialPageParam: '',
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
@@ -200,29 +283,32 @@ export function MemoriesPage() {
 
   const health = useQuery({
     queryKey: scopeKey(scope, 'memory-health'),
-    queryFn: () => memoryHealth(signedInCsrf),
+    queryFn: () => memoryHealth(signedInCsrf, scope.workspaceId),
     enabled: Boolean(token && csrf),
     staleTime: 60_000,
   })
 
   const detail = useQuery<MemoryRecord>({
     queryKey: scopeKey(scope, 'memory-record', selectedId),
-    queryFn: ({ signal }) => getMemoryRecord(signedInCsrf, selectedId as string, signal),
+    queryFn: ({ signal }) =>
+      getMemoryRecord(signedInCsrf, selectedId as string, signal, scope.workspaceId),
     enabled: Boolean(token && csrf && selectedId),
     refetchInterval: (query) =>
       query.state.data?.markdown_status === 'pending' ? 3_000 : false,
   })
 
-  const items = useMemo(() => {
-    const rows = (listing.data?.pages ?? []).flatMap((page) => page.items)
-    return tab === 'proposals' ? rows.filter((row) => row.lifecycle === 'proposed') : rows
-  }, [listing.data, tab])
+  const items = useMemo(
+    () => (listing.data?.pages ?? []).flatMap((page) => page.items),
+    [listing.data],
+  )
 
   const propose = useMutation({
-    mutationFn: (input: ProposalInput) => proposeMemory(signedInCsrf, input),
+    mutationFn: (input: ProposalInput) => proposeMemory(signedInCsrf, input, scope.workspaceId),
     onSuccess: (result) => {
       invalidate()
       setNotice(`Proposal saved: ${result.record_id}`)
+      // A proposal is not in the lexical index, so the notice is its way back.
+      setNoticeRecordId(result.record_id)
       setProposal(EMPTY_PROPOSAL)
       setProposalError(null)
       setProposalFieldErrors({})
@@ -256,16 +342,29 @@ export function MemoriesPage() {
 
   const revise = useMutation({
     mutationFn: ({ recordId, expected_revision, title, body_md }: CorrectionInput) =>
-      mutateMemory(signedInCsrf, recordId, 'revise', {
-        request_id: newRequestId('revise'),
-        expected_revision,
-        title,
-        body_md,
-      }),
+      mutateMemory(
+        signedInCsrf,
+        recordId,
+        'revise',
+        {
+          request_id: newRequestId('revise'),
+          expected_revision,
+          title,
+          body_md,
+        },
+        scope.workspaceId,
+      ),
     onSuccess: () => {
       invalidate()
       setCorrection(null)
       setNotice('Correction saved as a new revision.')
+    },
+    onError: (_error, variables) => {
+      // A conflict means this page held a stale revision: refresh the record
+      // so the next attempt sends the server's revision, and keep the edits.
+      void client.invalidateQueries({
+        queryKey: scopeKey(scope, 'memory-record', variables.recordId),
+      })
     },
   })
 
@@ -276,25 +375,45 @@ export function MemoriesPage() {
 
   const withdraw = useMutation({
     mutationFn: ({ recordId, expected_revision }: WithdrawInput) =>
-      mutateMemory(signedInCsrf, recordId, 'withdraw', {
-        request_id: newRequestId('withdraw'),
-        expected_revision,
-      }),
+      mutateMemory(
+        signedInCsrf,
+        recordId,
+        'withdraw',
+        {
+          request_id: newRequestId('withdraw'),
+          expected_revision,
+        },
+        scope.workspaceId,
+      ),
     onSuccess: () => {
       invalidate()
-      setSelectedId(null)
+      setRecordParam(null)
       setForgetting(false)
       setNotice('Record withdrawn and removed from recall, counts and exports.')
+    },
+    onError: (_error, variables) => {
+      void client.invalidateQueries({
+        queryKey: scopeKey(scope, 'memory-record', variables.recordId),
+      })
     },
   })
 
   const exportPreview = useMutation({
-    mutationFn: () => exportMemory(signedInCsrf),
+    mutationFn: () => exportMemory(signedInCsrf, undefined, scope.workspaceId),
     onSuccess: (result) => setBundle(result),
   })
 
+  function setRecordParam(recordId: string | null) {
+    setParams((previous) => {
+      const next = new URLSearchParams(previous)
+      if (recordId) next.set('record', recordId)
+      else next.delete('record')
+      return next
+    })
+  }
+
   function openRecord(recordId: string) {
-    setSelectedId(recordId)
+    setRecordParam(recordId)
     setShowSources(false)
     setForgetting(false)
     setCorrection(null)
@@ -304,7 +423,7 @@ export function MemoriesPage() {
   async function download(record: MemoryRecord) {
     setDownloadError(null)
     try {
-      const result = await fetchMemoryMarkdown(signedInCsrf, record.record_id)
+      const result = await fetchMemoryMarkdown(signedInCsrf, record.record_id, scope.workspaceId)
       if (!result.markdown) {
         setDownloadError(
           `Markdown ${result.markdown_status}: the server has no published file for this revision${
@@ -376,13 +495,35 @@ export function MemoriesPage() {
   }
 
   const record = detail.data
-  const canRevise = Boolean(record?.available_actions.includes('revise'))
-  const canWithdraw = Boolean(record?.available_actions.includes('withdraw'))
+  // The service only accepts revise/withdraw on an active record; a proposal
+  // is decided by an authorized review, never edited away from this page.
+  const canRevise = record?.lifecycle === 'active' && record.available_actions.includes('revise')
+  const canWithdraw = record?.lifecycle === 'active' && record.available_actions.includes('withdraw')
   const syncError = revise.error ?? withdraw.error
   const correctionFieldErrors: FieldErrors = revise.error ? parseFieldErrors(revise.error) : {}
-  const countLabel = listing.data
-    ? `${items.length}${listing.hasNextPage ? '+' : ''} ${items.length === 1 ? 'record' : 'records'}`
-    : '—'
+  const degraded = Boolean(
+    listing.data?.pages.some((page) => page.retrieval_status === 'degraded'),
+  )
+  /*
+    The header count is a window, never a total: a '+' means the server
+    returned a next cursor. An unavailable, denied or degraded result says so
+    instead of a zero that would read as "nothing exists".
+  */
+  const countLabel = !hasQuery
+    ? 'not queried'
+    : listing.error
+      ? 'unavailable'
+      : listing.isPending
+        ? 'loading'
+        : !listing.data
+          ? 'not queried'
+          : degraded
+            ? items.length === 0
+              ? 'index degraded'
+              : `${items.length}${listing.hasNextPage ? '+' : ''} best-effort`
+            : items.length === 0
+              ? 'no matches'
+              : `${items.length}${listing.hasNextPage ? '+' : ''} ${items.length === 1 ? 'record' : 'records'}`
 
   return (
     <div className="space-y-4">
@@ -447,14 +588,28 @@ export function MemoriesPage() {
           </form>
           {tab !== 'search' ? (
             <p className="mc-caption mt-2">
-              {tab === 'proposals'
-                ? 'Proposed records from the current authorized page of a broad lexical sweep. Use Search for exact IDs.'
-                : `${active.label} from the current authorized page of a broad lexical sweep. Use Search for exact IDs.`}
+              {active.label} from the current authorized page of a broad lexical sweep. Use
+              Search for exact IDs.
             </p>
           ) : null}
         </Panel>
 
-        {notice ? <Notice tone="success">{notice}</Notice> : null}
+        {notice ? (
+          <Notice tone="success">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{notice}</span>
+              {noticeRecordId ? (
+                <button
+                  type="button"
+                  className="mc-btn"
+                  onClick={() => openRecord(noticeRecordId)}
+                >
+                  Open record
+                </button>
+              ) : null}
+            </div>
+          </Notice>
+        ) : null}
         {syncError ? (
           <ErrorBlock title="Memory change failed" detail={memoryReason(syncError)} />
         ) : null}
@@ -486,26 +641,44 @@ export function MemoriesPage() {
               />
             ) : listing.isPending ? (
               <LoadingBlock label="Loading memory records…" />
-            ) : listing.error ? (
+            ) : listing.error && !listing.data ? (
               <ErrorBlock
-                title="Memory search unavailable"
-                detail={memoryReason(listing.error)}
+                title={isDenied(listing.error) ? 'Memory search denied' : 'Memory search unavailable'}
+                detail={
+                  isDenied(listing.error) ? denialDetail(listing.error) : memoryReason(listing.error)
+                }
                 onRetry={() => void listing.refetch()}
               />
             ) : (
               <>
-                {listing.data?.pages[0]?.retrieval_status === 'degraded' ? (
+                {listing.error ? (
                   <div className="p-3">
                     <Notice tone="warning">
-                      Search index degraded; these are best-effort results from the authorized store.
+                      The next page failed: {memoryReason(listing.error)}. The loaded window is
+                      unchanged.
+                    </Notice>
+                  </div>
+                ) : null}
+                {degraded ? (
+                  <div className="p-3">
+                    <Notice tone="warning">
+                      Search index degraded; these are best-effort results from the authorized
+                      store, so an empty result does not prove nothing matches.
                     </Notice>
                   </div>
                 ) : null}
                 {items.length === 0 ? (
-                  <EmptyState
-                    title="No matching records"
-                    detail="Nothing in your authorized scope matched. Try an exact ID or change the filter."
-                  />
+                  degraded ? (
+                    <EmptyState
+                      title="Results unavailable"
+                      detail="The search index is degraded, so no match cannot be claimed. Retry, or search an exact record ID."
+                    />
+                  ) : (
+                    <EmptyState
+                      title="No matching records"
+                      detail="Nothing in your authorized scope matched. Try an exact ID or change the filter."
+                    />
+                  )
                 ) : (
                   <div className="mc-table-wrap" tabIndex={0} role="region" aria-label="Scrollable memory records">
                     <table data-testid="memory-table" className="w-full text-left">
@@ -524,7 +697,12 @@ export function MemoriesPage() {
                         {items.map((item: MemoryItem) => (
                           <tr key={item.record_id} className="hover:bg-ink-1">
                             <td className="px-3 py-1.5">
-                              <Badge tone="muted">{item.kind}</Badge>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <Badge tone="muted">{item.kind}</Badge>
+                                {item.lifecycle !== 'active' ? (
+                                  <Badge tone={lifecycleTone(item.lifecycle)}>{item.lifecycle}</Badge>
+                                ) : null}
+                              </div>
                             </td>
                             <td className="max-w-72 px-3 py-1.5">
                               <button
@@ -569,10 +747,15 @@ export function MemoriesPage() {
                     </table>
                   </div>
                 )}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2">
+                <div
+                  data-testid="memory-paging"
+                  className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2"
+                >
                   <p className="mc-caption">
-                    Loaded window — up to 100 records per page.
-                    {listing.hasNextPage ? ' More records exist in this scope.' : ''}
+                    Loaded window — up to {MEMORY_PAGE_SIZE} records per page.
+                    {listing.hasNextPage
+                      ? ' More records exist in this scope.'
+                      : ' No next page was reported.'}
                   </p>
                   {listing.hasNextPage ? (
                     <button
@@ -594,7 +777,17 @@ export function MemoriesPage() {
             <h3 className="mc-card-title">Record detail</h3>
             {!selectedId ? (
               <div className="mt-3">
-                <EmptyState title="No record selected" detail="Choose a row to see its source, revision and Markdown state." />
+                {requestedRecord ? (
+                  <EmptyState
+                    title="Record not opened"
+                    detail="The requested record link cannot open here. The inspector explains why; nothing was fetched."
+                  />
+                ) : (
+                  <EmptyState
+                    title="No record selected"
+                    detail="Choose a row to see its source, revision and Markdown state."
+                  />
+                )}
               </div>
             ) : detail.isPending ? (
               <div className="mt-3">
@@ -602,7 +795,15 @@ export function MemoriesPage() {
               </div>
             ) : detail.error ? (
               <div className="mt-3">
-                <ErrorBlock title="Record unavailable" detail={memoryReason(detail.error)} onRetry={() => void detail.refetch()} />
+                <ErrorBlock
+                  title={isDenied(detail.error) ? 'Record access denied' : 'Record unavailable'}
+                  detail={
+                    isDenied(detail.error)
+                      ? denialDetail(detail.error)
+                      : `${memoryReason(detail.error)}. The record may not exist, may belong to another workspace, or may have been withdrawn.`
+                  }
+                  onRetry={() => void detail.refetch()}
+                />
               </div>
             ) : !record ? (
               <div className="mt-3">
@@ -612,17 +813,50 @@ export function MemoriesPage() {
               <div className="mt-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <p className="text-sm text-text-1">{record.title}</p>
-                  <Badge tone={markdownTone(record.markdown_status)}>{markdownLabel(record.markdown_status)}</Badge>
+                  <div className="flex flex-none items-center gap-1">
+                    <Badge tone={markdownTone(record.markdown_status)}>{markdownLabel(record.markdown_status)}</Badge>
+                    <button
+                      type="button"
+                      className="mc-icon-btn"
+                      aria-label="Close record details"
+                      onClick={() => setRecordParam(null)}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
+                {record.lifecycle === 'proposed' ? (
+                  <div className="mt-3">
+                    <Notice tone="warning">
+                      Proposed record — not accepted knowledge. It appears in recall as a proposal
+                      only until an authorized review approves it.
+                    </Notice>
+                  </div>
+                ) : null}
                 <dl className="mt-3 space-y-2">
                   <Row label="Record" value={<span className="break-all">{record.record_id}</span>} />
-                  <Row label="Revision" value={String(record.revision)} />
+                  <Row label="Revision" value={`${record.revision} · current`} />
                   <Row label="Type" value={record.kind} />
-                  <Row label="Lifecycle" value={record.lifecycle} />
+                  <Row
+                    label="Lifecycle"
+                    value={
+                      <span className="inline-flex items-center gap-1">
+                        <Badge tone={lifecycleTone(record.lifecycle)}>{record.lifecycle}</Badge>
+                        {record.lifecycle === 'proposed' ? (
+                          <span className="text-text-3">not accepted</span>
+                        ) : null}
+                      </span>
+                    }
+                  />
                   <Row label="Scope" value={record.scope_label} />
                   <Row label="Updated" value={formatDateTime(record.updated_at, true)} />
                   <Row label="Freshness" value={record.freshness} />
                 </dl>
+                <p className="mc-caption mt-2">
+                  Compact history: revision {record.revision} at{' '}
+                  {formatDateTime(record.updated_at, true)}. The service exposes only the current
+                  revision, so earlier revisions cannot be listed here.
+                </p>
                 <div className="mt-3">
                   <div className="mc-meta mb-1">Body</div>
                   <div className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-control border border-line bg-ink-0 p-3 text-xs text-text-2">
@@ -696,17 +930,22 @@ export function MemoriesPage() {
 
                 {forgetting ? (
                   <div className="mt-4 rounded-control border border-red/30 bg-red/10 p-3">
-                    <p className="text-xs text-text-1">Withdraw this record from recall, counts and exports?</p>
+                    <p id="memory-withdraw-question" className="text-xs text-text-1">
+                      Withdraw this record from recall, counts and exports? Withdrawal cannot be
+                      undone.
+                    </p>
                     <div className="mt-2 flex flex-wrap gap-2">
                       <button
                         type="button"
                         className="mc-btn mc-btn-danger"
                         disabled={withdraw.isPending}
+                        aria-describedby="memory-withdraw-question"
+                        aria-label={`Confirm withdrawal of ${record.record_id}`}
                         onClick={() =>
                           withdraw.mutate({ recordId: record.record_id, expected_revision: record.revision })
                         }
                       >
-                        {withdraw.isPending ? 'Withdrawing…' : 'Confirm forget'}
+                        {withdraw.isPending ? 'Withdrawing…' : 'Confirm withdrawal'}
                       </button>
                       <button type="button" className="mc-btn" onClick={() => setForgetting(false)}>
                         Cancel
@@ -730,7 +969,7 @@ export function MemoriesPage() {
                       className="mc-btn"
                       onClick={() => setCorrection({ title: record.title, body_md: record.body_md })}
                     >
-                      Correct
+                      Correct record
                     </button>
                   ) : null}
                   <button
@@ -743,7 +982,7 @@ export function MemoriesPage() {
                   </button>
                   {canWithdraw ? (
                     <button type="button" className="mc-btn" onClick={() => setForgetting(true)}>
-                      Forget
+                      Withdraw record
                     </button>
                   ) : null}
                   <button
@@ -754,6 +993,12 @@ export function MemoriesPage() {
                     <Download size={13} aria-hidden="true" /> Download
                   </button>
                 </div>
+                {record.lifecycle === 'proposed' ? (
+                  <p className="mc-caption mt-2">
+                    Correction and withdrawal apply to accepted records. This proposal is decided
+                    by an authorized review, not from this page.
+                  </p>
+                ) : null}
 
                 {downloadError ? <div className="mt-3"><Notice tone="warning">{downloadError}</Notice></div> : null}
               </div>
@@ -764,7 +1009,9 @@ export function MemoriesPage() {
         <Panel data-testid="memory-proposal" variant="section" aria-label="New memory proposal">
           <h3 className="mc-card-title">New proposal</h3>
           <p className="mc-caption mt-1">
-            Proposals are saved as unapproved records. Publishing needs a separate authorized review.
+            Proposals are saved as unapproved records. Publishing needs a separate authorized
+            review. A proposal is not in the keyword index until it is approved; open it by exact
+            ID or from the saved notice.
           </p>
           <form id="memory-proposal-form" onSubmit={submitProposal} className="mt-3 grid gap-3 sm:grid-cols-2">
             <label className="block" htmlFor="memory-proposal-kind">
@@ -850,7 +1097,7 @@ export function MemoriesPage() {
           </form>
         </Panel>
 
-        <Panel variant="section" aria-label="Export preview">
+        <Panel data-testid="memory-export" variant="section" aria-label="Export preview">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="mc-card-title">Export preview</h3>

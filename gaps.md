@@ -3,6 +3,26 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
+**2026-12-20 - Flash UI R10: Memory as a searchable notebook - local PASS**
+
+* Status: PASS for the local memory matrix (16/16 E2E across desktop and mobile); release stays NO-GO (unrelated live owner gates). Revision: worktree `mc-r10` on branch `mc-r10` from `main` `73011d5` plus this working tree.
+* Changed paths: `gui/src/routes/Memories.tsx`, `gui/src/api/memory.ts`, `gui/src/lib/surfaces.ts`, `gui/e2e/memory.spec.ts`, `gui/e2e/control-contracts.md`, rebuilt `src/agency/prototype/static/mission-control`, `gaps.md`.
+* What landed:
+  * Selection is URL intent: `/memories?record=<id>` is registered in the one surface registry (`memory-record`), the page resolves it with the same `selectionForLocation` rules the shared inspector uses, and the inspector explains an invalid ID, a parameter owned by another surface, or a missing owner token without fetching anything. The detail panel stays the page's own view; the inspector never duplicates it.
+  * The detail shows record ID, `revision · current`, scope, source refs, freshness and the Markdown body, plus a compact history line stating that the service exposes only the current revision (no revision-history endpoint exists).
+  * Honest states: the count is a loaded window (`N+` while a next cursor exists) or `no matches` / `index degraded` / `unavailable` / `loading` / `not queried` - never a zero for a denied, failed or degraded source; a failed next page keeps the loaded rows; 401/403 read as denied with a sanitized reason; a degraded index cannot render as "no matching records".
+  * A proposal is labelled unaccepted everywhere: amber `proposed` badge in the list, "not accepted" in the lifecycle row, and a notice in the detail. Correct and withdraw are offered only on active records (the service refuses both on a proposal), with the reason stated. The Proposals tab was removed because the service indexes only active records, so it could never list one; the saved notice now offers "Open record".
+  * Withdrawal uses a labelled confirmation (question plus `Confirm withdrawal of <record id>`), tested with cancellation first. A stale `expected_revision` is reported as 409 and the detail refetches while the edits stay in the form.
+  * Every memory request carries the selected workspace (`?workspace_id=`) when a human workspace session is active, so the notebook reads and writes the workspace the shell shows; switching workspace clears the selection, export preview and drafts before the new scope paints.
+* Verification (from `gui/`, `AGENCY_PYTHON` pinned to the main checkout venv, `AGENCY_E2E_PORT=31811` so no other listener was reused):
+  * `npm.cmd exec -- tsc -b` -> pass (exit 0).
+  * `npm.cmd run lint` -> pass (exit 0; pre-existing warnings only, none from the memory files).
+  * `npm.cmd run build` -> pass; rebuilt the served bundle.
+  * `npm.cmd run test:e2e -- --workers=2 memory.spec.ts` -> **16 passed, 0 failed** (8 journeys on both the desktop and mobile projects).
+* Contract gaps recorded, not invented: the search wire returns `next_cursor` (absence = no more), not `has_more`; there is no revision-history read; the service indexes active records only, so a proposal is findable by exact ticket-shaped identifier or from the notice, not by keyword; an index-degraded response is implemented in the UI but cannot be produced by the echo fixture, so that branch is unverified in the browser.
+* Remaining risk: the stale-revision journey depends on the detail poll (3 s while Markdown is pending) not refetching between the background edit and Save - it has passed repeatedly but is timing-based; the Markdown-ready/conflict branches need a running projector and are exercised only as the honest pending message; the 51-record paging seed is real but slow (~10 s per project).
+* Next task: R11 - Skills as a capability catalogue.
+
 **2026-12-20 - Forge 5.4 profile-to-attempt fence pinned (tests only)**
 
 * Status: PASS - the acceptance behavior was already correct, so no production code changed. Changed paths: `tests/test_forge_assignment_policy.py`, `tests/test_forge_fencing.py`, `tests/test_forge_work_order.py`.

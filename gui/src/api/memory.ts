@@ -162,12 +162,25 @@ function recordPath(recordId: string): string {
   return `/api/pilot/memory/records/${encodeURIComponent(recordId)}`
 }
 
+/**
+ * Attach the selected workspace to a memory request.
+ *
+ * The service resolves the workspace from the verified session (a human
+ * workspace selection) or falls back to the session's own scope. It is a
+ * query parameter only: identity, owner and write authority never travel in
+ * a body. No workspace selected means the request keeps the session default.
+ */
+function scoped(path: string, workspaceId?: string | null): string {
+  return workspaceId ? `${path}?workspace_id=${encodeURIComponent(workspaceId)}` : path
+}
+
 export function searchMemory(
   csrf: string,
   input: SearchInput,
   signal?: AbortSignal,
+  workspaceId?: string | null,
 ): Promise<SearchResult> {
-  return pilotRequest<SearchResult>('/api/pilot/memory/search', {
+  return pilotRequest<SearchResult>(scoped('/api/pilot/memory/search', workspaceId), {
     method: 'POST',
     body: input,
     csrf,
@@ -179,12 +192,17 @@ export function getMemoryRecord(
   csrf: string,
   recordId: string,
   signal?: AbortSignal,
+  workspaceId?: string | null,
 ): Promise<MemoryRecord> {
-  return pilotRequest<MemoryRecord>(recordPath(recordId), { csrf, signal })
+  return pilotRequest<MemoryRecord>(scoped(recordPath(recordId), workspaceId), { csrf, signal })
 }
 
-export function proposeMemory(csrf: string, input: ProposalInput): Promise<MutationResult> {
-  return pilotRequest<MutationResult>('/api/pilot/memory/proposals', {
+export function proposeMemory(
+  csrf: string,
+  input: ProposalInput,
+  workspaceId?: string | null,
+): Promise<MutationResult> {
+  return pilotRequest<MutationResult>(scoped('/api/pilot/memory/proposals', workspaceId), {
     method: 'POST',
     body: input,
     csrf,
@@ -196,16 +214,23 @@ export function mutateMemory(
   recordId: string,
   action: MemoryAction,
   input: MutationInput,
+  workspaceId?: string | null,
 ): Promise<MutationResult> {
-  return pilotRequest<MutationResult>(`${recordPath(recordId)}/${action}`, {
+  return pilotRequest<MutationResult>(scoped(`${recordPath(recordId)}/${action}`, workspaceId), {
     method: 'POST',
     body: input,
     csrf,
   })
 }
 
-export function fetchMemoryMarkdown(csrf: string, recordId: string): Promise<MarkdownResult> {
-  return pilotRequest<MarkdownResult>(`${recordPath(recordId)}/markdown`, { csrf })
+export function fetchMemoryMarkdown(
+  csrf: string,
+  recordId: string,
+  workspaceId?: string | null,
+): Promise<MarkdownResult> {
+  return pilotRequest<MarkdownResult>(scoped(`${recordPath(recordId)}/markdown`, workspaceId), {
+    csrf,
+  })
 }
 
 export function previewImport(csrf: string, bundle: unknown): Promise<ImportPreview> {
@@ -232,14 +257,18 @@ export function applyImport(
   })
 }
 
-export function exportMemory(csrf: string, recordIds?: string[]): Promise<ExportBundle> {
-  return pilotRequest<ExportBundle>('/api/pilot/memory/exports', {
+export function exportMemory(
+  csrf: string,
+  recordIds?: string[],
+  workspaceId?: string | null,
+): Promise<ExportBundle> {
+  return pilotRequest<ExportBundle>(scoped('/api/pilot/memory/exports', workspaceId), {
     method: 'POST',
     body: recordIds ? { record_ids: recordIds } : {},
     csrf,
   })
 }
 
-export function memoryHealth(csrf: string): Promise<MemoryHealth> {
-  return pilotRequest<MemoryHealth>('/api/pilot/memory/health', { csrf })
+export function memoryHealth(csrf: string, workspaceId?: string | null): Promise<MemoryHealth> {
+  return pilotRequest<MemoryHealth>(scoped('/api/pilot/memory/health', workspaceId), { csrf })
 }
