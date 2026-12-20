@@ -66,10 +66,23 @@ function pickIdentity(source: JsonRecord, keys: string[]): string | null {
   return null
 }
 
+function scopePart(part: unknown): string {
+  const record = asRecord(part)
+  if (record) {
+    // Authorized resource refs are typed objects ({kind, id}); a raw
+    // String() would render every scope as "[object Object]".
+    const kind = record.kind
+    const id = record.id
+    if (typeof kind === 'string' && typeof id === 'string') return `${kind} ${id}`
+    return JSON.stringify(record)
+  }
+  return String(part)
+}
+
 function scopeText(value: unknown): string | null {
   if (value == null) return null
   if (typeof value === 'string') return value.trim() || null
-  if (Array.isArray(value)) return value.map((part) => String(part)).join(', ').slice(0, 500) || null
+  if (Array.isArray(value)) return value.map(scopePart).join(', ').slice(0, 500) || null
   const record = asRecord(value)
   if (!record) return null
   const parts = Object.entries(record)

@@ -249,13 +249,19 @@ export function shiftDate(date: string, days: number): string {
   return `${value.getUTCFullYear()}-${pad2(value.getUTCMonth() + 1)}-${pad2(value.getUTCDate())}`
 }
 
+/**
+ * The month around `date` as the server's inclusive date range. The calendar
+ * API treats `end` as the last included day (`start <= value <= end`), so
+ * returning the first of the next month would leak the next month's first day
+ * into this one.
+ */
 export function monthBounds(date: string): { start: string; end: string } {
   const [year, month] = date.split('-').map(Number)
   const first = new Date(Date.UTC(year, month - 1, 1))
-  const next = new Date(Date.UTC(year, month, 1))
+  const last = new Date(Date.UTC(year, month, 0))
   const fmt = (value: Date) =>
     `${value.getUTCFullYear()}-${pad2(value.getUTCMonth() + 1)}-${pad2(value.getUTCDate())}`
-  return { start: fmt(first), end: fmt(next) }
+  return { start: fmt(first), end: fmt(last) }
 }
 
 export function isDateKey(value: unknown): value is string {
