@@ -568,6 +568,8 @@ test('Forge fixture submits and dispatches a named job without conflating verify
   await skipIfServerUnavailable(page, 'forge_dispatch', 'Forge dispatch')
   await signIn(page, 'Forge', /\/forge/)
   const title = `E2E forge ${uniqueId()}`
+  // R07: the work order form is opened on request, not always rendered.
+  await page.getByRole('button', { name: 'New work order' }).click()
   const intake = page.getByRole('region', { name: 'New work order' })
   await intake.getByLabel('Title', { exact: true }).fill(title)
   await intake.getByLabel('Task', { exact: true }).fill('Inspect the bounded echo fixture.')

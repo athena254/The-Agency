@@ -46,6 +46,11 @@ const isolatedCore = /unified-core\.spec\.ts$/
 const DASHBOARD_DESKTOP_PORT = CORE_MOBILE_PORT + 1
 const DASHBOARD_MOBILE_PORT = DASHBOARD_DESKTOP_PORT + 1
 const isolatedDashboard = /dashboard-hero\.spec\.ts$/
+// The factory journeys submit and claim real Forge jobs; a dedicated pair
+// keeps their queue and dispatch receipt away from operate.spec.ts.
+const FACTORY_DESKTOP_PORT = DASHBOARD_MOBILE_PORT + 1
+const FACTORY_MOBILE_PORT = FACTORY_DESKTOP_PORT + 1
+const isolatedFactory = /factory-flow\.spec\.ts$/
 const RUN_ID = `${process.pid}-${Date.now()}`
 const baseURL = (port: number) => `http://127.0.0.1:${port}`
 
@@ -76,8 +81,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
-    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
+    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedFactory], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
+    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedFactory], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
     { name: 'governed-desktop', grep: governedJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(GOVERNED_DESKTOP_PORT) } },
     { name: 'governed-mobile', grep: governedJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(GOVERNED_MOBILE_PORT) } },
     { name: 'retry-desktop', grep: retryJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(RETRY_DESKTOP_PORT) } },
@@ -90,6 +95,9 @@ export default defineConfig({
     // empty state first, so they get their own server pair like ux/core.
     { name: 'dashboard-desktop', testMatch: isolatedDashboard, use: { ...devices['Desktop Chrome'], baseURL: baseURL(DASHBOARD_DESKTOP_PORT) } },
     { name: 'dashboard-mobile', testMatch: isolatedDashboard, use: { ...devices['Pixel 7'], baseURL: baseURL(DASHBOARD_MOBILE_PORT) } },
+    // Factory journeys claim real jobs, so they own their queue and receipt.
+    { name: 'factory-desktop', testMatch: isolatedFactory, use: { ...devices['Desktop Chrome'], baseURL: baseURL(FACTORY_DESKTOP_PORT) } },
+    { name: 'factory-mobile', testMatch: isolatedFactory, use: { ...devices['Pixel 7'], baseURL: baseURL(FACTORY_MOBILE_PORT) } },
   ],
   webServer: [
     webServer(DESKTOP_PORT, 'desktop'),
@@ -108,5 +116,7 @@ export default defineConfig({
     webServer(CORE_MOBILE_PORT, 'core-mobile'),
     webServer(DASHBOARD_DESKTOP_PORT, 'dashboard-desktop'),
     webServer(DASHBOARD_MOBILE_PORT, 'dashboard-mobile'),
+    webServer(FACTORY_DESKTOP_PORT, 'factory-desktop'),
+    webServer(FACTORY_MOBILE_PORT, 'factory-mobile'),
   ],
 })

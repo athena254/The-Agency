@@ -28,6 +28,8 @@ import {
   type ForgeRepositoryMapView,
 } from '../api/forgeRecords'
 import { ForgeRepositoryMapPanel } from '../components/ForgeRepositoryMapPanel'
+import { ForgeEvidenceLink, ForgeFactoryFlow } from '../components/ForgeFactoryFlow'
+import { forgeStations, parseStationId, type StationId } from '../lib/forgeStations'
 import { capabilityState, failureLabel, subsystemState, type OwnerCapabilities, type SubsystemAvailability } from '../api/planning'
 import { useAuth } from '../stores/auth'
 import { scopeKey, useScope } from '../components/Butler/queries'
@@ -89,7 +91,6 @@ interface JobExtras extends ForgeJob {
   }
 }
 
-const STAGES = ['Work order', 'Blacksmith queue', 'Build', 'Verify', 'Human review', 'Ship']
 const TABS: { key: ForgeTab; label: string }[] = [
   { key: 'queue', label: 'Queue' },
   { key: 'review', label: 'Needs review' },
@@ -159,16 +160,6 @@ function historyGroups(jobs: JobExtras[]): { label: string; jobs: JobExtras[] }[
   return groups
 }
 
-function EvidenceLink({ id, jobId }: { id: string; jobId: string | null }) {
-  const params = new URLSearchParams({ evidence: id })
-  if (jobId) params.set('job', jobId)
-  return (
-    <Link to={`/evidence?${params.toString()}`} className="mc-link text-xs" title={id}>
-      Evidence {id.slice(0, 12)}
-    </Link>
-  )
-}
-
 function JobRow({
   job,
   stageName,
@@ -207,6 +198,17 @@ export function ForgePage() {
   const [params, setParams] = useSearchParams()
   const selectedId = params.get('job')
   const [tab, setTab] = useState<ForgeTab>('queue')
+  // Every deep-linkable choice on this page changes the same query string:
+  // the shared selection model keeps `job` (the record), while `station`,
+  // `attempt`, `tab`, `view` and `node` describe how that one record is shown.
+  const withParams = (change: (next: URLSearchParams) => void) => {
+    const next = new URLSearchParams(params)
+    change(next)
+    setParams(next)
+  }
+  // The work order form is opened on request only; a `work_order` prefill
+  // deep link still opens it with its content.
+  const [workOrderOpen, setWorkOrderOpen] = useState(() => params.has('work_order'))
   // The selected job section is part of the deep link: refresh/back must
   // restore the Repository Map panel, not silently fall back to Work order.
   const [jobTab, setJobTab] = useState<JobTab>(() => {
@@ -364,6 +366,10 @@ export function ForgePage() {
       setJobScope('')
       setAuthorizeCode(false)
       setSubmitError(null)
+      // The request is complete: close the form and drop its prefill deep
+      // link so a refresh cannot resurrect a submitted draft.
+      setWorkOrderOpen(false)
+      withParams((next) => next.delete('work_order'))
       await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-forge-status') })
       await queryClient.invalidateQueries({ queryKey: scopeKey(scope, 'pilot-forge-jobs') })
     },
@@ -427,15 +433,19 @@ export function ForgePage() {
   }, [submit.error, submitFieldErrors])
 
   const selectJob = (id: string) => {
-    const next = new URLSearchParams(params)
-    next.set('job', id)
-    setParams(next)
+    withParams((next) => {
+      // Attempt-bound qualifiers belong to the previous record; a deep link
+      // that arrives with them is kept, but choosing another job is a new
+      // selection and must not inherit a stale attempt or graph node.
+      if (next.get('job') !== id) {
+        next.delete('attempt')
+        next.delete('node')
+      }
+      next.set('job', id)
+    })
   }
   const claimed = dispatch.data?.last?.job_id ?? null
   const job = (detail.data?.job ?? null) as JobExtras | null
-  const stageEvents = job?.trace?.phases ?? []
-  const stageFor = (id: string) =>
-    selectedId === id && stageEvents.length ? stageEvents[stageEvents.length - 1].name : undefined
 
   const embeddedAttempts: ForgeAttempt[] = (job?.trace?.attempts ?? []).map((attempt) => ({
     at: attempt.at ?? null,
@@ -456,11 +466,6 @@ export function ForgePage() {
   const rawNode = params.get('node')
   const mapNode = rawNode && FORGE_MAP_NODE_PATTERN.test(rawNode) ? rawNode : null
 
-  const withParams = (change: (next: URLSearchParams) => void) => {
-    const next = new URLSearchParams(params)
-    change(next)
-    setParams(next)
-  }
   const selectMapAttempt = (attempt: number) =>
     withParams((next) => {
       next.set('attempt', String(attempt))
@@ -565,6 +570,49 @@ export function ForgePage() {
       delivery?.at,
   )
 
+  // The factory line reads only this job's own records. Station choice is a
+  // qualifier of the same selection (`?station=`), resolved after the model so
+  // an invalid value degrades to the current recorded stage, never to another
+  // record.
+  const stations = forgeStations({
+    job,
+    jobState: detail.isPending ? 'loading' : detail.error ? 'unavailable' : 'available',
+    jobReason: detail.error ? failureLabel(detail.error) : null,
+    selectedAttempt,
+    attemptCount: detail.data?.job.attempts ?? null,
+    attempt: {
+      state: attemptRecord.isPending ? 'loading' : attemptRecord.error ? 'unavailable' : 'available',
+      data: attemptRecord.data ?? null,
+      reason: attemptRecord.error ? failureLabel(attemptRecord.error) : null,
+    },
+    approval: {
+      state: approvalReceipt.isPending ? 'loading' : approvalReceipt.error ? 'unavailable' : 'available',
+      data: approval,
+      reason: approvalReceipt.error ? failureLabel(approvalReceipt.error) : null,
+    },
+    delivery: {
+      state: deliveryReceipt.isPending ? 'loading' : deliveryReceipt.error ? 'unavailable' : 'available',
+      data: delivery,
+      reason: deliveryReceipt.error ? failureLabel(deliveryReceipt.error) : null,
+    },
+    dispatch: dispatch.data
+      ? {
+          running: dispatch.data.running,
+          lastJobId: dispatch.data.last?.job_id ?? null,
+          lastState: dispatch.data.last?.state ?? null,
+          lastError: dispatch.data.last?.error ?? null,
+        }
+      : null,
+    draft: workOrderOpen && Boolean(effectiveTitle.trim() || effectiveGoal.trim()),
+  })
+  const currentStation = stations.find((entry) => entry.current) ?? null
+  const selectedStation = parseStationId(params.get('station')) ?? currentStation?.id ?? 'intake'
+  const selectStation = (id: StationId) => withParams((next) => next.set('station', id))
+  // The queue table's "Current stage" column is the same recorded model, and
+  // only for the selected job: other rows have no detail loaded.
+  const stageFor = (id: string) =>
+    selectedId === id && currentStation ? currentStation.label : undefined
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -575,11 +623,24 @@ export function ForgePage() {
       <div className="mc-panel flex flex-wrap items-center gap-3 px-5 py-3">
         <button
           type="button"
-          className="mc-btn mc-btn-primary"
+          className={workOrderOpen ? 'mc-btn' : 'mc-btn mc-btn-primary'}
           data-testid="forge-work-order"
-          onClick={() => document.getElementById('forge-intake')?.scrollIntoView({ block: 'center' })}
+          aria-expanded={workOrderOpen}
+          aria-controls={workOrderOpen ? 'forge-intake' : undefined}
+          onClick={() => {
+            const opening = !workOrderOpen
+            setWorkOrderOpen(opening)
+            if (!opening && params.has('work_order')) {
+              withParams((next) => next.delete('work_order'))
+            }
+            if (opening) {
+              window.requestAnimationFrame(() =>
+                document.getElementById('forge-intake')?.scrollIntoView({ block: 'center' }),
+              )
+            }
+          }}
         >
-          New work order
+          {workOrderOpen ? 'Close work order' : 'New work order'}
         </button>
         <button
           type="button"
@@ -589,7 +650,15 @@ export function ForgePage() {
           onClick={() => setConfirmDispatch(true)}
           aria-busy={runDispatch.isPending}
         >
-          Dispatch next
+          Dispatch next <Badge tone="muted">queue-wide</Badge>
+        </button>
+        <button
+          type="button"
+          className="mc-icon-btn"
+          aria-label="Refresh Forge status"
+          onClick={() => void status.refetch()}
+        >
+          <RefreshCw size={13} className={status.isFetching ? 'animate-spin' : ''} />
         </button>
         <span className="mc-caption">
           {!dispatchCapability.status.includes('Available')
@@ -598,17 +667,16 @@ export function ForgePage() {
               ? 'The queue has no eligible queued jobs.'
               : dispatch.data?.running
                 ? 'A dispatch is already running.'
-                : 'Only the server can claim the next job.'}
+                : 'Only the server can claim the next job; it is not necessarily the inspected row.'}
         </span>
       </div>
-      <ol className="flex flex-wrap items-center gap-2" aria-label="Forge flow">
-        {STAGES.map((stage, index) => (
-          <li key={stage} className="mc-meta flex items-center gap-2">
-            {index > 0 ? <span aria-hidden="true">→</span> : null}
-            {stage}
-          </li>
-        ))}
-      </ol>
+
+      <ForgeFactoryFlow
+        stations={stations}
+        selected={selectedStation}
+        onSelect={selectStation}
+        jobId={selectedId}
+      />
 
       {runDispatch.error ? (
         <ErrorBlock title="Dispatch failed" detail={failureLabel(runDispatch.error)} onRetry={() => runDispatch.mutate()} />
@@ -704,6 +772,12 @@ export function ForgePage() {
             </div>
           </>
         )}
+        {tab !== 'history' ? (
+          <p className="border-t border-line px-4 py-2 mc-caption">
+            Showing the recent job window from the status projection; an older job opens by exact ID
+            above. A bounded window is never a total.
+          </p>
+        ) : null}
         {tab === 'history' && showRecent && !historyUnavailable ? (
           <p className="border-t border-line px-4 py-2 mc-caption">
             {historyLive
@@ -733,7 +807,7 @@ export function ForgePage() {
             <h3 className="mc-card-title">Selected job · {selectedId.slice(0, 12)}</h3>
             <button type="button" className="mc-btn" onClick={() => {
               const next = new URLSearchParams(params)
-              for (const key of ['job', 'tab', 'attempt', 'view', 'node']) next.delete(key)
+              for (const key of ['job', 'tab', 'attempt', 'view', 'node', 'station']) next.delete(key)
               setParams(next)
             }}>
               Close job
@@ -748,8 +822,14 @@ export function ForgePage() {
           ) : (
             <>
               <p className="mc-caption">
-                State: {stateLabel(job.state)} · stage:{' '}
-                {stageEvents.length ? stageEvents[stageEvents.length - 1].name : `Stage unavailable (known state ${job.state})`}
+                State: {stateLabel(job.state)}
+                {stateLabel(job.state) !== job.state ? ` (${job.state})` : ''} · stage:{' '}
+                {currentStation
+                  ? `${currentStation.label} (${currentStation.state})`
+                  : `Stage unavailable (known state ${job.state})`}
+                {job.state === 'PASSED'
+                  ? ' · A passed Forge gate is not an approval and never a release.'
+                  : ''}
               </p>
               <Tabs
                 items={JOB_TABS}
@@ -769,7 +849,7 @@ export function ForgePage() {
                     <Row label="Approved contract" value={job.contract_sha256 || 'not reported'} />
                     <Row label="Repository / base" value={job.repo || 'not disclosed by this surface'} />
                     <Row label="Worker" value={job.worker ?? job.trace?.worker ?? job.role ?? 'Unknown'} />
-                    <Row label="Worktree ref" value={job.trace?.worktree_ref ?? 'Not publishable / not reported'} />
+                    <Row label="Worktree ref" value={attemptRecord.data?.worktree_ref_publishable && attemptRecord.data.worktree_ref ? attemptRecord.data.worktree_ref : 'Not publishable / not reported'} />
                     <Row label="Candidate SHA" value={attemptRecord.data?.candidate_sha ?? job.trace?.candidate_sha ?? job.artifact_sha256 ?? '—'} />
                     <Row label="Forge gate" value={job.gate || 'No gate reported'} />
                   </dl>
@@ -790,9 +870,9 @@ export function ForgePage() {
                           </div>
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mc-value mc-text-xs text-text-3 [overflow-wrap:anywhere]">
                             <span>Candidate SHA: {dash(attempt.candidate_sha)}</span>
-                            {attempt.worktree_ref ? <span>Worktree ref: {attempt.worktree_ref}</span> : null}
+                            {attemptRecord.data?.worktree_ref_publishable && attempt.worktree_ref ? <span>Worktree ref: {attempt.worktree_ref}</span> : null}
                             <span>{dash(attempt.at)}</span>
-                            {attempt.evidence_id ? <EvidenceLink id={attempt.evidence_id} jobId={selectedId} /> : null}
+                            {attempt.evidence_id ? <ForgeEvidenceLink id={attempt.evidence_id} jobId={selectedId} /> : null}
                           </div>
                         </li>
                       ))}
@@ -838,7 +918,7 @@ export function ForgePage() {
                                 <td className="px-2 py-2 mc-value mc-text-xs text-text-3">{dash(check.at)}</td>
                                 <td className="px-2 py-2">
                                   {check.evidence_id ? (
-                                    <EvidenceLink id={check.evidence_id} jobId={selectedId} />
+                                    <ForgeEvidenceLink id={check.evidence_id} jobId={selectedId} />
                                   ) : (
                                     <span className="mc-caption">No evidence available</span>
                                   )}
@@ -891,7 +971,7 @@ export function ForgePage() {
                             <Row label="Binding" value={dash(approval.binding)} />
                             <Row label="Time" value={dash(approval.at)} />
                           </dl>
-                          {approval.evidence_id ? <div className="mt-2"><EvidenceLink id={approval.evidence_id} jobId={selectedId} /></div> : null}
+                          {approval.evidence_id ? <div className="mt-2"><ForgeEvidenceLink id={approval.evidence_id} jobId={selectedId} /></div> : null}
                         </>
                       ) : approval?.available === false ? null : approval ? (
                         <p className="mc-caption">No approval record reported for this job yet.</p>
@@ -915,7 +995,7 @@ export function ForgePage() {
                             <Row label="Binding" value={dash(delivery.binding)} />
                             <Row label="Time" value={dash(delivery.at)} />
                           </dl>
-                          {delivery.evidence_id ? <div className="mt-2"><EvidenceLink id={delivery.evidence_id} jobId={selectedId} /></div> : null}
+                          {delivery.evidence_id ? <div className="mt-2"><ForgeEvidenceLink id={delivery.evidence_id} jobId={selectedId} /></div> : null}
                         </>
                       ) : delivery?.available === false ? null : delivery ? (
                         <p className="mc-caption">No delivery receipt reported for this job yet.</p>
@@ -932,19 +1012,15 @@ export function ForgePage() {
         </Panel>
       ) : null}
 
+      {workOrderOpen ? (
       <Panel id="forge-intake" variant="padded" aria-label="New work order">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <div>
-            <h3 className="mc-card-title">New work order</h3>
-            <p className="mc-caption mt-1">
-              Clear goal and acceptance criteria. Code scope is either derived by the server or
-              authorized with the server-derived owner contract above; this intake cannot supply
-              arbitrary repository or command text, and submitting never ships or approves a job.
-            </p>
-          </div>
-          <button type="button" className="mc-icon-btn" aria-label="Refresh Forge status" onClick={() => void status.refetch()}>
-            <RefreshCw size={13} className={status.isFetching ? 'animate-spin' : ''} />
-          </button>
+        <div className="mb-3">
+          <h3 className="mc-card-title">New work order</h3>
+          <p className="mc-caption mt-1">
+            Clear goal and acceptance criteria. Code scope is either derived by the server or
+            authorized with the server-derived owner contract above; this intake cannot supply
+            arbitrary repository or command text, and submitting never ships or approves a job.
+          </p>
         </div>
         {locked ? (
           <div className="mb-3">
@@ -1045,6 +1121,7 @@ export function ForgePage() {
           <p className="mc-caption mt-2">Caveats: {[...(status.data?.caveats ?? []), ...(metrics.data?.caveats ?? [])].join(', ') || 'none reported'}</p>
         </details>
       </Panel>
+      ) : null}
 
       <ConfirmDialog
         open={confirmDispatch}
