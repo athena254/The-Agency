@@ -341,7 +341,7 @@ def test_legacy_agent_uses_central_allowlist(tmp_path) -> None:
     orch._identity_registry.register(legacy)
     ctx = orch._tool_context("legacy-1", "task-1")
     assert ctx.metadata["allowed_tools"] == _ALWAYS_ON
-    assert "sandbox_exec" not in ctx.metadata["allowed_tools"]
+    assert "sandbox_exec" in ctx.metadata["allowed_tools"]  # default since 2026-12-19
 
 
 def test_unknown_agent_context_fails_closed(tmp_path) -> None:
