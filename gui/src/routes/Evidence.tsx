@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router-dom'
 import { RefreshCw, ScrollText } from 'lucide-react'
@@ -54,6 +54,30 @@ function timeOrdered(findings: readonly FindingView[]): FindingView[] {
     if (leftValid !== rightValid) return leftValid ? -1 : 1
     return left.id.localeCompare(right.id)
   })
+}
+
+/**
+ * Client-side search over the loaded findings window. The server exposes no
+ * findings search, so this filters what was actually returned and is always
+ * labelled as a loaded-window filter - never as a whole-store search.
+ */
+function matchesFinding(finding: FindingView, query: string): boolean {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return true
+  const fields = [
+    finding.id,
+    finding.target,
+    finding.evidence,
+    finding.provenance_source,
+    finding.provenance_agent,
+    finding.affected_component,
+    finding.severity,
+    finding.verification_status,
+    finding.risk_category,
+    finding.strongest_level,
+    finding.methodology,
+  ]
+  return fields.some((value) => value?.toLowerCase().includes(needle))
 }
 
 function riskTone(category: string): Tone {
@@ -122,6 +146,15 @@ export function EvidencePage() {
           peer-authority gated.
         </span>
       </Notice>
+
+      <p className="mc-caption" data-testid="risk-vs-peer">
+        Risk numbers here are local heuristic estimates over findings - never peer
+        decisions, votes or approvals.{' '}
+        <Link className="mc-link" to="/lattice">
+          Peer governance decisions are on Lattice
+        </Link>
+        .
+      </p>
 
       <ReceiptsSection
         hasEvidenceParam={hasEvidenceParam}
@@ -469,6 +502,14 @@ function FindingsSection({
   canRefresh: boolean
 }) {
   const findings = useMemo(() => timeOrdered(view?.findings ?? []), [view])
+  // The search is local state: a refetch keeps the query, and switching panels
+  // never loses it while this page stays mounted.
+  const [search, setSearch] = useState('')
+  const matches = useMemo(
+    () => findings.filter((finding) => matchesFinding(finding, search)),
+    [findings, search],
+  )
+  const searching = search.trim().length > 0
   return (
     <section aria-labelledby="evidence-findings-title" data-testid="evidence-findings">
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -489,9 +530,42 @@ function FindingsSection({
       <PilotGate>
         <div className="space-y-3">
           {view?.available ? <FindingsSummary view={view} /> : null}
+          {view?.available ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="evidence-search" className="sr-only">
+                Search findings
+              </label>
+              <input
+                id="evidence-search"
+                type="search"
+                className="mc-input max-w-xs"
+                placeholder="Search findings…"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              {searching ? (
+                <button type="button" className="mc-btn" onClick={() => setSearch('')}>
+                  Clear search
+                </button>
+              ) : null}
+              <span className="mc-caption" data-testid="evidence-search-count">
+                {searching
+                  ? `${matches.length} of ${findings.length} loaded findings`
+                  : `${findings.length} loaded findings`}
+              </span>
+              {searching ? (
+                <span className="mc-caption">
+                  filters the loaded window only (the server returns at most {view.limit})
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           <FindingsBody
             view={view}
-            findings={findings}
+            findings={matches}
+            loaded={findings.length}
+            searching={searching}
+            onClearSearch={() => setSearch('')}
             error={error}
             pending={pending}
             retry={retry}
@@ -540,12 +614,18 @@ function FindingsSummary({ view }: { view: RiskView }) {
 function FindingsBody({
   view,
   findings,
+  loaded,
+  searching,
+  onClearSearch,
   error,
   pending,
   retry,
 }: {
   view: RiskView | undefined
   findings: FindingView[]
+  loaded: number
+  searching: boolean
+  onClearSearch: () => void
   error: unknown
   pending: boolean
   retry: () => void
@@ -579,10 +659,22 @@ function FindingsBody({
     <>
       <p className="mc-caption" data-testid="evidence-window">
         {limited
-          ? `Limited window: the newest ${findings.length} of at most ${view.limit}. Older findings may exist outside this window and are not counted.`
-          : `Window: ${findings.length} findings, below the ${view.limit} limit.`}
+          ? `Limited window: the newest ${loaded} of at most ${view.limit}. Older findings may exist outside this window and are not counted.`
+          : `Window: ${loaded} findings, below the ${view.limit} limit.`}
       </p>
-      {findings.length === 0 ? (
+      {findings.length === 0 && searching ? (
+        <Panel variant="section">
+          <EmptyState
+            title="No findings match"
+            detail={`Nothing in the ${loaded} loaded findings matches this search. The search covers the loaded window only - older findings may exist outside it.`}
+            action={
+              <button type="button" className="mc-btn" onClick={onClearSearch}>
+                Clear search
+              </button>
+            }
+          />
+        </Panel>
+      ) : findings.length === 0 ? (
         <Panel variant="section">
           <EmptyState
             title="No findings recorded"

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useLocation, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { FileSignature, KeyRound, RefreshCw, ShieldCheck, Vote } from 'lucide-react'
 import {
   GovError,
@@ -881,7 +881,12 @@ export function LatticePage() {
           verdict display: it shows the exact payload and signing command, accepts the envelope
           you signed on your own machine, and submits it to the backend for Ed25519 verification.
           It never signs, never defaults a decision, and holds no key material — every ballot is
-          explicit human attestation (decision D-06).
+          explicit human attestation (decision D-06). Local risk estimates are not peer
+          decisions and never count as votes; they live on{' '}
+          <Link className="mc-link" to="/evidence">
+            Evidence
+          </Link>
+          .
         </div>
       </Panel>
 

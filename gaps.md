@@ -3,6 +3,23 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
+**2026-12-20 - Flash UI U11: Decisions, evidence and diagnostics - local PASS**
+
+* Status: PASS for the local decisions/evidence/diagnostics matrix; release stays NO-GO (unrelated live owner gates). Revision: worktree `mc-u11` on branch `mc-u11`.
+* Changed paths: `gui/src/routes/Evidence.tsx`, `gui/src/routes/Lattice.tsx`, `gui/src/routes/Observability.tsx`, `gui/e2e/unified-decisions.spec.ts` (new), rebuilt `src/agency/prototype/static/mission-control`, `gaps.md`.
+* What landed:
+  * Evidence: findings are searchable over the loaded window (ID, target, evidence text, source, agent, component, severity, verification, risk category) with "N of M loaded findings"; a no-match is its own state with Clear search - never "No findings recorded" - and the window caption still counts the whole loaded window, not the filtered rows. A caption states the risk numbers are local heuristics, never peer decisions or approvals, and links to Lattice.
+  * Lattice: the ballot panel states local risk estimates are not peer decisions and never count as votes (link to Evidence). No behaviour change - the inbox, exact payload, empty default vote, no-signing-keys rule and server verdict were already R14's.
+  * Observability: the one bounded overview snapshot is the only read on open; tasks/audit/memories/owner/runtime/skills/tools are disclosures that issue their own request only when opened (closing keeps the read; manual refresh refetches only opened services). An Exceptions panel lists every failed or self-reported-unavailable source - snapshot or opened service - with state and reason, reports "N of M services read" and the snapshot time, and a closed service is "not queried", never healthy or unavailable. Each service summary carries its endpoint, availability chip and last-read time.
+* Verification (commands from `gui/`; `gui/node_modules` was a junction to the main checkout and was removed afterwards; `AGENCY_PYTHON` pinned to the main checkout venv; loopback ranges 39111 and 39211):
+  * `npm.cmd exec -- tsc -b` -> pass (exit 0).
+  * `npm.cmd run lint` -> 0 errors; pre-existing warnings only (the Lattice warning is the pre-existing grant-preview effect).
+  * `npm.cmd run build` -> pass; rebuilt the served bundle.
+  * `npm.cmd run test:e2e -- --workers=2 unified-decisions.spec.ts` -> **12 passed, 0 failed** (6 journeys on the desktop and mobile projects: no grant, expired grant, unavailable-inside-200, empty + bounded search, exceptions/lazy/one-source retry, composer draft across panels).
+  * Regression: `governance.spec.ts evidence-links.spec.ts` -> **44 passed**; `shell.spec.ts responsive.spec.ts` -> **20 passed**. A first attempt with the full committed config failed on this shared machine's resources (MemoryError starting the 18 servers, then ENOSPC), so the rerun used a temporary two-server config with the same e2e app and specs (deleted afterwards; no assertion changed).
+* Remaining risk: the governance reads are stubbed in the browser journeys (a real /v1 lattice needs a grant and peer authority); the echo fixture's real audit source reports "unavailable", so the retry journey proves error -> honest state, not error -> ready; search covers the loaded findings window only (no server-side findings search exists); the exceptions panel can only list sources the page has actually read. The bundle at HEAD referenced an untracked JS file; this commit restores a consistent built bundle.
+* Next task: continue the Unified Mission Control U-series (U12).
+
 **2026-12-20 - Flash UI R10: Memory as a searchable notebook - local PASS**
 
 * Status: PASS for the local memory matrix (16/16 E2E across desktop and mobile); release stays NO-GO (unrelated live owner gates). Revision: worktree `mc-r10` on branch `mc-r10` from `main` `73011d5` plus this working tree.
