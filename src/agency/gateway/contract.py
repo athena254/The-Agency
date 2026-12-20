@@ -211,6 +211,23 @@ CREATE TABLE IF NOT EXISTS channel_inbox (
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS channel_handoffs (
+    grant_id         TEXT PRIMARY KEY,
+    request_id       TEXT NOT NULL,
+    source_route_key TEXT NOT NULL,
+    target_route_key TEXT NOT NULL,
+    org              TEXT NOT NULL,
+    project_id       TEXT NOT NULL,
+    approver         TEXT NOT NULL,
+    source_version   TEXT NOT NULL,
+    excerpt          TEXT NOT NULL,
+    created_at       TEXT NOT NULL,
+    expires_at       TEXT NOT NULL,
+    revoked_at       TEXT,
+    delivered_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_channel_handoffs_approver
+    ON channel_handoffs(approver, created_at);
 """
 
 

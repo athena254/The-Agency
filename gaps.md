@@ -3,6 +3,14 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
+**2026-12-20 - Channels 14: optional cross-channel handoff - local PASS (live qualification not run)**
+
+* Status: PASS for the offline handoff contract. Live qualification: **NOT RUN** - no provider call is made or required; the tests use fixtures only. Revision: worktree `ch14-handoff` on branch `ch14-handoff`.
+* Changed paths: `src/agency/gateway/project_shares.py` (new), `src/agency/gateway/contract.py` (new `channel_handoffs` table), `tests/test_channel_project_share.py` (new), `gaps.md`.
+* What landed: an explicit, owner-approved handoff of one admitted channel request's context from route A to route B. `create_handoff` requires the approving owner to own the request and both active routes in one organization, and re-verifies both sides exactly like ingress (installation principal, account proof, pinned profile, thread grant). The grant snapshots the admitted excerpt and its content version and stores target route, organization, project, approver, expiry and revocation; it is idempotent per request/target, so a revoked grant is never resurrected. `read_handoff`/`deliver_handoff` re-verify both sides every time and deny on expiry, revocation, a changed source or a route that stopped resolving. Delivery preserves the request identity (no new request, task or inbox row), appends no event to the source request (no reply relay), writes no permanent recall, and records `delivered_at` once; already delivered text cannot be recalled by a later revocation.
+* Verification: `pytest tests/test_channel_ingress.py tests/test_channel_jobs.py tests/test_channel_project_share.py tests/test_channel_profiles.py` -> **81 passed** (16 new); `ruff check` and `ruff format --check` on the changed files -> pass; `mypy` on the new module and test -> pass.
+* Remaining risk: delivery returns the target destination for an adapter to send; it does not send, so a send failure is the adapter's retry and the grant already reads delivered. A revocation racing delivery in another process can still deliver the already-approved snapshot once (the conditional update stops later attempts only). The TUI confirm-and-open flow from the plan is not part of this offline gateway slice.
+
 **2026-12-20 - Tool import provenance is bound to the live entry (capability plan 5.1) - local PASS**
 
 * Status: PASS for the same-name/different-digest import guard; the tool capability adapter was audited and needed no change. Revision: worktree `cap51-provenance` on branch `cap51-provenance`.
