@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agency.core.sqlite_store import open_store
 from agency.forge.inspection import (
+    _is_within,
     _resolve_root,
 )
 from agency.forge.test_runner import overlay_fixtures
@@ -129,6 +130,133 @@ class HoldoutStore:
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
+
+
+#: Trusted-environment override for the private holdout root. The worker never
+#: sets it; the evaluator/driver does.
+HOLDOUT_ROOT_ENV = "AGENCY_HOLDOUT_ROOT"
+
+
+class HoldoutVector(BaseModel):
+    """One reachability vector between the builder checkout and the holdout."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str
+    closed: bool
+    detail: str
+
+
+class HoldoutConfidentiality(BaseModel):
+    """Path-reachability report for a holdout root against a worker worktree.
+
+    ``gate`` covers only the path vectors (checkout, shared Git objects, parent
+    checkout). It is never a claim of process containment.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    holdout_root: str
+    worktree: str
+    gate: HoldoutGate
+    vectors: tuple[HoldoutVector, ...] = ()
+    findings: tuple[str, ...] = ()
+    process_contained: bool = False
+    note: str = (
+        "PASS covers path reachability only. The worker process is not sandboxed: without "
+        "OS-level containment it can read any path it knows."
+    )
+
+
+def _git_text(worktree: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(worktree), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+def _vector(name: str, closed: bool, detail: str) -> HoldoutVector:
+    return HoldoutVector(name=name, closed=closed, detail=detail[:300])
+
+
+def check_holdout_confidentiality(
+    worktree: str | Path,
+    *,
+    holdout_root: str | Path | None = None,
+) -> HoldoutConfidentiality:
+    """Check whether a holdout root is reachable from a builder worktree.
+
+    The holdout root comes from the trusted environment (``holdout_root`` or
+    :data:`HOLDOUT_ROOT_ENV`), never from the worker. Three vectors are checked:
+    the checkout listing, the shared Git object database, and the parent
+    checkout path. A reachable vector fails the gate with a clear reason.
+    Process containment is reported separately and never claimed.
+    """
+    root = _resolve_root(worktree)
+    common = _git_text(root, "rev-parse", "--git-common-dir")
+    parent_root: Path | None = None
+    if common.returncode == 0 and common.stdout.strip():
+        common_path = Path(common.stdout.strip())
+        if not common_path.is_absolute():
+            common_path = (root / common_path).resolve()
+        parent_root = common_path.resolve().parent
+    if holdout_root is not None:
+        holdout = Path(holdout_root)
+    else:
+        env_root = os.environ.get(HOLDOUT_ROOT_ENV, "").strip()
+        holdout = Path(env_root) if env_root else (parent_root or root) / ".factory" / "holdout"
+    holdout = holdout.resolve()
+
+    vectors: list[HoldoutVector] = []
+    in_checkout = _is_within(holdout, root)
+    vectors.append(
+        _vector(
+            "checkout_listing",
+            not in_checkout,
+            f"holdout is inside the builder checkout: {holdout}"
+            if in_checkout
+            else "holdout is outside the builder checkout",
+        )
+    )
+
+    in_parent = parent_root is not None and _is_within(holdout, parent_root)
+    git_reachable = False
+    if in_parent and parent_root is not None:
+        relative = holdout.relative_to(parent_root).as_posix()
+        tree = _git_text(root, "ls-tree", "-r", "--name-only", "HEAD", "--", relative)
+        history = _git_text(root, "log", "--all", "--format=%H", "-1", "--", relative)
+        git_reachable = bool(tree.stdout.strip()) or bool(history.stdout.strip())
+        detail = (
+            f"{relative} is reachable through the shared Git object database"
+            if git_reachable
+            else f"{relative} is not present in the shared Git object database"
+        )
+    else:
+        detail = "holdout is outside the parent repository"
+    vectors.append(_vector("shared_git_objects", not git_reachable, detail))
+
+    vectors.append(
+        _vector(
+            "parent_filesystem",
+            not in_parent,
+            f"holdout is readable from the parent checkout path: {parent_root}"
+            if in_parent
+            else "holdout is outside the parent checkout path",
+        )
+    )
+
+    findings = tuple(f"{vector.name}: {vector.detail}" for vector in vectors if not vector.closed)
+    return HoldoutConfidentiality(
+        holdout_root=str(holdout),
+        worktree=str(root),
+        gate="PASS" if not findings else "FAIL",
+        vectors=tuple(vectors),
+        findings=findings,
+        process_contained=False,
+    )
 
 
 def _dir_size(path: Path) -> int:

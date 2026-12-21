@@ -54,7 +54,6 @@ _FILLER_WORDS = frozenset(
 )
 # Tolerate markdown headers ("## Files:") as well as bare "Files:" lines.
 _HEADER_PREFIX = r"^\s*#*\s*"
-_HEADER_ALTERNATION = "|".join(REQUIRED_SECTIONS)
 
 
 class PlanReport(BaseModel):
@@ -73,11 +72,16 @@ class PlanReport(BaseModel):
     declared_risks: str = ""
 
 
-def _section_body(text: str, name: str) -> str:
-    """Text after a ``Name:`` header, up to the next required header or EOF."""
+def _section_body(text: str, name: str, sections: tuple[str, ...] = REQUIRED_SECTIONS) -> str:
+    """Text after a ``Name:`` header, up to the next known header or EOF.
+
+    ``sections`` is the set of headers that bound the body; the default keeps
+    the plan sections, other documents (e.g. a PRD) pass their own.
+    """
+    alternation = "|".join(re.escape(section) for section in sections)
     pattern = (
         rf"{_HEADER_PREFIX}{re.escape(name)}\s*:"
-        rf"(.*?)(?={_HEADER_PREFIX}(?:{_HEADER_ALTERNATION})\s*:|\Z)"
+        rf"(.*?)(?={_HEADER_PREFIX}(?:{alternation})\s*:|\Z)"
     )
     match = re.search(pattern, text, re.IGNORECASE | re.DOTALL | re.MULTILINE)
     return match.group(1).strip() if match else ""
