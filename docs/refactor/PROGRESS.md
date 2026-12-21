@@ -19,11 +19,13 @@ No production code has been changed yet. All reductions are currently 0 by const
 
 Measurement method: see `BASELINE.md`. Same script and inclusion rules must be used for every after-measurement.
 
+After Wave A: the Current column is not yet re-measured - a quick recount did not reproduce the baseline's area numbers, so the table will be re-measured with the exact rules in `BASELINE.md` before the final report. The exact Wave A delta from the commit diffs is **-370 production LOC**.
+
 ## Waves
 
 | Wave | Status | Commits | Notes |
 |---|---|---|---|
-| A - safe deletion | NOT STARTED | none | awaits safety net |
+| A - safe deletion | **DONE** | `1bf878d` `f4480bf` `dc7ed9b` `58caf96` `3734483` | W-01..W-05; **-370 production LOC**; each item gated by `verify.sh --changed` |
 | B - deduplication | NOT STARTED | none | |
 | C - simplification | NOT STARTED | none | |
 | D - performance | NOT STARTED | none | |
@@ -50,6 +52,8 @@ Measurement method: see `BASELINE.md`. Same script and inclusion rules must be u
 | 2026-12-21 | Full pytest re-run on `95672f2` | **8 failed, 8331 passed, 103 skipped** in 6067.34s. All 8 pass in isolation on the same commit (5.72s): load-dependent flakes, not regressions. |
 | 2026-12-21 | `scripts/verify.sh --full` on `95672f2` | exit 1 (pytest only). PASS: ruff-check, ruff-format, mypy (21s), node-ui-tests, gui-build, gui-e2e-config, packaging-wheel; SKIP: gui-e2e. Total 6178s. |
 | 2026-12-21 | Flake hardening | `bbe38cf` - 3 timing-sensitive test files made load-independent (no assertion weakened); 8 previously flaky tests 5/5 consecutive runs passed |
+| 2026-12-21 | Wave A (W-01..W-05) | 5 commits, **-370 production LOC** (300 LLM providers, 32 GUI exports, 17 prototype helper, 10 agent method, 11 consensus helper). Scoped gates: 157 llm / GUI build + 85 node / 58 prototype / 104 agents / 101 consensus tests, all PASS. |
+| 2026-12-21 | `verify.sh --changed` fail-open fix | `0b4f390` - a scoped run with no runnable path now FAILs instead of PASSing |
 
 ## Remaining risks
 

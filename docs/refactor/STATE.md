@@ -1,14 +1,14 @@
 # STATE.md
 
-Updated: 2026-12-21 (Phase 1 session)
+Updated: 2026-12-21 (Wave A session)
 
 - Current branch: `refactor/kiss-yagni`
 - Baseline commit: `b372fb8` (tag `baseline-pre-refactor`); baseline fixes: `95672f2`
-- Current phase: Phase 1 - COMPLETE (safety net, `verify.sh`, characterization map, baseline fixes)
-- Current wave: none (no production change started)
+- Current phase: Wave A - COMPLETE (5 deletions, -370 production LOC); Wave B next
+- Current wave: A - COMPLETE
 - Current module: none
-- Last locally verified tree: `95672f2` (full matrix); `bbe38cf` (hardened tests, targeted 5/5 runs)
-- Verification status: **FULL on `95672f2`** - every check passes except 8 load-dependent pytest flakes, now hardened in `bbe38cf`; a full re-run on the hardened tree is pending
+- Last locally verified tree: `3734483` (every Wave A item gated by `scripts/verify.sh --changed`); the full matrix last ran on `95672f2`
+- Verification status: SCOPED gates PASS for every Wave A item; a full `verify.sh --full` re-run is due before the final report
 - Worktree: `C:/Users/PC/The-Agency-worktrees/kiss-yagni`
 - Canonical checkout: `C:/Users/PC/The-Agency` (DIRTY with unrelated in-flight work - do not touch)
 
@@ -57,8 +57,8 @@ See `NEEDS_HUMAN.md` (baseline choice, in-flight work, CI branch, push authority
 
 ## Next five tasks
 
-1. Phase 2: owner sign-off on the language/architecture report (`LANGUAGE_ARCHITECTURE_REPORT.md`).
-2. Phase 3: produce `WASTE_REPORT.md` v1 (dead code, duplication, YAGNI/KISS) ranked by LOC x confidence / risk.
-3. Phase 4: performance baseline (startup, Butler path, dispatch, tool execution, memory retrieval, SQLite, GUI load).
-4. Wave A: safe deletion, gated by `scripts/verify.sh --changed` per module.
+1. Wave B: deduplication (`W-07`, `W-08`, `W-10`, `W-11`, `W-12`, `W-13`, `W-14`; `W-09` only with careful fencing review).
+2. Phase 4: performance baseline (needs a quiet host; startup, Butler path, dispatch, tool execution, memory retrieval, SQLite, GUI load).
+3. Owner decisions: `W-15` (addons, 1,802 L), `W-06` (4 unused deps), `W-17` (env knobs), `W-19`/`W-20`/`W-21` (committed evidence/archives).
+4. Full `scripts/verify.sh --full` re-run before the final report.
 5. Keep `PROGRESS.md` and this file current after every wave.
