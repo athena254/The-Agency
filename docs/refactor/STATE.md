@@ -7,8 +7,8 @@ Updated: 2026-12-21 (Phase 1 session)
 - Current phase: Phase 1 - COMPLETE (safety net, `verify.sh`, characterization map, baseline fixes)
 - Current wave: none (no production change started)
 - Current module: none
-- Last locally verified tree: branch head `95672f2` (full matrix re-run)
-- Verification status: **FULL on `95672f2`** - every check passes except 8 load-dependent pytest flakes (all 8 pass in isolation); see below
+- Last locally verified tree: `95672f2` (full matrix); `bbe38cf` (hardened tests, targeted 5/5 runs)
+- Verification status: **FULL on `95672f2`** - every check passes except 8 load-dependent pytest flakes, now hardened in `bbe38cf`; a full re-run on the hardened tree is pending
 - Worktree: `C:/Users/PC/The-Agency-worktrees/kiss-yagni`
 - Canonical checkout: `C:/Users/PC/The-Agency` (DIRTY with unrelated in-flight work - do not touch)
 
@@ -40,6 +40,8 @@ The three pre-existing failures were fixed in one reviewed commit (`95672f2`), n
 Full `scripts/verify.sh --full` re-run on `95672f2`: ruff-check PASS, ruff-format PASS (1095 files), mypy PASS (497 files, 21 s), node-ui PASS, gui-build PASS, gui-e2e-config PASS, gui-e2e SKIP, packaging PASS; pytest **8 failed, 8331 passed, 103 skipped** in 6067 s (101 min).
 
 The 8 pytest failures are **load-dependent flakes, not regressions**: all 8 pass in isolation on the same commit (5.72 s). They are `test_beta_failure_integrity.py::test_butler_handle_message_failed_task_is_explicit_error`, `::test_butler_completed_task_control`, `test_beta_tool_boundary.py::test_beta_cancellation_keeps_pending_intent_and_suspends_work`, 4x `test_channel_discord.py::test_usage_errors_are_private_and_create_nothing[...]`, `test_orchestrator_specialist_dispatch.py::test_classic_planning_does_not_block_event_loop`. The run took 101 min vs 52 min earlier - heavy host load.
+
+They were then hardened in `bbe38cf` (owner decision, no assertion weakened): the Butler deadline tests use the 60 s production default, the Discord provider fixture uses a 60 s handling timeout, and the event-loop test asserts a causal tick handshake instead of a wall-clock gap. The 8 tests passed 5/5 consecutive runs afterwards.
 
 ## Blockers
 

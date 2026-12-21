@@ -73,3 +73,8 @@ which failed 8 different timing-sensitive tests; all 8 pass in isolation on the 
   (c) re-run `--full` on a quiet host for a cleaner baseline.
 - Recommended: (a) - they are pre-existing load sensitivity, not a regression from this branch.
 
+## Resolution 2026-12-21 - Q9 (owner chose (b))
+
+Hardened in `bbe38cf` without weakening any assertion. The 8 previously flaky tests passed 5/5 consecutive runs.
+A full `verify.sh --full` re-run on the hardened tree is optional; the next full run happens before the final report.
+

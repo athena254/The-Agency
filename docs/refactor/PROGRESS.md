@@ -49,6 +49,7 @@ Measurement method: see `BASELINE.md`. Same script and inclusion rules must be u
 | 2026-12-21 | Baseline fix commit | `95672f2` - `lease_recovery` classified as infrastructure, forge allowlist synced 37 -> 40, ruff format applied. No test disabled. |
 | 2026-12-21 | Full pytest re-run on `95672f2` | **8 failed, 8331 passed, 103 skipped** in 6067.34s. All 8 pass in isolation on the same commit (5.72s): load-dependent flakes, not regressions. |
 | 2026-12-21 | `scripts/verify.sh --full` on `95672f2` | exit 1 (pytest only). PASS: ruff-check, ruff-format, mypy (21s), node-ui-tests, gui-build, gui-e2e-config, packaging-wheel; SKIP: gui-e2e. Total 6178s. |
+| 2026-12-21 | Flake hardening | `bbe38cf` - 3 timing-sensitive test files made load-independent (no assertion weakened); 8 previously flaky tests 5/5 consecutive runs passed |
 
 ## Remaining risks
 
