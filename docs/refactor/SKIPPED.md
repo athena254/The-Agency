@@ -8,6 +8,7 @@ Candidates skipped during this refactor. None yet.
 | W-12 Discord/Slack `_status` dedup | Share the status-line builder | **Attempted, rejected on measurement:** net **+11 LOC** (a 34-line helper replaces 29 lines across the two adapters). | low | `git diff --cached --stat` during the attempt | yes |
 | W-14 `_grant_header` test helper | Move 8 copies into one `tests/support` helper | The 8 copies have three different shapes (mint-then-encode, encode-only, `scope` vs `task_id`); consolidating is a fixture redesign across 8 test files, not a deletion. | medium | `WASTE_REPORT.md` W-14; the 8 definitions | yes - with dedicated review |
 | W-09 kernel claim pair | Extract the shared claim transaction | Fencing/leasing is concurrency-critical and the two paths have deliberate predicate differences; needs a reviewer who owns the fencing semantics. | high | `WASTE_REPORT.md` W-09 | yes - with a fencing reviewer |
+| W-06 environment re-check | Recreate the venv without the 4 removed deps and run the suite | `uv sync` cannot build `yara-python` on this host (no MSVC Build Tools), so the venv was not recreated. Evidence used instead: `uv lock` resolves cleanly, the wheel builds, and its `Requires-Dist` no longer lists them; nothing imports them. | low | `4ff2cbf`; wheel METADATA | yes - on a host with MSVC |
 
 ## Phase 1 (safety net) skipped verification, not refactor candidates
 

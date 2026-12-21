@@ -57,7 +57,7 @@ See `NEEDS_HUMAN.md` (baseline choice, in-flight work, CI branch, push authority
 
 ## Next five tasks
 
-1. Wave C/D owner decisions: `W-15` (addons, 1,802 L), `W-06` (4 unused deps), `W-17` (env knobs), `W-19`/`W-20`/`W-21` (committed evidence/archives).
+1. Wave C/D owner decisions: `W-15` (addons, 1,802 L), `W-17` (env knobs), `W-19`/`W-20`/`W-21` (committed evidence/archives).
 2. Phase 4: performance baseline (needs a quiet host; startup, Butler path, dispatch, tool execution, memory retrieval, SQLite, GUI load).
 3. Full `scripts/verify.sh --full` re-run before the final report.
 4. Re-measure the `PROGRESS.md` metrics table with the exact `BASELINE.md` rules.

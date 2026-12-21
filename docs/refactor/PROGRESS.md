@@ -55,6 +55,7 @@ After Wave A: the Current column is not yet re-measured - a quick recount did no
 | 2026-12-21 | Wave A (W-01..W-05) | 5 commits, **-370 production LOC** (300 LLM providers, 32 GUI exports, 17 prototype helper, 10 agent method, 11 consensus helper). Scoped gates: 157 llm / GUI build + 85 node / 58 prototype / 104 agents / 101 consensus tests, all PASS. |
 | 2026-12-21 | `verify.sh --changed` fail-open fix | `0b4f390` - a scoped run with no runnable path now FAILs instead of PASSing |
 | 2026-12-21 | Wave B (W-07, W-08, W-10, W-13) | 4 commits, **-55 production LOC**. Gates: 1591 forge / 30 stop+loopback / 71 intake+planning / 223 lab tests, all PASS. W-11 (+2) and W-12 (+11) rejected on measurement. |
+| 2026-12-21 | W-06 dependency cleanup | `4ff2cbf` - 4 unused runtime deps removed (+6 transitive), `uv.lock` **-350 lines**; wheel `Requires-Dist` verified. Post-removal venv re-sync not provable on this host (MSVC/`yara-python`), recorded in `SKIPPED.md`. |
 
 ## Remaining risks
 
