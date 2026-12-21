@@ -19,7 +19,20 @@ No production code has been changed yet. All reductions are currently 0 by const
 
 Measurement method: see `BASELINE.md`. Same script and inclusion rules must be used for every after-measurement.
 
-After Wave A: the Current column is not yet re-measured - a quick recount did not reproduce the baseline's area numbers, so the table will be re-measured with the exact rules in `BASELINE.md` before the final report. The exact Wave A delta from the commit diffs is **-370 production LOC**; Wave B adds **-55** (kept consolidations only), for **-425** cumulative.
+### After-measurement (same method, 2026-12-21 on `3fb7f16`)
+
+Tracked text files only, `git ls-files` + `Get-Content | Measure-Object -Line`:
+
+| Extension | Baseline | After | Delta |
+|---|---:|---:|---:|
+| .py | 268,389 | 266,562 | **-1,827** |
+| .ts + .tsx | 42,848 | 42,821 | -27 |
+| .lock (uv.lock) | 5,670 | 5,333 | -337 |
+| .json | 25,848 | 22,496 | -3,352 |
+| .md | 37,012 | 37,625 | +613 (the refactor docs) |
+| Total text LOC | 398,212 | 393,555 | **-4,657** |
+
+The per-area rows above are not re-measured individually: the baseline's counting script was never committed, and the method (which turns out to drop blank lines, despite the "physical lines" wording) is only reproducible as extension totals. Production reductions from the commit diffs: **-425** (Waves A+B) and **-2,067** (addons) = **-2,492 production LOC**, plus 133 retired test lines, 4 runtime dependencies (+6 transitive), 350 lock lines and 340 KB of repo bloat.
 
 ## Waves
 

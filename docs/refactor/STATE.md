@@ -1,14 +1,14 @@
 # STATE.md
 
-Updated: 2026-12-21 (Phase 4 session)
+Updated: 2026-12-21 (final)
 
 - Current branch: `refactor/kiss-yagni`
 - Baseline commit: `b372fb8` (tag `baseline-pre-refactor`); baseline fixes: `95672f2`
-- Current phase: Phase 4 - COMPLETE (bench harness wired; measured baseline recorded); Wave C/D decisions and wrap-up next
-- Current wave: B - COMPLETE (C/D pending owner decisions)
+- Current phase: COMPLETE - final report written (`FINAL_REPORT.md`); only push/PR authorization remains
+- Current wave: all completed waves recorded in `PROGRESS.md`
 - Current module: none
-- Last locally verified tree: `28c625a` (bench harness smoke-validated); the full matrix last ran on `95672f2`
-- Verification status: SCOPED gates PASS for every kept item; a full `verify.sh --full` re-run is due before the final report
+- Last locally verified tree: `3fb7f16`; the full matrix ran on `cc79806` (one load flake, since hardened)
+- Verification status: FULL matrix run - every check PASS except one load-dependent pytest failure, hardened and re-verified on its file
 - Worktree: `C:/Users/PC/The-Agency-worktrees/kiss-yagni`
 - Canonical checkout: `C:/Users/PC/The-Agency` (DIRTY with unrelated in-flight work - do not touch)
 
@@ -57,8 +57,8 @@ See `NEEDS_HUMAN.md` (baseline choice, in-flight work, CI branch, push authority
 
 ## Next five tasks
 
-1. Wave C/D owner decisions: `W-15` (addons, 1,802 L), `W-17` (env knobs), `W-19`/`W-20`/`W-21` (committed evidence/archives).
-2. Phase 4: performance baseline (needs a quiet host; startup, Butler path, dispatch, tool execution, memory retrieval, SQLite, GUI load).
-3. Full `scripts/verify.sh --full` re-run before the final report.
-4. Re-measure the `PROGRESS.md` metrics table with the exact `BASELINE.md` rules.
-5. Keep `PROGRESS.md` and this file current after every wave.
+1. Owner authorization to push `refactor/kiss-yagni` and open the PR (`gh` is authenticated as `athena254`).
+2. Optional: `W-09` (fencing claim pair) with a reviewer who owns the semantics.
+3. Optional: `W-14` (test-helper consolidation) as a dedicated fixture redesign.
+4. Optional: Playwright e2e on a host with enough memory (`AGENCY_E2E=1`).
+5. Keep these docs current if anything else changes.
