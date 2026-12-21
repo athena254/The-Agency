@@ -92,28 +92,6 @@ export interface AgentDescriptor {
   status?: string
 }
 
-export interface ChatResponse {
-  response: string
-  assessment?: {
-    execution_status: string
-    independently_verified: boolean
-    verification: string
-    risk_status: string
-    [key: string]: unknown
-  }
-}
-
-export interface PilotCapabilities {
-  enabled: boolean
-  [key: string]: unknown
-}
-
-export interface ThreadRow {
-  id: string
-  title: string
-  [key: string]: unknown
-}
-
 export interface TaskView {
   task_id: string
   state: string

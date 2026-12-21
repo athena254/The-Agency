@@ -66,7 +66,6 @@ export interface ReceiptState {
   cancelRequested: boolean
 }
 
-const ACTIVE_STATES = new Set(['ADMITTED', 'QUEUED', 'RUNNING'])
 export const SETTLED_STATES = new Set([
   'COMPLETED',
   'FAILED',
@@ -74,10 +73,6 @@ export const SETTLED_STATES = new Set([
   'CANCELLED',
   'UNCERTAIN',
 ])
-
-export function isActiveTask(task: TaskLike | null | undefined): boolean {
-  return Boolean(task && ACTIVE_STATES.has(task.state.toUpperCase()))
-}
 
 /**
  * Honest phase of one task. `uncertain` wins over `COMPLETED`: a completed

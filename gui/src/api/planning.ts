@@ -77,11 +77,6 @@ export function fetchPlanningItems(
   )
 }
 
-/** GET /planning-items/{id} returns the bare item, not an envelope. */
-export function fetchPlanningItem(csrf: string | null, id: string): Promise<PlanningItem> {
-  return pilotRequest<PlanningItem>(`/api/pilot/planning-items/${encodeURIComponent(id)}`, { csrf })
-}
-
 export function createPlanningItem(
   csrf: string | null,
   body: PlanningCreate,
