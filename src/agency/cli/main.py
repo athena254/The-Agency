@@ -59,6 +59,7 @@ from agency.autonomy.loop_workers import (
 from agency.core.loopback import LOOPBACK_BIND_ERROR, require_loopback_bind_host
 from agency.forge.external_agent import run_external_agent
 from agency.forge.tool_catalog import get_tool, is_available, list_tools
+from agency.forge.worker_command import build_worker_command
 
 log = structlog.get_logger(__name__)
 
@@ -1132,7 +1133,9 @@ def forge_code(
             _fail(f"work order not found: {order_path}")
             return
         task = order_path.read_text(encoding="utf-8")
-    cmd = ["opencode", "run", "--auto", "--dir", "{workdir}", "--model", model]
+    # One supported command for every launch path (A03/A04/A05); the runner
+    # boundary takes a list, the builder returns an immutable tuple.
+    cmd = list(build_worker_command(model=model))
     test_paths = [p.strip() for p in test_path.split(",") if p.strip()] if test_path else []
     report = run_external_agent(
         repo_path,

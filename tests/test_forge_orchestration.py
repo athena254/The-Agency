@@ -13,6 +13,7 @@ from agency.forge.inspection import InspectionReport
 from agency.forge.merge_queue import MergeQueueStore
 from agency.forge.orchestration import BlacksmithOps, JobState
 from agency.forge.security_scan import SecurityReport
+from agency.forge.worker_command import UnsupportedWorkerMode, build_worker_command
 from agency.tools.registry import ToolRegistry
 from tests._fake_paths import FAKE_REPO
 
@@ -555,5 +556,62 @@ def test_injected_runner_keeps_worker_available_with_missing_command(tmp_path) -
         done = ops.dispatch_next()
         assert done is not None and done.state is JobState.AWAITING_HUMAN
         assert calls == [1]
+    finally:
+        ops.close()
+
+
+def test_a05_default_command_is_the_shared_supported_argv(tmp_path) -> None:
+    captured: list[tuple] = []
+
+    def runner(*a, **k):
+        captured.append(a)
+        return _report()
+
+    ops, _ = _ops(tmp_path, runner, model="fixture/model")
+    try:
+        ops.submit("Add x", "Add function x", FAKE_REPO, role="striker")
+        done = ops.dispatch_next()
+        assert done is not None
+        assert len(captured) == 1
+        command = captured[0][1]
+        assert isinstance(command, list)
+        assert command[:3] == ["opencode", "run", "--auto"]
+        assert "--dir" not in command
+        assert all("{workdir}" not in part for part in command)
+        assert command[command.index("--model") + 1] == "fixture/model"
+    finally:
+        ops.close()
+
+
+def test_a05_unsupported_mode_starts_zero_workers(tmp_path, monkeypatch) -> None:
+    # No mode input exists on this route, so the builder failure is injected.
+    calls: list[int] = []
+
+    def _unsupported(**_: object) -> object:
+        return build_worker_command(mode="dir")
+
+    monkeypatch.setattr("agency.forge.orchestration.build_worker_command", _unsupported)
+    with pytest.raises(UnsupportedWorkerMode, match="unsupported worker mode 'dir'"):
+        BlacksmithOps(
+            str(tmp_path / "jobs.db"),
+            runner=lambda *_a, **_k: calls.append(1) or _report(),
+        )
+    assert calls == []
+
+
+def test_a05_explicit_command_passes_through_byte_for_byte(tmp_path) -> None:
+    captured: list[tuple] = []
+
+    def runner(*a, **k):
+        captured.append(a)
+        return _report()
+
+    explicit = ("my-agent", "run", "--flag", "value with spaces", "--model", "x/y#variant")
+    ops, _ = _ops(tmp_path, runner, command=explicit, model="ignored/model")
+    try:
+        ops.submit("Add x", "Add function x", FAKE_REPO, role="striker")
+        ops.dispatch_next()
+        assert len(captured) == 1
+        assert captured[0][1] == list(explicit)
     finally:
         ops.close()

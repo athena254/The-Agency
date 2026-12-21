@@ -60,6 +60,7 @@ from agency.forge.repository_map_store import RepositoryMapStore
 from agency.forge.reviewer import ReviewReport
 from agency.forge.routing import _is_code_path, _is_doc_path, route_job
 from agency.forge.work_order import WorkOrder, render_work_order
+from agency.forge.worker_command import build_worker_command
 
 if TYPE_CHECKING:
     # Imported lazily at runtime: agency.autonomy.__init__ imports engine,
@@ -82,7 +83,6 @@ DEFAULT_MAX_RETRIES = 2
 # second is spent only on an empty-change (0-edit) FAIL, with this prompt.
 MAX_STRIKES = 2
 _EDIT_NOW_PROMPT = "PLAN.md already exists; changed_paths required — edit now, do not re-plan"
-DEFAULT_COMMAND = ("opencode", "run", "--auto", "--dir", "{workdir}")
 # Bounded lease/heartbeat controls: a dispatched job refreshes its lease while
 # a worker is alive, so a watcher never mistakes a live job for a crashed one.
 MAX_LEASE_OWNER_CHARS = 64
@@ -539,7 +539,7 @@ class BlacksmithOps:
         self._command = (
             tuple(command)
             if command is not None
-            else (*DEFAULT_COMMAND, "--model", model or "opencode/muse-ember-1.1-free")
+            else build_worker_command(model=model or "opencode/muse-ember-1.1-free")
         )
         if worker_available is not None:
             self._worker_available = worker_available

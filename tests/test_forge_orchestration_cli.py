@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -142,3 +143,74 @@ def test_new_efficiency_commands_are_registered() -> None:
         result = runner.invoke(app, ["forge", name, "--help"])
         assert result.exit_code == 0, (name, result.output)
         assert flag in _plain(result.output)
+
+
+@dataclass(frozen=True)
+class _Gate:
+    gate: str = "PASS"
+
+
+@dataclass(frozen=True)
+class _FakeReport:
+    gate: str = "PASS"
+    worktree_path: str = ""
+    changed_paths: tuple[str, ...] = ()
+    inspection: _Gate = field(default_factory=_Gate)
+    security: _Gate = field(default_factory=_Gate)
+    tests: _Gate | None = None
+
+
+def _capture_agent(monkeypatch) -> list[dict]:
+    import sys
+
+    calls: list[dict] = []
+
+    def fake(repo_root, command, task, **kwargs):
+        calls.append({"repo_root": repo_root, "command": command, "task": task, **kwargs})
+        return _FakeReport()
+
+    # agency.cli.main is shadowed by the exported main() function, so patch the module.
+    monkeypatch.setattr(sys.modules["agency.cli.main"], "run_external_agent", fake)
+    return calls
+
+
+def test_forge_code_passes_the_shared_supported_argv(tmp_path: Path, monkeypatch) -> None:
+    calls = _capture_agent(monkeypatch)
+    result = CliRunner().invoke(
+        app,
+        ["forge", "code", "sort lines", "--repo", str(tmp_path), "--model", "fixture/model"],
+    )
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    command = calls[0]["command"]
+    assert isinstance(command, list)
+    # Same A04 shape for the same model: no --dir, model as one argument.
+    assert command == ["opencode", "run", "--auto", "--model", "fixture/model"]
+    assert calls[0]["repo_root"] == tmp_path.resolve()
+    assert calls[0]["task"] == "sort lines"
+
+
+def test_forge_code_work_order_overrides_task_and_keeps_argv(tmp_path: Path, monkeypatch) -> None:
+    calls = _capture_agent(monkeypatch)
+    order = tmp_path / "work-order.md"
+    contents = "# Work order\n\nFix the sorter.\n\nacceptance: sorted output\n"
+    order.write_text(contents, encoding="utf-8")
+    result = CliRunner().invoke(
+        app,
+        [
+            "forge",
+            "code",
+            "ignored positional task",
+            "--repo",
+            str(tmp_path),
+            "--model",
+            "fixture/model",
+            "--work-order",
+            str(order),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    assert calls[0]["task"] == contents
+    assert calls[0]["task"] != "ignored positional task"
+    assert calls[0]["command"] == ["opencode", "run", "--auto", "--model", "fixture/model"]
