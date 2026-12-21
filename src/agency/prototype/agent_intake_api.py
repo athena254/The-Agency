@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import hmac
 import json
 import os
 import re
@@ -25,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from agency.admission.models import OwnerPrincipal, PilotError
 from agency.admission.service import OwnerPilotService
 from agency.prototype.owner_guard import guard_owner_request
+from agency.prototype.pagination import decode_cursor, encode_cursor
 from agency.prototype.pilot import pilot_error_response
 
 machine_router = APIRouter(prefix="/api/agent-intake/v1", tags=["machine-intake"])
@@ -542,7 +541,7 @@ class IntakeStore:
             clauses.append("r.connection_id=?")
             params.append(connection_id)
         if cursor is not None:
-            cutoff = _sequence(secret, owner_id, cursor)
+            cutoff = decode_cursor(secret, owner_id, cursor)
             clauses.append("r.rowid < ?")
             params.append(cutoff)
         params.append(limit + 1)
@@ -553,7 +552,9 @@ class IntakeStore:
         )
         page = rows[:limit]
         next_cursor = (
-            _cursor(secret, owner_id, int(page[-1]["seq"])) if len(rows) > limit and page else None
+            encode_cursor(secret, owner_id, int(page[-1]["seq"]))
+            if len(rows) > limit and page
+            else None
         )
         return [incoming_view(row) for row in page], next_cursor
 
@@ -748,29 +749,6 @@ def incoming_view(row: dict[str, Any]) -> dict[str, Any]:
         "result_ref": row["result_ref"],
         "submitted_at": row["submitted_at"],
     }
-
-
-def _cursor(secret: str, owner_id: str, sequence: int) -> str:
-    payload = f"{owner_id}:{sequence}".encode()
-    mac = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).digest()[:16]
-    return base64.urlsafe_b64encode(payload + mac).decode("ascii").rstrip("=")
-
-
-def _sequence(secret: str, owner_id: str, cursor: str) -> int:
-    try:
-        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
-        if len(raw) <= 16 or len(cursor) > 256:
-            raise ValueError
-        payload, mac = raw[:-16], raw[-16:]
-        expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).digest()[:16]
-        if not hmac.compare_digest(mac, expected):
-            raise ValueError
-        owner, value = payload.decode("utf-8").split(":", 1)
-        if owner != owner_id or not value.isdigit():
-            raise ValueError
-        return int(value)
-    except (ValueError, UnicodeError, TypeError):
-        raise PilotError("invalid_request") from None
 
 
 def store_for(request: Request) -> IntakeStore:

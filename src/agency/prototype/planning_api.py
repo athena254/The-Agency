@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import base64
 import copy
 import hashlib
-import hmac
 import json
 import os
 import re
@@ -26,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from agency.admission.models import OwnerPrincipal, PilotError
 from agency.admission.service import OwnerPilotService
 from agency.prototype import workspaces_api as scopes
+from agency.prototype.pagination import decode_cursor, encode_cursor
 from agency.prototype.pilot import _boundary, pilot_error_response
 
 router = APIRouter(prefix="/api/pilot/planning-items", tags=["owner-planning"])
@@ -266,29 +265,6 @@ def bind_request(
     }
 
 
-def cursor_for(secret: str, owner_id: str, sequence: int) -> str:
-    payload = f"{owner_id}:{sequence}".encode()
-    mac = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).digest()[:16]
-    return base64.urlsafe_b64encode(payload + mac).decode("ascii").rstrip("=")
-
-
-def sequence_for(secret: str, owner_id: str, cursor: str) -> int:
-    try:
-        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
-        if len(raw) <= 16:
-            raise ValueError
-        payload, mac = raw[:-16], raw[-16:]
-        expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).digest()[:16]
-        if not hmac.compare_digest(mac, expected):
-            raise ValueError
-        owner, value = payload.decode("utf-8").split(":", 1)
-        if owner != owner_id or not value.isdigit():
-            raise ValueError
-        return int(value)
-    except (ValueError, UnicodeError, TypeError):
-        raise PilotError("invalid_request") from None
-
-
 async def related_accessible(
     request: Request,
     pilot: OwnerPilotService,
@@ -403,13 +379,13 @@ async def list_items(request: Request) -> JSONResponse:
         if visible is not None:
             records = [row for row in records if row["id"] in visible]
         if cursors:
-            cutoff = sequence_for(secret, principal.owner_id, cursors[0])
+            cutoff = decode_cursor(secret, principal.owner_id, cursors[0])
             if not any(row["seq"] == cutoff for row in records):
                 raise PilotError("invalid_request")
             records = [row for row in records if row["seq"] < cutoff]
         page = [copy.deepcopy(row) for row in records[: int(raw_limit)]]
         next_cursor = (
-            cursor_for(secret, principal.owner_id, page[-1]["seq"])
+            encode_cursor(secret, principal.owner_id, page[-1]["seq"])
             if len(records) > int(raw_limit) and page
             else None
         )
