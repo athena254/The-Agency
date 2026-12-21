@@ -207,6 +207,10 @@ run_changed() {
       skip_check "changed:$p" "not a Python file or .test.mjs - no scoped check"
     fi
   done
+  if [ ${#py_paths[@]} -eq 0 ] && [ ${#mjs_paths[@]} -eq 0 ]; then
+    # Fail closed: a scoped gate that ran nothing is not a pass.
+    record changed-scope FAIL 0 "no runnable path (pass .py or .test.mjs files)"
+  fi
   if [ ${#py_paths[@]} -gt 0 ]; then
     run_check changed-ruff-check "$PY" -m ruff check "${py_paths[@]}"
     run_check changed-ruff-format "$PY" -m ruff format --check "${py_paths[@]}"
