@@ -1,14 +1,99 @@
 """Check queue service integration without invoking a real build provider."""
 
 import asyncio
+import json
 import threading
+from pathlib import Path
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 
+from agency.butler.config import ButlerConfig
+from agency.butler.server import create_app
+from agency.butler.service import ButlerService
 from agency.forge.orchestration import BlacksmithOps, JobState
 from agency.kernel.tasks import TaskStatus
 from agency.orchestrator import AgencyOrchestrator
 from tests.test_forge_routing import _pass_report
+
+OWNER_TOKEN = "sk-owner-token-with-at-least-24-chars"
+_SHOPPING_LIST = "Create a small web app: a single-page shopping list with add and remove items."
+
+
+def _owner_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
+    """The owner-authenticated HTTP route, unwired (no Forge gateway)."""
+    tokens_file = tmp_path / "tokens.json"
+    tokens_file.write_text(
+        json.dumps([{"token": OWNER_TOKEN, "caller_id": "danny", "role": "owner"}]),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENCY_API_TOKENS", str(tokens_file))
+    app = create_app()
+    orchestrator = AgencyOrchestrator(memory_db_path=":memory:", skill_db_path=":memory:")
+    app.state.orchestrator = orchestrator
+    app.state.butler = ButlerService(config=ButlerConfig(), orchestrator=orchestrator, llm=None)
+    return app, orchestrator
+
+
+@pytest.mark.asyncio
+async def test_owner_app_request_is_an_actionable_turn_without_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A legitimate app request must not become the generic no-agent 400."""
+    app, orchestrator = _owner_app(tmp_path, monkeypatch)
+    service: ButlerService = app.state.butler
+    route_calls: list[str] = []
+    original_route = service.route
+
+    async def spy_route(message: str, context: dict) -> object:
+        route_calls.append(message)
+        return await original_route(message, context)
+
+    monkeypatch.setattr(service, "route", spy_route)
+    before = await orchestrator._task_manager.list_tasks()
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                "/v1/message",
+                json={"message": _SHOPPING_LIST, "context": {"request_id": "req-b02"}},
+                headers={"Authorization": f"Bearer {OWNER_TOKEN}"},
+            )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert "gateway" in body["response"].lower()
+        # A concrete next action, not a dead end.
+        assert "/v1/forge/drafts" in body["response"]
+        assert body["agent_id"] is None
+        # No worker/dispatcher routing and no queued task.
+        assert route_calls == []
+        after = await orchestrator._task_manager.list_tasks()
+        assert len(after) == len(before)
+    finally:
+        await service.stop()
+
+
+@pytest.mark.asyncio
+async def test_message_route_denies_unauthorized_caller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, orchestrator = _owner_app(tmp_path, monkeypatch)
+    service: ButlerService = app.state.butler
+    route_calls: list[str] = []
+    original_route = service.route
+
+    async def spy_route(message: str, context: dict) -> object:
+        route_calls.append(message)
+        return await original_route(message, context)
+
+    monkeypatch.setattr(service, "route", spy_route)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post("/v1/message", json={"message": _SHOPPING_LIST})
+        assert response.status_code == 401
+        assert route_calls == []
+        assert await orchestrator._task_manager.list_tasks() == []
+    finally:
+        await service.stop()
 
 
 @pytest.mark.asyncio

@@ -1798,9 +1798,11 @@ class ButlerService:
         draft = domain == FORGE_DRAFT_DOMAIN
         response = (
             "Forge drafting is handled by the gateway, not by this chat turn: "
-            "no draft was created and no job was submitted. Create the draft on "
-            "the Forge gateway surface, then use the explicit confirm action to "
-            "submit it."
+            "no draft was created and no job was submitted. Next action: "
+            "POST /v1/forge/drafts with {request_id, message, thread_id} to create "
+            "the draft, then POST /v1/forge/drafts/{request_id}/decision with "
+            "{decision, revision, expected_digest} to approve or reject it. "
+            "Approval queues at most one job; it never authorizes release."
             if draft
             else (
                 "Release is handled by the gateway, not by this chat turn: "
@@ -1820,9 +1822,12 @@ class ButlerService:
             },
         )
         self._persist_forge_turn(sender, thread_id, user_text, response)
+        # "command" is the existing deterministic-turn semantic that permits
+        # agent=None at the HTTP boundary (the gateway maps it to a completed
+        # RESULT receipt). This turn routes and executes nothing.
         return ButlerTurn(
             text=response,
-            status="completed",
+            status="command",
             agent=None,
             task_id=None,
             thread_id=thread_id,
