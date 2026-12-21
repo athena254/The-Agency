@@ -4,7 +4,10 @@ Candidates skipped during this refactor. None yet.
 
 | Candidate | Original proposal | Reason skipped | Risk | Evidence | Reconsiderable |
 |---|---|---|---|---|---|
-| - | - | - | - | - | - |
+| W-11 `_configured_db_path` dedup | Share the 18-line DB-path resolution between `channels_api` and `workspaces_api` | **Attempted, rejected on measurement:** net **+2 LOC** (a 30-line helper + 2 wrappers replace 36 duplicated lines). No reduction, and the duplication is small and local. | low | `git diff --cached --stat` during the attempt | yes - if a shared prototype utility module appears |
+| W-12 Discord/Slack `_status` dedup | Share the status-line builder | **Attempted, rejected on measurement:** net **+11 LOC** (a 34-line helper replaces 29 lines across the two adapters). | low | `git diff --cached --stat` during the attempt | yes |
+| W-14 `_grant_header` test helper | Move 8 copies into one `tests/support` helper | The 8 copies have three different shapes (mint-then-encode, encode-only, `scope` vs `task_id`); consolidating is a fixture redesign across 8 test files, not a deletion. | medium | `WASTE_REPORT.md` W-14; the 8 definitions | yes - with dedicated review |
+| W-09 kernel claim pair | Extract the shared claim transaction | Fencing/leasing is concurrency-critical and the two paths have deliberate predicate differences; needs a reviewer who owns the fencing semantics. | high | `WASTE_REPORT.md` W-09 | yes - with a fencing reviewer |
 
 ## Phase 1 (safety net) skipped verification, not refactor candidates
 

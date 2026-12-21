@@ -1,14 +1,14 @@
 # STATE.md
 
-Updated: 2026-12-21 (Wave A session)
+Updated: 2026-12-21 (Wave B session)
 
 - Current branch: `refactor/kiss-yagni`
 - Baseline commit: `b372fb8` (tag `baseline-pre-refactor`); baseline fixes: `95672f2`
-- Current phase: Wave A - COMPLETE (5 deletions, -370 production LOC); Wave B next
-- Current wave: A - COMPLETE
+- Current phase: Wave B - COMPLETE (4 consolidations kept, -55 production LOC; 2 rejected on measurement); Wave C/D decisions next
+- Current wave: B - COMPLETE
 - Current module: none
-- Last locally verified tree: `3734483` (every Wave A item gated by `scripts/verify.sh --changed`); the full matrix last ran on `95672f2`
-- Verification status: SCOPED gates PASS for every Wave A item; a full `verify.sh --full` re-run is due before the final report
+- Last locally verified tree: `054af55` (every kept Wave B item gated by its scoped tests); the full matrix last ran on `95672f2`
+- Verification status: SCOPED gates PASS for every kept item; a full `verify.sh --full` re-run is due before the final report
 - Worktree: `C:/Users/PC/The-Agency-worktrees/kiss-yagni`
 - Canonical checkout: `C:/Users/PC/The-Agency` (DIRTY with unrelated in-flight work - do not touch)
 
@@ -57,8 +57,8 @@ See `NEEDS_HUMAN.md` (baseline choice, in-flight work, CI branch, push authority
 
 ## Next five tasks
 
-1. Wave B: deduplication (`W-07`, `W-08`, `W-10`, `W-11`, `W-12`, `W-13`, `W-14`; `W-09` only with careful fencing review).
+1. Wave C/D owner decisions: `W-15` (addons, 1,802 L), `W-06` (4 unused deps), `W-17` (env knobs), `W-19`/`W-20`/`W-21` (committed evidence/archives).
 2. Phase 4: performance baseline (needs a quiet host; startup, Butler path, dispatch, tool execution, memory retrieval, SQLite, GUI load).
-3. Owner decisions: `W-15` (addons, 1,802 L), `W-06` (4 unused deps), `W-17` (env knobs), `W-19`/`W-20`/`W-21` (committed evidence/archives).
-4. Full `scripts/verify.sh --full` re-run before the final report.
+3. Full `scripts/verify.sh --full` re-run before the final report.
+4. Re-measure the `PROGRESS.md` metrics table with the exact `BASELINE.md` rules.
 5. Keep `PROGRESS.md` and this file current after every wave.

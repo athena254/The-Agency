@@ -19,14 +19,14 @@ No production code has been changed yet. All reductions are currently 0 by const
 
 Measurement method: see `BASELINE.md`. Same script and inclusion rules must be used for every after-measurement.
 
-After Wave A: the Current column is not yet re-measured - a quick recount did not reproduce the baseline's area numbers, so the table will be re-measured with the exact rules in `BASELINE.md` before the final report. The exact Wave A delta from the commit diffs is **-370 production LOC**.
+After Wave A: the Current column is not yet re-measured - a quick recount did not reproduce the baseline's area numbers, so the table will be re-measured with the exact rules in `BASELINE.md` before the final report. The exact Wave A delta from the commit diffs is **-370 production LOC**; Wave B adds **-55** (kept consolidations only), for **-425** cumulative.
 
 ## Waves
 
 | Wave | Status | Commits | Notes |
 |---|---|---|---|
 | A - safe deletion | **DONE** | `1bf878d` `f4480bf` `dc7ed9b` `58caf96` `3734483` | W-01..W-05; **-370 production LOC**; each item gated by `verify.sh --changed` |
-| B - deduplication | NOT STARTED | none | |
+| B - deduplication | **DONE** | `30d94fd` `e272cd0` `5c7cad0` `054af55` | W-07, W-08, W-10, W-13; **-55 production LOC**. W-11 (+2) and W-12 (+11) attempted and rejected on measurement; W-09 and W-14 deferred (see `SKIPPED.md`) |
 | C - simplification | NOT STARTED | none | |
 | D - performance | NOT STARTED | none | |
 | E - security hardening | NOT STARTED | none | |
@@ -54,6 +54,7 @@ After Wave A: the Current column is not yet re-measured - a quick recount did no
 | 2026-12-21 | Flake hardening | `bbe38cf` - 3 timing-sensitive test files made load-independent (no assertion weakened); 8 previously flaky tests 5/5 consecutive runs passed |
 | 2026-12-21 | Wave A (W-01..W-05) | 5 commits, **-370 production LOC** (300 LLM providers, 32 GUI exports, 17 prototype helper, 10 agent method, 11 consensus helper). Scoped gates: 157 llm / GUI build + 85 node / 58 prototype / 104 agents / 101 consensus tests, all PASS. |
 | 2026-12-21 | `verify.sh --changed` fail-open fix | `0b4f390` - a scoped run with no runnable path now FAILs instead of PASSing |
+| 2026-12-21 | Wave B (W-07, W-08, W-10, W-13) | 4 commits, **-55 production LOC**. Gates: 1591 forge / 30 stop+loopback / 71 intake+planning / 223 lab tests, all PASS. W-11 (+2) and W-12 (+11) rejected on measurement. |
 
 ## Remaining risks
 
