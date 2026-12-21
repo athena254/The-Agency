@@ -1,13 +1,13 @@
 # STATE.md
 
-Updated: 2026-12-21 (Wave B session)
+Updated: 2026-12-21 (Phase 4 session)
 
 - Current branch: `refactor/kiss-yagni`
 - Baseline commit: `b372fb8` (tag `baseline-pre-refactor`); baseline fixes: `95672f2`
-- Current phase: Wave B - COMPLETE (4 consolidations kept, -55 production LOC; 2 rejected on measurement); Wave C/D decisions next
-- Current wave: B - COMPLETE
+- Current phase: Phase 4 - COMPLETE (bench harness wired; measured baseline recorded); Wave C/D decisions and wrap-up next
+- Current wave: B - COMPLETE (C/D pending owner decisions)
 - Current module: none
-- Last locally verified tree: `054af55` (every kept Wave B item gated by its scoped tests); the full matrix last ran on `95672f2`
+- Last locally verified tree: `28c625a` (bench harness smoke-validated); the full matrix last ran on `95672f2`
 - Verification status: SCOPED gates PASS for every kept item; a full `verify.sh --full` re-run is due before the final report
 - Worktree: `C:/Users/PC/The-Agency-worktrees/kiss-yagni`
 - Canonical checkout: `C:/Users/PC/The-Agency` (DIRTY with unrelated in-flight work - do not touch)

@@ -56,6 +56,7 @@ After Wave A: the Current column is not yet re-measured - a quick recount did no
 | 2026-12-21 | `verify.sh --changed` fail-open fix | `0b4f390` - a scoped run with no runnable path now FAILs instead of PASSing |
 | 2026-12-21 | Wave B (W-07, W-08, W-10, W-13) | 4 commits, **-55 production LOC**. Gates: 1591 forge / 30 stop+loopback / 71 intake+planning / 223 lab tests, all PASS. W-11 (+2) and W-12 (+11) rejected on measurement. |
 | 2026-12-21 | W-06 dependency cleanup | `4ff2cbf` - 4 unused runtime deps removed (+6 transitive), `uv.lock` **-350 lines**; wheel `Requires-Dist` verified. Post-removal venv re-sync not provable on this host (MSVC/`yara-python`), recorded in `SKIPPED.md`. |
+| 2026-12-21 | Phase 4 perf baseline | `28c625a` `scripts/bench.py` (+ `verify.sh --bench`) and `PERF_BASELINE.md`: 8 targets measured with 2 warmups + 7 trials (median/p95). cli-startup 2.31 s import / 2.96 s `--help`, dispatch 264 ms, sqlite 117 ms, memory 25.7 ms, butler-message 3.88 ms, tool 0.18 ms, serialization 0.04 ms, gui-build 9.66 s. 5 targets NOT MEASURED with reasons. Load caveat recorded. |
 
 ## Remaining risks
 
