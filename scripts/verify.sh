@@ -5,10 +5,10 @@
 #   scripts/verify.sh --fast             lint + quick checks (ruff check, node UI tests)
 #   scripts/verify.sh --full             every check that can run on this host
 #   scripts/verify.sh --changed <path>..  scoped lint/format + matching pytest for changed paths
-#   scripts/verify.sh --bench            benchmark report; exits 3 until a harness exists
+#   scripts/verify.sh --bench [args]     run scripts/bench.py (performance baseline; args pass through)
 #
 # Exit codes: 0 every required check passed; 1 a required check failed;
-#             2 usage/environment error; 3 --bench not available.
+#             2 usage/environment error; 3 --bench harness missing.
 #
 # Environment:
 #   AGENCY_PYTHON   Python interpreter to use (default: .venv/Scripts/python.exe,
@@ -25,14 +25,19 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 2
 
-usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 
 MODE=""
 declare -a CHANGED=()
+declare -a BENCH_ARGS=()
 case "${1:-}" in
   --fast) MODE=fast ;;
   --full) MODE=full ;;
-  --bench) MODE=bench ;;
+  --bench)
+    MODE=bench
+    shift
+    BENCH_ARGS=("$@")
+    ;;
   --changed)
     MODE=changed
     shift
@@ -48,12 +53,6 @@ case "${1:-}" in
     exit 2
     ;;
 esac
-
-if [ "$MODE" = bench ]; then
-  echo "bench: not available - no benchmark harness exists in this repository yet."
-  echo "       (documented in docs/refactor/SKIPPED.md; exit code 3 is reserved for this)"
-  exit 3
-fi
 
 LOG_DIR="${VERIFY_LOG_DIR:-${TMPDIR:-/tmp}/agency-verify}"
 mkdir -p "$LOG_DIR" || exit 2
@@ -88,6 +87,19 @@ PY="$(find_python)" || {
 export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONIOENCODING=utf-8
+
+if [ "$MODE" = bench ]; then
+  BENCH="$ROOT/scripts/bench.py"
+  if [ ! -f "$BENCH" ]; then
+    echo "bench: not available - no benchmark harness exists in this repository yet."
+    echo "       (documented in docs/refactor/SKIPPED.md; exit code 3 is reserved for this)"
+    exit 3
+  fi
+  if [ ${#BENCH_ARGS[@]} -gt 0 ]; then
+    exec "$PY" "$BENCH" "${BENCH_ARGS[@]}"
+  fi
+  exec "$PY" "$BENCH"
+fi
 
 NPM=""
 if command -v npm >/dev/null 2>&1; then NPM=npm
