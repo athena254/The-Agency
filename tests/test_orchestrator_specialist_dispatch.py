@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from typing import Any
 from unittest.mock import AsyncMock
@@ -643,10 +644,18 @@ async def test_classic_planning_does_not_block_event_loop(
     try:
         worker = await orch.register_agent("worker", "test", [])
         planner_calls: list[str] = []
+        planner_threads: list[int] = []
+        loop_thread = threading.get_ident()
+        tick_seen = threading.Event()
 
         def slow_plan(description: str) -> TaskGraph:
             planner_calls.append(description)
-            time.sleep(0.2)  # blocks the calling thread, as the real bridge does
+            planner_threads.append(threading.get_ident())
+            # Block the worker thread until the loop has run the ticker (or give
+            # up). An on-loop plan could never be released by the ticker, so the
+            # timeout below fails deterministically instead of a wall-clock
+            # threshold failing on scheduler noise.
+            tick_seen.wait(timeout=10)
             return TaskGraph(
                 task="parent work",
                 subtasks=[Subtask(title="Work", description="Do work.")],
@@ -656,35 +665,26 @@ async def test_classic_planning_does_not_block_event_loop(
         monkeypatch.setattr(orch._executor, "_llm", _RecordingLLM())
         task = await _submit_classic_task(orch, worker.id)
 
-        ticks: list[float] = []
-
         async def ticker() -> None:
             while True:
-                ticks.append(time.monotonic())
+                tick_seen.set()
                 await asyncio.sleep(0.01)
 
         ticker_task = asyncio.create_task(ticker())
-        await asyncio.sleep(0.03)  # let the ticker start before the work runs
-        started = time.monotonic()
         try:
-            result = await orch.execute_task(task.task_id)
+            result = await asyncio.wait_for(orch.execute_task(task.task_id), timeout=5)
         finally:
-            elapsed = time.monotonic() - started
             ticker_task.cancel()
             try:
                 await ticker_task
             except asyncio.CancelledError:
                 pass
 
-        assert len(ticks) >= 5
-        gaps = [ticks[i] - ticks[i - 1] for i in range(1, len(ticks))]
-        max_gap = max(gaps)
-        # The sync block is ~0.2s; 0.15 keeps a 2x margin against scheduler
-        # noise while still failing on any real on-loop block.
-        assert max_gap < 0.15, (
-            f"event loop blocked for {max_gap:.3f}s during planning (total {elapsed:.3f}s)"
-        )
         assert planner_calls == ["parent work"]
+        # Off the loop thread, and the loop stayed responsive while it blocked
+        # (the ticker is what released the plan above).
+        assert planner_threads and planner_threads[0] != loop_thread
+        assert tick_seen.is_set()
         assert result.status.value == "completed"
     finally:
         await orch.stop()

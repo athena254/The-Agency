@@ -223,7 +223,9 @@ class _StubOrchestrator:
 def _service_with(stub: _StubOrchestrator, **config_kwargs: Any) -> ButlerService:
     from agency.memory.service.item_store import MemoryStore
 
-    config = ButlerConfig(timeout=5.0, **config_kwargs)
+    # 60s (the production default): the stub resolves immediately, so a short
+    # deadline only creates a wall-clock race on a loaded host.
+    config = ButlerConfig(timeout=60.0, **config_kwargs)
     svc = ButlerService(
         config=config,
         orchestrator=stub,  # type: ignore[arg-type]
