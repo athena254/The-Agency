@@ -71,23 +71,6 @@ class DispatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
-def _contract_digest(
-    repo: str,
-    approving_owner: str,
-    criteria: tuple[str, ...],
-    payload: ForgeJobRequest,
-) -> str:
-    """The one server-side contract digest computation (authorize + verify)."""
-    return hashlib.sha256(
-        json.dumps(
-            [repo, approving_owner, criteria, payload.model_dump(mode="json")],
-            ensure_ascii=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("utf-8")
-    ).hexdigest()
-
-
 def _safe_error(exc: Exception) -> str:
     name = type(exc).__name__
     return name if _SAFE_ERROR_RE.fullmatch(name) else "DispatchFailed"
