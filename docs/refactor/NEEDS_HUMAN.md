@@ -44,3 +44,17 @@ Decisions that cannot safely be made autonomously. Work continues on independent
 CI run 50691027097 for `b372fb8` failed: Lint (Ruff), Mission Control browser tests and at least 12 Python test shards
 (ubuntu/windows, 3.11/3.12). This is pre-existing. Q3 stands: do not merge `fix/ci-green` into the refactor baseline
 without owner approval, and do not disable tests to manufacture green.
+
+## Q8 - The local baseline has 2 failing tests and 2 format failures
+
+- Context: full suite on the unmodified tree -> 2 failed, 8334 passed, 103 skipped. Failures:
+  `test_channel_acceptance.py::test_runbook_lists_every_gateway_adapter` (`lease_recovery` adapter has no runbook row)
+  and `test_tui_entrypoints.py::test_forge_allowlist_matches_the_typer_registry` (`build-tool`, `tune-tool`,
+  `shared-tools` are registered but not in `FORGE_DELEGATED_COMMANDS`). Ruff format fails on
+  `src/agency/orchestrator.py` and `tests/test_forge_worktree.py`.
+- Options: (a) treat as pre-existing and proceed with waves (verify.sh stays fail-closed and red until they are fixed);
+  (b) fix them first as a separate, reviewed baseline-green change; (c) narrow verify.sh to ignore them (NOT recommended -
+  it hides regressions).
+- Recommended: (a) for now; `scripts/verify.sh --changed` gates each wave on the touched module and stays green,
+  while `--full` honestly reports the known red baseline. If the owner wants a green `--full`, pick (b) with a separate commit.
+

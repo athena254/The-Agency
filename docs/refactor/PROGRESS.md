@@ -33,13 +33,18 @@ Measurement method: see `BASELINE.md`. Same script and inclusion rules must be u
 
 | Date | Check | Result |
 |---|---|---|
-| 2026-12-21 | Ruff lint (baseline) | PASS |
-| 2026-12-21 | Ruff format check (baseline) | FAIL pre-existing: 2 files |
+| 2026-12-21 | Ruff lint (baseline) | PASS - all checks passed |
+| 2026-12-21 | Ruff format check (baseline) | FAIL pre-existing: `src/agency/orchestrator.py`, `tests/test_forge_worktree.py` (2 files, 1091 formatted) |
 | 2026-12-21 | Pytest collection (baseline) | 8,434 collected |
-| 2026-12-21 | Node UI tests (baseline) | 85 pass / 0 fail |
-| pending | Full pytest | not run |
-| pending | Mypy | not run |
-| pending | GUI build / e2e | not run |
+| 2026-12-21 | Full pytest (baseline + 5 new characterization tests) | **2 failed, 8334 passed, 103 skipped** in 3110.63s; 2 failures pre-existing (see `STATE.md`) |
+| 2026-12-21 | Mypy `src/` | PASS - no issues in 497 files (6.06 min) |
+| 2026-12-21 | Node UI tests (baseline) | 85 pass / 0 fail / 0 skipped |
+| 2026-12-21 | GUI `npm ci` + `npm run build` | PASS - build 5.02s; tracked bundle restored afterwards |
+| 2026-12-21 | GUI Playwright | config enumerates 604 tests / 37 files; full run SKIPPED on this host (`AGENCY_E2E=1` to enable) |
+| 2026-12-21 | `scripts/verify.sh --full` | exit 1 with exactly the documented pre-existing failures: ruff-format (2 files) + pytest (same 2 tests). PASS: ruff-check, mypy, node-ui-tests, gui-build, gui-e2e-config, packaging-wheel (`uv build --wheel`); SKIP: gui-e2e. Total 2825s. |
+| 2026-12-21 | `scripts/verify.sh --fast` | PASS |
+| 2026-12-21 | `scripts/verify.sh --changed tests/test_cli_surface_characterization.py` | PASS |
+| 2026-12-21 | `scripts/verify.sh --bench` | not available (exit 3) |
 | 2026-12-21 | CI run 50691027097 on `b372fb8` | FAILED (pre-existing: Lint, browser tests, 12+ Python shards) |
 
 ## Remaining risks
