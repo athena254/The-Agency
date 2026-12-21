@@ -23,7 +23,7 @@ The Agency is independent of ATHENA. ATHENA is a peer integration at most; no Ag
 | Sandbox | `security/sandbox/manager.py`, `process.py` | Partial | Audit actual isolation guarantees before claims |
 | Security | `kernel/policies.py`, `memory/sms/secrets.py`, sandbox | Partial | Enforce permissions at tool/resource boundary |
 | Memory | `memory/sms/store.py`, retrieval; Butler sender scope | Partial | Hierarchical context scoping; no cross-thread leakage |
-| Forge | `addons/dark_factory`, `ghost_factory` exist, no Forge module | Missing as integrated factory | Specify before implementation; reuse audited primitives |
+| Forge | `agency.forge` (the unwired `addons/dark_factory`, `ghost_factory` were removed in the 2026-12 KISS refactor) | Forge is the integrated factory | Reuse audited primitives |
 | Coding Agent | external bridges, generic agent execution | Missing native Forge operator | Define bounded workflow and permissions later |
 | Provenance | `kernel/audit.py`, evidence store | Partial | Link run, step, artifacts, tool/model and approval IDs |
 | Observability | logs and HTTP health | Partial | Execution states, metrics, traceable failure IDs |
