@@ -58,3 +58,18 @@ without owner approval, and do not disable tests to manufacture green.
 - Recommended: (a) for now; `scripts/verify.sh --changed` gates each wave on the touched module and stays green,
   while `--full` honestly reports the known red baseline. If the owner wants a green `--full`, pick (b) with a separate commit.
 
+## Resolution 2026-12-21 - Q8 (owner chose (b))
+
+Fixed first in one reviewed commit, `95672f2`. `verify.sh --full` then showed all checks green except pytest,
+which failed 8 different timing-sensitive tests; all 8 pass in isolation on the same commit. That is tracked as Q9.
+
+## Q9 - Load-dependent pytest flakes
+
+- Context: the 101-minute full run on `95672f2` failed `test_beta_failure_integrity.py` (2),
+  `test_beta_tool_boundary.py` (1), `test_channel_discord.py` usage errors (4) and
+  `test_orchestrator_specialist_dispatch.py::test_classic_planning_does_not_block_event_loop` (1).
+  The same 8 pass in isolation in 5.72 s. An earlier 52-minute run had none of them.
+- Options: (a) document and proceed with waves gated by `--changed`; (b) harden the flaky tests first;
+  (c) re-run `--full` on a quiet host for a cleaner baseline.
+- Recommended: (a) - they are pre-existing load sensitivity, not a regression from this branch.
+

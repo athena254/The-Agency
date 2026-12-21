@@ -3,16 +3,16 @@
 Updated: 2026-12-21 (Phase 1 session)
 
 - Current branch: `refactor/kiss-yagni`
-- Baseline commit: `b372fb8` (tag `baseline-pre-refactor`)
-- Current phase: Phase 1 - safety net (verification, `verify.sh` and characterization map done; commit pending)
+- Baseline commit: `b372fb8` (tag `baseline-pre-refactor`); baseline fixes: `95672f2`
+- Current phase: Phase 1 - COMPLETE (safety net, `verify.sh`, characterization map, baseline fixes)
 - Current wave: none (no production change started)
 - Current module: none
-- Last locally verified tree: branch head `54542e2` (Phase 0 docs) plus this phase's added test files and `scripts/verify.sh`
-- Verification status: **FULL** - the full Python suite was run to completion (52.7 min wall on this host)
+- Last locally verified tree: branch head `95672f2` (full matrix re-run)
+- Verification status: **FULL on `95672f2`** - every check passes except 8 load-dependent pytest flakes (all 8 pass in isolation); see below
 - Worktree: `C:/Users/PC/The-Agency-worktrees/kiss-yagni`
 - Canonical checkout: `C:/Users/PC/The-Agency` (DIRTY with unrelated in-flight work - do not touch)
 
-## Phase 1 verification results (2026-12-21)
+## Phase 1 verification results (first baseline run, before `95672f2`)
 
 | Check | Command | Result | Time |
 |---|---|---|---|
@@ -29,22 +29,22 @@ Updated: 2026-12-21 (Phase 1 session)
 | Verify script | `scripts/verify.sh --full` | exit 1 with only the documented pre-existing failures (format + 2 tests); all other checks PASS, gui-e2e SKIP | 2825 s |
 | Bench | `verify.sh --bench` | **not available** - no benchmark harness exists (exit 3) | - |
 
-## Pre-existing failures (baseline is NOT green; none were disabled)
+## Baseline status after `95672f2` (2026-12-21)
 
-1. `tests/test_channel_acceptance.py::test_runbook_lists_every_gateway_adapter` -
-   `adapter(s) on disk without a runbook row: ['lease_recovery']`. Also recorded as a CI failure on `b372fb8`
-   in `BASELINE.md`.
-2. `tests/test_tui_entrypoints.py::test_forge_allowlist_matches_the_typer_registry` -
-   `forge_app` registers `build-tool`, `tune-tool`, `shared-tools`, which `FORGE_DELEGATED_COMMANDS` lacks.
-3. Ruff format on the 2 files above.
+The three pre-existing failures were fixed in one reviewed commit (`95672f2`), not disabled:
 
-Both test failures reproduce on the unmodified baseline (no production code was changed in this phase),
-so they are classified **pre-existing**, not new and not environmental.
+1. `test_channel_acceptance.py` - `lease_recovery` classified as gateway infrastructure (a lease sweeper, not a channel adapter) and listed in the runbook's shared-infrastructure line.
+2. `test_tui_entrypoints.py` - the frozen forge allowlist synced with the typer registry (`build-tool`, `tune-tool`, `shared-tools`; 37 -> 40).
+3. Ruff format applied to `src/agency/orchestrator.py` and `tests/test_forge_worktree.py` (formatting only, no behavior change).
+
+Full `scripts/verify.sh --full` re-run on `95672f2`: ruff-check PASS, ruff-format PASS (1095 files), mypy PASS (497 files, 21 s), node-ui PASS, gui-build PASS, gui-e2e-config PASS, gui-e2e SKIP, packaging PASS; pytest **8 failed, 8331 passed, 103 skipped** in 6067 s (101 min).
+
+The 8 pytest failures are **load-dependent flakes, not regressions**: all 8 pass in isolation on the same commit (5.72 s). They are `test_beta_failure_integrity.py::test_butler_handle_message_failed_task_is_explicit_error`, `::test_butler_completed_task_control`, `test_beta_tool_boundary.py::test_beta_cancellation_keeps_pending_intent_and_suspends_work`, 4x `test_channel_discord.py::test_usage_errors_are_private_and_create_nothing[...]`, `test_orchestrator_specialist_dispatch.py::test_classic_planning_does_not_block_event_loop`. The run took 101 min vs 52 min earlier - heavy host load.
 
 ## Blockers
 
-1. Baseline is red by design of the current tree: 2 failing tests + 2 format failures. Do not "fix" by disabling.
-2. CI on `b372fb8` is RED (run 50691027097): Lint (Ruff), Mission Control browser tests and 12+ Python test shards.
+1. The suite has load-dependent flakes (8 in the 101-minute run; all pass isolated). Not caused by any change here; `--changed` gates per wave stay reliable.
+2. CI on `b372fb8` is RED (run 50691027097): Lint (Ruff), Mission Control browser tests and 12+ Python test shards - pre-existing, independent of this branch.
 3. Full Playwright e2e cannot run on this shared host (documented in `SKIPPED.md`).
 4. Push/PR authority for this session is unconfirmed.
 
