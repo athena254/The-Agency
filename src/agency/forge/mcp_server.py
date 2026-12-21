@@ -42,6 +42,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from agency.forge.external_agent import DEFAULT_TIMEOUT_S, MAX_AGENT_TIMEOUT_S
+
 if TYPE_CHECKING:
     from fastapi import Request as _McpRequest
     from fastapi.responses import JSONResponse as _McpJSONResponse
@@ -314,6 +316,11 @@ TOOL_DEFS: tuple[ToolDef, ...] = (
                 "spec": _text_field(),
                 "model": {"type": "string"},
                 "run_tests": {"type": "boolean"},
+                "agent_timeout_s": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_AGENT_TIMEOUT_S,
+                },
             },
             ["repo", "spec"],
         ),
@@ -743,11 +750,20 @@ class ForgeMcpServer:
 
         repo = self._abs(str(args["repo"]), field="repo")
         spec = str(args["spec"])
+        agent_timeout_s = args.get("agent_timeout_s", DEFAULT_TIMEOUT_S)
+        # Dispatch can bypass schema validation, and bool is an int subclass:
+        # reject anything that is not exactly a bounded int before any launch.
+        if type(agent_timeout_s) is not int or not 1 <= agent_timeout_s <= MAX_AGENT_TIMEOUT_S:
+            raise _err(
+                -32602,
+                f"forge_build.agent_timeout_s must be an integer in [1, {MAX_AGENT_TIMEOUT_S}]",
+            )
         result = build_from_spec(
             repo,
             spec,
             model=str(args.get("model", "")) or "opencode/muse-ember-1.1-free",
             run_tests_flag=bool(args.get("run_tests", True)),
+            agent_timeout_s=agent_timeout_s,
         )
         return {
             "ok": result.gate == "PASS",

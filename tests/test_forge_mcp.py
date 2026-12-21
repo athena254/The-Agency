@@ -188,6 +188,141 @@ def test_pipeline_reports_the_same_gate_as_the_direct_call(tmp_path: Path) -> No
     assert body["checks"]["review"] == "not_run"
 
 
+def test_forge_build_dispatch_reaches_the_shared_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The forge_build tool reaches agency.tui.forge_app.build_from_spec."""
+    from agency.tui.forge_app import BuildResult
+
+    calls: list[dict] = []
+
+    def fake_build(repo_root: object, spec_text: str, **kwargs: object) -> BuildResult:
+        calls.append({"repo_root": repo_root, "spec_text": spec_text, **kwargs})
+        return BuildResult(
+            gate="PASS",
+            agent_gate="PASS",
+            pipeline_gate="PASS",
+            inspection_gate="PASS",
+            security_gate="PASS",
+            tests_gate="PASS",
+        )
+
+    monkeypatch.setattr("agency.tui.forge_app.build_from_spec", fake_build)
+    body = _structured(
+        _call(
+            ForgeMcpServer(),
+            "forge_build",
+            {"repo": str(tmp_path), "spec": "build a sorter", "model": "fixture/model"},
+        )
+    )
+    assert body["ok"] is True
+    assert len(calls) == 1
+    assert calls[0]["repo_root"] == tmp_path
+    assert calls[0]["spec_text"] == "build a sorter"
+    assert calls[0]["model"] == "fixture/model"
+    assert calls[0]["run_tests_flag"] is True
+
+
+def _capture_build(monkeypatch: pytest.MonkeyPatch, calls: list[dict], result: object = None):
+    from agency.tui.forge_app import BuildResult
+
+    if result is None:
+        result = BuildResult(
+            gate="PASS",
+            agent_gate="PASS",
+            pipeline_gate="PASS",
+            inspection_gate="PASS",
+            security_gate="PASS",
+            tests_gate="PASS",
+        )
+
+    def fake_build(repo_root, spec_text, **kwargs):
+        calls.append({"repo_root": repo_root, "spec_text": spec_text, **kwargs})
+        return result
+
+    monkeypatch.setattr("agency.tui.forge_app.build_from_spec", fake_build)
+
+
+def test_forge_build_timeout_defaults_to_600(tmp_path: Path, monkeypatch) -> None:
+    calls: list[dict] = []
+    _capture_build(monkeypatch, calls)
+    _structured(
+        _call(ForgeMcpServer(), "forge_build", {"repo": str(tmp_path), "spec": "build a sorter"})
+    )
+    assert calls[0]["agent_timeout_s"] == 600
+
+
+def test_forge_build_timeout_forwarded(tmp_path: Path, monkeypatch) -> None:
+    calls: list[dict] = []
+    _capture_build(monkeypatch, calls)
+    _structured(
+        _call(
+            ForgeMcpServer(),
+            "forge_build",
+            {"repo": str(tmp_path), "spec": "build a sorter", "agent_timeout_s": 90},
+        )
+    )
+    assert calls[0]["agent_timeout_s"] == 90
+
+
+@pytest.mark.parametrize("bad", [0, True, 7201, "90"])
+def test_forge_build_rejects_invalid_timeout(tmp_path: Path, monkeypatch, bad: object) -> None:
+    calls: list[dict] = []
+    _capture_build(monkeypatch, calls)
+    with pytest.raises(McpError) as excinfo:
+        _call(
+            ForgeMcpServer(),
+            "forge_build",
+            {"repo": str(tmp_path), "spec": "s", "agent_timeout_s": bad},
+        )
+    assert "agent_timeout_s" in excinfo.value.message
+    assert "unexpected" not in excinfo.value.message
+    assert calls == []
+
+
+@pytest.mark.parametrize("bad", [0, True, 7201, "90"])
+def test_forge_build_handler_rejects_invalid_timeout_without_schema(
+    tmp_path: Path, monkeypatch, bad: object
+) -> None:
+    """Dispatch can bypass schema validation; the handler must still refuse."""
+    calls: list[dict] = []
+    _capture_build(monkeypatch, calls)
+    output = ForgeMcpServer()._run_tool(
+        "forge_build", {"repo": str(tmp_path), "spec": "s", "agent_timeout_s": bad}
+    )
+    assert output["ok"] is False
+    assert calls == []
+
+
+def test_forge_build_timeout_shaped_result_is_not_success(tmp_path: Path, monkeypatch) -> None:
+    from agency.tui.forge_app import BuildResult
+
+    calls: list[dict] = []
+    _capture_build(
+        monkeypatch,
+        calls,
+        BuildResult(
+            gate="FAIL",
+            agent_gate="FAIL",
+            pipeline_gate="PASS",
+            inspection_gate="PASS",
+            security_gate="PASS",
+            tests_gate="PASS",
+        ),
+    )
+    result = _call(
+        ForgeMcpServer(),
+        "forge_build",
+        {"repo": str(tmp_path), "spec": "s", "agent_timeout_s": 90},
+    )
+    body = _structured(result)
+    assert result["isError"] is True
+    assert body["ok"] is False
+    assert body["build"]["gate"] == "FAIL"
+    assert body["build"]["agent_gate"] == "FAIL"
+    assert body["build"]["changed_paths"] == []
+
+
 def test_capabilities_declares_no_merge_authority() -> None:
     body = _structured(_call(ForgeMcpServer(), "forge_capabilities", {}))
     assert body["authority"]["merge"] == "not_authorized"
