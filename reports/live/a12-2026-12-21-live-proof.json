@@ -1,0 +1,39 @@
+{
+  "fixture": "C:\\Users\\PC\\AppData\\Local\\Temp\\opencode\\a12-d7126437",
+  "model": "opencode/subq-savant-1.4-free",
+  "token": null,
+  "build": {
+    "ok": false,
+    "gate": "FAIL",
+    "agent_gate": "FAIL",
+    "pipeline_gate": "FAIL",
+    "tests_gate": "FAIL",
+    "candidate_id": "",
+    "candidate_base": "",
+    "candidate_sha256": "",
+    "candidate_path": "",
+    "changed_paths": [],
+    "worktree_path": "C:\\Users\\PC\\AppData\\Local\\Temp\\opencode\\a12-d7126437\\repo-worktrees\\forge-tui-build-849b35e0"
+  },
+  "replay": {},
+  "private": {},
+  "tamper": {},
+  "parent_status": [
+    "?? __pycache__/",
+    "?? tests/__pycache__/"
+  ],
+  "worktree_removed": true,
+  "verdict": "BLOCKED - live worker unavailable (provider free limit)",
+  "worker_failure": {
+    "type": "provider.free-limit",
+    "status": 429,
+    "session": "ses_d66699b2effeDtNf5zL8HJLZ6G",
+    "retry_after_ms": 4278000,
+    "note": "Real forge_build via MCP dispatch; worker made zero changes and exited 1. No candidate was produced. Public test at base is confirmed failing."
+  },
+  "base_commit": "e2d89ce9b3616059778fcad8deff1480ca583157",
+  "public_test_at_base": {
+    "exit": 1,
+    "tail": "     At index 0 diff: 'a-first' != 'a-second'\nE         Use -v to get more diff\n\ntests\\test_sorting.py:6: AssertionError\n=========================== short test summary info ===========================\nFAILED tests/test_sorting.py::test_stable_sort_with_duplicates - AssertionErr...\n1 failed in 0.53s\n"
+  }
+}

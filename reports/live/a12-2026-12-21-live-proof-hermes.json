@@ -1,0 +1,53 @@
+{
+  "fixture": "C:\\Users\\PC\\AppData\\Local\\Temp\\opencode\\a12h-70a92473",
+  "worker": "hermes CLI (default free model)",
+  "build": {
+    "gate": "PASS",
+    "agent_gate": "PASS",
+    "pipeline_gate": "PASS",
+    "tests_gate": "PASS",
+    "candidate_id": "candidate-c1547911693d7165",
+    "candidate_base": "39ef79cdde5e9f66a3dceee65fd75f7537d072b1",
+    "candidate_sha256": "c1547911693d71651b05b8dba7880977dfd7e22b2d6e8f57484e327f71a03965",
+    "candidate_path": "C:\\Users\\PC\\AppData\\Local\\Temp\\opencode\\a12h-70a92473\\repo\\recovered\\candidate-18d73307fafd.patch",
+    "changed_paths": [
+      "sorting.py",
+      "tests/test_sorting.py"
+    ],
+    "worktree_path": "C:\\Users\\PC\\AppData\\Local\\Temp\\opencode\\a12h-70a92473\\repo-worktrees\\forge-tui-build-296b5468"
+  },
+  "replay": {
+    "check": 0,
+    "apply": 0,
+    "stderr": "",
+    "public": {
+      "exit": 0,
+      "tail": "..                                                                       [100%]\n2 passed in 0.04s\n"
+    }
+  },
+  "private": {
+    "exit": 0,
+    "tail": ".                                                                        [100%]\n1 passed in 0.05s\n"
+  },
+  "tamper": {
+    "verify_candidate": "REFUSED: candidate payload digest mismatch for C:\\Users\\PC\\AppData\\Local\\Temp\\opencode\\a12h-70a92473\\tampered.patch: expected c1547911693d71651b05b8dba7880977dfd7e22b2d6e8f57484e327f71a03965 (1137 bytes), got ae6c4648df3f6208d628564befcc4e973b03a081073c2a1fe82bc022eba25c95 (1137 bytes)",
+    "git_apply_check_exit": 1
+  },
+  "base_commit": "39ef79cdde5e9f66a3dceee65fd75f7537d072b1",
+  "public_test_at_base": {
+    "exit": 1,
+    "tail": "      Use -v to get more diff\n\ntests\\test_sorting.py:6: AssertionError\n=========================== short test summary info ===========================\nFAILED tests/test_sorting.py::test_stable_sort_with_duplicates - AssertionErr...\n1 failed in 0.42s\n"
+  },
+  "parent_status": [
+    "?? __pycache__/",
+    "?? recovered/",
+    "?? tests/__pycache__/"
+  ],
+  "worktree_removed": true,
+  "artifact": {
+    "path": "C:\\Users\\PC\\AppData\\Local\\Temp\\opencode\\a12h-70a92473\\repo\\recovered\\candidate-18d73307fafd.patch",
+    "bytes": 1137,
+    "sha256": "c1547911693d71651b05b8dba7880977dfd7e22b2d6e8f57484e327f71a03965",
+    "matches_result": true
+  }
+}
