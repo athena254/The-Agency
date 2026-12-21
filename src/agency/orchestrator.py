@@ -862,7 +862,9 @@ class AgencyOrchestrator:
         if self._blacksmith_ops is None and os.getenv("AGENCY_TASKS_FORGE") == "1":
             db = Path(os.getenv("AGENCY_TASKS_FORGE_DB", ""))
             repo = Path(os.getenv("AGENCY_TASKS_FORGE_REPO", ""))
-            if not (db.is_absolute() and db.parent.is_dir() and repo.is_absolute() and repo.is_dir()):
+            if not (
+                db.is_absolute() and db.parent.is_dir() and repo.is_absolute() and repo.is_dir()
+            ):
                 raise ValueError("AGENCY_TASKS_FORGE requires absolute DB and repository paths")
             self._blacksmith_ops = make_blacksmith_ops(db)
             self._owns_forge = True
@@ -1347,6 +1349,7 @@ class AgencyOrchestrator:
             if dispatcher is not None:
                 closers.append(dispatcher.stop)
             if self._owns_forge:
+
                 async def close_forge() -> None:
                     async with self._forge_lock:
                         if self._blacksmith_ops is not None:
