@@ -49,9 +49,7 @@ hiddenimports = (
         # own imports (httpx/structlog/dotenv/...) follow from this entry.
         "telegram_bot",
         "aiosqlite",
-        "greenlet",
         "httptools",
-        "sqlalchemy.dialects.sqlite",
         "uvicorn.lifespan.on",
         "uvicorn.protocols.http.auto",
         "uvicorn.protocols.websockets.auto",
