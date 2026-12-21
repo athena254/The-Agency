@@ -28,6 +28,8 @@ from uuid import uuid4
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
+from agency.forge.gate_value import gate_value
+
 logger = structlog.get_logger(__name__)
 
 GithubReleaseGate = Literal["PASS", "FAIL", "BLOCKED"]
@@ -70,35 +72,16 @@ class GithubReleaseReport(BaseModel):
     )
 
 
-def _gate_value(obj: Any) -> str:
-    """Mirror ship.py's gate coercion: objects with .gate, strings, bools, dicts."""
-    if obj is None:
-        return "FAIL"
-    if isinstance(obj, bool):
-        return "PASS" if obj else "FAIL"
-    if isinstance(obj, str):
-        return obj.upper()
-    gate = getattr(obj, "gate", None)
-    if gate is not None:
-        return str(gate).upper()
-    if isinstance(obj, dict):
-        if "gate" in obj:
-            return str(obj["gate"]).upper()
-        if "status" in obj:
-            return str(obj["status"]).upper()
-    return str(obj).upper()
-
-
 def _gate_values(gates: Any) -> tuple[str, ...]:
     if gates is None:
         return ("FAIL",)
     if isinstance(gates, dict):
-        values = tuple(_gate_value(value) for value in gates.values())
+        values = tuple(gate_value(value) for value in gates.values())
         return values or ("FAIL",)
     if isinstance(gates, (list, tuple, set, frozenset)):
-        values = tuple(_gate_value(value) for value in gates)
+        values = tuple(gate_value(value) for value in gates)
         return values or ("FAIL",)
-    return (_gate_value(gates),)
+    return (gate_value(gates),)
 
 
 def _normalize_repo(value: str) -> str:

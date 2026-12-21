@@ -15,29 +15,11 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency.core.sqlite_store import open_store
+from agency.forge.gate_value import gate_value
 
 logger = structlog.get_logger(__name__)
 
 CAVEATS: tuple[str, ...] = ("never_auto_merges", "human_approval_required")
-
-
-def _gate_value(obj: Any) -> str:
-    if obj is None:
-        return "FAIL"
-    if isinstance(obj, bool):
-        return "PASS" if obj else "FAIL"
-    if isinstance(obj, str):
-        return obj.upper()
-    gate = getattr(obj, "gate", None)
-    if gate is not None:
-        return str(gate).upper()
-    # mapping
-    if isinstance(obj, dict):
-        if "gate" in obj:
-            return str(obj["gate"]).upper()
-        if "status" in obj:
-            return str(obj["status"]).upper()
-    return str(obj).upper()
 
 
 def _normalize_paths(value: Any) -> list[str]:
@@ -202,10 +184,10 @@ def evaluate_merge(
     # If positional args shifted: detect if inspection is a list (changed paths) etc.
     # Handle case evaluate_merge(changed_paths, protected_paths) with gates in kwargs already handled.
 
-    ig = _gate_value(inspection)
-    sg = _gate_value(security)
-    tg = _gate_value(tests)
-    rg = _gate_value(review)
+    ig = gate_value(inspection)
+    sg = gate_value(security)
+    tg = gate_value(tests)
+    rg = gate_value(review)
 
     blocked: list[str] = []
     if ig != "PASS":
