@@ -453,7 +453,10 @@ async def test_http_llm_timeout_clamped_to_routing_timeout(
     monkeypatch.setenv("AGENCY_LLM_API_KEY", "sk-test-key-for-clamp")
     monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
     service = ButlerService(
-        config=ButlerConfig(timeout=60.0, routing_timeout=3.0, persona_enabled=False),
+        config=ButlerConfig(
+            timeout=60.0, routing_timeout=3.0, persona_enabled=False,
+            llm_provider="openai", llm_base_url="",
+        ),
         orchestrator=AgencyOrchestrator(memory_db_path=":memory:"),
     )
     result = await service._http_llm("classify this", {})

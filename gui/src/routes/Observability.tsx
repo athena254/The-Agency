@@ -244,6 +244,7 @@ function LazySection({
       open={open}
       onToggle={(event) => onToggle(event.currentTarget.open)}
       className="mc-panel"
+      id={`observe-${id}`}
       data-testid={`observe-service-${id}`}
       data-service-state={state.kind}
     >
@@ -321,7 +322,13 @@ function ExceptionsSummary({
         <ul className="mt-2 space-y-1" data-testid="observe-exception-list">
           {exceptions.map((exception) => (
             <li key={exception.id} className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-text-2">{exception.label}</span>
+              {exception.id.startsWith('snapshot-') ? (
+                <span className="text-text-2">{exception.label}</span>
+              ) : (
+                <a className="text-text-2 underline" href={`#observe-${exception.id}`}>
+                  {exception.label}
+                </a>
+              )}
               <Chip tone={exception.state.kind === 'error' ? 'red' : 'amber'}>
                 {exception.state.kind === 'error' ? 'error' : 'unavailable'}
               </Chip>
@@ -476,22 +483,14 @@ function MemoriesBody({ view }: { view: MemoryView }) {
   return (
     <ul className="divide-y divide-line">
       {view.items.map((item) => (
-        <li key={item.id} className="px-1 py-2.5">
-          <div className="flex items-center gap-2">
-            <span className="mc-value mc-text-xs text-text-3">{item.agent_id}</span>
-            <Chip tone="signal">{item.tier}</Chip>
-            <span className="mc-value mc-text-xs text-text-3">
-              importance {item.importance.toFixed(2)}
-            </span>
+        <li key={item.record_id} className="break-words px-1 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Chip tone="signal">{item.kind}</Chip>
+            <span className="mc-value mc-text-xs text-text-3">{item.scope_label}</span>
+            <span className="mc-meta">Revision {item.revision} · {item.freshness}</span>
           </div>
-          <div className="mt-1 text-xs leading-relaxed text-text-2">{item.content}</div>
-          {item.tags.length > 0 ? (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {item.tags.map((tag) => (
-                <Chip key={tag}>{tag}</Chip>
-              ))}
-            </div>
-          ) : null}
+          <div className="mt-1 text-sm font-medium">{item.title}</div>
+          <p className="mt-1 text-xs leading-relaxed text-text-2">{item.snippet}</p>
         </li>
       ))}
     </ul>

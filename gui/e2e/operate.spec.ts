@@ -386,7 +386,7 @@ test('a planning Move to never changes authoritative execution state', async ({ 
   await expect(page.locator(T.taskDetail)).toBeVisible()
   await page.locator(T.taskDetail).locator(T.taskMoveTo).selectOption('ready')
 
-  await expect(page.locator(T.tasksBoard).getByText('Ready', { exact: true }).first()).toBeVisible()
+  await expect(page.locator(T.tasksBoard).getByRole('heading', { name: 'Ready', exact: true })).toBeVisible()
   await expect(page.locator(T.taskCard).filter({ hasText: title }).first()).toContainText(/ready/i)
   expect(executionWrites).toEqual([])
   expect(

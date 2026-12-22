@@ -74,23 +74,24 @@ export interface TasksView extends ObserveMode {
 }
 
 export interface MemoryItemView {
-  id: string
-  agent_id: string
-  tier: string
-  importance: number
-  tags: string[]
-  content: string
-  created_at: string | null
-  accessed_at: string | null
+  record_id: string
+  revision: number
+  kind: string
+  title: string
+  snippet: string
+  source_refs: Record<string, string>[]
+  scope_label: string
+  markdown_status: string
+  freshness: string
+  available_actions: string[]
+  source: 'agency_memory_service'
 }
 
 export interface MemoryView extends ObserveMode {
   items: MemoryItemView[]
   total: number
   limit: number
-  by_tier: Record<string, number>
-  by_agent: Record<string, number>
-  db_path: string | null
+  source: 'agency_memory_service'
   available: boolean
   reason: string | null
 }

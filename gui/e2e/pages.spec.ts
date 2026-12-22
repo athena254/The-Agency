@@ -102,6 +102,7 @@ test('settings shows the runtime section with real health rows', async ({ page }
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expectTokenAccepted(page)
   const runtime = page
+    .getByRole('region', { name: 'Usage', exact: true })
     .locator('section')
     .filter({ has: page.getByRole('heading', { name: 'Runtime', exact: true }) })
   await expect(runtime).toBeVisible()

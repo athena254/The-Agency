@@ -464,6 +464,10 @@ export function MemoriesPage() {
       window.requestAnimationFrame(() => focusFirstInvalid(document.getElementById('memory-proposal-form')))
       return
     }
+    if (!csrf) {
+      setProposalError('Waiting for the secure session. Try again when ready.')
+      return
+    }
     setProposalFieldErrors({})
     propose.mutate({
       request_id: newRequestId('propose'),
@@ -575,7 +579,7 @@ export function MemoriesPage() {
             <button
               type="submit"
               className="mc-btn mc-btn-primary flex-none"
-              disabled={tab !== 'search' || !term.trim() || listing.isFetching}
+              disabled={!csrf || tab !== 'search' || !term.trim() || listing.isFetching}
             >
               Search
             </button>
@@ -1092,7 +1096,7 @@ export function MemoriesPage() {
                   {proposalError}
                 </span>
               ) : null}
-              <button type="submit" className="mc-btn mc-btn-primary" disabled={propose.isPending}>
+              <button type="submit" className="mc-btn mc-btn-primary" disabled={!csrf || propose.isPending}>
                 {propose.isPending ? 'Saving…' : 'Propose'}
               </button>
             </div>
@@ -1110,7 +1114,7 @@ export function MemoriesPage() {
             <button
               type="button"
               className="mc-btn mc-btn-primary"
-              disabled={exportPreview.isPending}
+              disabled={!csrf || exportPreview.isPending}
               onClick={() => exportPreview.mutate()}
             >
               {exportPreview.isPending ? 'Preparing…' : 'Preview export'}
