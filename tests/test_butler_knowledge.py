@@ -220,7 +220,7 @@ async def test_http_llm_defaults_to_openai_endpoint(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
     _FakeAsyncClient.posted.clear()
     svc = ButlerService(
-        config=ButlerConfig(llm_provider="custom", llm_model="gpt-4o-mini"),
+        config=ButlerConfig(llm_provider="openai", llm_model="gpt-4o-mini"),
         orchestrator=AgencyOrchestrator(memory_db_path=":memory:"),
     )
     await svc._http_llm("Classify: research the latest AI news", {})

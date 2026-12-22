@@ -75,8 +75,9 @@ def seed_local_metrics(
     root = str(Path(repo).resolve())
     ops = make_blacksmith_ops(db, runner=run_local_patch_agent, max_retries=0)
     try:
+        seed_ids: list[str] = []
         for index in range(jobs):
-            ops.submit(
+            job = ops.submit(
                 f"local seed {index + 1}",
                 "Apply the deterministic local patch and verify it with the Forge gates.",
                 root,
@@ -84,8 +85,9 @@ def seed_local_metrics(
                 language="local-deterministic",
                 scope="docs",
             )
-        for _ in range(jobs):
-            ops.dispatch_next()
+            seed_ids.append(job.job_id)
+        for job_id in seed_ids:
+            ops.dispatch_submitted(job_id)
     finally:
         ops.close()
     metrics = compute_metrics(db)

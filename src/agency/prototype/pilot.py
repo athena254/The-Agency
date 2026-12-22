@@ -644,8 +644,15 @@ async def start_run(request: Request, thread_id: str) -> JSONResponse:
     except ValidationError:
         raise PilotError("invalid_request") from None
     engine = await _engine(request, pilot)
+    if payload.topic_id and not getattr(request.app.state, "board_enabled", False):
+        raise PilotError("disabled")
     data, replayed = await engine.start(
-        principal, thread_id, payload.request_id, payload.goal, payload.initial_agent_ids
+        principal,
+        thread_id,
+        payload.request_id,
+        payload.goal,
+        payload.initial_agent_ids,
+        payload.topic_id,
     )
     return JSONResponse(status_code=200 if replayed else 202, content=_run_body(data))
 
@@ -698,3 +705,54 @@ async def cancel_run(request: Request, thread_id: str, run_id: str) -> JSONRespo
     engine = await _engine(request, pilot)
     data, replayed = await engine.cancel(principal, thread_id, run_id, payload.request_id)
     return JSONResponse(status_code=200 if replayed else 202, content=_run_body(data))
+
+
+async def _board_boundary(request: Request):
+    pilot, principal, body = await _boundary(request, write=request.method == "POST")
+    if not getattr(request.app.state, "board_enabled", False):
+        raise PilotError("disabled")
+    return await _conversation_store(request, pilot), principal, body
+
+
+@router.get("/board/topics")
+async def board_list(
+    request: Request,
+    state: str | None = None,
+    work_id: str | None = None,
+    q: str | None = None,
+    limit: int = 25,
+    cursor: str | None = None,
+):
+    store, p, _ = await _board_boundary(request)
+    return await store.board_list_topics(
+        p, state=state, work_id=work_id, q=q, limit=limit, cursor=cursor
+    )
+
+
+@router.get("/board/topics/{topic_id}")
+async def board_detail(request: Request, topic_id: str, after: int = 0):
+    store, p, _ = await _board_boundary(request)
+    if getattr(request.app.state, "board_forge_enabled", False):
+        from agency.forge.board_bridge import refresh
+        from agency.prototype.forge_api import _gateway
+
+        await refresh(store, p, topic_id, _gateway(request))
+    return await store.board_get_topic(p, topic_id, after=after)
+
+
+@router.post("/board/topics")
+@router.post("/board/topics/{topic_id}/posts")
+@router.post("/board/topics/{topic_id}/changes")
+async def board_write(request: Request, topic_id: str | None = None):
+    from agency.prototype import board
+    from agency.prototype.work_api import parse_board
+
+    store, p, body = await _board_boundary(request)
+    if "topic_id" not in request.path_params:
+        cmd = parse_board(board.OpenTopic, body)
+        if cmd.work_id != cmd.thread_id:
+            raise PilotError("not_found")
+        return await store.board_open_topic(p, cmd)
+    if request.url.path.endswith("/changes"):
+        return await store.board_change(p, topic_id, parse_board(board.Change, body))
+    return await store.board_reply(p, topic_id, parse_board(board.Reply, body))

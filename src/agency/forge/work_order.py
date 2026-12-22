@@ -62,6 +62,7 @@ class WorkOrder(BaseModel):
     # Authorized acceptance: defaults keep legacy orders and old rows unchanged.
     scope: str = "docs"
     acceptance_ids: tuple[str, ...] = ()
+    adapter_sha256: str = ""
     contract_sha256: str = ""
     # Apprentice-policy inputs; defaults keep existing striker orders unchanged.
     job_class: str = ""
@@ -103,6 +104,8 @@ def render_work_order(order: WorkOrder, *, map_context: str = "") -> str:
         "- You work only inside the isolated worktree the dispatcher gives you.",
         "",
     ]
+    if order.adapter_sha256:
+        lines.append(f"- approved adapter sha256: {order.adapter_sha256}")
     if map_context:
         block = map_context.strip()[:MAX_MAP_CONTEXT_CHARS]
         lines += ["REPOSITORY MAP (preparation context; not a gate result):"]

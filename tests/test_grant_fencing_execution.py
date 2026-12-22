@@ -387,7 +387,11 @@ def test_grant_intake_stamps_digest_bearer_strips_client_value(
             "/v1/tasks",
             json={
                 "title": "bearer",
-                "input": {"description": "noop", "grant_digest": "e" * 64},
+                "input": {
+                    "description": "noop",
+                    "grant_digest": "e" * 64,
+                    "_butler_memory": ["a", "b"],
+                },
             },
             headers=_owner_headers(),
         )
@@ -403,6 +407,7 @@ def test_grant_intake_stamps_digest_bearer_strips_client_value(
     # value can never slip through either path.
     assert granted_task["input"]["grant_digest"] == grant.digest
     assert "grant_digest" not in bearer_task["input"]
+    assert "_butler_memory" not in bearer_task["input"]
 
 
 def test_grant_task_executes_under_durable_receipt_end_to_end(

@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agency.admission.models import PilotError
+from agency.forge import board_bridge
 from agency.forge.admission import AdmissionError, admit_submission
 from agency.forge.external_agent import ExternalAgentReport, ExternalAgentStore
 from agency.forge.metrics import compute_metrics
@@ -29,7 +30,7 @@ from agency.forge.pipeline import ForgePipelineReport
 from agency.forge.promotion_ledger import PromotionLedger
 from agency.forge.repository_map_jobs import store_paths
 from agency.forge.repository_map_store import RepositoryMapStore
-from agency.prototype.pilot import _boundary
+from agency.prototype.pilot import _boundary, _conversation_store
 
 router = APIRouter(prefix="/api/pilot/forge", tags=["owner-forge"])
 
@@ -48,7 +49,47 @@ _DISPATCH_EXCEPTIONS = (
     sqlite3.Error,
 )
 _SAFE_ERROR_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
-_SENSITIVE_FIELDS = frozenset({"repo", "failure_detail", "changed_paths"})
+# Owner-facing job view is an allowlist: a new internal field stays private
+# until it is deliberately added here. Prompts (task), runner commands,
+# holdout/risky fixtures, private paths and traces never leave the server.
+_SAFE_JOB_FIELDS = frozenset(
+    {
+        "job_id",
+        "title",
+        "state",
+        "language",
+        "role",
+        "job_class",
+        "route",
+        "feature",
+        "spec_required",
+        "model",
+        "tool_budget",
+        "acceptance",
+        "test_paths",
+        "attempts",
+        "strike_count",
+        "lease_gen",
+        "parent_job_id",
+        "depends_on",
+        "step_index",
+        "container",
+        "scope",
+        "acceptance_ids",
+        "contract_sha256",
+        "report_id",
+        "gate",
+        "artifact_sha256",
+        "merge_report_id",
+        "cost_usd",
+        "heartbeat_at",
+        "lease_owner",
+        "apprentice_identity",
+        "apprentice_scaffold",
+        "created_at",
+        "updated_at",
+    }
+)
 _RequestId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", max_length=128)]
 _BoundedText = Annotated[str, Field(max_length=1000)]
 _T = TypeVar("_T")
@@ -65,6 +106,7 @@ class ForgeJobRequest(BaseModel):
     test_paths: Annotated[list[_BoundedText], Field(max_length=16)] = Field(default_factory=list)
     scope: Literal["docs", "code"] | None = None
     authorize_code: bool = False
+    board_snapshot: board_bridge.Snapshot | None = None
 
 
 class DispatchRequest(BaseModel):
@@ -95,15 +137,13 @@ def _safe_error(exc: Exception) -> str:
 
 def _safe_job(job: ForgeJob) -> dict[str, Any]:
     data = job.model_dump(mode="json")
-    return {key: value for key, value in data.items() if key not in _SENSITIVE_FIELDS}
+    return {key: value for key, value in data.items() if key in _SAFE_JOB_FIELDS}
 
 
 def _safe_status(status: BlacksmithStatus) -> dict[str, Any]:
     data = status.model_dump(mode="json")
-    data["recent"] = [
-        {key: value for key, value in job.items() if key not in _SENSITIVE_FIELDS}
-        for job in data["recent"]
-    ]
+    # Same allowlist as the job view: no second projection shape.
+    data["recent"] = [_safe_job(job) for job in status.recent]
     return data
 
 
@@ -450,6 +490,21 @@ async def submit_job(request: Request) -> JSONResponse:
         payload = ForgeJobRequest.model_validate(body)
     except ValidationError:
         raise PilotError("invalid_request") from None
+    snapshot = payload.board_snapshot
+    if snapshot:
+        if not getattr(request.app.state, "board_enabled", False) or not getattr(
+            request.app.state, "board_forge_enabled", False
+        ):
+            raise PilotError("disabled")
+        store = await _conversation_store(request, _pilot)
+        task = await board_bridge.prepare(store, principal, snapshot, payload.task)
+        payload = payload.model_copy(update={"task": task})
+        body = {
+            **body,
+            "task": task,
+            "board_owner": principal.owner_id,
+            "board_target": board_bridge.target(_gateway(request)),
+        }
     fingerprint = hashlib.sha256(
         json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     ).hexdigest()
@@ -463,6 +518,10 @@ async def submit_job(request: Request) -> JSONResponse:
             approving_owner=principal.owner_id,
         ),
     )
+    if snapshot:
+        await board_bridge.link(
+            store, principal, snapshot, _gateway(request), job, payload.request_id
+        )
     return JSONResponse(
         status_code=200 if replayed else 202,
         content={"job": job, "replayed": replayed, "caveats": list(_QUEUED_CAVEATS)},

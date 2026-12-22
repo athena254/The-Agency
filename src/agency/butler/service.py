@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import json
 import math
@@ -67,8 +68,13 @@ from agency.kernel.tasks import TaskStatus
 from agency.llm.metered import MeteredDenied, MeteredError
 from agency.memory.service.interfaces import MemoryBackend
 from agency.memory.service.retrieval import RetrievalEngine
+from agency.memory.service.scope import PrincipalScope
 from agency.memory.service.types import MemoryItem, MemoryTier
-from agency.orchestrator import AgencyOrchestrator, _deterministic_arithmetic_output
+from agency.orchestrator import (
+    AgencyOrchestrator,
+    ButlerTaskContext,
+    _deterministic_arithmetic_output,
+)
 from agency.tools.base import BetaPrincipal
 
 if TYPE_CHECKING:
@@ -816,19 +822,18 @@ class ButlerService:
         except ImportError:
             self._log.warning("butler.llm_startup_check", provider=provider, status="no_httpx")
             return
-        url = resolved.base_url or "https://api.openai.com/v1/chat/completions"
+        try:
+            url, headers, payload = resolved.http_request("hi", 1)
+        except ValueError:
+            if mode == "fail":
+                raise
+            self._log.warning(
+                "butler.llm_startup_check", provider=provider, status="invalid_endpoint"
+            )
+            return
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                response = await client.post(
-                    url,
-                    headers={"Authorization": f"Bearer {resolved.api_key}"},
-                    json={
-                        "model": resolved.model or "gpt-4o-mini",
-                        "messages": [{"role": "user", "content": "hi"}],
-                        "max_tokens": 1,
-                        "temperature": 0,
-                    },
-                )
+                response = await client.post(url, headers=headers, json=payload)
         except Exception as exc:  # noqa: BLE001 — probe transport failures warn only.
             self._log.warning(
                 "butler.llm_startup_check",
@@ -1037,6 +1042,7 @@ class ButlerService:
         beta_principal: BetaPrincipal | None = None,
         commands_enabled: bool = False,
         channel_scope: ChannelTurnScope | None = None,
+        board_turn: Any = None,
     ) -> ButlerTurn:
         """Validate and execute one turn; return typed, honest metadata.
 
@@ -1078,6 +1084,8 @@ class ButlerService:
 
         merged: dict[str, Any] = {**context, "sender": sender}
         merged.pop("beta_principal", None)  # Context is data, never an identity channel.
+        for field in ("board", "board_context", "board_scope", "work_scope", "board_evidence"):
+            merged.pop(field, None)
         merged.pop("memory_context", None)  # Recalled memory is never caller-supplied.
         # LE-18: the prior-turn domain is stamped server-side from thread
         # history below; caller-supplied copies are never trusted.
@@ -1272,6 +1280,14 @@ class ButlerService:
                 memory_context = ""
         else:
             memory_context = ""
+        if board_turn is not None:
+            from agency.butler.board_context import ChannelBoardTurn
+
+            if type(board_turn) is not ChannelBoardTurn or board_turn.scope.thread_id != thread_id:
+                raise ValueError("Unverified board scope")
+            evidence = await board_turn.context(text, max(0, turn_deadline - time.monotonic()))
+            if evidence:
+                memory_context = "\n".join(filter(None, [memory_context, evidence]))
         if memory_context:
             merged["memory_context"] = memory_context
 
@@ -1411,7 +1427,15 @@ class ButlerService:
             # Only a channel turn gets the scope: legacy doubles and embedders
             # that override _execute_result with the old signature stay valid.
             exec_kwargs["channel_scope"] = channel_scope
-        execution = asyncio.create_task(self._execute_result(agent, text, merged, **exec_kwargs))
+        # Resolve the workspace from the authorized thread, never the request body.
+        turn_context = ButlerTaskContext(merged)
+        if memory_enabled and thread_id and (commands_enabled or channel_scope is not None):
+            thread = self.thread_store.get_thread(sender, thread_id)
+            key = json.dumps(["butler", sender, thread.workspace_id, thread_id]).encode()
+            turn_context.principal = PrincipalScope(sender, "local", hashlib.sha256(key).hexdigest())
+        execution = asyncio.create_task(
+            self._execute_result(agent, text, turn_context, **exec_kwargs)
+        )
         execution.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
         try:
             # LE-13b (fix-2): ``_execute_result`` returns the execution status
@@ -1594,6 +1618,22 @@ class ButlerService:
             raise PilotError("not_found") from None
         return await executor.execute(request, grant=grant, model=model, hooks=hooks)
 
+    @staticmethod
+    async def handle_workspace_message(binding, reader, model):
+        """Only the scoped dispatcher supplies a metered model and verified reader."""
+        from agency.work_coordinator import classify_request
+
+        scope = binding.scope()
+        purpose = "how_to" if binding.message.lower().startswith("how ") else "status"
+        evidence = await reader.context(scope, binding.message, purpose=purpose)
+        if classify_request(binding.message) == "retrieval" and (
+            not evidence or evidence == "Board status unavailable."
+        ):
+            return "Board status unavailable."
+        answer = await model(binding.message, evidence)
+        reader.authorize(scope)
+        return answer
+
     async def handle_owner_message(
         self,
         message: str,
@@ -1623,12 +1663,20 @@ class ButlerService:
             )
         except KeyError:
             raise PilotError("not_found") from None
+        memory = json.dumps(context.render(), ensure_ascii=False)
+        if getattr(self, "board_enabled", False):
+            from agency.butler.board_context import owner_context
+
+            evidence = await owner_context(grant.budget._store._db_path, owner, thread_id)
+            grant.__post_init__()
+            if evidence:
+                memory += "\n" + evidence
         result = await self._orchestrator.execute_owner_request(
             message,
             grant=grant,
             model=model,
             registry=registry,
-            memory_context=json.dumps(context.render(), ensure_ascii=False),
+            memory_context=memory,
         )
         if result.task_id != row.task_id or result.status is not ExecutionStatus.COMPLETED:
             raise PilotError("conflict")
@@ -2269,7 +2317,7 @@ class ButlerService:
             title=f"Butler message from {context.get('sender', 'unknown')}",
             description=augment_description(message, knowledge_block),
             agent_id=agent.id,
-            context=context,
+            context=context if isinstance(context, ButlerTaskContext) else ButlerTaskContext(context),
         )
         if task_holder is not None:
             # Publish the link before waiting so a reply-deadline timeout can
@@ -2413,6 +2461,10 @@ class ButlerService:
         process, or one already finished, returns False: its outcome is
         observed, never claimed.
         """
+        cancel = getattr(self._orchestrator, "cancel_task", None)
+        if callable(cancel):
+            return bool(await cancel(task_id))
+        # Compatibility with injected channel adapters lacking the public API.
         dispatcher = getattr(self._orchestrator, "_dispatcher", None)
         in_flight = getattr(dispatcher, "_in_flight", None)
         running = in_flight.get(task_id) if isinstance(in_flight, dict) else None
@@ -2560,14 +2612,7 @@ class ButlerService:
         return str(getattr(response, "response", response))
 
     async def _http_llm(self, prompt: str, context: dict[str, Any]) -> str:
-        """Route via an OpenAI-compatible HTTP endpoint (lazy import).
-
-        The endpoint defaults to OpenAI but is overridden by
-        ``BUTLER_LLM_BASE_URL`` (full chat-completions URL) so proxies and
-        compatible providers (e.g. CentAI) work unchanged. ``max_tokens``
-        must leave room for reasoning models, whose hidden reasoning tokens
-        count against the budget before any visible content is produced.
-        """
+        """Route with the same provider transport as the startup check."""
         self._reject_unmetered_model_dispatch(context)
         _ = context
         # Unified resolver (shared with the server routing adapter): the
@@ -2587,26 +2632,20 @@ class ButlerService:
             import httpx
         except ImportError as exc:
             raise RuntimeError("httpx is required for HTTP LLM routing.") from exc
-        model = resolved.model or "gpt-4o-mini"
-        url = resolved.base_url or "https://api.openai.com/v1/chat/completions"
+        url, headers, payload = resolved.http_request(prompt, 512)
         # Routing-adapter provider clamp (LE-8): the HTTP routing call
         # never outlives the routing slice. Executor provider timeouts
         # are a separate follow-up (LE-11b) and stay untouched here.
         async with httpx.AsyncClient(
             timeout=min(30.0, float(self._config.routing_timeout))
         ) as client:
-            resp = await client.post(
-                url,
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "model": model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "max_tokens": 512,
-                    "temperature": 0,
-                },
-            )
+            resp = await client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
+        if resolved.provider == "anthropic":
+            return str(data["content"][0]["text"])
+        if resolved.provider in ("google", "gemini"):
+            return str(data["candidates"][0]["content"]["parts"][0]["text"])
         return str(data["choices"][0]["message"]["content"])
 
     # ------------------------------------------------------------------ #

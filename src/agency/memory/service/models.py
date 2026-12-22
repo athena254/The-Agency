@@ -92,10 +92,10 @@ def normalize_identifier(value: str, source_type: str) -> str:
     return text
 
 
-def extract_identifiers(query: str) -> list[tuple[str, str]]:
+def extract_identifiers(query: str, *, document: bool = False) -> list[tuple[str, str]]:
     """Pull candidate exact identifiers out of a search query (text only)."""
 
-    if not isinstance(query, str) or len(query) > 2000:
+    if not isinstance(query, str) or (not document and len(query) > 2000):
         raise MemoryValidationError("invalid_query")
     found: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 
+from agency.admission.models import OwnerPrincipal
+from agency.forge import board_bridge
 from agency.forge.evidence import EvidenceStore
 from agency.forge.external_agent import ExternalAgentReport
 from agency.forge.inspection import InspectionReport
@@ -14,6 +17,9 @@ from agency.forge.merge_queue import MergeQueueStore
 from agency.forge.orchestration import BlacksmithOps, JobState
 from agency.forge.security_scan import SecurityReport
 from agency.forge.worker_command import UnsupportedWorkerMode, build_worker_command
+from agency.prototype.board import OpenTopic
+from agency.prototype.collaboration import ConversationStore
+from agency.prototype.forge_api import ForgeGateway
 from agency.tools.registry import ToolRegistry
 from tests._fake_paths import FAKE_REPO
 
@@ -613,5 +619,196 @@ def test_a05_explicit_command_passes_through_byte_for_byte(tmp_path) -> None:
         ops.dispatch_next()
         assert len(captured) == 1
         assert captured[0][1] == list(explicit)
+    finally:
+        ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# board bridge: a topic shows only committed events of trusted submissions
+# --------------------------------------------------------------------------- #
+async def _board_setup(tmp_path):
+    store = ConversationStore(str(tmp_path / "board.db"))
+    await store.initialize()
+    principal = OwnerPrincipal("owner", "local", "subject")
+    thread_id = "thread-1"
+    await store.put_thread(principal, thread_id, "thread-request", "group", ["research"], None)
+    opened = await store.board_open_topic(
+        principal,
+        OpenTopic(
+            request_id="topic-1",
+            thread_id=thread_id,
+            work_id=thread_id,
+            title="Docs",
+            body="reviewed excerpt",
+        ),
+    )
+    snapshot = board_bridge.Snapshot(topic_id=opened["topic_id"], seq=1, excerpt="reviewed excerpt")
+    return store, principal, snapshot
+
+
+async def _projected_bodies(store, principal, topic_id) -> list[str]:
+    detail = await store.board_get_topic(principal, topic_id)
+    return [post["body"] for post in detail["posts"][1:]]
+
+
+async def test_forged_forge_link_projects_nothing(tmp_path) -> None:
+    ops, _ = _ops(tmp_path, lambda *a, **k: _report())
+    gateway = ForgeGateway(tmp_path / "jobs.db", tmp_path, ops=ops)
+    store, principal, snapshot = await _board_setup(tmp_path)
+    trusted, _ = ops.submit_once(
+        request_key="trusted-1", fingerprint="a" * 64, title="t", task="x", repo=str(tmp_path)
+    )
+    unrelated, _ = ops.submit_once(
+        request_key="other-1", fingerprint="b" * 64, title="t", task="x", repo=str(tmp_path)
+    )
+    try:
+        # An existing job that is not this request's job, and an unknown job id.
+        await board_bridge.link(
+            store, principal, snapshot, gateway, {"job_id": unrelated.job_id}, "trusted-1"
+        )
+        await board_bridge.link(
+            store, principal, snapshot, gateway, {"job_id": "unknown-job"}, "trusted-1"
+        )
+        rows = await store._write(lambda c: c.execute("SELECT job FROM board_forge").fetchall())
+        assert rows == []
+        assert await _projected_bodies(store, principal, snapshot.topic_id) == []
+
+        # The trusted submission is recorded and its committed event is shown.
+        await board_bridge.link(
+            store, principal, snapshot, gateway, {"job_id": trusted.job_id}, "trusted-1"
+        )
+        await board_bridge.refresh(store, principal, snapshot.topic_id, gateway)
+        detail = await store.board_get_topic(principal, snapshot.topic_id)
+        assert [post["body"] for post in detail["posts"][1:]] == [
+            f"Forge {trusted.job_id} | QUEUED"
+        ]
+        assert detail["posts"][1]["actor_kind"] == "system"
+        assert detail["posts"][1]["actor_id"] == "forge"
+    finally:
+        gateway.close()
+
+
+async def test_stale_lease_fenced_event_projects_no_post(tmp_path) -> None:
+    ops, _ = _ops(tmp_path, lambda *a, **k: _report())
+    gateway = ForgeGateway(tmp_path / "jobs.db", tmp_path, ops=ops)
+    store, principal, snapshot = await _board_setup(tmp_path)
+    job, _ = ops.submit_once(
+        request_key="trusted-1", fingerprint="a" * 64, title="t", task="x", repo=str(tmp_path)
+    )
+    try:
+        # The production writer for a result refused by a stale lease: the event
+        # records the same state on both sides and must never become a post.
+        ops._fenced(job, "result_fenced", "stale lease generation 0")
+
+        await board_bridge.link(
+            store, principal, snapshot, gateway, {"job_id": job.job_id}, "trusted-1"
+        )
+        await board_bridge.refresh(store, principal, snapshot.topic_id, gateway)
+        bodies = await _projected_bodies(store, principal, snapshot.topic_id)
+        assert bodies == [f"Forge {job.job_id} | QUEUED"]
+        pattern = re.compile(rf"Forge {re.escape(job.job_id)} \| [A-Z_]+\Z")
+        assert all(pattern.fullmatch(body) for body in bodies)
+    finally:
+        gateway.close()
+
+
+async def test_link_to_an_unloadable_job_projects_no_post(tmp_path) -> None:
+    ops, _ = _ops(tmp_path, lambda *a, **k: _report())
+    gateway = ForgeGateway(tmp_path / "jobs.db", tmp_path, ops=ops)
+    store, principal, snapshot = await _board_setup(tmp_path)
+    job, _ = ops.submit_once(
+        request_key="trusted-1", fingerprint="a" * 64, title="t", task="x", repo=str(tmp_path)
+    )
+    try:
+        # A durable link outlives its job: the events remain but the job row is gone.
+        ops._conn.execute("DELETE FROM forge_jobs WHERE job_id = ?", (job.job_id,))
+        ops._conn.commit()
+        await board_bridge.link(
+            store, principal, snapshot, gateway, {"job_id": job.job_id}, "trusted-1"
+        )
+
+        await board_bridge.refresh(store, principal, snapshot.topic_id, gateway)
+        assert await _projected_bodies(store, principal, snapshot.topic_id) == []
+    finally:
+        gateway.close()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "valid",
+        "missing",
+        "changed",
+        "unapproved",
+        "added",
+        "invalid",
+        "revoked",
+        "managed",
+        "replay",
+        "override",
+    ],
+)
+def test_queue_binds_approved_adapter(tmp_path, monkeypatch, change):
+    import hashlib
+    import json
+
+    repo = tmp_path / "repo"
+    path = repo / ".factory" / "adapter.yaml"
+    path.parent.mkdir(parents=True)
+    raw = b"version: 1\ntest_command: pytest -q\n"
+    digest = hashlib.sha256(raw).hexdigest()
+    policy = json.dumps({str(repo): digest})
+    monkeypatch.delenv("AGENCY_FORGE_APPROVED_ADAPTERS", raising=False)
+    if change not in ("added", "unapproved"):
+        monkeypatch.setenv("AGENCY_FORGE_APPROVED_ADAPTERS", policy)
+    if change not in ("added", "managed"):
+        path.write_bytes(raw)
+    calls = []
+
+    def capture(*args, **kwargs):
+        calls.append(args[2])
+        return _report()
+
+    ops, _ = _ops(tmp_path, capture)
+    try:
+        if change == "replay":
+            submission = dict(
+                request_key="once",
+                fingerprint="abc",
+                repo=str(repo),
+                title="Docs",
+                task="Update the README",
+            )
+            job, _ = ops.submit_once(**submission)
+            path.write_bytes(raw + b"build_command: make\n")
+            replay, _ = ops.submit_once(**submission)
+            assert replay.job_id == job.job_id and replay.adapter_sha256 == digest
+        else:
+            job = ops.submit(
+                "Docs",
+                "Update the README",
+                str(repo),
+                role="striker",
+                route="managed" if change == "managed" else "standard",
+                verify_command="other" if change == "override" else "",
+            )
+        if change == "changed":
+            path.write_bytes(raw + b"lint_command: ruff check\n")
+        if change == "invalid":
+            path.write_text("version: [")
+        if change == "missing":
+            path.unlink()
+        if change == "added":
+            path.write_bytes(raw)
+            monkeypatch.setenv("AGENCY_FORGE_APPROVED_ADAPTERS", policy)
+        if change == "revoked":
+            monkeypatch.delenv("AGENCY_FORGE_APPROVED_ADAPTERS")
+        result = ops.dispatch_next()
+        if change == "valid":
+            assert ops.get(job.job_id).adapter_sha256 == digest
+            assert len(calls) == 1 and digest in calls[0] and "pytest -q" in calls[0]
+        else:
+            assert not calls
+            assert result.state == JobState.BLOCKED
     finally:
         ops.close()

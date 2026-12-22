@@ -178,6 +178,52 @@ class ButlerGateway:
         # draft surface; without it a receipt simply stays at its last fact.
         self._forge_jobs: Any = None
 
+    def enable_board(self) -> None:
+        from agency.board_scope import WorkBindingStore
+        from agency.prototype.board import ensure_board_schema
+
+        self._board = WorkBindingStore(self._store.db_path)
+        self._board.initialize()
+        ensure_board_schema(self._store.db_path)
+
+    def _board_turn(
+        self, binding, thread_id, destination_id, request_id, message, parent_request_id
+    ):
+        from agency.board_scope import recheck_gateway_scope
+        from agency.butler.board_context import BoardReader, ChannelBoardTurn
+
+        def current(rid):
+            return recheck_gateway_scope(
+                self,
+                binding,
+                thread_id=thread_id,
+                destination_id=destination_id,
+                request_id=rid,
+                write=True,
+            )
+
+        base = current(request_id)
+        if parent_request_id:
+            current(parent_request_id)
+        admitted, _ = self._board.admit(
+            base,
+            request_id=request_id,
+            thread_id=thread_id,
+            message=message,
+            parent_request_id=parent_request_id,
+        )
+
+        def verify(scope):
+            if (
+                current(request_id).partition != scope.partition
+                or self._board.get(scope.partition, request_id).scope() != scope
+            ):
+                raise AuthorizationError("not_found")
+            if parent_request_id:
+                current(parent_request_id)
+
+        return ChannelBoardTurn(admitted.scope(), BoardReader(self._store.db_path, verify))
+
     def attach_forge_jobs(self, forge_gateway: Any) -> None:
         """Bind the Forge job read surface used to project live progress."""
         self._forge_jobs = forge_gateway
@@ -307,6 +353,7 @@ class ButlerGateway:
         fingerprint: str,
         audience: str = "private",
         commands_enabled: bool = False,
+        parent_request_id: str | None = None,
     ) -> TurnReceipt:
         """Admit and run one turn; a replay never creates a second job.
 
@@ -316,6 +363,14 @@ class ButlerGateway:
         """
         if not isinstance(thread_id, str) or not thread_id.strip():
             raise AuthorizationError("thread_not_allowed")
+        if parent_request_id:
+            if audience != "private" or not hasattr(self, "_board"):
+                raise AuthorizationError("not_found")
+            import hashlib
+
+            fingerprint = hashlib.sha256(
+                repr((fingerprint, parent_request_id)).encode()
+            ).hexdigest()
         started = time.monotonic()
         record, replayed = self._authorize_and_admit(
             binding,
@@ -380,12 +435,21 @@ class ButlerGateway:
         }
         # Exactly one route and one execute. Authorization already happened.
         try:
+            options = {}
+            if audience == "private" and hasattr(self, "_board"):
+                options["board_turn"] = self._board_turn(
+                    binding, thread_id, destination_id, request_id, message, parent_request_id
+                )
             turn = await self._butler.handle_message_turn(
                 message,
                 binding.owner_id,
                 context,
                 commands_enabled=commands_enabled,
+                **options,
             )
+            if options:
+                verified = options["board_turn"]
+                verified.reader.authorize(verified.scope)
         except BaseException:
             # The claim is over with no known outcome; keep the ledger honest.
             # Fenced: a sweep may have recovered the row already.

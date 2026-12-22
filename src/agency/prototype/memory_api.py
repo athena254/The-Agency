@@ -102,6 +102,12 @@ class MutationRequest(_Wire):
     expected_revision: Annotated[int, Field(ge=1, le=1_000_000)]
 
 
+class LinkDecisionRequest(_Wire):
+    checkpoint_revision: Annotated[int, Field(ge=1, le=1_000_000)]
+    decision_id: Annotated[str, Field(min_length=1, max_length=128)]
+    decision_revision: Annotated[int, Field(ge=1, le=1_000_000)]
+
+
 class ReviseRequest(MutationRequest):
     title: Annotated[str | None, Field(min_length=1, max_length=_MAX_TITLE_CHARS)] = None
     body_md: Annotated[str | None, Field(min_length=1, max_length=_MAX_BODY_CHARS)] = None
@@ -389,6 +395,25 @@ async def propose(request: Request) -> JSONResponse:
         )
 
     return await _invoke(request, principal, operation)
+
+
+@router.post("/records/{record_id}/implements")
+async def link_decision(request: Request, record_id: str) -> JSONResponse:
+    owner, body = await _boundary(request, write=True)
+    payload = _model(LinkDecisionRequest, body)
+    assert isinstance(payload, LinkDecisionRequest)
+    principal = _principal(request, owner)
+
+    async def operation(service: MemoryService) -> dict[str, Any]:
+        return await service.link_decision(
+            principal,
+            record_id,
+            payload.checkpoint_revision,
+            payload.decision_id,
+            payload.decision_revision,
+        )
+
+    return await _invoke(request, principal, operation, record_id=record_id)
 
 
 @router.post("/records/{record_id}/approve")

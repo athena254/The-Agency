@@ -193,6 +193,8 @@ async def create_task(
                 detail=f"unknown agent_id {payload.agent_id!r}",
             )
     task_input = dict(payload.input)
+    # Only a verified Butler turn can issue a private memory binding.
+    task_input.pop("_butler_memory", None)
     # "grant_digest" is a server-reserved key (gaps.md #18): a client-supplied
     # value is always stripped, and only the verified digest of a grant-admitted
     # intake is stamped here so the downstream executor fences the consequential

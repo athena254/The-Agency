@@ -615,6 +615,7 @@ export function ForgePage() {
 
   return (
     <div className="space-y-4">
+      <Link className="mc-link" to="/board">Discussions</Link>
       <PageHeader
         title="Forge"
         detail="Forge turns scoped work orders into tested code candidates for review."

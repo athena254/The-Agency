@@ -23,6 +23,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
+from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -52,8 +53,8 @@ class ButlerConfig(BaseSettings):
     llm_base_url: str = Field(
         default="",
         description=(
-            "Full OpenAI-compatible chat-completions endpoint for HTTP LLM routing "
-            "(e.g. https://api.cent-ai.dev/v1/chat/completions). Empty = OpenAI default."
+            "Provider API base or OpenAI-compatible chat URL. Required for custom. "
+            "Native Google, Anthropic and OpenRouter use their own HTTPS origins."
         ),
     )
     max_message_length: int = Field(
@@ -228,6 +229,64 @@ class ButlerLLMResolved:
     base_url: str
     api_key: str | None
     source_var_name: str | None
+
+    def http_base(self) -> str:
+        """Resolve the same API root for startup, direct calls and the server adapter."""
+        native = {
+            "google": "https://generativelanguage.googleapis.com/v1beta",
+            "gemini": "https://generativelanguage.googleapis.com/v1beta",
+            "anthropic": "https://api.anthropic.com/v1",
+            "openrouter": "https://openrouter.ai/api/v1",
+        }
+        default = native.get(self.provider, "")
+        if self.provider == "openai":
+            default = "https://api.openai.com/v1"
+        base = (self.base_url or default).rstrip("/")
+        if self.provider in ("openai", "openrouter", "custom"):
+            base = base.removesuffix("/chat/completions")
+        elif self.provider == "anthropic":
+            base = base.removesuffix("/messages")
+        if self.provider in native:
+            if base != default:
+                raise ValueError("Unexpected provider endpoint")
+        elif self.provider not in ("openai", "custom"):
+            raise ValueError("Unsupported provider endpoint")
+        else:
+            parts = urlsplit(base)
+            if (
+                parts.scheme not in ("https", "http")
+                or not parts.hostname
+                or parts.username is not None
+                or parts.query
+                or parts.fragment
+            ):
+                raise ValueError("Invalid chat endpoint")
+        return base
+
+    def http_request(
+        self, prompt: str, limit: int
+    ) -> tuple[str, dict[str, str], dict[str, object]]:
+        base = self.http_base()
+        key = self.api_key or ""
+        if self.provider in ("google", "gemini"):
+            return (
+                f"{base}/models/{self.model}:generateContent",
+                {"x-goog-api-key": key},
+                {
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"maxOutputTokens": limit, "temperature": 0},
+                },
+            )
+        payload: dict[str, object] = {
+            "model": self.model or "gpt-4o-mini",
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": limit,
+            "temperature": 0,
+        }
+        if self.provider == "anthropic":
+            headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+            return f"{base}/messages", headers, payload
+        return f"{base}/chat/completions", {"Authorization": f"Bearer {key}"}, payload
 
 
 def _env_value(env: Mapping[str, str], name: str) -> str:

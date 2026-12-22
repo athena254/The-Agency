@@ -131,3 +131,34 @@ async def test_service_forge_keeps_loop_live_and_persists_report(tmp_path, monke
     finally:
         await orch.stop()
     assert orch._blacksmith_ops is None
+
+
+def test_replay_rechecks_lease_without_restart(tmp_path, monkeypatch):
+    ops = BlacksmithOps(tmp_path / "jobs.db")
+    try:
+        job = ops.submit("Update docs", "Fix typo", str(tmp_path))
+        claimed = ops._claim_job(job)
+        assert claimed is not None
+        assert ops.dispatch_submitted(job.job_id).state is JobState.DISPATCHED
+        monkeypatch.setattr("agency.forge.orchestration.heartbeat_age_s", lambda *a, **k: 9999)
+        recovered = ops.dispatch_submitted(job.job_id)
+        assert recovered.state is JobState.UNCERTAIN
+        assert recovered.lease_gen > claimed.lease_gen
+        assert recovered.attempts == claimed.attempts
+    finally:
+        ops.close()
+
+
+def test_recovery_cannot_retire_a_renewed_lease(tmp_path):
+    ops = BlacksmithOps(tmp_path / "jobs.db")
+    try:
+        job = ops.submit("Update docs", "Fix typo", str(tmp_path))
+        claimed = ops._claim_job(job)
+        assert claimed is not None
+        stale = claimed.model_copy(update={"heartbeat_at": "2000-01-01T00:00:00+00:00"})
+        assert (
+            ops._transition(stale, JobState.UNCERTAIN, "job_uncertain", retire_lease=True) is None
+        )
+        assert ops.get(job.job_id) == claimed
+    finally:
+        ops.close()

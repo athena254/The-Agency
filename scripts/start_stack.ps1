@@ -19,6 +19,13 @@
     Request a clean pause/shutdown of a running stack and wait up to
     -StopWaitSeconds for it to exit. This is the operator pause control.
 
+.PARAMETER ApiTokensPath
+    Existing owner-issued token registry for API and Butler. If omitted,
+    the current AGENCY_API_TOKENS setting is preserved.
+
+.PARAMETER OwnerBoard
+    Enable the local owner discussion board without enabling Forge submissions.
+
 .PARAMETER BindHost
     Must be loopback (127.0.0.1, ::1 or localhost); anything else is refused.
 
@@ -39,6 +46,8 @@ param(
     [string]$LogDir = '',
     [string]$StateDir = '',
     [string]$PythonExe = '',
+    [string]$ApiTokensPath = '',
+    [switch]$OwnerBoard,
     [int]$MaxRestarts = 5,
     [int]$MaxLogMB = 10,
     [int]$MaxLogFiles = 7,
@@ -96,6 +105,19 @@ $DataDir = (Resolve-Path -LiteralPath $DataDir).Path
 $ConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path
 
 New-Item -ItemType Directory -Force -Path $LogDir, $StateDir | Out-Null
+
+if (-not [string]::IsNullOrWhiteSpace($ApiTokensPath)) {
+    if (-not (Test-Path -LiteralPath $ApiTokensPath -PathType Leaf)) {
+        throw 'API token registry not found'
+    }
+    $env:AGENCY_API_TOKENS = (Resolve-Path -LiteralPath $ApiTokensPath).Path
+    & $PythonExe -c "from agency.api.auth import TokenRegistry; TokenRegistry.from_env()"
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid API token registry' }
+}
+if ($OwnerBoard) {
+    $env:AGENCY_BOARD_ENABLED = '1'
+    $env:AGENCY_BOARD_FORGE = '0'
+}
 
 $services = @(
     [ordered]@{
