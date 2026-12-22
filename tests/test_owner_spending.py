@@ -66,6 +66,26 @@ def test_atomic_cap_across_independent_connections(tmp_path):
     assert Decimal(snap["reserved_usd"]) == Decimal("0.000003")
 
 
+def test_reserve_replay_is_idempotent_and_changed_payload_conflicts(tmp_path):
+    path = tmp_path / "spend.db"
+    ledger = SpendingLedger(path, config(), identity="owner")
+    ledger.reserve("call", 10, 4)
+    before = ledger.snapshot()
+    # A replay after a lost acknowledgement must return the existing reservation.
+    ledger.reserve("call", 10, 4)
+    assert ledger.snapshot() == before
+    # The same call id with a different payload is an explicit conflict, not an outage.
+    with pytest.raises(SpendingError) as excinfo:
+        ledger.reserve("call", 11, 4)
+    assert "unavailable" not in str(excinfo.value).lower()
+    assert ledger.snapshot() == before
+    # Replay stays idempotent across a restart.
+    SpendingLedger(path, config(), identity="owner").reserve("call", 10, 4)
+    assert ledger.snapshot() == before
+    ledger.settle("call", {"prompt_tokens": 3, "completion_tokens": 2})
+    assert ledger.snapshot()["unresolved_calls"] == 0
+
+
 def test_restart_refuses_changed_ceiling_rates_provenance_or_identity(tmp_path):
     path = tmp_path / "spend.db"
     ledger = SpendingLedger(path, config(), identity="owner")

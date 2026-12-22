@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 
+from agency.admission.models import OwnerPrincipal
+from agency.forge import board_bridge
 from agency.forge.evidence import EvidenceStore
 from agency.forge.external_agent import ExternalAgentReport
 from agency.forge.inspection import InspectionReport
 from agency.forge.merge_queue import MergeQueueStore
 from agency.forge.orchestration import BlacksmithOps, JobState
 from agency.forge.security_scan import SecurityReport
+from agency.prototype.board import OpenTopic
+from agency.prototype.collaboration import ConversationStore
+from agency.prototype.forge_api import ForgeGateway
 from agency.tools.registry import ToolRegistry
 from tests._fake_paths import FAKE_REPO
 
@@ -557,3 +563,208 @@ def test_injected_runner_keeps_worker_available_with_missing_command(tmp_path) -
         assert calls == [1]
     finally:
         ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# board bridge: a topic shows only committed events of trusted submissions
+# --------------------------------------------------------------------------- #
+async def _board_setup(tmp_path):
+    store = ConversationStore(str(tmp_path / "board.db"))
+    await store.initialize()
+    principal = OwnerPrincipal("owner", "local", "subject")
+    thread_id = "thread-1"
+    await store.put_thread(principal, thread_id, "thread-request", "group", ["research"], None)
+    opened = await store.board_open_topic(
+        principal,
+        OpenTopic(
+            request_id="topic-1",
+            thread_id=thread_id,
+            work_id=thread_id,
+            title="Docs",
+            body="reviewed excerpt",
+        ),
+    )
+    snapshot = board_bridge.Snapshot(topic_id=opened["topic_id"], seq=1, excerpt="reviewed excerpt")
+    return store, principal, snapshot
+
+
+async def _projected_bodies(store, principal, topic_id) -> list[str]:
+    detail = await store.board_get_topic(principal, topic_id)
+    return [post["body"] for post in detail["posts"][1:]]
+
+
+async def _link_cursor(store) -> int:
+    rows = await store._write(lambda c: c.execute("SELECT cursor FROM board_forge").fetchall())
+    assert len(rows) == 1
+    return int(rows[0][0])
+
+
+async def test_forged_forge_link_projects_nothing(tmp_path) -> None:
+    ops, _ = _ops(tmp_path, lambda *a, **k: _report())
+    gateway = ForgeGateway(tmp_path / "jobs.db", tmp_path, ops=ops)
+    store, principal, snapshot = await _board_setup(tmp_path)
+    trusted, _ = ops.submit_once(
+        request_key="trusted-1", fingerprint="a" * 64, title="t", task="x", repo=str(tmp_path)
+    )
+    unrelated, _ = ops.submit_once(
+        request_key="other-1", fingerprint="b" * 64, title="t", task="x", repo=str(tmp_path)
+    )
+    try:
+        # An existing job that is not this request's job, and an unknown job id.
+        await board_bridge.link(
+            store, principal, snapshot, gateway, {"job_id": unrelated.job_id}, "trusted-1"
+        )
+        await board_bridge.link(
+            store, principal, snapshot, gateway, {"job_id": "unknown-job"}, "trusted-1"
+        )
+        rows = await store._write(lambda c: c.execute("SELECT job FROM board_forge").fetchall())
+        assert rows == []
+        assert await _projected_bodies(store, principal, snapshot.topic_id) == []
+
+        # The trusted submission is recorded and its committed event is shown.
+        await board_bridge.link(
+            store, principal, snapshot, gateway, {"job_id": trusted.job_id}, "trusted-1"
+        )
+        await board_bridge.refresh(store, principal, snapshot.topic_id, gateway)
+        detail = await store.board_get_topic(principal, snapshot.topic_id)
+        assert [post["body"] for post in detail["posts"][1:]] == [
+            f"Forge {trusted.job_id} | QUEUED"
+        ]
+        assert detail["posts"][1]["actor_kind"] == "system"
+        assert detail["posts"][1]["actor_id"] == "forge"
+    finally:
+        gateway.close()
+
+
+async def test_stale_lease_fenced_event_projects_no_post(tmp_path) -> None:
+    ops, _ = _ops(tmp_path, lambda *a, **k: _report())
+    gateway = ForgeGateway(tmp_path / "jobs.db", tmp_path, ops=ops)
+    store, principal, snapshot = await _board_setup(tmp_path)
+    job, _ = ops.submit_once(
+        request_key="trusted-1", fingerprint="a" * 64, title="t", task="x", repo=str(tmp_path)
+    )
+    try:
+        # The production writer for a result refused by a stale lease: the event
+        # records the same state on both sides and must never become a post.
+        ops._fenced(job, "result_fenced", "stale lease generation 0")
+
+        await board_bridge.link(
+            store, principal, snapshot, gateway, {"job_id": job.job_id}, "trusted-1"
+        )
+        await board_bridge.refresh(store, principal, snapshot.topic_id, gateway)
+        bodies = await _projected_bodies(store, principal, snapshot.topic_id)
+        assert bodies == [f"Forge {job.job_id} | QUEUED"]
+        pattern = re.compile(rf"Forge {re.escape(job.job_id)} \| [A-Z_]+\Z")
+        assert all(pattern.fullmatch(body) for body in bodies)
+    finally:
+        gateway.close()
+
+
+async def test_fenced_noop_advances_cursor_and_later_event_projects_once(tmp_path) -> None:
+    ops, _ = _ops(tmp_path, lambda *a, **k: _report())
+    gateway = ForgeGateway(tmp_path / "jobs.db", tmp_path, ops=ops)
+    store, principal, snapshot = await _board_setup(tmp_path)
+    job, _ = ops.submit_once(
+        request_key="trusted-1", fingerprint="a" * 64, title="t", task="x", repo=str(tmp_path)
+    )
+    queued = f"Forge {job.job_id} | QUEUED"
+    try:
+        await board_bridge.link(
+            store, principal, snapshot, gateway, {"job_id": job.job_id}, "trusted-1"
+        )
+
+        # A fenced no-op projects nothing, but it is consumed: the durable
+        # cursor advances past it (append-only, so nothing is lost).
+        ops._fenced(job, "result_fenced", "stale lease generation 0")
+        fenced_seq = gateway.events(job.job_id)[-1]["seq"]
+        await board_bridge.refresh(store, principal, snapshot.topic_id, gateway)
+        assert await _projected_bodies(store, principal, snapshot.topic_id) == [queued]
+        assert await _link_cursor(store) == fenced_seq
+
+        # Replaying the same refresh neither duplicates the post nor moves on.
+        await board_bridge.refresh(store, principal, snapshot.topic_id, gateway)
+        assert await _projected_bodies(store, principal, snapshot.topic_id) == [queued]
+        assert await _link_cursor(store) == fenced_seq
+
+        # A later real transition has a higher seq: it still projects once.
+        moved = ops._transition(job, JobState.FAILED, "job_failed", "boom")
+        assert moved is not None
+        final_seq = gateway.events(job.job_id)[-1]["seq"]
+        assert final_seq > fenced_seq
+        await board_bridge.refresh(store, principal, snapshot.topic_id, gateway)
+        projected = await _projected_bodies(store, principal, snapshot.topic_id)
+        assert projected == [queued, f"Forge {job.job_id} | FAILED"]
+        assert await _link_cursor(store) == final_seq
+
+        # Exactly once: another refresh adds nothing.
+        await board_bridge.refresh(store, principal, snapshot.topic_id, gateway)
+        assert await _projected_bodies(store, principal, snapshot.topic_id) == projected
+    finally:
+        gateway.close()
+
+
+async def test_link_target_is_bound_to_the_gateway_paths(tmp_path) -> None:
+    """Characterization: target hashes the absolute db and repo paths.
+
+    Same paths (a restart) keep matching durable links; different paths do not.
+    Pinned so a future change to the digest is a deliberate decision: old links
+    must keep matching.
+    """
+    store, principal, snapshot = await _board_setup(tmp_path)
+    ops, _ = _ops(tmp_path, lambda *a, **k: _report())
+    gateway = ForgeGateway(tmp_path / "jobs.db", tmp_path, ops=ops)
+    job, _ = ops.submit_once(
+        request_key="trusted-1", fingerprint="a" * 64, title="t", task="x", repo=str(tmp_path)
+    )
+    queued = f"Forge {job.job_id} | QUEUED"
+    try:
+        await board_bridge.link(
+            store, principal, snapshot, gateway, {"job_id": job.job_id}, "trusted-1"
+        )
+        await board_bridge.refresh(store, principal, snapshot.topic_id, gateway)
+        assert await _projected_bodies(store, principal, snapshot.topic_id) == [queued]
+        linked_target = board_bridge.target(gateway)
+    finally:
+        gateway.close()
+
+    # Restart with the same absolute paths: same target, the link still
+    # matches, and the durable cursor keeps the post from replaying.
+    restarted_ops, _ = _ops(tmp_path, lambda *a, **k: _report())
+    restarted = ForgeGateway(tmp_path / "jobs.db", tmp_path, ops=restarted_ops)
+    try:
+        assert board_bridge.target(restarted) == linked_target
+        await board_bridge.refresh(store, principal, snapshot.topic_id, restarted)
+        assert await _projected_bodies(store, principal, snapshot.topic_id) == [queued]
+    finally:
+        restarted.close()
+
+    # Restart with different paths: a different target silently orphans the
+    # same link, so nothing new is projected.
+    moved = ForgeGateway(tmp_path / "moved.db", tmp_path / "moved-repo")
+    try:
+        assert board_bridge.target(moved) != linked_target
+        await board_bridge.refresh(store, principal, snapshot.topic_id, moved)
+        assert await _projected_bodies(store, principal, snapshot.topic_id) == [queued]
+    finally:
+        moved.close()
+
+
+async def test_link_to_an_unloadable_job_projects_no_post(tmp_path) -> None:
+    ops, _ = _ops(tmp_path, lambda *a, **k: _report())
+    gateway = ForgeGateway(tmp_path / "jobs.db", tmp_path, ops=ops)
+    store, principal, snapshot = await _board_setup(tmp_path)
+    job, _ = ops.submit_once(
+        request_key="trusted-1", fingerprint="a" * 64, title="t", task="x", repo=str(tmp_path)
+    )
+    try:
+        # A durable link outlives its job: the events remain but the job row is gone.
+        ops._conn.execute("DELETE FROM forge_jobs WHERE job_id = ?", (job.job_id,))
+        ops._conn.commit()
+        await board_bridge.link(
+            store, principal, snapshot, gateway, {"job_id": job.job_id}, "trusted-1"
+        )
+
+        await board_bridge.refresh(store, principal, snapshot.topic_id, gateway)
+        assert await _projected_bodies(store, principal, snapshot.topic_id) == []
+    finally:
+        gateway.close()

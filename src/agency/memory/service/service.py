@@ -22,8 +22,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
 
+import aiosqlite
 import structlog
 
+from agency.memory.service import ontology
 from agency.memory.service.lexical import build_fts_match
 from agency.memory.service.markdown import (
     MAX_SOURCES,
@@ -58,7 +60,6 @@ logger = structlog.get_logger(__name__)
 MAX_CITATIONS = 8
 MAX_SNIPPET_CHARS = 320
 MAX_RETRIEVED_CHARS = 8000
-MAX_CANDIDATES = 60
 MAX_QUERY_CHARS = 2000
 MAX_TITLE_CHARS = 500
 MAX_BODY_CHARS = 100_000
@@ -176,7 +177,7 @@ class MemoryService:
 
     @staticmethod
     def _identifiers(title: str, body_md: str) -> list[dict[str, str]]:
-        pairs = extract_identifiers(f"{title}\n{body_md}")
+        pairs = extract_identifiers(f"{title}\n{body_md}", document=True)
         return [
             {"normalized": normalized, "source_type": source_type, "raw_value": normalized}
             for source_type, normalized in pairs
@@ -318,6 +319,18 @@ class MemoryService:
             raise MemoryValidationError("invalid_kind")
         if scope_filter is not None and scope_filter not in VISIBILITIES:
             raise MemoryValidationError("invalid_scope_filter")
+        relation = ontology.RELATION_QUERY.fullmatch(query.strip())
+        if relation:
+            if cursor:
+                raise MemoryValidationError("invalid_cursor")
+            return await self.related(
+                principal,
+                relation[2],
+                inverse=relation[1] == "implemented_by",
+                limit=limit,
+                kind=kind,
+                scope_filter=scope_filter,
+            )
         bounded = max(1, min(int(limit), 100))
         fingerprint = _payload_hash(
             {
@@ -336,31 +349,40 @@ class MemoryService:
             where += " AND r.visibility = ?"
             params.append(scope_filter)
 
-        identifiers = extract_identifiers(query)
-        exact = await self._store.search_identifiers(
-            [normalized for _, normalized in identifiers], where, params, limit=MAX_CANDIDATES
-        )
+        where += " AND r.lifecycle='active'"
+        ids = [value for _, value in extract_identifiers(query)]
+        merged: list[dict[str, Any]] = []
+        lexical_offset = offset
+        if ids:
+            placeholders = ",".join("?" for _ in ids)
+            predicate = (
+                "EXISTS (SELECT 1 FROM memory_identifier i WHERE i.record_id=r.id "
+                f"AND i.revision=rv.revision AND i.normalized IN ({placeholders}))"
+            )
+            params.extend(ids)
+            exact_where = where + " AND " + predicate
+            count = await self._store.count_records(exact_where, params)
+            if not count:
+                return {"items": [], "next_cursor": None, "retrieval_status": "no_results"}
+            if offset < count:
+                merged = await self._store.query_records(
+                    exact_where, params, limit=bounded + 1, offset=offset
+                )
+            lexical_offset = max(0, offset - count)
+            where += " AND NOT " + predicate
         degraded = False
-        lexical: list[dict[str, Any]] = []
-        if identifiers and not exact:
-            match = ""
-        else:
-            match = build_fts_match(query)
-        if match:
+        match = build_fts_match(query)
+        if match and len(merged) <= bounded:
             try:
-                lexical = await self._store.search_fts(match, where, params, limit=MAX_CANDIDATES)
-            except Exception:  # noqa: BLE001 - lexical lane degrades, exact lane survives
+                merged.extend(
+                    await self._store.search_fts(
+                        match, where, params, limit=bounded + 1 - len(merged), offset=lexical_offset
+                    )
+                )
+            except Exception:  # noqa: BLE001 - retain exact results on index failure
                 degraded = True
                 logger.warning("memory_service.fts_degraded")
-        merged: list[dict[str, Any]] = []
-        seen: set[str] = set()
-        for row in (*exact, *lexical):
-            record_id = str(row["record_id"])
-            if record_id in seen or not scope.may(row):
-                continue
-            seen.add(record_id)
-            merged.append(row)
-        page = merged[offset : offset + bounded]
+        page = [row for row in merged[:bounded] if scope.may(row)]
         items: list[dict[str, Any]] = []
         citations = 0
         snippet_chars = 0
@@ -375,7 +397,7 @@ class MemoryService:
             items.append(item)
         next_cursor = (
             self._cursor(scope, "search", fingerprint, offset + bounded, await self._store.secret())
-            if offset + bounded < len(merged)
+            if len(merged) > bounded
             else None
         )
         status = "degraded" if degraded else ("no_results" if not items else "ok")
@@ -421,6 +443,107 @@ class MemoryService:
         )
         return {"items": items, "next_cursor": next_cursor, "count": len(items)}
 
+    async def link_decision(
+        self,
+        principal: MemoryPrincipal,
+        checkpoint_id: str,
+        checkpoint_revision: int,
+        decision_id: str,
+        decision_revision: int,
+    ) -> dict[str, Any]:
+        """Record an explicit review of two current revisions. Repeating the pair is idempotent."""
+        scope = self._authorize(principal, write=True)
+        eligible, params = ontology.eligible(scope)
+        async with self._store.transaction() as conn:
+            async with conn.execute(
+                "SELECT v.evidence_id"
+                + eligible
+                + "AND c.id=? AND c.current_revision=? AND d.id=? AND d.current_revision=?",
+                [*params, checkpoint_id, checkpoint_revision, decision_id, decision_revision],
+            ) as cursor:
+                evidence = await cursor.fetchone()
+            if evidence is None:
+                raise MemoryDeniedError("resource_not_found")
+            await conn.execute(
+                "INSERT INTO memory_relation "
+                "(workspace_id,subject,subject_revision,predicate,object_id,object_revision,actor,asserted_at) "
+                "VALUES (?,?,?,'implements',?,?,?,?) ON CONFLICT DO NOTHING",
+                (
+                    scope.workspace_id,
+                    checkpoint_id,
+                    checkpoint_revision,
+                    decision_id,
+                    decision_revision,
+                    scope.principal_id,
+                    _now_iso(),
+                ),
+            )
+        return {
+            "predicate": "implements",
+            "checkpoint_id": checkpoint_id,
+            "checkpoint_revision": checkpoint_revision,
+            "decision_id": decision_id,
+            "decision_revision": decision_revision,
+            "evidence_id": evidence[0],
+        }
+
+    async def related(
+        self,
+        principal: MemoryPrincipal,
+        record_id: str,
+        *,
+        inverse: bool = False,
+        limit: int = 5,
+        kind: str | None = None,
+        scope_filter: str | None = None,
+    ) -> dict[str, Any]:
+        """One hop from a checkpoint to decisions, or from a decision to its checkpoints."""
+        scope = MemoryScope.from_principal(principal)
+        eligible, params = ontology.eligible(scope, linked=True)
+        anchor, target = ("d", "c") if inverse else ("c", "d")
+        sql = (
+            f"SELECT {target}.id, {target}.current_revision, v.evidence_id, c.id, c.current_revision, d.id, d.current_revision "
+            + eligible
+            + f"AND {anchor}.id=? "
+        )
+        params.append(record_id)
+        if kind:
+            sql += f"AND {target}.kind=? "
+            params.append(kind)
+        if scope_filter:
+            sql += f"AND {target}.visibility=? "
+            params.append(scope_filter)
+        await self.initialize()
+        async with self._store.connection.execute(
+            sql + "ORDER BY e.asserted_at DESC, e.subject, e.object_id LIMIT ?",
+            [*params, max(1, min(limit, 5))],
+        ) as cursor:
+            rows = await cursor.fetchall()
+        items = []
+        for row in rows:
+            record = await self._store.get_current(row[0])
+            origin = await self._store.get_current(record_id)
+            if any(
+                not r or not scope.may(r) or r["lifecycle"] != "active" or r["revision"] != rev
+                for r, rev in ((record, row[1]), (origin, row[6] if inverse else row[4]))
+            ):
+                continue
+            item = await self._view(record, scope)
+            item["relation"] = {
+                "predicate": "implements",
+                "checkpoint_id": row[3],
+                "checkpoint_revision": row[4],
+                "decision_id": row[5],
+                "decision_revision": row[6],
+                "evidence_id": row[2],
+            }
+            items.append(item)
+        return {
+            "items": items,
+            "next_cursor": None,
+            "retrieval_status": "ok" if items else "no_results",
+        }
+
     async def agent_context(
         self, principal: MemoryPrincipal, query: str = "", limit: int = 8
     ) -> dict[str, Any]:
@@ -432,15 +555,35 @@ class MemoryService:
         if query:
             result = await self.search(principal, query, limit=limit)
         else:
-            listed = await self.list_records(principal, limit=limit)
+            where, params = scope.sql()
+            rows = await self._store.query_records(
+                where + " AND r.lifecycle='active'", params, limit=max(1, min(limit, 100))
+            )
             result = {
-                "items": listed["items"],
-                "next_cursor": None,
-                "retrieval_status": "ok" if listed["items"] else "no_results",
+                "items": [await self._view(row, scope) for row in rows if scope.may(row)],
+                "retrieval_status": "ok" if rows else "no_results",
             }
-        citations = sum(len(item["source_refs"]) for item in result["items"])
+        # A UTF-8 byte ceiling conservatively bounds byte-level tokenizers, including JSON fields.
+        items: list[dict[str, Any]] = []
+        citations = 0
+        for item in result["items"]:
+            item["source_refs"] = item["source_refs"][: MAX_CITATIONS - citations]
+            while len(json.dumps([*items, item], ensure_ascii=False).encode()) > 2000:
+                if len(item["snippet"]) > 64:
+                    item["snippet"] = item["snippet"][:-64]
+                elif len(item["source_refs"]) > 1:
+                    item["source_refs"].pop()
+                elif len(item["title"]) > 64:
+                    item["title"] = item["title"][:-64]
+                else:
+                    break
+            else:
+                citations += len(item["source_refs"])
+                items.append(item)
+                continue
+            break
         return {
-            "items": result["items"],
+            "items": items,
             "citation_count": citations,
             "token_budget": 2000,
             "status": result["retrieval_status"],
@@ -1334,8 +1477,23 @@ class MemoryService:
         content_hash = canonical_hash(title, body_md)
         async with self._publish_lock:
             existing = await self._store.get_current(record_id)
+            if existing and (
+                not scope.may(existing)
+                or existing["lifecycle"] != "active"
+                or existing.get("project_id") != scope.project_id
+            ):
+                return {"available": False, "reason": "resource_not_found"}
+
+            async def mark_verified(conn: aiosqlite.Connection) -> None:
+                await conn.execute(
+                    "INSERT OR REPLACE INTO memory_verified_checkpoint VALUES (?,?,?)",
+                    (record_id, revision_number, verified["evidence_ref"]),
+                )
+
             if existing and existing["content_hash"] == content_hash:
                 revision_number = int(existing["revision"])
+                async with self._store.transaction() as conn:
+                    await mark_verified(conn)
             else:
                 expected = int(existing["current_revision"]) if existing else 0
                 revision_number = expected + 1
@@ -1392,6 +1550,7 @@ class MemoryService:
                         "created_at": now,
                     },
                     expected,
+                    on_commit=mark_verified,
                 )
                 if not ok:
                     return {"available": False, "reason": "revision_conflict", **verified}

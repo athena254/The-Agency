@@ -70,6 +70,7 @@ from agency.llm.metered import MeteredDenied, MeteredError, MeteredModel
 from agency.memory.factory import build_memory_backend
 from agency.memory.service.embedder import default_embedder
 from agency.memory.service.scope import PrincipalMemoryScope, PrincipalScope
+from agency.telegram.budget_store import BudgetUnavailable
 from agency.tools.builtin.calculator import CalculatorTool
 from agency.tools.builtin.memory import MemoryQueryTool, MemoryWriteTool
 from agency.tools.builtin.utc_time import UtcTimeTool
@@ -522,6 +523,31 @@ class OwnerPilotService:
     async def start(self) -> None:
         await self._retain(self._start())
 
+    async def _abandon_stranded_quota(self) -> int:
+        """Terminalize quota rows stranded by a previous process, exactly once.
+
+        Runs at startup right after recovery: every interrupted turn is
+        UNCERTAIN now and this process owns no lease, so a RESERVED/RUNNING
+        row in the owner namespace can never execute again. The backend marks
+        rows FAILED (never deletes them), so quota and attempt accounting are
+        unchanged, a restart replay is a no-op, and a crash mid-reconcile
+        simply retries on the next startup.
+        """
+        budget = self._budget
+        if budget._closed:
+            raise PilotError("disabled")
+        if budget._owned:
+            raise PilotError("conflict")
+        try:
+            # The lease adapter exposes no quota-backend handle; startup
+            # reconciliation is the one place that needs the raw ledger.
+            count = await budget._backend.abandon_stranded(budget._namespace)
+        except (BudgetUnavailable, OSError, ValueError, TypeError):
+            raise PilotError("store", uncertain=True) from None
+        if type(count) is not int or count < 0:
+            raise PilotError("store", uncertain=True)
+        return count
+
     async def _start(self) -> None:
         async with self._gate:
             if self._closed or self._stopping:
@@ -539,6 +565,7 @@ class OwnerPilotService:
                 await self._audit.has_pending_calls()
                 phase = "store"
                 await self._store.recover_interrupted()
+                await self._abandon_stranded_quota()
             except (Exception, asyncio.CancelledError) as exc:
                 try:
                     await self._close_owned()

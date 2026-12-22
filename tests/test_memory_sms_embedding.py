@@ -31,40 +31,40 @@ async def _store_items(store: MemoryStore, *contents: str) -> None:
 
 
 async def test_search_vectors_ranks_by_cosine_similarity() -> None:
-    store = MemoryStore(":memory:", embedder=_StubEmbedder())
-    await _store_items(store, "alpha", "beta", "gamma")
-    results = await store.search_vectors([1.0, 0.0], limit=3)
-    assert [item.content for item in results] == ["alpha", "gamma", "beta"]
+    async with MemoryStore(":memory:", embedder=_StubEmbedder()) as store:
+        await _store_items(store, "alpha", "beta", "gamma")
+        results = await store.search_vectors([1.0, 0.0], limit=3)
+        assert [item.content for item in results] == ["alpha", "gamma", "beta"]
 
 
 async def test_search_vectors_scopes_by_agent_id() -> None:
-    store = MemoryStore(":memory:", embedder=_StubEmbedder())
-    await store.store(MemoryItem(agent_id="alice", content="alpha"))
-    await store.store(MemoryItem(agent_id="bob", content="beta"))
-    results = await store.search_vectors([1.0, 0.0], agent_id="alice", limit=10)
-    assert [item.agent_id for item in results] == ["alice"]
+    async with MemoryStore(":memory:", embedder=_StubEmbedder()) as store:
+        await store.store(MemoryItem(agent_id="alice", content="alpha"))
+        await store.store(MemoryItem(agent_id="bob", content="beta"))
+        results = await store.search_vectors([1.0, 0.0], agent_id="alice", limit=10)
+        assert [item.agent_id for item in results] == ["alice"]
 
 
 async def test_search_vectors_without_embeddings_is_empty() -> None:
-    store = MemoryStore(":memory:")
-    await _store_items(store, "alpha")
-    assert await store.search_vectors([1.0, 0.0]) == []
+    async with MemoryStore(":memory:") as store:
+        await _store_items(store, "alpha")
+        assert await store.search_vectors([1.0, 0.0]) == []
 
 
 async def test_semantic_search_prefers_embeddings_when_available() -> None:
     stub = _StubEmbedder()
-    store = MemoryStore(":memory:", embedder=stub)
-    await _store_items(store, "alpha", "beta")
-    results = await RetrievalEngine(store).semantic_search("alpha")
-    assert results[:1] and results[0].content == "alpha"
-    assert stub.calls > 0
+    async with MemoryStore(":memory:", embedder=stub) as store:
+        await _store_items(store, "alpha", "beta")
+        results = await RetrievalEngine(store).semantic_search("alpha")
+        assert results[:1] and results[0].content == "alpha"
+        assert stub.calls > 0
 
 
 async def test_semantic_search_falls_back_to_fts_without_embedder() -> None:
-    store = MemoryStore(":memory:")
-    await _store_items(store, "alpha", "beta")
-    results = await RetrievalEngine(store).semantic_search("alpha")
-    assert any(item.content == "alpha" for item in results)
+    async with MemoryStore(":memory:") as store:
+        await _store_items(store, "alpha", "beta")
+        results = await RetrievalEngine(store).semantic_search("alpha")
+        assert any(item.content == "alpha" for item in results)
 
 
 def test_default_embedder_present_only_when_package_installed() -> None:

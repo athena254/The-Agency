@@ -778,6 +778,21 @@ def memory_status() -> None:
         raise typer.Exit(1)
 
 
+@memory_app.command("backfill-jina")
+def memory_backfill_jina(batch_size: int = typer.Option(16, "--batch-size", min=1, max=32)) -> None:
+    """Send active adapter notes missing Jina vectors to Jina and save the results."""
+    import asyncio
+
+    from dotenv import load_dotenv
+
+    from agency.config.settings import resolve_env_file
+    from agency.memory.maintenance import backfill_jina
+
+    load_dotenv(resolve_env_file(), override=False, encoding="utf-8-sig")
+    updated = asyncio.run(backfill_jina(batch_size=batch_size))
+    typer.echo(json.dumps({"updated": updated}))
+
+
 @memory_app.command("search")
 def memory_search(
     query: str = typer.Argument(..., help="Free-text query."),

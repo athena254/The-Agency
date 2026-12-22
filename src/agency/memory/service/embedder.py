@@ -1,19 +1,15 @@
-"""Embedding support for Agency Memory Service memory using the Lattice free embedding model.
-
-The free embedding model is ``sentence-transformers/all-MiniLM-L6-v2`` — the
-Lattice default (``lattice/models.py:283``, ``config/lattice.yaml:16``;
-overridable via ``LATTICE_VECTOR_MODEL``). ``sentence-transformers`` is an
-optional dependency: :func:`default_embedder` returns ``None`` when it is not
-installed, and callers (``MemoryStore``, ``RetrievalEngine``) fall back to FTS.
-"""
+"""AMS embeddings. Remote Jina requests require explicit provider selection."""
 
 from __future__ import annotations
 
 import asyncio
+import math
 import os
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import httpx
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -54,8 +50,86 @@ class SentenceTransformerEmbedder:
         return await asyncio.to_thread(self._embed, text)
 
 
-def default_embedder() -> SentenceTransformerEmbedder | None:
-    """Return the Agency Memory Service embedder, or ``None`` when ``sentence-transformers`` is missing."""
+class JinaEmbedder:
+    """Text-only AMS adapter for Jina's normalized retrieval vectors."""
+
+    model = "jina-embeddings-v5-omni-small"
+
+    def __init__(self, key: str) -> None:
+        if not key.strip():
+            raise ValueError("JINA_API_KEY is required")
+        self._key = key.strip()
+
+    async def __call__(self, text: str) -> list[float]:
+        return (await self.passages([text]))[0]
+
+    async def query(self, text: str) -> list[float]:
+        return (await self._embed([text], "retrieval.query"))[0]
+
+    async def passages(self, texts: list[str]) -> list[list[float]]:
+        return await self._embed(texts, "retrieval.passage")
+
+    async def _embed(self, texts: list[str], task: str) -> list[list[float]]:
+        from agency.peers.redaction import redact_text
+
+        if not texts or any(not text.strip() for text in texts):
+            raise ValueError("Empty embedding input")
+        inputs = []
+        for text in texts:
+            clean = re.sub(r"\bjina_[A-Za-z0-9_-]{20,}", "[REDACTED]", redact_text(text))
+            for key, value in os.environ.items():
+                if len(value) >= 12 and key.endswith(
+                    ("_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_TOKENS")
+                ):
+                    clean = clean.replace(value, "[REDACTED]")
+            inputs.append({"text": clean})
+        async with httpx.AsyncClient(
+            timeout=30 if len(texts) > 1 else 10, follow_redirects=False
+        ) as client:
+            response = await client.post(
+                "https://api.jina.ai/v1/embeddings",
+                headers={"Authorization": f"Bearer {self._key}"},
+                json={
+                    "model": self.model,
+                    "task": task,
+                    "normalized": True,
+                    "input": inputs,
+                },
+            )
+        if response.status_code != 200:
+            raise RuntimeError(f"Jina embedding request failed ({response.status_code})")
+        try:
+            data = response.json()["data"]
+            if not isinstance(data, list) or len(data) != len(texts):
+                raise ValueError
+            if len(data) > 1:
+                data = sorted(data, key=lambda row: row["index"])
+            result: list[list[float]] = []
+            for index, row in enumerate(data):
+                vector = row["embedding"]
+                if (
+                    row.get("index", 0) != index
+                    or not isinstance(vector, list)
+                    or len(vector) != 1024
+                    or not all(type(x) in (int, float) and math.isfinite(x) for x in vector)
+                    or not math.isclose(math.hypot(*vector), 1.0, abs_tol=0.02)
+                ):
+                    raise ValueError
+                result.append([float(x) for x in vector])
+            return result
+        except (KeyError, IndexError, ValueError, TypeError, OverflowError):
+            pass
+        raise ValueError("Invalid Jina embedding response")
+
+
+def default_embedder() -> SentenceTransformerEmbedder | JinaEmbedder | None:
+    """Remote embeddings are opt-in. Missing dependencies leave lexical recall available."""
+    if os.getenv("AGENCY_MEMORY_EMBEDDER", "").strip().lower() == "jina":
+        key = os.getenv("JINA_API_KEY", "").strip()
+        if not key:
+            logger.warning("memory.jina_key_missing")
+            return None
+        return JinaEmbedder(key)
 
     try:
         import sentence_transformers  # noqa: F401  # type: ignore[import-not-found]

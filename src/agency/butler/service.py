@@ -1037,6 +1037,7 @@ class ButlerService:
         beta_principal: BetaPrincipal | None = None,
         commands_enabled: bool = False,
         channel_scope: ChannelTurnScope | None = None,
+        board_turn: Any = None,
     ) -> ButlerTurn:
         """Validate and execute one turn; return typed, honest metadata.
 
@@ -1078,6 +1079,15 @@ class ButlerService:
 
         merged: dict[str, Any] = {**context, "sender": sender}
         merged.pop("beta_principal", None)  # Context is data, never an identity channel.
+        for field in (
+            "board",
+            "board_context",
+            "board_scope",
+            "work_scope",
+            "board_evidence",
+            "board_turn",
+        ):
+            merged.pop(field, None)
         merged.pop("memory_context", None)  # Recalled memory is never caller-supplied.
         # LE-18: the prior-turn domain is stamped server-side from thread
         # history below; caller-supplied copies are never trusted.
@@ -1272,6 +1282,14 @@ class ButlerService:
                 memory_context = ""
         else:
             memory_context = ""
+        if board_turn is not None:
+            from agency.butler.board_context import ChannelBoardTurn
+
+            if type(board_turn) is not ChannelBoardTurn or board_turn.scope.thread_id != thread_id:
+                raise ValueError("Unverified board scope")
+            evidence = await board_turn.context(text, max(0, turn_deadline - time.monotonic()))
+            if evidence:
+                memory_context = "\n".join(filter(None, [memory_context, evidence]))
         if memory_context:
             merged["memory_context"] = memory_context
 
@@ -1594,6 +1612,22 @@ class ButlerService:
             raise PilotError("not_found") from None
         return await executor.execute(request, grant=grant, model=model, hooks=hooks)
 
+    @staticmethod
+    async def handle_workspace_message(binding, reader, model):
+        """Only the scoped dispatcher supplies a metered model and verified reader."""
+        from agency.work_coordinator import classify_request
+
+        scope = binding.scope()
+        purpose = "how_to" if binding.message.lower().startswith("how ") else "status"
+        evidence = await reader.context(scope, binding.message, purpose=purpose)
+        if classify_request(binding.message) == "retrieval" and (
+            not evidence or evidence == "Board status unavailable."
+        ):
+            return "Board status unavailable."
+        answer = await model(binding.message, evidence)
+        reader.authorize(scope)
+        return answer
+
     async def handle_owner_message(
         self,
         message: str,
@@ -1623,12 +1657,20 @@ class ButlerService:
             )
         except KeyError:
             raise PilotError("not_found") from None
+        memory = json.dumps(context.render(), ensure_ascii=False)
+        if getattr(self, "board_enabled", False):
+            from agency.butler.board_context import owner_context
+
+            evidence = await owner_context(grant.budget._store._db_path, owner, thread_id)
+            grant.__post_init__()
+            if evidence:
+                memory += "\n" + evidence
         result = await self._orchestrator.execute_owner_request(
             message,
             grant=grant,
             model=model,
             registry=registry,
-            memory_context=json.dumps(context.render(), ensure_ascii=False),
+            memory_context=memory,
         )
         if result.task_id != row.task_id or result.status is not ExecutionStatus.COMPLETED:
             raise PilotError("conflict")
@@ -2408,6 +2450,10 @@ class ButlerService:
         process, or one already finished, returns False: its outcome is
         observed, never claimed.
         """
+        cancel = getattr(self._orchestrator, "cancel_task", None)
+        if callable(cancel):
+            return bool(await cancel(task_id))
+        # Compatibility with injected channel adapters lacking the public API.
         dispatcher = getattr(self._orchestrator, "_dispatcher", None)
         in_flight = getattr(dispatcher, "_in_flight", None)
         running = in_flight.get(task_id) if isinstance(in_flight, dict) else None

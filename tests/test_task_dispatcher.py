@@ -365,3 +365,187 @@ async def test_dispatcher_passes_claimed_task_and_zombie_snapshot_is_fenced(tmp_
         assert final.output == {"summary": "live"}
     finally:
         await reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_waiters_share_local_completion() -> None:
+    manager = TaskManager()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_execute(task: Task) -> None:
+        started.set()
+        await release.wait()
+
+    dispatcher = TaskDispatcher(manager, slow_execute, max_concurrency=1, poll_interval=0.01)
+    dispatcher.start()
+    try:
+        task = await manager.create_task(title="slow", created_by="u")
+        w1 = asyncio.create_task(dispatcher.wait(task.task_id, timeout=10))
+        w2 = asyncio.create_task(dispatcher.wait(task.task_id, timeout=10))
+        await started.wait()
+        release.set()
+        r1, r2 = await asyncio.gather(w1, w2)
+        assert r1.task_id == task.task_id
+        assert r2.task_id == task.task_id
+        # Local execute_fn left status RUNNING; both waiters observe it.
+        assert r1.status is TaskStatus.RUNNING
+        assert r2.status is TaskStatus.RUNNING
+    finally:
+        await dispatcher.stop()
+
+
+@pytest.mark.asyncio
+async def test_wait_timeout_then_later_waiter_succeeds() -> None:
+    manager = TaskManager()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_execute(task: Task) -> None:
+        started.set()
+        await release.wait()
+
+    dispatcher = TaskDispatcher(manager, slow_execute, max_concurrency=1, poll_interval=0.01)
+    dispatcher.start()
+    try:
+        task = await manager.create_task(title="slow", created_by="u")
+        with pytest.raises(TimeoutError):
+            await dispatcher.wait(task.task_id, timeout=0.05)
+        await started.wait()
+        # After timeout, a new waiter must still observe local completion.
+        waiter = asyncio.create_task(dispatcher.wait(task.task_id, timeout=10))
+        release.set()
+        final = await waiter
+        assert final.task_id == task.task_id
+        assert final.status is TaskStatus.RUNNING
+    finally:
+        await dispatcher.stop()
+
+
+@pytest.mark.asyncio
+async def test_wait_cancellation_then_later_waiter_succeeds() -> None:
+    manager = TaskManager()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_execute(task: Task) -> None:
+        started.set()
+        await release.wait()
+
+    dispatcher = TaskDispatcher(manager, slow_execute, max_concurrency=1, poll_interval=0.01)
+    dispatcher.start()
+    try:
+        task = await manager.create_task(title="slow", created_by="u")
+        cancelled_waiter = asyncio.create_task(dispatcher.wait(task.task_id, timeout=10))
+        await started.wait()
+        cancelled_waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled_waiter
+        # Cancellation must not poison the shared completion event.
+        waiter = asyncio.create_task(dispatcher.wait(task.task_id, timeout=10))
+        release.set()
+        final = await waiter
+        assert final.task_id == task.task_id
+        assert final.status is TaskStatus.RUNNING
+    finally:
+        await dispatcher.stop()
+
+
+@pytest.mark.asyncio
+async def test_remote_completion_resolves_concurrent_waiters(tmp_path) -> None:
+    from agency.kernel.task_store import TaskStore
+
+    db = str(tmp_path / "tasks.db")
+    store_a = TaskStore(db, owner_id="proc-a")
+    await store_a.initialize()
+    manager_a = TaskManager(store_a)
+    store_b = TaskStore(db, owner_id="proc-b")
+    await store_b.initialize()
+    manager_b = TaskManager(store_b)
+
+    async def complete(task: Task) -> None:
+        await manager_a.update_status(
+            task.task_id,
+            TaskStatus.COMPLETED,
+            output={"summary": "done elsewhere"},
+            expected_lease_owner=task.lease_owner,
+            expected_lease_gen=task.lease_gen,
+        )
+
+    async def noop(task: Task) -> None:
+        return None
+
+    task = await manager_a.create_task(title="cross", created_by="u")
+    waiter_dispatcher = TaskDispatcher(manager_b, noop, wait_poll_interval=0.05)
+    w1 = asyncio.create_task(waiter_dispatcher.wait(task.task_id, timeout=15))
+    w2 = asyncio.create_task(waiter_dispatcher.wait(task.task_id, timeout=15))
+    await asyncio.sleep(0.05)
+    runner = TaskDispatcher(manager_a, complete, poll_interval=0.01)
+    runner.start()
+    try:
+        r1, r2 = await asyncio.gather(w1, w2)
+        assert r1.status is TaskStatus.COMPLETED
+        assert r2.status is TaskStatus.COMPLETED
+        assert r1.output == {"summary": "done elsewhere"}
+        assert r2.output == {"summary": "done elsewhere"}
+    finally:
+        await runner.stop()
+        await store_a.close()
+        await store_b.close()
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_continues_during_drain(tmp_path) -> None:
+    import sqlite3
+    from datetime import datetime
+
+    from agency.kernel.task_store import TaskStore
+
+    db = str(tmp_path / "tasks.db")
+    store = TaskStore(db, owner_id="proc-a", lease_seconds=60)
+    await store.initialize()
+    manager = TaskManager(store)
+    release = asyncio.Event()
+    started = asyncio.Event()
+
+    async def blocking(task: Task) -> None:
+        started.set()
+        await release.wait()
+
+    dispatcher = TaskDispatcher(manager, blocking, poll_interval=0.01, heartbeat_interval=0.05)
+    task = await manager.create_task(title="t", created_by="u")
+    dispatcher.start()
+    await asyncio.wait_for(started.wait(), timeout=10)
+
+    def read_lease() -> datetime:
+        conn = sqlite3.connect(db)
+        try:
+            row = conn.execute(
+                "SELECT lease_expires_at FROM tasks WHERE task_id = ?",
+                (task.task_id,),
+            ).fetchone()
+        finally:
+            conn.close()
+        assert row is not None and row[0] is not None
+        return datetime.fromisoformat(row[0])
+
+    stop_task = asyncio.create_task(dispatcher.stop(drain_timeout=10))
+    await asyncio.sleep(0.15)
+    during_drain_1 = read_lease()
+    await asyncio.sleep(0.15)
+    during_drain_2 = read_lease()
+    release.set()
+    await stop_task
+    # Heartbeat must keep renewing leases while stop() is draining in-flight work.
+    await store.close()
+    assert during_drain_2 > during_drain_1
+
+
+@pytest.mark.asyncio
+async def test_abandoned_waits_release_events_immediately():
+    dispatcher = TaskDispatcher(TaskManager(), ConcurrencyProbe())
+    for index in range(100):
+        with pytest.raises(TimeoutError):
+            await dispatcher.wait(str(index), timeout=0)
+    assert not dispatcher._done_events
+    assert not dispatcher._waiters

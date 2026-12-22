@@ -302,3 +302,25 @@ async def test_owner_guard_and_bounded_input(api):
     )
     assert oversized.status_code == 413
     assert c["requests"] == []
+
+
+async def test_checkpoint_relation_api(api):
+    from agency.memory.service.models import MemoryPrincipal
+    from tests.test_memory_service_core import forge_record
+
+    client, _, app, _ = api
+    did = (await _propose(client)).json()["record_id"]
+    url = "/api/pilot/memory/records/"
+    await client.post(
+        url + did + "/approve", json={"request_id": "approve-decision", "expected_revision": 1}
+    )
+    view = (await client.get(url + did)).json()
+    p = MemoryPrincipal("owner", "owner", view["workspace_id"], roles=frozenset({"owner"}))
+    cp = await app.state.memory_service.checkpoint(p, "job_forge_42", forge_record())
+    path = url + cp["record_id"] + "/implements"
+    body = {"checkpoint_revision": 1, "decision_id": did, "decision_revision": 2}
+    assert (await client.post(path, json={**body, "decision_revision": 1})).status_code == 404
+    response = await client.post(path, json=body)
+    assert response.status_code == 200, response.text
+    result = await client.post("/api/pilot/memory/search", json={"query": "implemented_by " + did})
+    assert result.json()["items"][0]["relation"] == response.json()

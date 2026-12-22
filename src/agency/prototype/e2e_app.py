@@ -75,6 +75,7 @@ from agency.prototype.pilot import _boundary
 from agency.skills.executor import OperationRegistry
 from agency.skills.registry import SkillSpec, SkillStatus
 from agency.telegram.budget_store import BetaBudgetStore
+from agency.work_dispatch import Executor, WorkspaceDispatcher
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -510,11 +511,13 @@ def create_e2e_app() -> FastAPI:
     app.state.agent_intake_db = directory / "agent_intake.db"
     app.include_router(ide_router)
 
-    # Test-only human workspace fixture (in-memory store, same as production):
+    # Test-only human workspace fixture (file-backed, same as production):
     # two workspaces so the selector renders, an Administrator + a Viewer in
     # workspace A, a not-yet-member operator account for the add-member
-    # journey, seeded resources (task + forge job) and one share record.
-    ws_store = workspaces_api.WorkspaceStore()
+    # journey, seeded resources (task + forge job) and one share record. The
+    # durable path is required by the human work/board routes, which resolve
+    # their board database from the workspace store's db_path.
+    ws_store = workspaces_api.WorkspaceStore(directory / "workspaces.db")
     app.state[workspaces_api.STORE_ATTR] = ws_store
     # Keep the owner-reviewed intake store inside this run's disposable data
     # directory: agent connections created through the Settings UI must never
@@ -569,6 +572,18 @@ def create_e2e_app() -> FastAPI:
             created_at=workspaces_api.now_iso(),
         )
     app.state.e2e_workspace_store = ws_store
+
+    # Test-only human work queue: the workspace board admits work through the
+    # real dispatcher contract, and nothing drains this queue in the fixture,
+    # so admission stays deterministic and no model call happens. A fixed
+    # local executor is enough for the admission row the board checks.
+    async def _e2e_worker_model(_system: str, _prompt: str) -> str:
+        return "e2e worker"
+
+    app.state.human_work_queue = WorkspaceDispatcher(
+        ws_store,
+        lambda _binding: Executor("e2e-worker", _e2e_worker_model, "echo", 0.0),
+    )
 
     @app.post("/api/e2e/seed-workspace-channel")
     async def seed_workspace_channel(request: Request) -> JSONResponse:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from agency.admission.models import PilotError
+from agency.prototype.board_store import connect_sqlite
 from agency.prototype.workspaces_api import (
     COOKIE_NAME,
     HumanPrincipal,
@@ -222,3 +224,116 @@ async def test_router_member_and_share_mutations_persist_across_restart(tmp_path
         assert any(s.reason == "route share" for s in reopened.shares.values())
     finally:
         reopened.close()
+
+
+def _seeded_single_workspace(path: Path) -> WorkspaceStore:
+    store = WorkspaceStore(path)
+    store.add_human("alice", "alice-secret-value", "Alice")
+    store.add_human("bob", "bob-secret-value", "Bob")
+    store.add_workspace("ws-alpha", "Alpha", "alice")
+    store.add_member("ws-alpha", "alice", "Administrator")
+    store.add_member("ws-alpha", "bob", "Viewer")
+    return store
+
+
+def test_add_resource_crash_leaves_no_partial_disk_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash between the resource row and the sequence bump must roll both
+    back, leave memory untouched, and never burn a sequence number."""
+    db = tmp_path / "workspaces.db"
+    store = _seeded_single_workspace(db)
+    try:
+        seq_before = store._resource_seq
+        ids_before = set(store.resources)
+
+        def crash(*args, **kwargs):
+            raise RuntimeError("crash between resource and sequence writes")
+
+        monkeypatch.setattr(store, "_persist_meta", crash)
+        with pytest.raises(RuntimeError):
+            store.add_resource("ws-alpha", "task", "Doomed", owner_human_id="alice")
+
+        # Memory was not mutated and the sequence was not consumed.
+        assert store._resource_seq == seq_before
+        assert set(store.resources) == ids_before
+        # Disk has neither the resource row nor the bumped sequence.
+        with closing(connect_sqlite(db)) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM workspace_resources").fetchone()[0] == 0
+            row = conn.execute(
+                "SELECT value FROM workspace_meta WHERE key='resource_seq'"
+            ).fetchone()
+        assert int(row["value"]) == seq_before
+    finally:
+        store.close()
+
+    reopened = WorkspaceStore(db)
+    try:
+        assert reopened.resources == {}
+        created = reopened.add_resource("ws-alpha", "task", "Fine", owner_human_id="alice")
+        assert created.seq == 1
+        with closing(connect_sqlite(db)) as conn:
+            disk = {row["id"] for row in conn.execute("SELECT id FROM workspace_resources")}
+        assert disk == set(reopened.resources)
+    finally:
+        reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_create_share_crash_leaves_no_partial_disk_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash after the resource and sequence writes but before the share row
+    must roll all three back and leave memory identical to disk."""
+    db = tmp_path / "workspaces.db"
+    store = _seeded_single_workspace(db)
+    resource = store.add_resource(
+        "ws-alpha", "task", "Shared task", owner_human_id="alice", payload={"pilot_id": "task-9"}
+    )
+
+    app = FastAPI()
+    app.include_router(router)
+    app.add_exception_handler(PilotError, workspaces_error_handler)
+    app.state.workspaces_store = store
+
+    def crash(*args, **kwargs):
+        raise RuntimeError("crash between resource/meta and share writes")
+
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://127.0.0.1"
+        ) as client:
+            signin = await client.post(
+                "/api/workspaces/session",
+                json={"human_id": "alice", "secret": "alice-secret-value"},
+            )
+            assert signin.status_code == 200, signin.text
+            monkeypatch.setattr(store, "_persist_share", crash)
+            with pytest.raises(RuntimeError):
+                await client.post(
+                    "/api/workspaces/ws-alpha/shares",
+                    json={
+                        "resource": {"kind": "task", "id": resource.id},
+                        "visibility": "members",
+                        "shared_with": ["bob"],
+                        "reason": "doomed share",
+                    },
+                )
+
+        live = store.resources[resource.id]
+        assert live.visibility == "private"
+        assert live.shared_with == frozenset()
+        assert store.shares == {}
+        with closing(connect_sqlite(db)) as conn:
+            disk = conn.execute(
+                "SELECT visibility, shared_with_json FROM workspace_resources WHERE id=?",
+                (resource.id,),
+            ).fetchone()
+            shares = conn.execute("SELECT COUNT(*) FROM workspace_shares").fetchone()[0]
+            seq = conn.execute("SELECT value FROM workspace_meta WHERE key='share_seq'").fetchone()
+        assert disk["visibility"] == "private"
+        assert disk["shared_with_json"] == "[]"
+        assert shares == 0
+        assert int(seq["value"]) == 0
+    finally:
+        store.close()

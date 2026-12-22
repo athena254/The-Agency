@@ -17,8 +17,10 @@ from typing import Protocol, runtime_checkable
 
 import structlog
 
-from agency.memory.service.embedder import Embedder
+from agency.memory.service.embedder import Embedder, JinaEmbedder
 from agency.memory.service.interfaces import MemoryBackend
+from agency.memory.service.models import extract_identifiers
+from agency.memory.service.ontology import RELATION_QUERY
 from agency.memory.service.types import MemoryItem, utc_now
 
 logger = structlog.get_logger(__name__)
@@ -116,11 +118,19 @@ class RetrievalEngine:
     ) -> list[MemoryItem]:
         """Embedding-similarity search over Agency Memory Service memory, with an FTS fallback."""
         results: list[MemoryItem] = []
-        if isinstance(self._store, _VectorSearchBackend):
+        if (
+            isinstance(self._store, _VectorSearchBackend)
+            and not extract_identifiers(query)
+            and not RELATION_QUERY.fullmatch(query.strip())
+        ):
             embedder = self._embedder or self._store.embedder
             if embedder is not None:
                 try:
-                    query_vector = await embedder(query)
+                    query_vector = (
+                        await embedder.query(query)
+                        if isinstance(embedder, JinaEmbedder)
+                        else await embedder(query)
+                    )
                     results = await self._store.search_vectors(
                         query_vector, agent_id=agent_id, limit=limit
                     )
@@ -128,24 +138,25 @@ class RetrievalEngine:
                     logger.debug("retrieval.vector_search_unavailable", agent_id=agent_id)
                     results = []
 
-        # Fallback: scoped text search (Honcho-aware) when vectors are unavailable.
-        if not results:
-            results = await self._store.search_text(query, agent_id=agent_id, limit=limit)
+        # Include native records even when vectors are available for legacy notes.
+        lexical = await self._store.search_text(query, agent_id=agent_id, limit=limit)
+        seen = {item.id for item in results}
+        results.extend(item for item in lexical if item.id not in seen)
 
         # Phrase boost: items containing the full query phrase first.
         q_lower = query.strip().lower()
-        if q_lower and len(results) > 1:
+        if q_lower and len(results) > 1 and not extract_identifiers(query):
             phrase_hits = [r for r in results if q_lower in r.content.lower()]
             others = [r for r in results if q_lower not in r.content.lower()]
             results = phrase_hits + others
 
+        results = results[:limit]
         if results:
             now = utc_now()
             await self._store.touch_many([item.id for item in results], now)
             results = [item.model_copy(update={"accessed_at": now}) for item in results]
         logger.debug(
             "retrieval.semantic_search",
-            query=query,
             agent_id=agent_id,
             results=len(results),
         )
@@ -159,7 +170,12 @@ class RetrievalEngine:
         agent_id: str | None = None,
     ) -> list[MemoryItem]:
         """Lightweight tag/entity co-occurrence traversal."""
-        if not entity.strip():
+        if relationship in {"implements", "implemented_by"}:
+            request = f"{relationship} {entity.strip()}"
+            if agent_id is None or not RELATION_QUERY.fullmatch(request):
+                return []
+            return await self._store.search_text(request, agent_id=agent_id, limit=limit)
+        if relationship != "related" or not entity.strip():
             return []
         if agent_id is not None:
             candidates = await self._store.list_by_agent(agent_id, limit=1000)
@@ -197,6 +213,8 @@ class RetrievalEngine:
     ) -> list[MemoryItem]:
         """Combine semantic and graph results, de-duplicated and re-ranked."""
         semantic = await self.semantic_search(query, agent_id=agent_id, limit=limit)
+        if RELATION_QUERY.fullmatch(query.strip()) or extract_identifiers(query):
+            return semantic
         graph = await self.graph_search(
             query, relationship="related", limit=limit, agent_id=agent_id
         )
@@ -222,7 +240,6 @@ class RetrievalEngine:
                 await self._store.touch_many(graph_only, now)
         logger.debug(
             "hybrid_search",
-            query=query,
             agent_id=agent_id,
             semantic=len(semantic),
             graph=len(graph),

@@ -42,6 +42,7 @@ import { ObservabilityPage } from '../routes/Observability'
 import { SettingsPage } from '../routes/Settings'
 import { SkillsPage } from '../routes/Skills'
 import { TasksPage } from '../routes/Tasks'
+import { BoardPage } from '../routes/Board'
 import { ThreadsPage } from '../routes/Threads'
 
 export type SurfaceGroup = 'work' | 'build' | 'system'
@@ -131,6 +132,17 @@ export const SURFACES: readonly UiSurface[] = [
     description: 'System overview',
     availability: { state: 'available' },
     component: DashboardPage,
+  },
+  {
+    id: 'board',
+    label: 'Board',
+    path: '/board',
+    group: 'work',
+    icon: MessageSquareText,
+    description: 'Discuss findings and save reviewed answers.',
+    availability: { state: 'available' },
+    selection: [],
+    component: BoardPage,
   },
   {
     id: 'threads',

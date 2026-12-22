@@ -1203,3 +1203,43 @@ async def test_collaboration_turn_resolves_executor_before_submit(
     assert len(calls) >= 2
     assert submit_calls == []
     assert harness.state["prompts"] == []
+
+
+async def test_board_owner_routes(harness: Harness):
+    client = harness.client
+    harness.app.state.board_enabled = True
+    t = await new_thread(
+        client, "group", "Group", kind="group", participants=["research", "coding"]
+    )
+    path = "/api/pilot/board/topics"
+    res = await client.post(
+        path,
+        json={
+            "request_id": "open",
+            "thread_id": t,
+            "work_id": t,
+            "title": "Retry",
+            "body": "marker",
+        },
+    )
+    assert res.status_code == 200, res.text
+    topic = res.json()["topic_id"]
+    harness.state["script"] = [
+        final(json.dumps({"board_post": {"kind": "finding", "parent_seq": 1, "body": "checked"}}))
+    ]
+    res = await client.post(
+        f"/api/pilot/threads/{t}/runs",
+        json={
+            "request_id": "run",
+            "goal": "Review",
+            "initial_agent_ids": ["research"],
+            "topic_id": topic,
+        },
+    )
+    assert res.status_code == 202, res.text
+    await terminal_run(client, t, res.json()["id"])
+    detail = (await client.get(path + "/" + topic)).json()
+    assert len(detail["posts"]) == 2, detail
+    assert detail["posts"][1]["actor_kind"] == "butler"
+    assert detail["posts"][1]["requested_role"] == "research"
+    assert (await client.get(path + "?q=checked")).json()["topics"][0]["id"] == topic

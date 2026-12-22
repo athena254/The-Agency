@@ -1,0 +1,137 @@
+{
+  "generated_at": "2026-12-21T00:36:13.464151+00:00",
+  "mutating": true,
+  "bases": {
+    "api": "http://127.0.0.1:8000",
+    "butler": "http://127.0.0.1:8001",
+    "pilot": "http://127.0.0.1:47110",
+    "e2e": "http://127.0.0.1:8300"
+  },
+  "secrets": {
+    "pilot_token_loaded": true,
+    "api_token_loaded": true,
+    "api_token_role": "owner",
+    "e2e_token_source": "src/agency/prototype/e2e_app.py:OWNER_TOKEN",
+    "e2e_token_loaded": true
+  },
+  "inventory": {
+    "agents_toml_count": 303,
+    "agents_toml_domains_top": [
+      [
+        "engineering",
+        67
+      ],
+      [
+        "specialized",
+        60
+      ],
+      [
+        "marketing",
+        38
+      ],
+      [
+        "game-development",
+        22
+      ],
+      [
+        "gis",
+        14
+      ],
+      [
+        "security-operations",
+        13
+      ],
+      [
+        "design",
+        11
+      ],
+      [
+        "sales",
+        10
+      ],
+      [
+        "testing",
+        10
+      ],
+      [
+        "paid-media",
+        8
+      ],
+      [
+        "project-management",
+        8
+      ],
+      [
+        "academic",
+        7
+      ],
+      [
+        "product",
+        7
+      ],
+      [
+        "spatial-computing",
+        7
+      ],
+      [
+        "support",
+        7
+      ],
+      [
+        "finance",
+        6
+      ],
+      [
+        "healthcare",
+        4
+      ],
+      [
+        "research",
+        2
+      ],
+      [
+        "coding",
+        1
+      ],
+      [
+        "forge",
+        1
+      ]
+    ],
+    "prompts_builtin_md_count": 43,
+    "prompts_builtin_default_agents": 7
+  },
+  "counts": {
+    "SKIPPED": 1
+  },
+  "total": 1,
+  "wall_ms": 0,
+  "by_area": {
+    "Pilot calculator journey": {
+      "SKIPPED": 1
+    }
+  },
+  "slowest": [
+    {
+      "id": "LT-34",
+      "ms": 0,
+      "status": "SKIPPED"
+    }
+  ],
+  "results": [
+    {
+      "id": "LT-34",
+      "area": "Pilot calculator journey",
+      "safety": "LLM",
+      "title": "Pilot calculator task end-to-end (17+25=42)",
+      "target": "POST /api/pilot/calculator-tasks -> poll GET task -> GET verification",
+      "oracle": "202 admit, terminal COMPLETED response contains 42, verification receipt passed",
+      "status": "SKIPPED",
+      "ms": 0,
+      "slow_gt_2000ms": false,
+      "actual": "no thread from LT-33 (run with --mutating)",
+      "notes": "",
+      "failure_meaning": "Core pilot journey broken: admission, tool loop, or independent verification receipt."
+    }
+  ]
+}

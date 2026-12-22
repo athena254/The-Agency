@@ -86,6 +86,7 @@ from agency.prototype.owner_guard import guard_owner_bootstrap, guard_owner_requ
 from agency.prototype.pilot import pilot_error_response
 from agency.prototype.pilot import router as pilot_router
 from agency.prototype.planning_api import router as planning_router
+from agency.prototype.work_api import router as work_router
 from agency.prototype.workspaces_api import router as workspaces_router
 
 log = structlog.get_logger(__name__)
@@ -468,6 +469,8 @@ def _wire_butler_forge_gateway(application: FastAPI) -> None:
         else:
             forge = None
     service.attach_forge_gateway(gateway, forge)
+    if getattr(application.state, "board_enabled", False):
+        gateway.enable_board()
     application.state.butler_gateway = gateway
     application.state.butler_gateway_store = store
 
@@ -482,6 +485,21 @@ def _close_butler_gateway(application: FastAPI) -> None:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    import asyncio
+
+    pool = getattr(application.state, "human_work_queue", None)
+    task = asyncio.create_task(pool.serve()) if pool else None
+    try:
+        async with _service_lifespan(application):
+            yield
+    finally:
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+@asynccontextmanager
+async def _service_lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Start only the selected lifecycle; owner mode never starts legacy services."""
     if getattr(application.state, "pilot_configured", False):
         pilot = application.state.pilot
@@ -531,6 +549,7 @@ def create_app(
     forge_db: str | Path | None = None,
     forge_repo: str | Path | None = None,
     gateway_store: GatewayStore | None = None,
+    workspace_dispatcher: Any = None,
 ) -> FastAPI:
     """Build the local prototype FastAPI application.
 
@@ -599,6 +618,14 @@ def create_app(
     application.include_router(forge_router)
     application.include_router(forge_records_router)
     application.include_router(channels_router)
+    application.state.board_enabled = os.getenv("AGENCY_BOARD_ENABLED") == "1"
+    application.state.board_forge_enabled = os.getenv("AGENCY_BOARD_FORGE") == "1"
+    if pilot is not None and application.state.board_enabled:
+        pilot._butler.board_enabled = True
+    if workspace_dispatcher and application.state.board_enabled:
+        application.state.human_work_queue = workspace_dispatcher
+        application.state.workspaces_store = workspace_dispatcher.store
+    application.include_router(work_router)
 
     @application.exception_handler(PilotError)
     async def _pilot_error_handler(request: Request, exc: Exception) -> JSONResponse:

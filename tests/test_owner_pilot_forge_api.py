@@ -786,3 +786,175 @@ async def test_close_forge_joins_dispatch_within_bound(
         assert time.monotonic() - started_at < 3
     finally:
         fake_external_agent.release.set()
+
+
+async def test_bound_snapshot(forge_api):
+    client, _, app, _ = forge_api
+    app.state.board_enabled = True
+    app.state.board_forge_enabled = True
+    from tests.test_ui_spec_conversation_runs import new_thread
+
+    t = await new_thread(client, "g1", "Group", kind="group", participants=["research", "coding"])
+    path = "/api/pilot/board/topics"
+    r = await client.post(
+        path,
+        json={
+            "request_id": "top",
+            "thread_id": t,
+            "work_id": t,
+            "title": "Docs",
+            "body": "reviewed excerpt",
+        },
+    )
+    tid = r.json()["topic_id"]
+    body = {
+        **_DOCS_PAYLOAD,
+        "board_snapshot": {"topic_id": tid, "seq": 1, "excerpt": "reviewed excerpt"},
+    }
+    result = await client.post("/api/pilot/forge/jobs", json=body)
+    assert result.status_code == 202, result.text
+    job_id = result.json()["job"]["job_id"]
+    assert "reviewed excerpt" in app.state.forge_gateway.raw_job(job_id).task
+    assert (await client.post("/api/pilot/forge/jobs", json=body)).status_code == 200
+    body["board_snapshot"]["excerpt"] = "forged"
+    assert (await client.post("/api/pilot/forge/jobs", json=body)).status_code >= 400
+    first = (await client.get(path + "/" + tid)).json()
+    second = (await client.get(path + "/" + tid)).json()
+    assert first["posts"] == second["posts"]
+    assert first["posts"][-1]["actor_kind"] == "system"
+
+
+async def _forge_cursor(app: Any) -> int:
+    rows = await app.state.collaboration_store._write(
+        lambda c: c.execute("SELECT cursor FROM board_forge").fetchall()
+    )
+    assert len(rows) == 1
+    return int(rows[0][0])
+
+
+async def test_board_forge_replays_once_after_restart(forge_api):
+    client, _c, app, _tmp_path = forge_api
+    app.state.board_enabled = True
+    app.state.board_forge_enabled = True
+    from tests.test_ui_spec_conversation_runs import new_thread
+
+    t = await new_thread(client, "g1", "Group", kind="group", participants=["research", "coding"])
+    path = "/api/pilot/board/topics"
+    opened = await client.post(
+        path,
+        json={
+            "request_id": "top",
+            "thread_id": t,
+            "work_id": t,
+            "title": "Docs",
+            "body": "reviewed excerpt",
+        },
+    )
+    topic_id = opened.json()["topic_id"]
+    submitted = await client.post(
+        "/api/pilot/forge/jobs",
+        json={
+            **_DOCS_PAYLOAD,
+            "request_id": "restart-replay",
+            "board_snapshot": {"topic_id": topic_id, "seq": 1, "excerpt": "reviewed excerpt"},
+        },
+    )
+    assert submitted.status_code == 202, submitted.text
+    job_id = submitted.json()["job"]["job_id"]
+    started = await client.post("/api/pilot/forge/dispatch", json={})
+    assert started.status_code == 202, started.text
+    await _wait_dispatch(client)
+
+    first = (await client.get(f"{path}/{topic_id}")).json()
+    forge_posts = [
+        post for post in first["posts"] if str(post.get("source") or "").startswith("forge:")
+    ]
+    assert forge_posts
+    assert all(
+        post["actor_kind"] == "system" and post["actor_id"] == "forge" for post in forge_posts
+    )
+    assert all(post["body"].startswith(f"Forge {job_id} | ") for post in forge_posts)
+    last_seq = app.state.forge_gateway.events(job_id)[-1]["seq"]
+    cursor = await _forge_cursor(app)
+    assert cursor == last_seq
+
+    # Restart both durable readers against the same database files.
+    gateway_before = app.state.forge_gateway
+    store_before = app.state.collaboration_store
+    forge_api_module.close_forge(app)
+    app.state.forge_gateway = None
+    app.state.collaboration_store = None
+
+    second = (await client.get(f"{path}/{topic_id}")).json()
+    assert app.state.forge_gateway is not gateway_before
+    assert app.state.collaboration_store is not store_before
+    assert second["posts"] == first["posts"]
+    assert await _forge_cursor(app) == cursor
+
+
+async def test_job_view_omits_private_job_internals(forge_api):
+    client, _c, _app, _tmp_path = forge_api
+    created = await client.post("/api/pilot/forge/jobs", json=_PAYLOAD)
+    assert created.status_code == 202, created.text
+    job_id = created.json()["job"]["job_id"]
+
+    fetched = await client.get(f"/api/pilot/forge/jobs/{job_id}")
+    assert fetched.status_code == 200, fetched.text
+    view = fetched.json()["job"]
+    for key in (
+        "task",
+        "verify_command",
+        "holdout_scenarios",
+        "risky_gold_file",
+        "risky_results_file",
+        "trace",
+        "repo",
+        "failure_detail",
+        "changed_paths",
+    ):
+        assert key not in view, key
+    assert _PAYLOAD["task"] not in fetched.text
+    assert view["job_id"] == job_id
+    assert view["state"] == "QUEUED"
+    assert view["title"] == _PAYLOAD["title"]
+
+
+async def test_status_recent_rows_use_the_job_allowlist(forge_api):
+    client, _c, _app, _tmp_path = forge_api
+    created = await client.post("/api/pilot/forge/jobs", json=_PAYLOAD)
+    assert created.status_code == 202, created.text
+    job_id = created.json()["job"]["job_id"]
+
+    status = await client.get("/api/pilot/forge/status")
+    assert status.status_code == 200, status.text
+    rows = status.json()["status"]["recent"]
+    assert [row["job_id"] for row in rows] == [job_id]
+    row = rows[0]
+    for key in (
+        "task",
+        "verify_command",
+        "verify_endpoints",
+        "holdout_scenarios",
+        "risky_gold_file",
+        "risky_results_file",
+        "repo",
+        "failure_detail",
+        "changed_paths",
+        "trace",
+    ):
+        assert key not in row, key
+    # The dashboard still gets the identifying fields it renders.
+    for key in (
+        "job_id",
+        "title",
+        "state",
+        "attempts",
+        "gate",
+        "report_id",
+        "created_at",
+        "updated_at",
+    ):
+        assert key in row, key
+    assert row["title"] == _PAYLOAD["title"]
+    assert row["state"] == "QUEUED"
+    assert _PAYLOAD["task"] not in status.text

@@ -51,6 +51,9 @@ class SpendingLedger:
 
     No persistent handle/thread; every operation commits before returning. Existing
     settings are immutable: changes refuse startup rather than reset/reprice usage.
+    Unresolved reservations never expire and there is no reconciliation command:
+    they stay reserved (and count against the ceiling) until an operator inspects
+    the store, so unknown provider effects are never silently refunded.
     """
 
     def __init__(self, path: str | Path, config: SpendingConfig, *, identity: str) -> None:
@@ -102,6 +105,16 @@ class SpendingLedger:
                 with closing(sqlite3.connect(self._path, timeout=5)) as db, db:
                     db.execute("PRAGMA synchronous=FULL")
                     db.execute("BEGIN IMMEDIATE")
+                    existing = db.execute(
+                        "SELECT reserved, input_bound, output_bound FROM calls WHERE id=?",
+                        (call_id,),
+                    ).fetchone()
+                    if existing is not None:
+                        # Replays after a lost acknowledgement are idempotent; a
+                        # changed payload for the same id is an explicit conflict.
+                        if existing != (format(amount, "f"), input_bytes, max_tokens):
+                            raise SpendingError("Spending reservation conflict")
+                        return
                     total = sum(
                         (
                             Decimal(row[0])

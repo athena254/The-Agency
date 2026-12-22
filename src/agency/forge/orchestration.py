@@ -646,9 +646,11 @@ class BlacksmithOps:
         now = datetime.now(UTC)
         for (document,) in rows:
             job = ForgeJob.model_validate_json(document)
-            age = heartbeat_age_s(job.heartbeat_at, now=now)
-            if age is not None and age <= self._lease_ttl_s:
-                continue
+            self._retire_stale(job, now)
+
+    def _retire_stale(self, job: ForgeJob, now: datetime) -> None:
+        age = heartbeat_age_s(job.heartbeat_at, now=now)
+        if age is None or age > self._lease_ttl_s:
             self._transition(
                 job,
                 JobState.UNCERTAIN,
@@ -1438,6 +1440,9 @@ class BlacksmithOps:
             raise ValueError("dependent jobs require the queue scheduler")
         if job.state is JobState.QUEUED:
             self._dispatch_job(job)
+        elif job.state is JobState.DISPATCHED:
+            # The linked worker may have died since this controller opened.
+            self._retire_stale(job, datetime.now(UTC))
         # Another consumer may have won the claim or advanced the lease.
         return self.get(job_id)
 
@@ -2153,13 +2158,18 @@ class BlacksmithOps:
         with self._transaction() as conn:
             # lease_owner lives in the document, so verify it under the same
             # write lock before the guarded UPDATE rather than in a column.
-            if expected_owner is not None:
+            if expected_owner is not None or retire_lease:
                 row = conn.execute(
-                    "SELECT document FROM forge_jobs WHERE job_id = ?", (job.job_id,)
+                    "SELECT document, state FROM forge_jobs WHERE job_id = ?", (job.job_id,)
                 ).fetchone()
                 current = ForgeJob.model_validate_json(row[0]) if row is not None else None
-                if current is None or current.lease_owner != expected_owner:
+                if current is None or current.lease_owner != job.lease_owner:
                     stored = ("OWNER", current.lease_owner if current else "MISSING")
+                elif retire_lease and (
+                    row[1] != JobState.DISPATCHED.value or current.heartbeat_at != job.heartbeat_at
+                ):
+                    # A renewal or verdict won after the stale snapshot was read.
+                    return None
             sql = (
                 "UPDATE forge_jobs SET state = ?, attempts = ?, lease_gen = ?, document = ?,"
                 " updated_at = ? WHERE job_id = ? AND attempts = ? AND lease_gen = ?"

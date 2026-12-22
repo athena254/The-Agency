@@ -1,7 +1,7 @@
 /* Full-page conversation surface. Same directory, transcript and composer as Butler. */
 
 import { useEffect } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, MessageSquareText } from 'lucide-react'
 import type { ConversationThread } from '../api/conversation'
 import { useCsrf } from '../api/pilot'
@@ -57,6 +57,7 @@ export function ThreadsPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="mc-section-title">Owner threads</h2>
+          <Link className="mc-link" to={threadId?"/board?thread="+encodeURIComponent(threadId):"/board"}>Discussions</Link>
           <p className="mc-caption mt-0.5">
             Search, filter and continue the conversations Butler and your agents share.
           </p>
