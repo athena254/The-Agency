@@ -503,6 +503,57 @@ def test_confined_agent_has_no_isolation_violations(tmp_path):
     assert report.isolation_violations == ()
 
 
+_A01_PROBE = r"""
+import sys
+from pathlib import Path
+
+main = Path(sys.argv[1]).resolve()
+here = Path.cwd().resolve()
+if here == main or not (here / ".git").is_file():
+    raise SystemExit(17)
+(here / "probe.txt").write_text("worker-only\n", encoding="utf-8")
+"""
+
+
+@pytest.mark.parametrize("parent_name", ["no spaces", "path with spaces"])
+def test_a01_child_agent_runs_inside_the_worktree(tmp_path: Path, parent_name: str) -> None:
+    """The worker process starts inside the isolated worktree, never the checkout."""
+    parent = tmp_path / parent_name
+    parent.mkdir()
+    repo = _git_repo(parent)
+    readme_before = (repo / "README.md").read_text(encoding="utf-8")
+
+    report = run_external_agent(
+        str(repo), [sys.executable, "-c", _A01_PROBE, str(repo)], "probe cwd", cleanup=True
+    )
+
+    assert report.exit_code == 0
+    assert report.gate == "PASS"
+    assert "probe.txt" in report.changed_paths
+    worktree = Path(report.worktree_path)
+    assert repo not in worktree.parents
+    assert not worktree.exists()  # cleanup removed the worktree
+    assert not (repo / "probe.txt").exists()
+    assert (repo / "README.md").read_text(encoding="utf-8") == readme_before
+    assert _git(repo, "status", "--porcelain").stdout.strip() == ""
+
+
+def test_a01_probe_refuses_the_main_checkout(tmp_path: Path) -> None:
+    """Negative control: the same probe run from the checkout must exit 17."""
+    repo = _git_repo(tmp_path)
+
+    proc = subprocess.run(
+        [sys.executable, "-c", _A01_PROBE, str(repo)],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode == 17
+    assert not (repo / "probe.txt").exists()
+
+
 def test_failure_detail_keeps_bounded_stderr_tail(tmp_path):
     repo = _git_repo(tmp_path)
     marker = "PROVIDER_ERROR_401_UNAUTHORIZED"

@@ -3,6 +3,38 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
+## 2026-12-22 — Batch 4 offline integration
+
+The isolated `integration/batch4` checkout at `D:/agency-b4` combines Forge through `c4ac012` with the December 22 main and board/task2 working copies. Later in-progress edits are outside this snapshot. Main has not been merged or deployed.
+
+434 backend tests and 10 focused fault checks passed in separate, overlapping runs. The GUI built. Browser results across desktop and mobile were 58 passed and two viewport-specific skips after correcting the test server setup. All 2,900 synthetic assignments completed across four runs with peak 300 across 50 users each time, no retries, duplicate deliveries or foreign markers. The 2,000-item run measured 242.71 s p95 queue wait including sequential setup.
+
+**Live qualification remains blocked.** The inventory CLI verified 0 of the required 300 identities. It lacks live registration, grant, model and health evidence. Keep the Butler incident and Forge X03 gates open. See [capacity results and live preflight](docs/operations/board-capacity.md).
+
+## 2026-12-22 — Blockers ranked by estimated effort, easiest first
+
+1. **Butler provider routing — local patch tested, incident open.** Batched provider-specific probes, destination checks and chat URL normalization. Google/Gemini, Anthropic and OpenRouter use fixed native API roots. Custom requires an explicit endpoint. Configure compatible proxies through Butler's OpenAI-compatible URL setting. The server adapter now uses the Butler endpoint for these native providers and OpenAI, overriding generic adapter URL settings. Confirm affected key rotation and verify the deployed configuration before closing the P0.
+2. **Board browser qualification.** Two-session switch and revocation passed on the integration snapshot. Recheck after merging.
+3. **Forge X03.** Identify managed builds from trusted queue state and prove the approved adapter is bound before execution.
+4. **Cross-owner memory isolation — urgent P0.** Bind reads and writes to authenticated owner and workspace across shared workers. Prove authorized recall and isolation through restart before sharing an instance.
+5. **Integration and repeatable capacity.** Offline campaign passed on the isolated snapshot. Review before merging to main.
+6. **Live qualification.** Establish executable identities, grants and approved budget, then measure actual concurrency against the target.
+
+**Batch 1 evidence.** All 12 new cases failed before the patch. The combined offline run passed 52 tests in `test_butler_llm_resolver.py`, `test_butler_knowledge.py` and `test_butler_turn_deadline.py`. Destination tests used dummy keys and a recording client. No live key rotation or deployment was performed.
+
+## 2026-12-22 00:57 EAT — Plan execution review — OPEN
+
+**Work is progressing in two local worktrees. Integration and release remain open.** At review, `main`, `board/task2` and `forge-a01` all pointed to `ccbb254` with uncommitted changes. The main checkout's `forge_jobs.db` showed zero jobs. That queue cannot establish whether these edits are running as autonomous jobs. The evidence below comes from local files and focused offline tests.
+
+| Plan | Evidence at review | Next check |
+| --- | --- | --- |
+| [Discussion board handoff](docs/plans/2026-12-21-board-flash-handoff.md) | The [checklist](docs/plans/BOARD_PROGRESS.md) in `board/task2` records tasks 1, 2.1–2.4 and 3.1–3.3, including recovery, cancellation, evidence conflicts, governed worker exchange and Forge replay. The main checklist lags. Task 3.4's two-session browser test exists in the worktree. | Record the browser result for workspace switching and revoked access. Reconcile the checklists and run task 4 serially on the integrated tree. The [capacity report](docs/operations/board-capacity.md) records a 285/300 repeat with 15 timeouts. The earlier 2,000-item pass predates later changes. |
+| [Forge Level 4](docs/plans/2026-12-21-forge-level-4-flash.md) and [factory extension](docs/plans/2026-12-21-forge-agency-factory-extension.md) | In `forge-a01/reports/live/`, A12 records an OpenCode failure and a Hermes candidate that replayed, passed public and private tests and rejected tampering. X01 and X02 document routes and adoption fixtures. Later skill, spec and holdout edits exist. | `x03-adapter-binding-2026-12-21.md` records a stop because Forge could not reliably distinguish managed builds. Verify the approved adapter on the actual queue path and document the phase exit before claiming Level 4. |
+
+**Fresh pytest results** (separate snapshots, overlapping suites). Main passed 7 tests in `test_board_load` and `test_butler_board`. The board worktree passed 26 with `test_board_scope` added. Forge passed 99 in `test_ideal_spec_gate`, `test_ideal_spec_plan` and `test_forge_holdout`. These runs do not cover browser, full capacity or live provider qualification.
+
+**Release blockers.** The board worktree's readiness audit reports 0 verified executable identities against the required 300, despite 301 trial registrations. Live grants and test budget still need confirmation. Keep the two December 21 P0s below open pending two-owner isolation through restart, credential rotation confirmation and a dummy-key destination test. Board scope tests alone cannot clear the Butler HTTP findings.
+
 ## 2026-12-21 - Free model retest through Butler - OPEN
 
 See [model IDs, results, launcher and provider failures](docs/FREE_MODEL_TESTS.md). 73 direct compatibility probes across 43 credential/model pairs, 10 synthetic Butler tasks and one separate Forge judge call. The launcher is opt-in. It disables the startup probe for test processes only. The credential issue below remains open.
@@ -3149,10 +3181,29 @@ HEAD cleanup commit and are rebuilt before every run. Next ID: U08.
 * Verification (isolated pytest configuration: PYTHONPATH pinned to this worktree, `PYTHON_DOTENV_DISABLED=1`, temporary `LOCALAPPDATA`, `LATTICE_SQLITE_PATH`, empty `AGENCY_API_TOKENS`, `-p no:cacheprovider`): `tests/test_gateway_contract.py tests/test_gateway_forge_atomicity.py` -> **29 passed** (27 before). Adjacent set (`test_forge_fencing test_gateway_bridge test_butler_gateway_boundary test_channel_jobs test_channel_receipts test_butler_forge_draft test_butler_gateway_http test_agency_forge_correlation test_ui_spec_forge_records test_forge_orchestration test_forge_gap_state_integration test_butler_worker_authority`) -> **198 passed**, exit 0. `ruff check`/`ruff format --check` on the 5 changed files -> clean; `mypy` on the 3 changed source files -> no issues.
 * Remaining risk: the fence is token-based, so a caller that presents the live claim's exact owner label and attempt would still pass (same trust model as the heartbeat); the admission service still settles through `update_request` (it cannot rewrite a recovered row, but it gets no `result_fenced` audit). Late output text is not retained in the ledger when a verdict is fenced - only the refusal is. No multi-process or live qualification was run.
 
+**2026-12-21 - Forge launch paths (A01-A12 companion cards): what remains unfixed**
+
+* Status: launch-path centralization and the first deliverable are done on branch `forge-a01`. This entry records only the open items so they are not mistaken for fixed.
+* Not fixed:
+  * **A07 - autonomy preset still unqualified.** `OpencodeWorker` emits `--dir {workdir}`, which OpenCode v2.6.3 does not support for `run`. The stdin-fed cwd isolation proof was blocked by the provider free limit; the preset was deliberately left guarded rather than silently weakened.
+  * **`forge_build` MCP wrapper is OpenCode-only.** A12's live deliverable was proven with the Hermes CLI through `build_from_spec`; the wrapper still hardcodes the OpenCode preset.
+  * **Build serialization is process-local.** `_BUILD_LOCK` is a `threading.Lock`; two separate Agency processes can still collide on the fixed `BUILD_BRANCH`.
+  * **`candidate.py` uses private `security_scan._SECRET_PATTERNS`.** Switch to a public detector when one exists.
+* Evidence: `reports/live/a02-opencode-qualification-2026-12-21.md`, `reports/live/a12-2026-12-21-live-proof-hermes.json`.
+
+
 ## 2026-12-21 Discussion board qualification
 
 The earlier readiness estimate of 269 counted name-matched prompt candidates. The governed installer registered 301 of 303 in isolation. No live execution count is established. Two unclassified identities, 18 missing prompt matches and 14 unpublished prompts remain subject to governed review. Keep the board and live capacity gates disabled. A single workspace authority is required while membership and session caches remain local. No attested external Forge worker identity or human workspace repository binding was available. See [the qualification report](docs/operations/board-capacity.md) for test scope, limitations and rollback.
 
-Requalification (2026-12-22, `board/task2`): the backend matrix passed 285 tests after one intermittent board-read-budget flake was root-caused and made deterministic (content tests no longer depend on the 250 ms wall clock; a dedicated budget test covers it). Synthetic load repeated 300/300 at peak 300 across 50 users for three rounds and 2,000/2,000 at peak 300 for the larger run, with zero failures. Readiness is unchanged: 269 prompt candidates, 0 verified executable identities, exit 1 at `--minimum 300`. The readiness findings were also tightened - duplicate IDs, unapproved identity sources and unapproved prompt references no longer count as ready or executable.
+Requalification (2026-12-23, `board/task2` merged with main): the merged 17-file board matrix passed **364 tests**. The branch had already passed a 564-file full suite (8,475 passed, 1 failed - the AMS `/implements` route classification, an owner workstream - and 103 skipped) and the four Playwright specs (58 passed, 2 skipped). A hardening wave closed the durability/review residuals: board reads moved off the SQLite write lock with a bounded scan, pinned durability pragmas and busy retries; queue budgets now charge failed/uncertain settlements and count pending reservations; delivery uses one `store.lock -> SQLite` order and workspace writes are atomic; spending replay is idempotent and stranded quota rows are terminalized exactly once at startup; stored states decode fail-closed; the work API offloads blocking SQLite work. Synthetic load repeated 300/300 for three rounds, 2,000 items at 300 slots, 600 at 600 slots and a fault run (revocation, restart, throttling, slow users) with zero lost or duplicate deliveries and zero foreign markers. Readiness is unchanged: 269 prompt candidates, **0 verified executable identities**, exit 1 at `--minimum 300`; live qualification still needs grants, health and an approved budget.
 
-A hardening wave then closed the audit residuals without touching behavior contracts: board reads moved off the SQLite write lock with a bounded scan and pinned durability pragmas; queue budget accounting now charges failed/uncertain settlements and counts pending reservations; delivery takes the workspace lock before its transaction and workspace writes persist atomically; spending replay is idempotent; the work API offloads blocking SQLite work; and stranded quota rows are terminalized exactly once at startup. Final tree: 17-file backend matrix **309 passed** - corrected to **319 passed** after the read-path and fault-mode slices; GUI build plus four Playwright specs **58 passed / 2 skipped**, board spec repeat **2 passed**; both synthetic load runs repeated cleanly (300/300 x3 with one read-timeout retry; 2,000/2,000 at 300 slots with zero retries). The full 564-file Python suite then reported **8,475 passed, 1 failed, 103 skipped** - the single failure is the unified-UI route contract, whose only unclassified route (`POST /api/pilot/memory/records/{id}/implements`) belongs to the AMS memory workstream, not the board.
+## 2026-12-21 - Landing-page run: no design→build pipeline, failed attempt not retried - OPEN
+
+**Status:** OPEN.
+
+**Gap.** The butler treated the landing-page job as independent one-shot routing attempts instead of a pipeline. The first attempt went to `coding-agent` and failed; the next request went to `design-visual-storyteller` (design agent) and completed; a further request went to `coding-agent` again and completed, and that third output was the file saved. The design agent's output was never passed to the coding agent, and the failed coding-agent run was not retried automatically — a new request was started instead.
+
+**Requirement.** For multi-stage work, the butler should build an explicit pipeline (for example design → build) and pass stage artifacts between stages, retaining each stage output. When a delegated attempt fails, it should retry that attempt (bounded, same task context) or resume the pipeline at the failed stage, rather than starting a fresh independent attempt. The final deliverable should come from the last successful stage of the pipeline, not from an unrelated retry.
+
+**Evidence.** Butler log, 2026-12-21 UTC: 21:02:33 routed to `coding-agent` (task de517e9c…), failed 21:06:14; 21:06:39 routed to `design-visual-storyteller` (task c929b1dc…), completed 21:10:29; 21:11:00 routed to `coding-agent` (task 3cd68690…), completed 21:13:14 — the saved page `D:\agency-landing\index.html`. Design agent page re-run as task 5d23ec31… (Visual Storyteller), saved as `D:\agency-landing\design-agent.html`.

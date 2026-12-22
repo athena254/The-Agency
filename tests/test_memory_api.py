@@ -66,6 +66,12 @@ async def test_scoped_search_and_get(api):
     assert made.status_code == 200, made.text
     rid = made.json()["record_id"]
     assert made.json()["revision"] == 1 and made.json()["lifecycle"] == "proposed"
+    pending = await client.post("/api/pilot/memory/search", json={"query": "BRIDGE-314"})
+    assert [(row["record_id"], row["lifecycle"]) for row in pending.json()["items"]] == [
+        (rid, "proposed")
+    ]
+    lexical = await client.post("/api/pilot/memory/search", json={"query": "object store"})
+    assert lexical.json()["items"] == []
     got = await client.get(f"/api/pilot/memory/records/{rid}")
     assert got.status_code == 200 and got.json()["body_md"] == BODY
     assert got.json()["source_refs"] == [{"kind": "message", "id": "msg_842"}]

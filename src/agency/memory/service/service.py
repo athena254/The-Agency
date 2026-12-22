@@ -307,6 +307,8 @@ class MemoryService:
         kind: str | None = None,
         limit: int = 20,
         cursor: str | None = None,
+        *,
+        review_proposals: bool = False,
     ) -> dict[str, Any]:
         """Run exact-identifier and lexical lanes over one authorized scope."""
 
@@ -338,6 +340,7 @@ class MemoryService:
                 "scope_filter": scope_filter,
                 "kind": kind,
                 "offset_scope": scope.run_id,
+                "review_proposals": review_proposals,
             }
         )
         offset = await self._cursor_offset(scope, "search", fingerprint, cursor)
@@ -349,6 +352,9 @@ class MemoryService:
             where += " AND r.visibility = ?"
             params.append(scope_filter)
 
+        # Owner review can find a pending proposal by exact identifier.
+        # Lexical search and assistant recall remain active-only.
+        exact_scope = where
         where += " AND r.lifecycle='active'"
         ids = [value for _, value in extract_identifiers(query)]
         merged: list[dict[str, Any]] = []
@@ -360,7 +366,11 @@ class MemoryService:
                 f"AND i.revision=rv.revision AND i.normalized IN ({placeholders}))"
             )
             params.extend(ids)
-            exact_where = where + " AND " + predicate
+            exact_where = (
+                exact_scope + " AND r.lifecycle IN ('active', 'proposed')"
+                if review_proposals
+                else where
+            ) + " AND " + predicate
             count = await self._store.count_records(exact_where, params)
             if not count:
                 return {"items": [], "next_cursor": None, "retrieval_status": "no_results"}

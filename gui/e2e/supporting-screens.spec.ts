@@ -117,12 +117,9 @@ test('directory counts never turn a loading or failed source into zero', () => {
 test('agents directory pages the loaded set and keeps its row target readable', async ({ page }) => {
   await signIn(page, 'Agents', /\/agents/)
 
-  const count = page.getByTestId('agents-count')
-  // The durable manifest can hold hundreds of agents, so a cold first read
-  // may take a moment; the count says it is loading, never a zero.
-  await expect(count).toContainText(/of \d+ loaded/, { timeout: 30_000 })
-  await expect(count).not.toHaveText(/^0 of 0 loaded/)
-  const loaded = Number((await count.innerText()).match(/of (\d+) loaded/)?.[1])
+  const count = page.getByTestId('agents-window')
+  await expect(count).toContainText(/[1-9]\d* loaded/, { timeout: 30_000 })
+  const loaded = Number((await count.innerText()).match(/(\d+) loaded/)?.[1])
   expect(loaded).toBeGreaterThan(0)
 
   const table = page.locator('[data-testid="agents-table"]')
@@ -131,28 +128,21 @@ test('agents directory pages the loaded set and keeps its row target readable', 
   expect(box, 'agent row target').not.toBeNull()
   expect(box!.height).toBeGreaterThanOrEqual(44)
 
-  // When the loaded set spans pages, the controls move between real slices
-  // and the count keeps describing the whole loaded set.
-  const next = page.getByRole('button', { name: 'Next', exact: true })
-  if (await next.count()) {
-    expect(loaded).toBeGreaterThan(25)
-    const firstRowId = table.locator('tbody tr').first().locator('td').last()
-    const idBefore = (await firstRowId.innerText()).trim()
-    await expect(page.getByText(/Page 1 of \d+/)).toBeVisible()
-    await next.click()
-    await expect(page.getByText(/Page 2 of \d+/)).toBeVisible()
-    await expect.poll(async () => (await firstRowId.innerText()).trim()).not.toBe(idBefore)
-    await page.getByRole('button', { name: 'Previous', exact: true }).click()
-    await expect(page.getByText(/Page 1 of \d+/)).toBeVisible()
+  const rows = table.locator('tbody tr')
+  await expect(rows).toHaveCount(Math.min(25, loaded))
+  if (loaded > 25) {
+    const first = await rows.first().innerText()
+    await page.getByTestId('agents-load-more').click()
+    await expect(rows).toHaveCount(Math.min(50, loaded))
+    expect(await rows.first().innerText()).toBe(first)
   }
 
-  // Search filters the loaded set and returns to its first page.
   await page.getByLabel('Search agents').fill('zzz-no-such-agent')
   await expect(page.getByText('No agents match this view')).toBeVisible()
   await expect(count).toContainText('0 of')
   await page.getByLabel('Search agents').fill('')
   await expect(table.locator('tbody tr').first()).toBeVisible()
-  if (await next.count()) await expect(page.getByText(/Page 1 of \d+/)).toBeVisible()
+  await expect(rows).toHaveCount(Math.min(25, loaded))
 })
 
 /* ------------------------------------------------------------------ */
@@ -266,13 +256,13 @@ test('calendar event form keeps date and time zone with every entry', async ({ p
 
 test('observability summarizes components before the logs and separates health from availability', async ({ page }) => {
   await signIn(page, 'Observability', /\/observability/)
-  const summary = page.getByTestId('observe-summary')
+  const summary = page.getByTestId('observe-exceptions')
   await expect(summary).toBeVisible()
-  await expect(summary).toContainText('Runtime health')
-  await expect(summary).toContainText(/\d+ of \d+ reported components readable/)
-  await expect(summary).not.toContainText('0 of 0 reported components')
-  const snapshot = summary.getByText('Last successful read').locator('..')
-  await expect(snapshot).not.toContainText('None')
+  await expect(summary).toContainText('6 of 13 services read')
+  await expect(summary).toContainText('Snapshot collected')
+  await expect(page.getByTestId('observe-service-runtime')).toHaveAttribute('data-service-state', 'not_queried')
+  await page.getByTestId('observe-service-runtime').locator('summary').click()
+  await expect(summary).toContainText('7 of 13 services read')
 
   // Every summary anchor resolves to one rendered section.
   const anchors = summary.locator('a[href^="#observe-"]')
@@ -292,12 +282,13 @@ test('observability summarizes components before the logs and separates health f
 test('observability lists a failed component in the summary with a resolving anchor', async ({ page }) => {
   await signIn(page, 'Observability', /\/observability/)
   await page.route('**/api/pilot/observe/skills', (route) => route.abort())
-  await page.getByRole('button', { name: 'Refresh observability data' }).click()
+  await page.getByTestId('observe-service-skills').locator('summary').click()
 
-  const summary = page.getByTestId('observe-summary')
-  await expect(summary).toContainText('failed to read', { timeout: 20_000 })
-  const skillsLink = summary.getByRole('link', { name: 'Skills', exact: true })
+  const summary = page.getByTestId('observe-exceptions')
+  await expect(summary).toContainText('read failed', { timeout: 20_000 })
+  const skillsLink = summary.getByRole('link', { name: 'Skills endpoint', exact: true })
   await expect(skillsLink).toBeVisible()
+  await expect(skillsLink).toHaveAttribute('href', '#observe-skills')
   await expect(page.locator('#observe-skills')).toHaveCount(1)
   await expect(page.locator('#observe-skills')).toContainText('error')
 })
@@ -311,15 +302,15 @@ test('settings groups its sections and every group link resolves', async ({ page
   const nav = page.getByRole('navigation', { name: 'Settings sections' })
   await expect(nav).toBeVisible()
   const links = nav.getByRole('link')
-  await expect(links).toHaveText(['Connection', 'Workspace', 'Integrations', 'Advanced diagnostics'])
-  const ids = ['settings-group-connection', 'settings-group-workspace', 'settings-group-integrations', 'settings-group-diagnostics']
+  await expect(links).toHaveText(['Account', 'Workspace access', 'Agent connections', 'Channels', 'Usage', 'Diagnostics'])
+  const ids = ['settings-account', 'settings-workspace-access', 'settings-agent-connections', 'settings-channels', 'settings-usage', 'settings-diagnostics']
   for (let index = 0; index < ids.length; index += 1) {
     await expect(links.nth(index)).toHaveAttribute('href', `#${ids[index]}`)
     await expect(page.locator(`#${ids[index]}`)).toHaveCount(1)
   }
   // Grouping keeps the read-only diagnostics last: the capability table sits
-  // under Advanced diagnostics, after the connection sections.
-  const diagnostics = await page.locator('#settings-group-diagnostics').boundingBox()
+  // under Diagnostics, after the connection sections.
+  const diagnostics = await page.locator('#settings-diagnostics').boundingBox()
   const capabilities = await page
     .locator('[data-testid="capabilities-table"]')
     .boundingBox()

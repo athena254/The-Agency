@@ -98,6 +98,7 @@ from agency.memory.factory import build_memory_backend, memory_path
 from agency.memory.service.embedder import default_embedder
 from agency.memory.service.lifecycle import TieredMemoryEngine
 from agency.memory.service.retrieval import RetrievalEngine
+from agency.memory.service.scope import PrincipalMemoryScope, PrincipalScope
 from agency.memory.service.types import MemoryItem, MemoryTier
 from agency.risk.engine.engine import RiskEngine
 from agency.security.sandbox.config import SandboxBackend, SandboxConfig
@@ -308,6 +309,12 @@ async def _finish_cleanup(task: asyncio.Task[BaseException | None]) -> None:
         raise cancelled
     if error is not None:
         raise error
+
+
+class ButlerTaskContext(dict[str, Any]):
+    """Only Butler can attach this attribute. JSON fields convey no authority."""
+
+    principal: PrincipalScope | None = None
 
 
 def _render_recalled_context(context: dict[str, Any] | None) -> str:
@@ -1156,6 +1163,8 @@ class AgencyOrchestrator:
                         "typed": typed_admission,
                     },
                 }
+                if "_butler_memory" in parent.input or parent.title.startswith("Butler message from "):
+                    child_input["_butler_memory"] = parent.input.get("_butler_memory")
                 if assignment is not None:
                     child_input[_CAPABILITY_ASSIGNMENT_KEY] = assignment
                 try:
@@ -1640,6 +1649,12 @@ class AgencyOrchestrator:
         context an inline ``execute_task`` call would have passed.
         """
         task_input: dict[str, Any] = {"description": description}
+        if isinstance(context, ButlerTaskContext):
+            principal = context.principal
+            task_input["_butler_memory"] = (
+                [principal.owner_id, principal.subject_id] if principal else None
+            )
+            context = dict(context)
         if context is not None:
             task_input["context"] = context
         if agent_id:
@@ -2566,6 +2581,15 @@ class AgencyOrchestrator:
         # LLM call: the agent plans with tools (search/fetch/memory), acts,
         # and returns a final answer with aggregated evidence.
         execution_agent_id = self._resolve_execution_agent(task) or task.created_by
+        # Use only the durable admission binding. Old queued turns lack a
+        # verified binding and must never fall back to the shared executor.
+        private_turn = "_butler_memory" in task.input or task.title.startswith("Butler message from ")
+        binding = task.input.get("_butler_memory")
+        memory_scope = None
+        if isinstance(binding, list) and len(binding) == 2:
+            memory_scope = PrincipalMemoryScope(
+                self._memory_store, PrincipalScope(binding[0], "local", binding[1])
+            )
         tool_ctx_agent = (
             self._identity_registry.get(execution_agent_id) if execution_agent_id else None
         )
@@ -2692,6 +2716,9 @@ class AgencyOrchestrator:
                 task_id,
                 assignment=assignment if isinstance(assignment, Mapping) else None,
             )
+            if private_turn:
+                tool_ctx.memory_store = None
+                tool_ctx.memory_scope = memory_scope
             _tool_started = datetime.now(UTC)
             loop_result = await _run_tool_loop_with_retry(
                 tool_driver=tool_driver,
@@ -3090,10 +3117,10 @@ class AgencyOrchestrator:
 
         # Valid result first, required persistence next, terminal status last.
         # These stores are not one transaction; A2 adds no recovery protocol.
-        if all_completed:
+        if all_completed and (not private_turn or memory_scope is not None):
             await self._memory_store.store(
                 MemoryItem(
-                    agent_id=execution_agent_id,
+                    agent_id=memory_scope.agent_id if memory_scope else execution_agent_id,
                     content=(
                         f"Task '{task.title}' [execution=completed; checks={report.verification.value}; "
                         f"risk={report.risk_status}; independently_verified=false] → {final_output[:500]}"

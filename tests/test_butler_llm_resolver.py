@@ -231,3 +231,75 @@ async def test_startup_probe_skipped_for_echo_and_off(
     off_service = _service(monkeypatch)
     await off_service.start()
     await off_service.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider,url,header",
+    [
+        (
+            "google",
+            "https://generativelanguage.googleapis.com/v1beta/models/g:generateContent",
+            "x-goog-api-key",
+        ),
+        (
+            "gemini",
+            "https://generativelanguage.googleapis.com/v1beta/models/g:generateContent",
+            "x-goog-api-key",
+        ),
+        ("anthropic", "https://api.anthropic.com/v1/messages", "x-api-key"),
+        ("openrouter", "https://openrouter.ai/api/v1/chat/completions", "Authorization"),
+    ],
+)
+async def test_provider_destination(monkeypatch, provider, url, header):
+    monkeypatch.setenv("BUTLER_LLM_STARTUP_CHECK", "fail")
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+    _FakeAsyncClient.captured = {}
+    _FakeAsyncClient.status_code = 200
+    service = _service(monkeypatch, llm_provider=provider, llm_model="g", llm_base_url="")
+    await service._startup_llm_check()
+    sent = _FakeAsyncClient.captured
+    assert sent["url"] == url
+    prefix = "Bearer " if header == "Authorization" else ""
+    assert sent["headers"][header] == prefix + "wrong-key-value"
+    assert ("Authorization" in sent["headers"]) == bool(prefix)
+    generate = _build_llm_callable(service._config)
+    assert generate is not None
+    assert url.startswith(generate.__self__._base_url + "/")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider,base",
+    [
+        ("google", "https://api.openai.com/v1"),
+        ("gemini", "https://generativelanguage.googleapis.com.evil.test/v1beta"),
+        ("anthropic", "https://api.anthropic.com@evil.test/v1"),
+        ("custom", ""),
+    ],
+)
+async def test_refuse_destination_before_post(monkeypatch, provider, base):
+    monkeypatch.setenv("BUTLER_LLM_STARTUP_CHECK", "fail")
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+    _FakeAsyncClient.captured = {}
+    service = _service(monkeypatch, llm_provider=provider, llm_base_url=base)
+    with pytest.raises(ValueError, match="endpoint"):
+        await service._startup_llm_check()
+    with pytest.raises(ValueError, match="endpoint"):
+        await service._http_llm("test", {})
+    assert not _FakeAsyncClient.captured
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suffix", ["", "/", "/chat/completions", "/chat/completions/"])
+async def test_chat_endpoint_once(monkeypatch, suffix):
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+    base = "https://proxy.test/v1"
+    service = _service(monkeypatch, llm_base_url=base + suffix)
+    await service._http_llm("test", {})
+    assert _FakeAsyncClient.captured["url"] == base + "/chat/completions"
+    generate = _build_llm_callable(service._config)
+    assert generate is not None
+    await generate("test")
+    assert _FakeAsyncClient.captured["url"] == base + "/chat/completions"

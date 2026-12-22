@@ -16,7 +16,7 @@ import pytest
 import pytest_asyncio
 
 from agency.butler.config import ButlerConfig
-from agency.butler.router import MessageRouter
+from agency.butler.router import FORGE_DRAFT_DOMAIN, FORGE_RELEASE_DOMAIN, MessageRouter
 from agency.butler.service import ButlerService, ChannelTurnScope
 from agency.butler.threads import ThreadStore
 from agency.forge.orchestration import JobState
@@ -87,6 +87,61 @@ def test_existing_domains_unchanged() -> None:
 
 
 # ------------------------------------------------------------------ #
+# B01: reproduce the documented intake failure
+# ------------------------------------------------------------------ #
+
+_SHOPPING_LIST = "Create a small web app: a single-page shopping list with add and remove items."
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        _SHOPPING_LIST,
+        "CREATE A SMALL WEB APP - SHOPPING LIST (SINGLE PAGE)!",
+        "Create a small web app: a single-page shopping list...",
+    ],
+)
+def test_b01_shopping_list_wording_pins_the_intended_draft_domain(message: str) -> None:
+    """Pins the INTENDED B-3 draft classification, not the downstream 400.
+
+    The intake failure recorded in gaps.md (2026-12-21) happens after routing:
+    ``_forge_gateway_directive`` returns a completed turn with ``agent=None``
+    and ``server.py:991`` turns that into HTTP 400. Reclassifying this as
+    coding would bypass the draft/approval boundary, so the fix belongs to the
+    server/draft surface - this card pins the router's deliberate priority
+    (release > draft > LE-18 intents > keyword scoring).
+    """
+    router = MessageRouter()
+    assert router.detect_domain(message) == FORGE_DRAFT_DOMAIN
+    assert router.deterministic_domain(message) == FORGE_DRAFT_DOMAIN
+
+
+def test_b01_release_intent_still_wins_over_the_shopping_list_draft() -> None:
+    assert MessageRouter().detect_domain("ship my shopping list app") == FORGE_RELEASE_DOMAIN
+
+
+def test_b01_general_conversation_is_not_a_forge_intent() -> None:
+    router = MessageRouter()
+    for message in ("hello there, how are you?", "what's the weather like today?"):
+        assert router.detect_domain(message) not in (FORGE_DRAFT_DOMAIN, FORGE_RELEASE_DOMAIN)
+    assert router.detect_domain("hello there, how are you?") is None
+
+
+def test_b01_proposal_only_request_grants_no_forge_authority() -> None:
+    """Recorded branch: no explicit draft/spec shape is recognized today.
+
+    ``Draft a proposal for ...`` matches neither the draft nor the release
+    regex, so it can at most reach an ordinary agent turn - never the release
+    path. Whether an explicit draft shape should map to ``forge-draft`` is the
+    open design question in gaps.md; it is not asserted as desired here.
+    """
+    message = "Draft a proposal for a shopping-list web app."
+    router = MessageRouter()
+    assert router.detect_domain(message) != FORGE_RELEASE_DOMAIN
+    assert router.deterministic_domain(message) is None
+
+
+# ------------------------------------------------------------------ #
 # Service turns (unwired Butler fails closed: nothing executed)
 # ------------------------------------------------------------------ #
 
@@ -139,6 +194,27 @@ async def test_draft_intent_directs_to_gateway_and_submits_nothing(
     assert "gateway" in turn.text.lower()
     assert "no draft was created" in turn.text.lower()
     assert "no job was submitted" in turn.text.lower()
+    assert turn.task_id is None
+    assert turn.forge_draft is None
+    after = await service.orchestrator.list_tasks()
+    assert len(after) == len(before)
+
+
+@pytest.mark.asyncio
+async def test_b01_shopping_list_turn_directs_to_gateway_and_executes_nothing(
+    service: ButlerService,
+) -> None:
+    """Draft intent is not authority to execute: nothing is queued or run.
+
+    The worker-call proof for an approved draft is
+    ``test_gateway_draft_then_confirm_queues_exactly_one_forge_job`` (one job,
+    replay-safe) plus ``tests/test_service_forge_dispatch.py`` (the dispatcher
+    runs the worker); this test only covers the unapproved turn.
+    """
+    before = await service.orchestrator.list_tasks()
+    turn = await service.handle_message_turn(_SHOPPING_LIST, "tester", {})
+    assert "gateway" in turn.text.lower()
+    assert turn.agent is None
     assert turn.task_id is None
     assert turn.forge_draft is None
     after = await service.orchestrator.list_tasks()

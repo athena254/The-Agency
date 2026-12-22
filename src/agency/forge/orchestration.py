@@ -29,6 +29,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agency.core.sqlite_store import open_store
+from agency.forge.adapter_manifest import adapter_snapshot, approved_adapter
 from agency.forge.apprentice_policy import PromotionEvidence
 from agency.forge.assignment_policy import (
     RUNNER_EXTERNAL,
@@ -60,6 +61,7 @@ from agency.forge.repository_map_store import RepositoryMapStore
 from agency.forge.reviewer import ReviewReport
 from agency.forge.routing import _is_code_path, _is_doc_path, route_job
 from agency.forge.work_order import WorkOrder, render_work_order
+from agency.forge.worker_command import build_worker_command
 
 if TYPE_CHECKING:
     # Imported lazily at runtime: agency.autonomy.__init__ imports engine,
@@ -82,7 +84,6 @@ DEFAULT_MAX_RETRIES = 2
 # second is spent only on an empty-change (0-edit) FAIL, with this prompt.
 MAX_STRIKES = 2
 _EDIT_NOW_PROMPT = "PLAN.md already exists; changed_paths required — edit now, do not re-plan"
-DEFAULT_COMMAND = ("opencode", "run", "--auto", "--dir", "{workdir}")
 # Bounded lease/heartbeat controls: a dispatched job refreshes its lease while
 # a worker is alive, so a watcher never mistakes a live job for a crashed one.
 MAX_LEASE_OWNER_CHARS = 64
@@ -271,6 +272,7 @@ class ForgeJob(BaseModel):
     # requires an approved contract digest before dispatch.
     scope: Literal["docs", "code"] = "docs"
     acceptance_ids: tuple[str, ...] = ()
+    adapter_sha256: str = Field(default="", max_length=64)
     contract_sha256: str = Field(default="", max_length=MAX_CONTRACT_CHARS)
     report_id: str = ""
     gate: str = ""
@@ -539,7 +541,7 @@ class BlacksmithOps:
         self._command = (
             tuple(command)
             if command is not None
-            else (*DEFAULT_COMMAND, "--model", model or "opencode/muse-ember-1.1-free")
+            else build_worker_command(model=model or "opencode/muse-ember-1.1-free")
         )
         if worker_available is not None:
             self._worker_available = worker_available
@@ -794,6 +796,7 @@ class BlacksmithOps:
             title=title.strip()[:MAX_TITLE_CHARS],
             task=task.strip()[:MAX_TASK_CHARS],
             repo=repo,
+            adapter_sha256=adapter_snapshot(Path(repo))[0],
             acceptance=acc,
             test_paths=tests,
             language=str(language or "").strip()[:32],
@@ -920,6 +923,7 @@ class BlacksmithOps:
                 title=title.strip()[:MAX_TITLE_CHARS],
                 task=task.strip()[:MAX_TASK_CHARS],
                 repo=repo,
+                adapter_sha256=adapter_snapshot(Path(repo))[0],
                 acceptance=tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE],
                 test_paths=normalized_test_paths,
                 language=str(language or "").strip()[:32],
@@ -1531,6 +1535,18 @@ class BlacksmithOps:
                 "assignment_refused",
                 detail,
             )
+        try:
+            adapter = approved_adapter(Path(job.repo), job.adapter_sha256, job.route)
+            if adapter and job.verify_command and job.verify_command != adapter.test_command:
+                raise ValueError("verification command differs from policy")
+        except (OSError, ValueError, RuntimeError):
+            detail = "Adapter missing, invalid, changed or not approved for this repository"
+            return self._transition(
+                job.model_copy(update={"failure_detail": detail}),
+                JobState.BLOCKED,
+                "adapter_gate_blocked",
+                detail,
+            )
         effective_budget = decision.effective_tool_budget
         # Base map hook: after the claim, before any work order is rendered.
         map_context = self._prepare_repository_map(job, "base", repo_root=job.repo)[1]
@@ -1553,6 +1569,8 @@ class BlacksmithOps:
             scope=job.scope,
             acceptance_ids=job.acceptance_ids,
             contract_sha256=job.contract_sha256,
+            adapter_sha256=job.adapter_sha256,
+            test_command=adapter.test_command if adapter and adapter.test_command else "",
             job_class=job.job_class,
             tool_budget=effective_budget,
             promotion_evidence=job.promotion_evidence,

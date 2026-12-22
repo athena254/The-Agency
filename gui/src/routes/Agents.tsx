@@ -578,7 +578,7 @@ export function AgentsPage() {
                     <td className="px-4 py-2.5">
                       <button
                         type="button"
-                        className="flex items-center gap-2 text-left text-sm text-text-1 hover:underline"
+                        className="flex min-h-11 items-center gap-2 text-left text-sm text-text-1 hover:underline"
                         onClick={(event) => select(row.id, event.currentTarget)}
                         aria-expanded={selectedId === row.id}
                       >

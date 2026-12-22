@@ -180,7 +180,7 @@ def test_gateway_store_closes_on_shutdown(tmp_path: Path, monkeypatch: pytest.Mo
         threads.close()
 
 
-def test_unconfigured_build_request_unchanged(
+def test_unconfigured_build_request_returns_usable_directive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _tokens(tmp_path, monkeypatch)
@@ -205,7 +205,12 @@ def test_unconfigured_build_request_unchanged(
 
     try:
         response = asyncio.run(run())
-        assert response.status_code == 400, response.text  # type: ignore[attr-defined]
+        # B02: an agent-less Forge directive is a usable turn, not the generic 400.
+        assert response.status_code == 200, response.text  # type: ignore[attr-defined]
+        body = response.json()  # type: ignore[attr-defined]
+        assert "gateway" in body["response"].lower()
+        assert "next action" in body["response"].lower()
+        assert body["agent_id"] is None
     finally:
         threads.close()
 

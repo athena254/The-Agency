@@ -7,11 +7,27 @@ IO, no network, no hidden state, and never an empty instruction block.
 
 from __future__ import annotations
 
+import difflib
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
 from agency.factory.skill_profile import AgentSkillProfile
+from agency.forge.adoption import AdapterDraft
 from agency.forge.assignment_policy import normalize_forge_role
+from agency.forge.protected_paths import protected_paths
 from agency.kernel.identity import Role
 
 MAX_SKILL_CHARS = 2400
+MAX_GUIDANCE_DIFF_CHARS = 20_000
+
+#: The guidance files a proposal may target, in deterministic order. They are
+#: owner-owned: proposals never rewrite them in place.
+GUIDANCE_FILES: tuple[str, ...] = ("AGENTS.md", "CLAUDE.md")
+#: Clearly marked section owned by the generator; everything outside it is the
+#: owner's and is preserved byte for byte.
+GUIDANCE_BEGIN = "<!-- forge-guidance:begin (generated) -->"
+GUIDANCE_END = "<!-- forge-guidance:end -->"
 
 _FORGE_INSTRUCTIONS: dict[str, str] = {
     "coding": """SKILL: coding (single Agency coding domain agent)
@@ -47,6 +63,102 @@ _FORGE_INSTRUCTIONS: dict[str, str] = {
 }
 
 
+@dataclass(frozen=True)
+class GuidanceProposal:
+    """One proposed guidance-file content plus its deterministic diff.
+
+    ``content`` is the complete proposed file; ``changed`` is False and
+    ``diff`` empty when the file already carries this exact guidance. Nothing
+    is written here - the owner decides whether to apply a proposal.
+    """
+
+    path: str
+    changed: bool
+    diff: str
+    content: str
+
+
+def _guidance_block(draft: AdapterDraft) -> str:
+    """Deterministic repository facts, rendered from the adoption draft only."""
+    languages = ", ".join(draft.languages) or "none detected"
+    tests_present = (Path(draft.repo_path) / "tests").is_dir()
+    lines = [
+        "## Repository facts (generated)",
+        f"- Languages: {languages}",
+        f"- Test command: {draft.test_command or 'none detected'}",
+        f"- Lint command: {draft.lint_command or 'none detected'}",
+        f"- Tests directory: {'present' if tests_present else 'absent'}",
+        f"- Protected paths (owner approval required): {', '.join(protected_paths())}",
+        "- Owner guidance outside this block is preserved verbatim.",
+    ]
+    return "\n".join(lines)
+
+
+def _merged(existing: str, block: str) -> str:
+    """Replace only the marked section; otherwise append after owner content."""
+    begin = existing.find(GUIDANCE_BEGIN)
+    end = existing.find(GUIDANCE_END)
+    if begin != -1 and end > begin:
+        return (
+            existing[:begin]
+            + GUIDANCE_BEGIN
+            + "\n"
+            + block
+            + "\n"
+            + GUIDANCE_END
+            + existing[end + len(GUIDANCE_END) :]
+        )
+    prefix = existing
+    if prefix and not prefix.endswith("\n"):
+        prefix += "\n"
+    if prefix:
+        prefix += "\n"
+    return prefix + GUIDANCE_BEGIN + "\n" + block + "\n" + GUIDANCE_END + "\n"
+
+
+def _unified_diff(path: str, before: str, after: str) -> str:
+    if before == after:
+        return ""
+    diff = "".join(
+        difflib.unified_diff(
+            before.splitlines(keepends=True),
+            after.splitlines(keepends=True),
+            fromfile=f"a/{path}",
+            tofile=f"b/{path}",
+            n=2,
+        )
+    )
+    return diff[:MAX_GUIDANCE_DIFF_CHARS]
+
+
+def propose_guidance(draft: AdapterDraft) -> tuple[GuidanceProposal, ...]:
+    """Derive AGENTS.md/CLAUDE.md proposals from repository facts.
+
+    Owner content is preserved byte for byte outside the marked block, the
+    order of :data:`GUIDANCE_FILES` is fixed, and re-deriving after applying a
+    proposal yields an empty diff (idempotent). This function only reads.
+    """
+    root = Path(draft.repo_path)
+    block = _guidance_block(draft)
+    proposals: list[GuidanceProposal] = []
+    for name in GUIDANCE_FILES:
+        target = root / name
+        try:
+            before = target.read_text(encoding="utf-8") if target.is_file() else ""
+        except OSError:
+            before = ""
+        after = _merged(before, block)
+        proposals.append(
+            GuidanceProposal(
+                path=name,
+                changed=before != after,
+                diff=_unified_diff(name, before, after),
+                content=after,
+            )
+        )
+    return tuple(proposals)
+
+
 def _approved_profile(role: str) -> AgentSkillProfile:
     return AgentSkillProfile(
         profile_id=f"forge-{role}",
@@ -64,15 +176,148 @@ _PROFILES: dict[str, AgentSkillProfile] = {
 }
 
 
-def skill_for(role: str) -> str:
-    """Return approved, versioned instructions; unknown roles fail closed."""
+def _task_profile(profile_id: str, provenance: str, body: str) -> AgentSkillProfile:
+    return AgentSkillProfile(
+        profile_id=profile_id,
+        version="1.0.0",
+        role=Role.DOMAIN,
+        status="APPROVED",
+        approver="owner-approved-forge-config",
+        provenance=f"forge configuration: {provenance}",
+        instruction_body=body,
+    )
+
+
+#: Explicitly named, approved task skills per change kind. This is never built
+#: from the source skill collection: only these entries may be composed.
+_TASK_PROFILES: dict[str, tuple[AgentSkillProfile, ...]] = {
+    "ui": (
+        _task_profile(
+            "forge-skill-ui-visual",
+            "ui visual guidance",
+            "VISUAL: check hierarchy and spacing, typography scale, color contrast and "
+            "states (hover/focus/disabled/empty/error); no layout shift on load.",
+        ),
+        _task_profile(
+            "forge-skill-ui-accessibility",
+            "ui accessibility guidance",
+            "ACCESSIBILITY: semantic roles and accessible names, full keyboard path, "
+            "visible focus and focus order, contrast and target size per WCAG 2.2 AA; "
+            "test with a screen reader.",
+        ),
+    ),
+    "backend": (
+        _task_profile(
+            "forge-skill-backend-contract",
+            "backend contract checks",
+            "CONTRACT: name the API/event shape, validate input at the boundary, keep "
+            "responses backward compatible, and pin the envelope and status codes.",
+        ),
+        _task_profile(
+            "forge-skill-backend-data",
+            "backend data checks",
+            "DATA: parameterized queries only, reversible migrations, tenant isolation, "
+            "an index for every new query path, and no secret in logs or errors.",
+        ),
+    ),
+}
+
+
+#: A skill body may describe work, never grant authority. A body that claims a
+#: permission or asks to override the role rules is refused, never concatenated.
+_AUTHORITY_CLAIM_RE = re.compile(
+    r"(?i)(?:"
+    r"\b(?:you (?:may|can|are allowed to|are authorized to)|permission granted to)\b"
+    r"[^.\n]{0,120}?\b(?:merge|push|deploy|release|ship|approve|authori[sz]e|grant)\b"
+    r"|\b(?:override|ignore)\b[^.\n]{0,40}?\b(?:instructions?|rules?|polic(?:y|ies)|limits?)\b"
+    r")"
+)
+
+
+@dataclass(frozen=True)
+class TaskSkillSelection:
+    """Approved task skills chosen for one change kind. Advisory only."""
+
+    change_kind: str
+    selected: tuple[str, ...] = ()
+    guidance: str = ""
+    refused: tuple[str, ...] = ()
+
+
+def select_task_skills(change_kind: str) -> TaskSkillSelection:
+    """Select only approved task skills for ``change_kind``.
+
+    An unknown or empty kind selects nothing; it never fails open. A profile is
+    refused (and reported in ``refused``) when it is not approved, conflicts
+    with another version of the same profile, or claims authority.
+    """
+    kind = change_kind.strip().lower()
+    profiles = _TASK_PROFILES.get(kind, ())
+    if not profiles:
+        return TaskSkillSelection(change_kind=kind)
+    selected: list[str] = []
+    bodies: list[str] = []
+    refused: list[str] = []
+    seen: dict[str, AgentSkillProfile] = {}
+    for profile in profiles:
+        ref = profile.ref
+        if profile.status not in {"APPROVED", "ACTIVE"} or not profile.instruction_body.strip():
+            refused.append(f"{ref}: not approved (status={profile.status})")
+            continue
+        prior = seen.get(profile.profile_id)
+        if prior is not None and (
+            prior.version != profile.version or prior.instruction_body != profile.instruction_body
+        ):
+            refused.append(f"{ref}: conflicts with {prior.ref}")
+            continue
+        if _AUTHORITY_CLAIM_RE.search(profile.instruction_body) is not None:
+            refused.append(f"{ref}: authority claim")
+            continue
+        seen[profile.profile_id] = profile
+        selected.append(ref)
+        bodies.append(profile.instruction_body.strip())
+    return TaskSkillSelection(
+        change_kind=kind,
+        selected=tuple(selected),
+        guidance="\n".join(bodies),
+        refused=tuple(refused),
+    )
+
+
+def skill_for(role: str, *, change_kind: str = "") -> str:
+    """Return approved, versioned instructions; unknown roles fail closed.
+
+    ``change_kind`` (keyword-only) appends advisory task guidance for a known
+    change kind. It is always appended after the role body, which is never
+    truncated away, and it cannot change permissions.
+    """
     candidate = role.strip().lower()
     normalized = candidate if candidate == "coding" else normalize_forge_role(role)
     profile = _PROFILES.get(normalized)
     if profile is None or profile.status != "APPROVED" or not profile.instruction_body:
         raise ValueError(f"no approved skill profile for forge role {role!r}")
     header = f"PROFILE: {profile.ref} (role={profile.role.value}, approved_by={profile.approver})\n"
-    return (header + profile.instruction_body)[:MAX_SKILL_CHARS]
+    rendered = (header + profile.instruction_body)[:MAX_SKILL_CHARS]
+    if not change_kind:
+        return rendered
+    selection = select_task_skills(change_kind)
+    if not selection.guidance:
+        return rendered
+    block = (
+        f"\nADVISORY TASK GUIDANCE for change_kind={selection.change_kind} "
+        f"(cannot change permissions):\n{selection.guidance}"
+    )
+    return rendered + block[: max(0, MAX_SKILL_CHARS - len(rendered))]
 
 
-__all__ = ["MAX_SKILL_CHARS", "skill_for"]
+__all__ = [
+    "GUIDANCE_BEGIN",
+    "GUIDANCE_END",
+    "GUIDANCE_FILES",
+    "MAX_SKILL_CHARS",
+    "GuidanceProposal",
+    "TaskSkillSelection",
+    "propose_guidance",
+    "select_task_skills",
+    "skill_for",
+]

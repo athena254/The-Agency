@@ -306,6 +306,7 @@ async def search(request: Request) -> JSONResponse:
             payload.kind,
             payload.limit,
             payload.cursor,
+            review_proposals=True,
         )
 
     return await _invoke(request, principal, operation)

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any
@@ -95,6 +98,48 @@ def validate_adapter(data: Mapping[str, Any]) -> AdapterManifest:
             _check_list(data[field], field, cap)
             result[field] = data[field]
     return AdapterManifest(**result)
+
+
+def adapter_snapshot(repo: Path) -> tuple[str, AdapterManifest | None]:
+    """Read one bounded snapshot. Never follow a manifest out of the repo."""
+    root = repo.resolve()
+    path = root / _ADAPTER_RELATIVE_PATH
+    if path.parent.is_symlink() or path.parent.resolve() != path.parent or path.is_symlink():
+        raise ValueError("linked adapter path")
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return "", None
+    if not path.is_file():
+        raise ValueError("invalid adapter file")
+    with path.open("rb") as stream:
+        data = stream.read(65537)
+    if len(data) > 65536:
+        raise ValueError("adapter too large")
+    try:
+        manifest = validate_adapter(yaml.safe_load(data.decode("utf-8")))
+    except (yaml.YAMLError, RecursionError, ValueError) as exc:
+        raise ValueError("invalid adapter manifest") from exc
+    return hashlib.sha256(data).hexdigest(), manifest
+
+
+def approved_adapter(repo: Path, expected: str, route: str) -> AdapterManifest | None:
+    """The owner pins the entire recipe per repository outside the checkout."""
+    policy = json.loads(os.environ.get("AGENCY_FORGE_APPROVED_ADAPTERS", "{}"))
+    if not isinstance(policy, dict):
+        raise ValueError("invalid adapter policy")  # noqa: TRY004
+    pins = {Path(key): value for key, value in policy.items()}
+    if len(pins) != len(policy) or any(not path.is_absolute() for path in pins):
+        raise ValueError("invalid adapter policy paths")
+    root = repo.resolve()
+    digest, manifest = adapter_snapshot(repo)
+    if not digest and not expected and root not in pins and route.strip().lower() != "managed":
+        return None
+    if not digest or digest != expected or pins.get(root) != digest:
+        raise ValueError("missing, changed or unapproved adapter")
+    if manifest is None or not manifest.test_command:
+        raise ValueError("managed adapter requires a test command")
+    return manifest
 
 
 def load_adapter(repo: Path) -> AdapterManifest:

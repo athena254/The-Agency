@@ -203,6 +203,46 @@ def test_external_worker_substitutes_absolute_workdir_placeholder(tmp_path):
     assert (repo / "out.txt").read_text(encoding="utf-8") == "x"
 
 
+def test_external_worker_confines_cwd_and_stdin_to_worktree(tmp_path):
+    """Behavioral isolation without a model: cwd and stdin are independent.
+
+    The probe asserts its own cwd is the linked worktree (not the parent
+    checkout), reads the prompt from stdin, and writes a marker with a
+    relative path. The marker must land in the worktree only and leave the
+    parent checkout clean.
+    """
+    main = _git_repo(tmp_path)
+    worktree = tmp_path / "linked-wt"
+    subprocess.run(
+        ["git", "-C", str(main), "worktree", "add", "-q", str(worktree), "-b", "probe-wt"],
+        check=True,
+        capture_output=True,
+    )
+    probe = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "expected = Path(sys.argv[1]).resolve()\n"
+        "assert Path.cwd().resolve() == expected, (Path.cwd(), expected)\n"
+        "prompt = sys.stdin.read()\n"
+        "assert 'Goal: task a' in prompt, prompt\n"
+        "Path('probe-marker.txt').write_text(prompt.splitlines()[0], encoding='utf-8')\n"
+    )
+    worker = ExternalWorker([PYTHON, "-c", probe, str(worktree)])
+    result = worker.run(_item(), worktree, "")
+
+    assert result.gate == "PASS"
+    assert result.changed_paths == ("probe-marker.txt",)
+    assert (worktree / "probe-marker.txt").read_text(encoding="utf-8") == "Goal: task a"
+    assert not (main / "probe-marker.txt").exists()
+    status = subprocess.run(
+        ["git", "-C", str(main), "status", "--porcelain"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert status.stdout.strip() == ""
+
+
 def test_external_worker_failure_detail_has_bounded_stderr_tail(tmp_path):
     repo = _git_repo(tmp_path)
     worker = ExternalWorker(

@@ -7,7 +7,106 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from agency.forge.spec_plan import PlanBundle, TaskWave, read_task_waves
+from agency.forge.spec_plan import (
+    PlanBundle,
+    TaskWave,
+    parse_task_tags,
+    read_task_waves,
+    validate_task_graph,
+)
+
+
+def _write_tasks(repo: Path, text: str) -> None:
+    path = repo / "specs" / "auth" / "tasks.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+VALID_GRAPH = (
+    "## Wave 1: Storage\n"
+    "- write schema [id=T1] [paths=src/store.py] [test=tests/test_store.py]\n"
+    "- seed data [id=T2] [depends=T1] [paths=src/seed.py] [test=tests/test_seed.py]\n"
+    "\n"
+    "## Wave 2: API\n"
+    "- build endpoint [id=T3] [depends=T2] [paths=src/api.py] [test=tests/test_api.py]\n"
+)
+
+
+def test_valid_task_graph_passes(tmp_path: Path) -> None:
+    _write_tasks(tmp_path, VALID_GRAPH)
+
+    report = validate_task_graph(read_task_waves(tmp_path, "auth"))
+
+    assert report.gate == "PASS", report.findings
+    assert report.cycles == ()
+    assert report.missing_prerequisites == ()
+    assert report.overlapping_paths == ()
+    assert report.untestable == ()
+    assert [node.task_id for node in report.nodes] == ["T1", "T2", "T3"]
+    assert report.nodes[1].depends_on == ("T1",)
+
+
+def test_two_node_cycle_is_blocked(tmp_path: Path) -> None:
+    _write_tasks(
+        tmp_path,
+        "## Wave 1: X\n- a [id=T1] [depends=T2] [test=t1]\n- b [id=T2] [depends=T1] [test=t2]\n",
+    )
+
+    report = validate_task_graph(read_task_waves(tmp_path, "auth"))
+
+    assert report.gate == "FAIL"
+    assert report.cycles
+    assert {"T1", "T2"} <= set(report.cycles[0])
+
+
+def test_missing_prerequisite_is_blocked(tmp_path: Path) -> None:
+    _write_tasks(tmp_path, "## Wave 1: X\n- a [id=T1] [depends=T9] [test=t1]\n")
+
+    report = validate_task_graph(read_task_waves(tmp_path, "auth"))
+
+    assert report.gate == "FAIL"
+    assert report.missing_prerequisites == ("T9",)
+
+
+def test_same_wave_overlapping_paths_are_blocked(tmp_path: Path) -> None:
+    _write_tasks(
+        tmp_path,
+        "## Wave 1: X\n"
+        "- a [id=T1] [paths=src/shared.py] [test=t1]\n"
+        "- b [id=T2] [paths=src/shared.py] [test=t2]\n",
+    )
+
+    report = validate_task_graph(read_task_waves(tmp_path, "auth"))
+
+    assert report.gate == "FAIL"
+    assert report.overlapping_paths
+    assert "src/shared.py" in report.overlapping_paths[0]
+
+
+def test_untestable_task_is_blocked(tmp_path: Path) -> None:
+    _write_tasks(tmp_path, "## Wave 1: X\n- a [id=T1]\n")
+
+    report = validate_task_graph(read_task_waves(tmp_path, "auth"))
+
+    assert report.gate == "FAIL"
+    assert report.untestable == ("T1",)
+
+
+def test_plain_legacy_tasks_still_parse(tmp_path: Path) -> None:
+    _write_tasks(tmp_path, "## Wave 1: Foundation\n- first task\n- second task\n")
+
+    bundle = read_task_waves(tmp_path, "auth")
+
+    assert bundle.waves[0].tasks == ["first task", "second task"]
+    report = validate_task_graph(bundle)
+    assert report.nodes[0].text == "first task"
+    assert report.nodes[0].task_id == "w1-1"
+
+
+def test_tags_are_bounded_and_parsed() -> None:
+    text, tags = parse_task_tags("do the thing [id=T1] [depends=T0,T2] [paths=a.py,b/c.py]")
+    assert text == "do the thing"
+    assert tags == {"id": "T1", "depends": "T0,T2", "paths": "a.py,b/c.py"}
 
 
 def test_two_waves_parse_into_ordered_task_waves(tmp_path: Path) -> None:

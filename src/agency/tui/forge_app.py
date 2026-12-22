@@ -8,15 +8,27 @@ ever launched from a test.
 
 from __future__ import annotations
 
+import functools
+import re
+import subprocess
+import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, ParamSpec, Protocol
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
-from agency.forge.external_agent import run_external_agent
+from agency.forge.candidate import CandidateArtifact, CandidateRefused, export_candidate
+from agency.forge.external_agent import (
+    DEFAULT_TIMEOUT_S,
+    MAX_AGENT_TIMEOUT_S,
+    run_external_agent,
+)
 from agency.forge.inspection import inspect_changes
 from agency.forge.pipeline import run_pipeline
 from agency.forge.protected_paths import is_protected, protected_paths
+from agency.forge.worker_command import build_worker_command
 from agency.forge.worktree import WorktreeError, remove_worktree
 from agency.tui.base import BaseTUI
 from agency.tui.spec_rules import check_spec, draft_from_text, render_spec_md
@@ -76,6 +88,11 @@ class BuildResult(BaseModel):
     protected_paths: tuple[str, ...] = ()
     isolation_violations: tuple[str, ...] = ()
     worktree_path: str = ""
+    # Durable candidate artifact identity; empty when nothing was preserved.
+    candidate_id: str = ""
+    candidate_base: str = ""
+    candidate_sha256: str = ""
+    candidate_path: str = ""
     note: str = _NO_MERGE_NOTE
 
 
@@ -92,6 +109,53 @@ def _quiet_remove_worktree(repo: str | Path, worktree: str) -> None:
         pass
 
 
+def _head_commit(worktree: str) -> str:
+    """The exact base of a build: the worktree's HEAD commit."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", worktree, "rev-parse", "--verify", "HEAD^{commit}"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise CandidateRefused(f"cannot resolve the build base commit: {exc}") from exc
+    sha = proc.stdout.strip() if proc.returncode == 0 else ""
+    if re.fullmatch(r"[0-9a-f]{40}", sha) is None:
+        raise CandidateRefused(f"cannot resolve the build base commit in {worktree!r}")
+    return sha
+
+
+def _candidate_output_path(repo: Path, candidate_dir: str | Path | None) -> Path:
+    directory = Path(candidate_dir) if candidate_dir is not None else repo / "recovered"
+    return directory / f"candidate-{uuid4().hex[:12]}.patch"
+
+
+def _export_worktree_candidate(worktree_root: str, output_path: Path) -> CandidateArtifact:
+    """Default exporter: base is the worktree HEAD, payload written atomically."""
+    return export_candidate(worktree_root, _head_commit(worktree_root), output_path)
+
+
+P = ParamSpec("P")
+
+#: ``BUILD_BRANCH`` is a fixed, publicly reported branch name (the MCP tool
+#: reports it), so concurrent builds in this process are serialized instead of
+#: forked into per-run branches. The lock spans branch/worktree creation through
+#: worktree removal. Process-local: separate processes are not covered.
+_BUILD_LOCK = threading.Lock()
+
+
+def _serialized_build(fn: Callable[P, BuildResult]) -> Callable[P, BuildResult]:
+    @functools.wraps(fn)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> BuildResult:
+        with _BUILD_LOCK:
+            return fn(*args, **kwargs)
+
+    return wrapper
+
+
+@_serialized_build
 def build_from_spec(
     repo_root: str | Path,
     spec_text: str,
@@ -101,6 +165,9 @@ def build_from_spec(
     worktree_remover: Any = _quiet_remove_worktree,
     model: str = DEFAULT_BUILD_MODEL,
     run_tests_flag: bool = True,
+    agent_timeout_s: int = DEFAULT_TIMEOUT_S,
+    candidate_exporter: Any = _export_worktree_candidate,
+    candidate_dir: str | Path | None = None,
 ) -> BuildResult:
     """Build *spec_text* in an isolated worktree, then verify with the real Forge pipeline.
 
@@ -113,9 +180,33 @@ def build_from_spec(
     The agent's own internal pipeline pass is asked not to run the LLM review:
     the verification pipeline below runs it once, on the final artifact. Running
     it in both places would double the LLM review cost for one build.
+
+    ``agent_timeout_s`` bounds the worker run only; the test timeout is a
+    separate setting of the verification pipeline.
+
+    Before the worktree is removed, a deliverable build (gate ``PASS``) exports
+    its eligible changes as a durable candidate artifact (see
+    :mod:`agency.forge.candidate`); ``candidate_dir`` picks the location
+    (default ``<repo>/recovered``, which is gitignored). A failed export turns
+    the gate ``FAIL`` and leaves the candidate fields empty - a build whose
+    work could not be preserved is never delivered.
+
+    Concurrent builds are serialized on the fixed ``BUILD_BRANCH`` for this
+    process; separate processes are not covered.
     """
+    # bool is an int subclass: reject it explicitly instead of accepting True as 1.
+    if (
+        type(agent_timeout_s) is not int
+        or agent_timeout_s < 1
+        or agent_timeout_s > MAX_AGENT_TIMEOUT_S
+    ):
+        raise ValueError(
+            f"agent_timeout_s must be an int in [1, {MAX_AGENT_TIMEOUT_S}], got {agent_timeout_s!r}"
+        )
     repo = Path(repo_root)
-    command = ["opencode", "run", "--auto", "--dir", "{workdir}", "--model", model]
+    # One supported command for every launch path (A03). The builder returns an
+    # immutable tuple; the agent runner boundary expects a list of arguments.
+    command = list(build_worker_command(model=model))
 
     agent_report: _AgentReport = agent_runner(
         repo,
@@ -126,32 +217,50 @@ def build_from_spec(
         run_review_flag=False,
         cleanup=False,
         protected_paths=FORGE_BUILD_PROTECTED_PATHS,
+        timeout_s=agent_timeout_s,
     )
     changed = tuple(agent_report.changed_paths)
     worktree_root = agent_report.worktree_path
     protected_hits = tuple(p for p in changed if is_protected(p))
     isolation = tuple(agent_report.isolation_violations) + tuple(agent_report.main_repo_changes)
 
+    candidate_id = candidate_base = candidate_sha256 = candidate_path = ""
     try:
         pipeline_report: _PipelineReport = pipeline_runner(
             worktree_root,
             list(changed),
             run_tests_flag=run_tests_flag,
         )
+
+        inspection = getattr(pipeline_report, "inspection", None)
+        security = getattr(pipeline_report, "security", None)
+        tests = getattr(pipeline_report, "tests", None)
+
+        gate = "PASS"
+        if _gate_of(agent_report) != "PASS":
+            gate = "FAIL"
+        if _gate_of(pipeline_report) != "PASS":
+            gate = "FAIL"
+        if protected_hits or isolation:
+            gate = "FAIL"
+
+        # Preserve the deliverable's work before the finally block removes the
+        # worktree. A failed export is a failed build: nothing is delivered.
+        if gate == "PASS":
+            try:
+                artifact = candidate_exporter(
+                    worktree_root,
+                    _candidate_output_path(repo, candidate_dir),
+                )
+            except CandidateRefused:
+                gate = "FAIL"
+            else:
+                candidate_id = artifact.artifact_id
+                candidate_base = artifact.base_commit
+                candidate_sha256 = artifact.sha256
+                candidate_path = artifact.payload_path
     finally:
         worktree_remover(repo, worktree_root)
-
-    inspection = getattr(pipeline_report, "inspection", None)
-    security = getattr(pipeline_report, "security", None)
-    tests = getattr(pipeline_report, "tests", None)
-
-    gate = "PASS"
-    if _gate_of(agent_report) != "PASS":
-        gate = "FAIL"
-    if _gate_of(pipeline_report) != "PASS":
-        gate = "FAIL"
-    if protected_hits or isolation:
-        gate = "FAIL"
 
     return BuildResult(
         gate=gate,
@@ -164,6 +273,10 @@ def build_from_spec(
         protected_paths=protected_hits,
         isolation_violations=isolation,
         worktree_path=worktree_root,
+        candidate_id=candidate_id,
+        candidate_base=candidate_base,
+        candidate_sha256=candidate_sha256,
+        candidate_path=candidate_path,
     )
 
 

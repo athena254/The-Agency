@@ -77,6 +77,11 @@ const isolatedPilot = /unified-pilot\.spec\.ts$/
 const INVENTORY_DESKTOP_PORT = PILOT_MOBILE_PORT + 1
 const INVENTORY_MOBILE_PORT = INVENTORY_DESKTOP_PORT + 1
 const isolatedInventory = /control-inventory\.spec\.ts$/
+// These multi-turn runs consume the remaining owner quota after Butler
+// and Calculator. Give them a fresh store per device, preserving the limits.
+const COLLAB_DESKTOP_PORT = INVENTORY_MOBILE_PORT + 1
+const COLLAB_MOBILE_PORT = COLLAB_DESKTOP_PORT + 1
+const isolatedCollaboration = /collaboration\.spec\.ts$/
 const RUN_ID = `${process.pid}-${Date.now()}`
 const baseURL = (port: number) => `http://127.0.0.1:${port}`
 
@@ -108,8 +113,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry, isolatedPilot, isolatedAgents, isolatedWorkspace, isolatedInventory], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
-    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry, isolatedPilot, isolatedAgents, isolatedWorkspace, isolatedInventory], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
+    { name: 'desktop', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry, isolatedPilot, isolatedAgents, isolatedWorkspace, isolatedInventory, isolatedCollaboration], use: { ...devices['Desktop Chrome'], baseURL: baseURL(DESKTOP_PORT) } },
+    { name: 'mobile', grepInvert: isolatedJourneys, testIgnore: [isolatedUX, isolatedCore, isolatedDashboard, isolatedTasks, isolatedFactory, isolatedRegistry, isolatedPilot, isolatedAgents, isolatedWorkspace, isolatedInventory, isolatedCollaboration], use: { ...devices['Pixel 7'], baseURL: baseURL(MOBILE_PORT) } },
     { name: 'governed-desktop', grep: governedJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(GOVERNED_DESKTOP_PORT) } },
     { name: 'governed-mobile', grep: governedJourney, use: { ...devices['Pixel 7'], baseURL: baseURL(GOVERNED_MOBILE_PORT) } },
     { name: 'retry-desktop', grep: retryJourney, use: { ...devices['Desktop Chrome'], baseURL: baseURL(RETRY_DESKTOP_PORT) } },
@@ -140,6 +145,8 @@ export default defineConfig({
     // The R16 inventory asserts the empty fixture baseline on every route.
     { name: 'inventory-desktop', testMatch: isolatedInventory, use: { ...devices['Desktop Chrome'], baseURL: baseURL(INVENTORY_DESKTOP_PORT) } },
     { name: 'inventory-mobile', testMatch: isolatedInventory, use: { ...devices['Pixel 7'], baseURL: baseURL(INVENTORY_MOBILE_PORT) } },
+    { name: 'collaboration-desktop', testMatch: isolatedCollaboration, grepInvert: isolatedJourneys, use: { ...devices['Desktop Chrome'], baseURL: baseURL(COLLAB_DESKTOP_PORT) } },
+    { name: 'collaboration-mobile', testMatch: isolatedCollaboration, grepInvert: isolatedJourneys, use: { ...devices['Pixel 7'], baseURL: baseURL(COLLAB_MOBILE_PORT) } },
   ],
   webServer: [
     webServer(DESKTOP_PORT, 'desktop'),
@@ -172,5 +179,7 @@ export default defineConfig({
     webServer(PILOT_MOBILE_PORT, 'pilot-mobile'),
     webServer(INVENTORY_DESKTOP_PORT, 'inventory-desktop'),
     webServer(INVENTORY_MOBILE_PORT, 'inventory-mobile'),
+    webServer(COLLAB_DESKTOP_PORT, 'collaboration-desktop'),
+    webServer(COLLAB_MOBILE_PORT, 'collaboration-mobile'),
   ],
 })

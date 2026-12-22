@@ -76,7 +76,7 @@ class MemoryQueryTool:
         limit = _bound_limit(args.get("limit", 10))
         if limit is None:
             return ToolResult(tool="memory_query", ok=False, error="'limit' must be an integer")
-        if self._scoped:
+        if self._scoped or ctx.memory_scope is not None:
             return await self._run_scoped(args, ctx, limit, start)
         store = ctx.memory_store
         if store is None:
@@ -267,7 +267,7 @@ class MemoryWriteTool:
                 error="'title' must be a bounded string",
                 duration_ms=int((time.perf_counter() - start) * 1000),
             )
-        if self._scoped:
+        if self._scoped or ctx.memory_scope is not None:
             return await self._run_scoped(ctx, content, title, start)
         store = ctx.memory_store
         if store is None:
