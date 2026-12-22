@@ -40,6 +40,8 @@ from agency.security.sandbox.manager import Sandbox, SandboxManager
 # ------------------------------------------------------------------ #
 
 _TEST_ENV_OVERRIDES = {
+    "AGENCY_MEMORY_EMBEDDER": "local",
+    "JINA_API_KEY": "",
     "AGENCY_BETA_MODE": "0",
     "AGENCY_LLM_PROVIDER": "echo",
     "AGENCY_LLM_MODEL": "echo",

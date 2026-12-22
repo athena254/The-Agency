@@ -1,0 +1,425 @@
+"""Tests for Task 10b (fair durable scheduling) and Task 10c (fan-out/join coordinator)."""
+
+from __future__ import annotations
+
+import concurrent.futures
+import threading
+from pathlib import Path
+
+import pytest
+
+from agency.admission.models import PilotError
+from agency.board_scope import WorkScope
+from agency.work_coordinator import (
+    WorkCoordinator,
+    WorkNode,
+    classify_request,
+)
+from agency.work_queue import (
+    QueueLimits,
+    WorkAssignment,
+    WorkQueue,
+)
+
+
+def _scope(user: str, work: str = "w1", ws: str = "ws-1") -> WorkScope:
+    return WorkScope(
+        realm="human", workspace_id=ws, human_id=user, thread_id=f"thr-{user}", work_id=work
+    )
+
+
+def test_noisy_user(tmp_path: Path) -> None:
+    db = tmp_path / "queue.db"
+    q = WorkQueue(
+        db,
+        limits=QueueLimits(
+            global_slots=300,
+            per_user_slots=6,
+            per_agent_slots=1,
+            pending_per_user=1500,
+            pending_global=5000,
+        ),
+    )
+    q.initialize()
+
+    # Queue 1,000 jobs for noisy user-0 BEFORE 1 job each for 49 other users.
+    noisy = _scope("user-0")
+    q.enqueue_many(
+        [
+            WorkAssignment(
+                task_id=f"noisy-{i:04d}",
+                scope=noisy,
+                agent_id=f"agent-noisy-{i:04d}",
+                provider_pool="default",
+                payload={"idx": i},
+            )
+            for i in range(1000)
+        ]
+    )
+    for u in range(1, 50):
+        q.enqueue(
+            WorkAssignment(
+                task_id=f"fair-{u:02d}",
+                scope=_scope(f"user-{u}"),
+                agent_id=f"agent-fair-{u:02d}",
+                provider_pool="default",
+                payload={"u": u},
+            )
+        )
+
+    # First 50 claims must serve ALL 50 distinct users (one per user per round).
+    claimed = []
+    for _ in range(50):
+        item = q.claim_next(worker_id="worker-1")
+        assert item is not None
+        claimed.append(item)
+    served_users = {item.scope.human_id for item in claimed}
+    assert len(served_users) == 50
+
+    # Unscoped worker with empty worker_id cannot claim human work.
+    with pytest.raises(PilotError):
+        q.claim_next(worker_id="")
+
+    # Next claim starts round 2 and can serve user-0 again.
+    nxt = q.claim_next(worker_id="worker-1")
+    assert nxt is not None
+
+
+def test_limits_across_workers(tmp_path: Path) -> None:
+    db = tmp_path / "queue.db"
+    limits = QueueLimits(
+        global_slots=4,
+        per_user_slots=2,
+        per_agent_slots=1,
+        provider_slots={"pool-a": 2},
+        user_budget_limit=5.0,
+        forge_sandbox_slots=1,
+        pending_per_user=100,
+        pending_global=500,
+    )
+    q1 = WorkQueue(db, limits=limits)
+    q2 = WorkQueue(db, limits=limits)
+    q1.initialize()
+
+    # Alice has 4 jobs: 2 share agent-x (per-agent cap 1), 1 exceeds budget later.
+    alice = _scope("alice")
+    bob = _scope("bob")
+    carol = _scope("carol")
+
+    q1.enqueue(
+        WorkAssignment(
+            task_id="a1",
+            scope=alice,
+            agent_id="agent-x",
+            provider_pool="pool-a",
+            cost_reservation=3.0,
+        )
+    )
+    q1.enqueue(
+        WorkAssignment(
+            task_id="a2",
+            scope=alice,
+            agent_id="agent-x",
+            provider_pool="pool-a",
+            cost_reservation=1.0,
+        )
+    )  # same agent blocked
+    q1.enqueue(
+        WorkAssignment(
+            task_id="a3",
+            scope=alice,
+            agent_id="agent-y",
+            provider_pool="pool-a",
+            cost_reservation=3.0,
+        )
+    )  # over budget
+    q1.enqueue(
+        WorkAssignment(
+            task_id="b1",
+            scope=bob,
+            agent_id="agent-b",
+            provider_pool="pool-a",
+            cost_reservation=1.0,
+        )
+    )
+    q1.enqueue(
+        WorkAssignment(
+            task_id="c1",
+            scope=carol,
+            agent_id="agent-c",
+            provider_pool="pool-b",
+            cost_reservation=1.0,
+        )
+    )
+    q1.enqueue(
+        WorkAssignment(
+            task_id="f1",
+            scope=bob,
+            agent_id="agent-f1",
+            provider_pool="pool-b",
+            requires_forge_sandbox=True,
+        )
+    )
+    q1.enqueue(
+        WorkAssignment(
+            task_id="f2",
+            scope=carol,
+            agent_id="agent-f2",
+            provider_pool="pool-b",
+            requires_forge_sandbox=True,
+        )
+    )
+
+    # Race two independent dispatcher handles concurrently.
+    def drain(worker: WorkQueue, wid: str) -> list[str]:
+        got: list[str] = []
+        for _ in range(10):
+            c = worker.claim_next(worker_id=wid)
+            if c is None:
+                break
+            got.append(c.task_id)
+        return got
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        r1 = pool.submit(drain, q1, "disp-1")
+        r2 = pool.submit(drain, q2, "disp-2")
+        all_claimed = r1.result() + r2.result()
+
+    # No duplicate claims across processes.
+    assert len(all_claimed) == len(set(all_claimed))
+    # Global cap respected (<= 4).
+    assert len(all_claimed) <= 4
+    # Same agent never claimed twice simultaneously.
+    assert not ("a1" in all_claimed and "a2" in all_claimed)
+    # Alice's budget-exhausted task a3 does not block bob/carol.
+    assert "a3" not in all_claimed
+    # Forge sandbox cap 1 respected.
+    assert not ("f1" in all_claimed and "f2" in all_claimed)
+
+
+def test_restart_no_duplicate(tmp_path: Path) -> None:
+    db = tmp_path / "queue.db"
+    q = WorkQueue(db, lease_seconds=1)
+    q.initialize()
+    s = _scope("alice", "w-restart")
+    q.enqueue(
+        WorkAssignment(
+            task_id="t-1",
+            scope=s,
+            agent_id="agent-1",
+            provider_pool="default",
+            cost_reservation=2.0,
+        )
+    )
+
+    claimed = q.claim_next(worker_id="w-old")
+    assert claimed is not None
+    assert claimed.lease_gen == 1
+
+    # Simulate crash recovery after lease expiry.
+    q.expire_lease_for_test("t-1")
+    recovered = q.recover_expired_leases()
+    assert recovered == 1
+
+    # Re-open fresh queue handle (simulating restart).
+    q2 = WorkQueue(db, lease_seconds=30)
+    reclaimed = q2.claim_next(worker_id="w-new")
+    assert reclaimed is not None
+    assert reclaimed.task_id == "t-1"
+    assert reclaimed.lease_gen == 2
+
+    # Late old worker cannot complete, overwrite, post outbox, or charge twice.
+    ok_old = q2.complete_fenced(
+        task_id="t-1",
+        lease_owner="w-old",
+        lease_gen=1,
+        result={"finding": "stale"},
+        outbox_source="src-stale",
+        outbox_payload={"text": "stale"},
+    )
+    assert ok_old is False
+
+    # Current worker commits completion + outbox atomically.
+    ok_new = q2.complete_fenced(
+        task_id="t-1",
+        lease_owner="w-new",
+        lease_gen=2,
+        result={"finding": "fresh"},
+        outbox_source="src-t1",
+        outbox_payload={"text": "fresh"},
+    )
+    assert ok_new is True
+
+    # Outbox exists exactly once and replay/ack is idempotent.
+    pending = q2.pending_outbox()
+    assert len(pending) == 1
+    assert pending[0]["source"] == "src-t1"
+    assert pending[0]["payload"]["text"] == "fresh"
+    q2.ack_outbox("src-t1")
+    assert q2.pending_outbox() == []
+
+    # Second completion with same lease is a no-op (no duplicate outbox or double release).
+    assert (
+        q2.complete_fenced(
+            task_id="t-1",
+            lease_owner="w-new",
+            lease_gen=2,
+            result={"finding": "dup"},
+            outbox_source="src-t1",
+            outbox_payload={"text": "dup"},
+        )
+        is False
+    )
+
+    # Attempt-scoped isolated path helper never collides across users/attempts.
+    p1 = q2.isolated_root(tmp_path / "roots", claimed)
+    p2 = q2.isolated_root(tmp_path / "roots", reclaimed)
+    assert p1 != p2
+    assert p1.is_relative_to(tmp_path / "roots")
+
+
+@pytest.mark.asyncio
+async def test_independent_then_dependent(tmp_path: Path) -> None:
+    db = tmp_path / "coord.db"
+    q = WorkQueue(db, limits=QueueLimits(global_slots=10, per_user_slots=6, per_agent_slots=1))
+    q.initialize()
+    coord = WorkCoordinator(q)
+    coord.initialize()
+    s = _scope("alice", "w-dag")
+
+    # Reject cyclic dependency DAGs.
+    with pytest.raises(PilotError):
+        coord.submit_dag(
+            s,
+            request_id="dag-cycle",
+            nodes=[
+                WorkNode(node_id="a", agent_id="agent-a", goal="A", depends_on=("b",)),
+                WorkNode(node_id="b", agent_id="agent-b", goal="B", depends_on=("a",)),
+            ],
+        )
+
+    # Valid fan-out (A, B independent) -> join (C depends on A and B).
+    dag_id, replayed = coord.submit_dag(
+        s,
+        request_id="dag-1",
+        nodes=[
+            WorkNode(node_id="a", agent_id="agent-a", goal="Check db"),
+            WorkNode(node_id="b", agent_id="agent-b", goal="Check api"),
+            WorkNode(node_id="c", agent_id="agent-c", goal="Synthesize", depends_on=("a", "b")),
+        ],
+    )
+    assert replayed is False
+    # Exact replay returns same dag_id.
+    dag_id2, replayed2 = coord.submit_dag(
+        s,
+        request_id="dag-1",
+        nodes=[
+            WorkNode(node_id="a", agent_id="agent-a", goal="Check db"),
+            WorkNode(node_id="b", agent_id="agent-b", goal="Check api"),
+            WorkNode(node_id="c", agent_id="agent-c", goal="Synthesize", depends_on=("a", "b")),
+        ],
+    )
+    assert replayed2 is True and dag_id2 == dag_id
+
+    # Both A and B must start at barrier before either completes; C is NOT queued yet.
+    c1 = q.claim_next(worker_id="w1")
+    c2 = q.claim_next(worker_id="w2")
+    assert {c1.payload["node_id"], c2.payload["node_id"]} == {"a", "b"}
+    assert q.claim_next(worker_id="w3") is None  # C cannot start yet
+
+    barrier = threading.Barrier(2, timeout=5)
+
+    def run_node(item: object, text: str) -> None:
+        barrier.wait()
+        coord.settle_node(
+            item,
+            status="completed",
+            finding=text,
+        )
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(run_node, c1, f"finding-from-{c1.payload['node_id']}")
+        f2 = pool.submit(run_node, c2, f"finding-from-{c2.payload['node_id']}")
+        f1.result()
+        f2.result()
+
+    # Now C is ready and carries both attributed findings.
+    c3 = q.claim_next(worker_id="w3")
+    assert c3 is not None and c3.payload["node_id"] == "c"
+    dep_findings = c3.payload["dependency_findings"]
+    assert dep_findings["a"]["finding"] == "finding-from-a"
+    assert dep_findings["b"]["finding"] == "finding-from-b"
+    coord.settle_node(c3, status="completed", finding="combined synthesis")
+    assert coord.dag_status(s.partition, dag_id)["state"] == "completed"
+
+    # Failure propagation: if B fails, C is blocked with partial evidence.
+    dag_fail, _ = coord.submit_dag(
+        s,
+        request_id="dag-fail",
+        nodes=[
+            WorkNode(node_id="a", agent_id="agent-a", goal="Check db"),
+            WorkNode(node_id="b", agent_id="agent-b", goal="Check api"),
+            WorkNode(node_id="c", agent_id="agent-c", goal="Synthesize", depends_on=("a", "b")),
+        ],
+    )
+    x1 = q.claim_next(worker_id="w1")
+    x2 = q.claim_next(worker_id="w2")
+    assert x1 is not None and x2 is not None
+    for x in (x1, x2):
+        if x.payload["node_id"] == "a":
+            coord.settle_node(x, status="completed", finding="a-ok")
+        else:
+            coord.settle_node(x, status="failed", finding="b-boom")
+    assert q.claim_next(worker_id="w3") is None
+    st = coord.dag_status(s.partition, dag_fail)
+    assert st["state"] == "blocked"
+    assert st["nodes"]["a"]["finding"] == "a-ok"
+    assert st["nodes"]["c"]["state"] == "blocked"
+
+    # Cancel test.
+    dag_cancel, _ = coord.submit_dag(
+        s,
+        request_id="dag-cancel",
+        nodes=[WorkNode(node_id="a", agent_id="agent-a", goal="slow")],
+    )
+    assert coord.cancel_dag(s.partition, dag_cancel) is True
+    assert coord.dag_status(s.partition, dag_cancel)["state"] == "cancelled"
+
+    # Classification helper sanity.
+    assert classify_request("What is 2+2?") == "direct_answer"
+    assert classify_request("Did my retry work?") == "retrieval"
+    assert classify_request("Investigate the failing retry and compare API logs") == "admitted_work"
+
+
+def test_expired_result_and_blocked_prefix(tmp_path):
+    q = WorkQueue(tmp_path / "q.db", limits=QueueLimits(global_slots=3, per_user_slots=3))
+    q.initialize()
+    q.enqueue_many(
+        [WorkAssignment(str(i), _scope("alice"), "busy") for i in range(18)]
+        + [WorkAssignment("last", _scope("alice"), "free")]
+    )
+    a = q.claim_next(worker_id="worker")
+    assert q.claim_next(worker_id="other").task_id == "last"
+    q.expire_lease_for_test(a.task_id)
+    assert not q.complete_fenced(
+        task_id=a.task_id, lease_owner=a.lease_owner, lease_gen=a.lease_gen
+    )
+
+
+def test_join_limits_and_deadline(tmp_path):
+    q = WorkQueue(tmp_path / "q.db")
+    q.initialize()
+    c = WorkCoordinator(q)
+    c.initialize()
+    nodes = [
+        WorkNode("a", "one", "start"),
+        WorkNode("b", "two", "finish", ("a",), provider_pool="restricted", cost_reservation=3),
+    ]
+    with pytest.raises(PilotError):
+        c.submit_dag(
+            _scope("alice"), request_id="old", nodes=nodes, deadline_iso="2001-01-01T00:00:00+00:00"
+        )
+    c.submit_dag(_scope("alice"), request_id="r", nodes=nodes)
+    assert c.settle_node(q.claim_next(worker_id="x"), status="completed", finding="ok")
+    b = q.claim_next(worker_id="y")
+    assert (b.provider_pool, b.cost_reservation) == ("restricted", 3)

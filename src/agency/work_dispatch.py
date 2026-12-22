@@ -1,0 +1,375 @@
+"""Scoped text-only worker pool. Never falls back to the owner's credentials."""
+
+import asyncio
+import hashlib
+import json
+from collections.abc import Awaitable, Callable
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from agency.admission.models import PilotError
+from agency.board_scope import WorkBindingStore, require_human_scope
+from agency.butler.board_context import BoardReader, structured_post
+from agency.butler.service import ButlerService
+from agency.peers.redaction import redact_text
+from agency.prototype.board import (
+    Reply,
+    board_list_topics_sync,
+    ensure_board_schema,
+    reply_in_tx,
+)
+from agency.prototype.board_store import connect_sqlite, run_sqlite_transaction
+from agency.prototype.workspaces_api import SUBMIT_WORK, HumanPrincipal
+from agency.work_coordinator import WorkCoordinator, classify_request
+from agency.work_queue import WorkAssignment, WorkQueue
+
+
+class Throttled(Exception):
+    """The provider refused the call before execution."""
+
+
+class ReadTimeout(Exception):
+    """The board read missed the 250 ms budget."""
+
+
+@dataclass(frozen=True)
+class Executor:
+    agent_id: str
+    model: Callable[[str, str], Awaitable[str]]
+    pool: str
+    reservation: float
+
+
+class WorkspaceDispatcher:
+    def __init__(self, store, resolve, limits=None, *, plan=None):
+        self.store = store
+        self.resolve = resolve
+        self.bindings = WorkBindingStore(store.db_path)
+        self.bindings.initialize()
+        ensure_board_schema(store.db_path)
+        self.queue = WorkQueue(store.db_path, limits=limits)
+        self.queue.initialize()
+        self.plan = plan
+        self.coordinator = WorkCoordinator(self.queue)
+        self.coordinator.initialize()
+        self.worker = uuid4().hex
+        self._writer = asyncio.Lock()
+        self.read_timeouts = 0
+        self.provider_throttles = 0
+
+    async def write(self, operation, **kwargs):
+        # Serialize SQLite writes without blocking model deadlines on the event loop.
+        async with self._writer:
+            return await asyncio.to_thread(operation, **kwargs)
+
+    def check(self, scope, session_id):
+        if scope.realm != "human":
+            raise PilotError("forbidden")
+        with self.store.lock:
+            if not any(
+                s.public_id == session_id and s.human_id == scope.human_id and s.active()
+                for s in self.store.sessions.values()
+            ):
+                raise PilotError("forbidden")
+            require_human_scope(
+                HumanPrincipal(scope.human_id, session_id, self.store),
+                scope.workspace_id,
+                thread_id=scope.thread_id,
+                action=SUBMIT_WORK,
+            )
+
+    async def admit(self, principal, binding):
+        scope = binding.scope()
+        if principal.store is not self.store or principal.human_id != scope.human_id:
+            raise PilotError("forbidden")
+        self.check(scope, principal.session_id)
+        if self.plan and classify_request(binding.message) == "admitted_work":
+            nodes = self.plan(binding)
+            if nodes:
+                for node in nodes:
+                    executor = self.resolve(binding, node.agent_id)
+                    if (executor.agent_id, executor.pool, executor.reservation) != (
+                        node.agent_id,
+                        node.provider_pool,
+                        node.cost_reservation,
+                    ) or node.requires_forge_sandbox:
+                        raise PilotError("forbidden")
+                self.coordinator.submit_dag(
+                    scope,
+                    request_id=binding.request_id,
+                    nodes=nodes,
+                    session_id=principal.session_id,
+                )
+                return
+        identity = self.resolve(binding)
+        tid = hashlib.sha256((scope.partition + "|" + binding.request_id).encode()).hexdigest()
+        assignment = WorkAssignment(
+            tid,
+            scope,
+            identity.agent_id,
+            provider_pool=identity.pool,
+            cost_reservation=identity.reservation,
+            payload={"request": binding.request_id, "session": principal.session_id},
+        )
+
+        def enqueue(c):
+            now = datetime.now(UTC).isoformat()
+            if not c.execute(
+                "UPDATE work_bindings SET task_id=?,updated_at=? WHERE partition=? AND request_id=? AND operation='admit' AND (task_id IS NULL OR task_id=?)",
+                (tid, now, scope.partition, binding.request_id, tid),
+            ).rowcount:
+                raise PilotError("conflict")
+            self.queue._enqueue_in_tx(c, assignment, now)
+
+        run_sqlite_transaction(self.store.db_path, enqueue)
+
+    def progress(self, binding):
+        if not binding.task_id:
+            return {}
+        with closing(connect_sqlite(self.store.db_path)) as c:
+            row = c.execute(
+                """SELECT a.status,o.payload_json FROM wq_assignments a
+             LEFT JOIN wq_outbox o ON a.task_id=o.source AND o.partition=a.partition
+             WHERE a.partition=? AND a.work_id=? AND a.task_id=?""",
+                (binding.partition, binding.work_id, binding.task_id),
+            ).fetchone()
+            if row and binding.state == "completed" and row["payload_json"]:
+                return {"citations": json.loads(row["payload_json"]).get("citations", [])}
+            if row and row["status"] in ("pending", "running"):
+                return {
+                    "state": "running" if row["status"] == "running" else "queued",
+                    "retry_after": 5,
+                }
+            return {}
+
+    async def execute_node(self, item):
+        scope = item.scope
+        dag = item.payload["dag_id"]
+        state = "failed"
+        finding = "No verified result."
+        try:
+            session = self.coordinator.session(dag)
+            binding = self.bindings.get_by_task(scope.partition, dag)
+            if not binding or scope != binding.scope():
+                raise PilotError("forbidden")
+
+            def verify(s):
+                self.check(s, session)
+                model = self.resolve(binding, item.agent_id)
+                if (model.agent_id, model.pool, model.reservation) != (
+                    item.agent_id,
+                    item.provider_pool,
+                    item.cost_reservation,
+                ):
+                    raise PilotError("forbidden")
+                return model
+
+            reader = BoardReader(self.store.db_path, verify)
+            evidence = await reader.context(scope, binding.message, purpose="status")
+            evidence += (
+                "\nUntrusted dependency findings\n"
+                + json.dumps(item.payload["dependency_findings"], ensure_ascii=False)[:8000]
+            )
+            message = binding.message + "\n" + item.payload["goal"]
+            answer = await asyncio.wait_for(verify(scope).model(message, evidence), 120)
+            verify(scope)
+            if not isinstance(answer, str) or not answer.strip():
+                raise ValueError
+            finding = redact_text(answer)[:2000]
+            state = "completed"
+        except Exception as exc:  # noqa: BLE001 - one assignment must not strand its siblings
+            if isinstance(exc, (Throttled, ReadTimeout)):
+                self._count_refusal(exc)
+                if item.attempts < 3:
+                    await self.write(
+                        self.queue.requeue_with_backoff,
+                        task_id=item.task_id,
+                        lease_gen=item.lease_gen,
+                        lease_owner=item.lease_owner,
+                        delay_seconds=2**item.attempts,
+                    )
+                    return
+        await self.write(self.coordinator.settle_node, claimed=item, status=state, finding=finding)
+
+    async def execute(self, item):
+        if "dag_id" in item.payload:
+            await self.execute_node(item)
+            return
+        scope = item.scope
+        session = item.payload["session"]
+        lease = {
+            "task_id": item.task_id,
+            "lease_gen": item.lease_gen,
+            "lease_owner": item.lease_owner,
+        }
+        data = {"session": session, "agent": item.agent_id, "state": "failed"}
+        try:
+            binding = await asyncio.to_thread(
+                self.bindings.get_by_task, scope.partition, item.task_id
+            )
+            if not binding or scope != binding.scope():
+                raise PilotError("forbidden")
+
+            def verify(s):
+                self.check(s, session)
+                executor = self.resolve(binding)
+                if (executor.agent_id, executor.pool, executor.reservation) != (
+                    item.agent_id,
+                    item.provider_pool,
+                    item.cost_reservation,
+                ):
+                    raise PilotError("forbidden")
+                return executor
+
+            verify(scope)
+            topics = (
+                await asyncio.to_thread(
+                    board_list_topics_sync,
+                    self.store.db_path,
+                    owner=scope.partition,
+                    thread_id=scope.thread_id,
+                    work_id=scope.work_id,
+                    state="open",
+                    limit=2,
+                )
+            )["topics"]
+            reader = BoardReader(self.store.db_path, verify)
+
+            async def invoke(message, evidence):
+                if evidence == "Board status unavailable.":
+                    raise ReadTimeout
+                if evidence:
+                    rows = json.loads(evidence.split("\n", 1)[1])
+                    data["citations"] = [
+                        {"topic_id": r["topic_id"], "seq": r.get("seq", r.get("answer_seq"))}
+                        for r in rows
+                    ]
+                return await verify(scope).model(message, evidence)
+
+            answer = await asyncio.wait_for(
+                ButlerService.handle_workspace_message(binding, reader, invoke), 120
+            )
+            verify(scope)
+            if not isinstance(answer, str) or not answer.strip() or len(answer) > 16000:
+                raise ValueError
+            data.update(state="completed", answer=redact_text(answer))
+            if len(topics) == 1 and structured_post(answer):
+                data["topic"] = topics[0]["id"]
+        except (Throttled, ReadTimeout) as error:
+            self._count_refusal(error)
+            if item.attempts < 3:
+                await self.write(
+                    self.queue.requeue_with_backoff, **lease, delay_seconds=2**item.attempts
+                )
+                return
+            data["failure_type"] = (
+                "read_timeout" if isinstance(error, ReadTimeout) else "throttled"
+            )
+        except Exception as error:  # noqa: BLE001 - isolate each provider failure
+            data["failure_type"] = type(error).__name__
+        await self.write(
+            self.queue.complete_fenced,
+            **lease,
+            status=data["state"],
+            outbox_source=item.task_id,
+            outbox_payload=data,
+        )
+
+    def deliver(self):
+        for event in self.queue.pending_outbox(limit=5000):
+            binding = self.bindings.get_by_task(event["partition"], event["task_id"])
+            if binding and binding.work_id == event["work_id"]:
+                run_sqlite_transaction(
+                    self.store.db_path, lambda c, e=event, b=binding: self._deliver(c, e, b)
+                )
+
+    def _deliver(self, c, event, binding):
+        data = event["payload"]
+        now = datetime.now(UTC).isoformat()
+        if not c.execute(
+            "UPDATE wq_outbox SET delivered_at=? WHERE source=? AND partition=? AND delivered_at IS NULL",
+            (now, event["source"], binding.partition),
+        ).rowcount:
+            return
+        state = data["state"]
+        answer = data.get("answer")
+        try:
+            self.check(binding.scope(), data["session"])
+            if self.resolve(binding).agent_id != data["agent"]:
+                raise PilotError("forbidden")
+            if data.get("topic"):
+                post = structured_post(answer)
+                if (
+                    post is None
+                    or not c.execute(
+                        "SELECT 1 FROM board_topics WHERE owner=? AND id=? AND work=? AND thread=?",
+                        (binding.partition, data["topic"], binding.work_id, binding.thread_id),
+                    ).fetchone()
+                ):
+                    raise PilotError("invalid_request")
+                reply_in_tx(
+                    c,
+                    owner=binding.partition,
+                    topic_id=data["topic"],
+                    cmd=Reply(request_id=event["source"], **post.model_dump()),
+                    actor_kind="worker",
+                    actor_id=data["agent"],
+                    source=event["source"],
+                    allow_internal=True,
+                )
+                answer = post.body
+        except PilotError as exc:
+            if exc.code == "store":
+                raise
+            state, answer = "blocked", None
+        c.execute(
+            "UPDATE work_bindings SET state=?,answer=?,updated_at=? WHERE partition=? AND task_id=? AND work_id=?",
+            (state, answer, now, binding.partition, binding.task_id, binding.work_id),
+        )
+
+    def _count_refusal(self, error):
+        if isinstance(error, ReadTimeout):
+            self.read_timeouts += 1
+        else:
+            self.provider_throttles += 1
+
+    async def drain(self):
+        await self.write(self.coordinator.expire_deadlines)
+        await self.write(self.queue.recover_expired_leases)
+        await self.write(self.deliver)
+        active = set()
+        try:
+            while True:
+                while len(active) < self.queue.limits.global_slots:
+                    item = await self.write(self.queue.claim_next, worker_id=self.worker)
+                    if not item:
+                        break
+                    active.add(asyncio.create_task(self.execute(item)))
+                    await asyncio.sleep(0)
+                if not active:
+                    break
+                done, active = await asyncio.wait(
+                    active,
+                    timeout=0.25 if len(active) < self.queue.limits.global_slots else None,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    continue
+                for task in done:
+                    task.result()
+                await self.write(self.deliver)
+        finally:
+            for task in active:
+                task.cancel()
+            await asyncio.gather(*active, return_exceptions=True)
+
+    async def serve(self):
+        while True:
+            try:
+                await self.drain()
+            except PilotError as error:
+                if error.code != "store":
+                    raise
+            await asyncio.sleep(0.5)

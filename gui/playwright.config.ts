@@ -90,6 +90,7 @@ function webServer(port: number, project: string) {
     env: {
       PYTHONPATH: 'src',
       AGENCY_LLM_PROVIDER: 'echo',
+      AGENCY_BOARD_ENABLED: '1',
       AGENCY_LLM_MODEL: 'echo',
       PYTHONIOENCODING: 'utf-8',
       AGENCY_E2E_DATA_DIR: path.join(os.tmpdir(), `agency-e2e-${project}-${RUN_ID}`),

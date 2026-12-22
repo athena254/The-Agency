@@ -939,6 +939,7 @@ export function SettingsPage() {
         {humanId ? (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-text-1">Signed in as {humanId}</span>
+            <p className="mc-caption">Signing out clears the workspace session and its private views on this device.</p>
             <button
               type="button"
               className="mc-btn mc-btn-danger min-h-11"

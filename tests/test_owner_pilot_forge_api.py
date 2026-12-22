@@ -786,3 +786,38 @@ async def test_close_forge_joins_dispatch_within_bound(
         assert time.monotonic() - started_at < 3
     finally:
         fake_external_agent.release.set()
+
+
+async def test_bound_snapshot(forge_api):
+    client, _, app, _ = forge_api
+    app.state.board_enabled = True
+    app.state.board_forge_enabled = True
+    from tests.test_ui_spec_conversation_runs import new_thread
+
+    t = await new_thread(client, "g1", "Group", kind="group", participants=["research", "coding"])
+    path = "/api/pilot/board/topics"
+    r = await client.post(
+        path,
+        json={
+            "request_id": "top",
+            "thread_id": t,
+            "work_id": t,
+            "title": "Docs",
+            "body": "reviewed excerpt",
+        },
+    )
+    tid = r.json()["topic_id"]
+    body = {
+        **_DOCS_PAYLOAD,
+        "board_snapshot": {"topic_id": tid, "seq": 1, "excerpt": "reviewed excerpt"},
+    }
+    result = await client.post("/api/pilot/forge/jobs", json=body)
+    assert result.status_code == 202, result.text
+    assert "reviewed excerpt" in result.json()["job"]["task"]
+    assert (await client.post("/api/pilot/forge/jobs", json=body)).status_code == 200
+    body["board_snapshot"]["excerpt"] = "forged"
+    assert (await client.post("/api/pilot/forge/jobs", json=body)).status_code >= 400
+    first = (await client.get(path + "/" + tid)).json()
+    second = (await client.get(path + "/" + tid)).json()
+    assert first["posts"] == second["posts"]
+    assert first["posts"][-1]["actor_kind"] == "system"

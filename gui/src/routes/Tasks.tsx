@@ -1,3 +1,4 @@
+import { Link as DiscussionLink } from 'react-router-dom'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -841,6 +842,7 @@ export function TasksPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mc-section-title mr-auto">Tasks</h2>
+        <DiscussionLink className="mc-link" to="/board">Discussions</DiscussionLink>
         {scope === 'incoming' ? null : <div className="relative">
           <button
             type="button"

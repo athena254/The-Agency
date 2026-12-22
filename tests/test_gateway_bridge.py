@@ -469,3 +469,35 @@ async def test_foreign_organization_is_denied_every_request_surface(two_orgs) ->
         binding_a, draft, FakeForgeGateway(), request_id=request_id
     )
     assert accepted["replayed"] is False
+
+
+@pytest.mark.asyncio
+async def test_private_channel_followup(env):
+    from agency.prototype.board import OpenTopic, board_create_topic_sync
+
+    gateway, store, _, thread, butler = env
+    gateway.enable_board()
+    principal = gateway.resolve("local", "owner-1", "local")
+    await gateway.admit_turn(binding=principal, **_admit_kwargs(thread.id))
+    first = butler.calls[-1]["board_turn"]
+    scope = first.scope
+    board_create_topic_sync(
+        store.db_path,
+        owner=scope.partition,
+        cmd=OpenTopic(
+            thread_id=thread.id,
+            work_id=scope.work_id,
+            request_id="new",
+            title="Scoped",
+            body="private-marker",
+        ),
+        actor_kind="human",
+    )
+    await gateway.admit_turn(
+        binding=principal, parent_request_id="req-1", **_admit_kwargs(thread.id, "req-2")
+    )
+    second = butler.calls[-1]["board_turn"]
+    assert second.scope == scope
+    assert "private-marker" in await second.context("progress", 0.25)
+    await gateway.admit_turn(binding=principal, **_admit_kwargs(thread.id, "req-3"))
+    assert not await butler.calls[-1]["board_turn"].context("progress", 0.25)

@@ -159,7 +159,8 @@ def _build_llm_callable(config: ButlerConfig):  # type: ignore[no-untyped-def]
         log.warning("butler.llm_unavailable")
         return None
     try:
-        provider = ProviderKind(config.llm_provider.strip().lower())
+        name = config.llm_provider.strip().lower()
+        provider = ProviderKind("google" if name == "gemini" else name)
     except ValueError:
         log.warning("butler.unknown_llm_provider", provider=config.llm_provider)
         return None
@@ -181,7 +182,9 @@ def _build_llm_callable(config: ButlerConfig):  # type: ignore[no-untyped-def]
         "api_key": SecretStr(resolved.api_key) if resolved.api_key else None,
         "timeout": min(float(config.timeout), float(config.routing_timeout)),
     }
-    if resolved.base_url:
+    if resolved.provider in ("google", "gemini", "anthropic", "openrouter", "openai"):
+        updates["base_url"] = resolved.http_base()
+    elif resolved.base_url:
         updates["base_url"] = resolved.base_url
     # Routing-adapter provider clamp (LE-8): this adapter serves routing
     # only, so its provider timeout never exceeds the smaller of the

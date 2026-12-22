@@ -19,6 +19,8 @@ import hashlib
 from dataclasses import dataclass
 
 from agency.memory.service.interfaces import MemoryBackend
+from agency.memory.service.models import extract_identifiers
+from agency.memory.service.ontology import RELATION_QUERY
 from agency.memory.service.retrieval import build_fts_match, tokenize
 from agency.memory.service.types import MemoryItem, MemoryTier
 
@@ -103,6 +105,9 @@ class PrincipalMemoryScope:
         bounded = _bound_limit(limit)
         if type(text) is not str or len(text) > _MAX_QUERY_CHARS:
             raise ValueError("invalid memory query")
+
+        if RELATION_QUERY.fullmatch(text.strip()) or extract_identifiers(text):
+            return await self._store.search_text(text, agent_id=self.agent_id, limit=bounded)
         match = build_fts_match(text)
         if match:
             try:

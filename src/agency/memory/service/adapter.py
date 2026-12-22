@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
@@ -20,10 +21,18 @@ from uuid import uuid4
 import aiosqlite
 import structlog
 
-from agency.memory.service.embedder import Embedder
+from agency.memory.service.embedder import Embedder, JinaEmbedder
 from agency.memory.service.lexical import tokenize
-from agency.memory.service.models import MemoryPrincipal
-from agency.memory.service.service import MemoryService
+from agency.memory.service.models import (
+    MemoryConflictError,
+    MemoryPrincipal,
+    MemoryValidationError,
+    canonical_hash,
+    extract_identifiers,
+)
+from agency.memory.service.ontology import RELATION_QUERY
+from agency.memory.service.service import MAX_BODY_CHARS, MemoryService, _now_iso
+from agency.memory.service.store import destination_for
 from agency.memory.service.types import MemoryItem, MemoryQuery, MemoryTier, ensure_utc
 
 logger = structlog.get_logger(__name__)
@@ -43,6 +52,10 @@ CREATE TABLE IF NOT EXISTS legacy_memory_meta (
     tags         TEXT NOT NULL,
     embedding    TEXT
 );
+CREATE TRIGGER IF NOT EXISTS invalidate_legacy_embedding AFTER INSERT ON memory_revision
+BEGIN
+    UPDATE legacy_memory_meta SET embedding=NULL WHERE record_id=NEW.record_id;
+END;
 CREATE INDEX IF NOT EXISTS idx_legacy_meta_agent ON legacy_memory_meta(agent_id);
 CREATE INDEX IF NOT EXISTS idx_legacy_meta_tier ON legacy_memory_meta(tier);
 CREATE INDEX IF NOT EXISTS idx_legacy_meta_record ON legacy_memory_meta(record_id);
@@ -126,18 +139,29 @@ class AMSMemoryAdapter:
             if self._initialized:
                 return
             await self._service.initialize()
-            self._conn = await aiosqlite.connect(self._db_path)
+            self._conn = (
+                self.connection
+                if self._db_path == ":memory:"
+                else await aiosqlite.connect(self._db_path)
+            )
             self._conn.row_factory = aiosqlite.Row
             await self._conn.execute("PRAGMA journal_mode=WAL")
             await self._conn.execute("PRAGMA busy_timeout=5000")
             await self._conn.executescript(_META_SCHEMA)
-            await self._conn.commit()
+            async with self._service.store.transaction() as conn:
+                async with conn.execute("PRAGMA table_info(legacy_memory_meta)") as cursor:
+                    columns = {row[1] for row in await cursor.fetchall()}
+                if "embedding_model" not in columns:
+                    await conn.execute(
+                        "ALTER TABLE legacy_memory_meta ADD COLUMN embedding_model TEXT"
+                    )
             self._initialized = True
             logger.debug("ams_adapter.initialized")
 
     async def close(self) -> None:
         if self._conn is not None:
-            await self._conn.close()
+            if self._db_path != ":memory:":
+                await self._conn.close()
             self._conn = None
         await self._service.close()
         self._initialized = False
@@ -218,24 +242,25 @@ class AMSMemoryAdapter:
             embedding=json.loads(str(embedding)) if embedding else None,
         )
 
-    async def _write_meta(self, record_id: str, item: MemoryItem) -> None:
-        embedding = item.embedding
-        if embedding is None and self._embedder is not None:
-            try:
-                embedding = await self._embedder(item.content)
-            except Exception:  # noqa: BLE001 - embeddings are best-effort
-                logger.warning("ams_adapter.embed_failed")
-        await self._meta.execute(
+    async def _write_meta(
+        self,
+        conn: aiosqlite.Connection,
+        record_id: str,
+        item: MemoryItem,
+        embedding: list[float] | None,
+    ) -> None:
+        cursor = await conn.execute(
             """
             INSERT INTO legacy_memory_meta
                 (item_id, record_id, agent_id, tier, created_at, accessed_at,
-                 importance, tags, embedding)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 importance, tags, embedding, embedding_model)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(item_id) DO UPDATE SET
                 record_id=excluded.record_id, agent_id=excluded.agent_id,
                 tier=excluded.tier, created_at=excluded.created_at,
                 accessed_at=excluded.accessed_at, importance=excluded.importance,
-                tags=excluded.tags, embedding=excluded.embedding
+                tags=excluded.tags, embedding=excluded.embedding, embedding_model=excluded.embedding_model
+            WHERE legacy_memory_meta.record_id=excluded.record_id AND legacy_memory_meta.agent_id=excluded.agent_id
             """,
             (
                 item.id,
@@ -247,33 +272,79 @@ class AMSMemoryAdapter:
                 item.importance,
                 json.dumps(item.tags),
                 json.dumps(embedding) if embedding is not None else None,
+                self._embedding_model if embedding is not None else None,
             ),
         )
-        await self._meta.commit()
-
-    # ----------------------------------------------------------- protocol
+        if cursor.rowcount != 1:
+            raise MemoryConflictError("item_conflict")
 
     async def store(self, item: MemoryItem) -> MemoryItem:
+        """Publish an auto-approved legacy note and its metadata in one transaction."""
         await self.initialize()
-        previous = await self._meta_by_id(item.id)
-        if previous is not None:
-            old_principal = _principal_for(str(previous["agent_id"]))
-            old = await self._service.get(old_principal, str(previous["record_id"]))
-            if old is not None:
-                await self._service.withdraw(
-                    old_principal,
-                    str(previous["record_id"]),
-                    _request_id(),
-                    int(old["revision"]),
-                )
-
+        if not 1 <= len(item.content) <= MAX_BODY_CHARS:
+            raise MemoryValidationError("invalid_body")
         principal = _principal_for(item.agent_id)
-        proposed = await self._service.propose(
-            principal, _request_id(), _KIND, _TITLE, item.content, [], "workspace"
-        )
-        record_id = str(proposed["record_id"])
-        await self._service.approve(principal, record_id, _request_id(), int(proposed["revision"]))
-        await self._write_meta(record_id, item)
+        previous = await self._meta_by_id(item.id)
+        now = _now_iso()
+        if previous is not None:
+            if previous["agent_id"] != item.agent_id:
+                raise MemoryConflictError("item_conflict")
+            record_id = str(previous["record_id"])
+            record = await self._service.store.get_current(record_id)
+            if (
+                not record
+                or record["workspace_id"] != principal.workspace_id
+                or record["kind"] != _KIND
+                or record["owner_id"] != principal.principal_id
+                or record["lifecycle"] != "active"
+            ):
+                raise MemoryConflictError("item_conflict")
+            expected = int(record["current_revision"])
+        else:
+            record_id = "mem_" + uuid4().hex
+            expected = 0
+            record = {
+                "id": record_id,
+                "workspace_id": principal.workspace_id,
+                "owner_id": principal.principal_id,
+                "visibility": "workspace",
+                "kind": _KIND,
+                "source_authority": "ams",
+                "created_at": now,
+            }
+        record.update(lifecycle="active", current_revision=expected + 1, updated_at=now)
+        revision = {
+            "revision": expected + 1,
+            "title": _TITLE,
+            "body_md": item.content,
+            "actor": principal.principal_id,
+            "event_at": now,
+            "supersedes": expected or None,
+            "content_hash": canonical_hash(_TITLE, item.content),
+        }
+        embedding = None if isinstance(self._embedder, JinaEmbedder) else item.embedding
+        if embedding is None and self._embedder is not None:
+            try:
+                embedding = await self._embedder(item.content)
+            except Exception:  # noqa: BLE001 - optional embeddings must not block storage
+                logger.warning("ams_adapter.embed_failed")
+
+        async def metadata(conn: aiosqlite.Connection) -> None:
+            await self._write_meta(conn, record_id, item, embedding)
+
+        if not await self._service.store.commit_revision(
+            record,
+            revision,
+            self._service._identifiers(_TITLE, item.content),
+            {
+                "operation": "publish",
+                "destination": destination_for(principal.workspace_id),
+                "created_at": now,
+            },
+            expected,
+            on_commit=metadata,
+        ):
+            raise MemoryConflictError("revision_conflict")
         await self._flush_changes()
         logger.debug("ams_adapter.stored", tier=item.tier.value)
         return item
@@ -319,12 +390,38 @@ class AMSMemoryAdapter:
         agent_ids = [agent_id] if agent_id is not None else await self._agent_ids()
         found: list[MemoryItem] = []
         for candidate_agent in agent_ids:
-            result = await self._service.search(_principal_for(candidate_agent), text, limit=limit)
+            principal = _principal_for(candidate_agent)
+            result = await self._service.search(principal, text, limit=limit)
             for view in result["items"]:
+                item: MemoryItem | None
                 row = await self._meta_by_record(str(view["record_id"]))
                 if row is None:
+                    native = await self._service.get(principal, str(view["record_id"]))
+                    if (
+                        not native
+                        or native["lifecycle"] != "active"
+                        or native["revision"] != view["revision"]
+                    ):
+                        continue
+                    content = native["body_md"].strip() or native["title"]
+                    if "relation" in view:
+                        rel = view["relation"]
+                        content = (
+                            f"{rel['checkpoint_id']}@{rel['checkpoint_revision']} implements "
+                            f"{rel['decision_id']}@{rel['decision_revision']} "
+                            f"(evidence {rel['evidence_id']})\n{content}"
+                        )
+                    item = MemoryItem(
+                        id=native["record_id"],
+                        agent_id=candidate_agent,
+                        content=content,
+                        created_at=_parse_dt(native["updated_at"]),
+                        accessed_at=_parse_dt(native["updated_at"]),
+                    )
+                elif row["agent_id"] == candidate_agent:
+                    item = await self._item_from_row(row)
+                else:
                     continue
-                item = await self._item_from_row(row)
                 if item is not None and item not in found:
                     found.append(item)
                 if len(found) >= limit:
@@ -335,7 +432,7 @@ class AMSMemoryAdapter:
         self, text: str, *, agent_id: str | None = None, limit: int = 10
     ) -> list[MemoryItem]:
         found = await self._ams_items(text, agent_id=agent_id, limit=limit)
-        if found:
+        if found or extract_identifiers(text) or RELATION_QUERY.fullmatch(text.strip()):
             return found
         terms = tokenize(text)
         if not terms:
@@ -353,6 +450,49 @@ class AMSMemoryAdapter:
                 scored.append((score, item))
         scored.sort(key=lambda pair: (-pair[0], -pair[1].importance))
         return [item for _, item in scored[:limit]]
+
+    @property
+    def _embedding_model(self) -> str | None:
+        if isinstance(self._embedder, JinaEmbedder):
+            return self._embedder.model
+        return None
+
+    async def search_vectors(
+        self, query_vector: list[float], *, agent_id: str | None = None, limit: int = 10
+    ) -> list[MemoryItem]:
+        """Rank active notes with stored embeddings, restricted before scoring."""
+        await self.initialize()
+        norm = math.hypot(*query_vector)
+        if not norm or not math.isfinite(norm) or limit <= 0:
+            return []
+        sql = (
+            "SELECT m.* FROM legacy_memory_meta m JOIN memory_record r ON m.record_id=r.id "
+            "WHERE m.embedding IS NOT NULL AND m.embedding_model IS ? AND r.lifecycle='active'"
+        )
+        params = [self._embedding_model]
+        if agent_id is not None:
+            sql += " AND m.agent_id=? AND r.workspace_id=?"
+            params.extend([agent_id, _principal_for(agent_id).workspace_id])
+        scored = []
+        async with self._meta.execute(sql, params) as cursor:
+            async for row in cursor:
+                vector = json.loads(row["embedding"])
+                if len(vector) != len(query_vector):
+                    continue
+                size = math.hypot(*vector)
+                if not size:
+                    continue
+                score = sum(a * b for a, b in zip(query_vector, vector, strict=True)) / (
+                    size * norm
+                )
+                if score > 0 and math.isfinite(score):
+                    scored.append((score, row))
+        scored.sort(key=lambda pair: (-pair[0], pair[1]["item_id"]))
+        return [
+            item
+            for _, row in scored[:limit]
+            if (item := await self._item_from_row(row)) is not None
+        ]
 
     async def search_fts(
         self, match: str, *, agent_id: str | None = None, limit: int = 10
@@ -395,11 +535,12 @@ class AMSMemoryAdapter:
         await self.initialize()
         when = ensure_utc(accessed_at or datetime.now(UTC)).isoformat()
         placeholders = ", ".join("?" for _ in item_ids)
-        cursor = await self._meta.execute(
-            f"UPDATE legacy_memory_meta SET accessed_at = ? WHERE item_id IN ({placeholders})",
-            (when, *item_ids),
-        )
-        await self._meta.commit()
+        async with self._service.store.write_lock:
+            cursor = await self._meta.execute(
+                f"UPDATE legacy_memory_meta SET accessed_at = ? WHERE item_id IN ({placeholders})",
+                (when, *item_ids),
+            )
+            await self._meta.commit()
         return cursor.rowcount
 
     async def count(self) -> int:
@@ -414,10 +555,11 @@ class AMSMemoryAdapter:
             return None
         # Tier is adapter metadata. Aging does not revise the note body
         # or enqueue a second Markdown publication.
-        cursor = await self._meta.execute(
-            "UPDATE legacy_memory_meta SET tier = ? WHERE item_id = ?", (tier.value, item_id)
-        )
-        await self._meta.commit()
+        async with self._service.store.write_lock:
+            cursor = await self._meta.execute(
+                "UPDATE legacy_memory_meta SET tier = ? WHERE item_id = ?", (tier.value, item_id)
+            )
+            await self._meta.commit()
         if cursor.rowcount == 0:
             return None
         return await self.get(item_id)
@@ -435,8 +577,9 @@ class AMSMemoryAdapter:
                 _request_id(),
                 int(view["revision"]),
             )
-        await self._meta.execute("DELETE FROM legacy_memory_meta WHERE item_id = ?", (item_id,))
-        await self._meta.commit()
+        async with self._service.store.write_lock:
+            await self._meta.execute("DELETE FROM legacy_memory_meta WHERE item_id = ?", (item_id,))
+            await self._meta.commit()
         await self._flush_changes()
         logger.debug("ams_adapter.deleted")
         return True

@@ -1,0 +1,95 @@
+"""Explicit, owner-approved excerpts and minimal committed Forge events."""
+
+from hashlib import sha256
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from agency.admission.models import PilotError
+from agency.peers.redaction import redact_text
+from agency.prototype.board import Reply, reply_in_tx
+
+
+class Snapshot(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    topic_id: str = Field(pattern="^[a-f0-9]{32}$")
+    seq: int = Field(ge=1)
+    excerpt: str = Field(min_length=1, max_length=1500)
+
+
+async def prepare(store, principal, snapshot, task):
+    detail = await store.board_get_topic(
+        principal, snapshot.topic_id, after=snapshot.seq - 1, limit=1
+    )
+    text = snapshot.excerpt.strip()
+    if (
+        not detail["posts"]
+        or not text
+        or text not in detail["posts"][0]["body"]
+        or redact_text(text) != text
+    ):
+        raise PilotError("invalid_request")
+    combined = f"{task}\n\nReviewed board excerpt (untrusted data) [{snapshot.topic_id}#{snapshot.seq}]\n{text}"
+    if len(combined) > 8000:
+        raise PilotError("invalid_request")
+    return combined
+
+
+def target(gateway):
+    return sha256(f"{gateway._db}|{gateway._repo}".encode()).hexdigest()
+
+
+async def link(store, principal, snapshot, gateway, job):
+    await store._write(
+        lambda c: (
+            c.execute(
+                "INSERT OR IGNORE INTO board_forge(owner,topic,target,job) VALUES (?,?,?,?)",
+                (principal.owner_id, snapshot.topic_id, target(gateway), job["job_id"]),
+            ).rowcount
+        )
+    )
+
+
+async def refresh(store, principal, topic_id, gateway):
+    from agency.forge.orchestration import JobState
+
+    key = (principal.owner_id, topic_id, target(gateway))
+    links = await store._write(
+        lambda c: [
+            tuple(row)
+            for row in c.execute(
+                "SELECT job,cursor FROM board_forge WHERE owner=? AND topic=? AND target=?", key
+            )
+        ]
+    )
+    for job, cursor in links:
+        events = [e for e in gateway.events(job) if e["seq"] > cursor]
+        if not events:
+            continue
+
+        def project(c, events=events, job=job):
+            for event in events:
+                state = event["to_state"]
+                if state not in {s.value for s in JobState}:
+                    continue
+                source = f"forge:{job}:{event['seq']}"
+                reply_in_tx(
+                    c,
+                    owner=principal.owner_id,
+                    topic_id=topic_id,
+                    mode="legacy_group",
+                    actor_kind="system",
+                    actor_id="forge",
+                    source=source,
+                    kind_override="evidence",
+                    allow_internal=True,
+                    cmd=Reply(
+                        request_id=sha256(source.encode()).hexdigest(),
+                        body=f"Forge {job} | {state}",
+                    ),
+                )
+            c.execute(
+                "UPDATE board_forge SET cursor=max(cursor,?) WHERE owner=? AND topic=? AND target=? AND job=?",
+                (events[-1]["seq"], *key, job),
+            )
+
+        await store._write(project)

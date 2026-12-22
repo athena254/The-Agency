@@ -11,13 +11,15 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 import aiosqlite
 import structlog
+
+from agency.memory.service import ontology
 
 logger = structlog.get_logger(__name__)
 
@@ -190,7 +192,7 @@ class MemoryStore:
             await self._conn.execute("PRAGMA journal_mode=WAL")
             await self._conn.execute("PRAGMA busy_timeout=5000")
             await self._conn.execute("PRAGMA foreign_keys=ON")
-            await self._conn.executescript(_SCHEMA)
+            await self._conn.executescript(_SCHEMA + ontology.SCHEMA)
             cursor = await self._conn.execute("PRAGMA table_info(memory_fts)")
             columns = {str(row[1]) for row in await cursor.fetchall()}
             if columns and "record_id" not in columns:
@@ -292,26 +294,17 @@ class MemoryStore:
         async with self.connection.execute(sql, [*params, limit, offset]) as cursor:
             return [_as_dict(row) for row in await cursor.fetchall()]
 
-    async def search_identifiers(
-        self, normalized: list[str], where: str, params: list[Any], *, limit: int
-    ) -> list[dict[str, Any]]:
-        if not normalized:
-            return []
+    async def count_records(self, where: str, params: list[Any]) -> int:
         await self.initialize()
-        placeholders = ", ".join("?" for _ in normalized)
-        sql = (
-            "SELECT DISTINCT "
-            + _CURRENT_COLUMNS
-            + _CURRENT_FROM
-            + "JOIN memory_identifier i ON i.record_id = r.id AND i.revision = rv.revision "
-            + f"WHERE i.normalized IN ({placeholders}) AND {where} "
-            + "ORDER BY r.updated_at DESC, r.id ASC LIMIT ?"
-        )
-        async with self.connection.execute(sql, [*normalized, *params, limit]) as cursor:
-            return [_as_dict(row) for row in await cursor.fetchall()]
+        async with self.connection.execute(
+            "SELECT COUNT(*) " + _CURRENT_FROM + "WHERE " + where, params
+        ) as cursor:
+            row = await cursor.fetchone()
+            assert row is not None
+            return int(row[0])
 
     async def search_fts(
-        self, match: str, where: str, params: list[Any], *, limit: int
+        self, match: str, where: str, params: list[Any], *, limit: int, offset: int = 0
     ) -> list[dict[str, Any]]:
         await self.initialize()
         sql = (
@@ -321,9 +314,9 @@ class MemoryStore:
             + "JOIN memory_record r ON r.id = memory_fts.record_id "
             + "JOIN memory_revision rv ON rv.record_id = r.id AND rv.revision = memory_fts.revision "
             + f"WHERE memory_fts MATCH ? AND {where} "
-            + "ORDER BY bm25(memory_fts) ASC, r.updated_at DESC LIMIT ?"
+            + "ORDER BY bm25(memory_fts) ASC, r.updated_at DESC, r.id ASC LIMIT ? OFFSET ?"
         )
-        async with self.connection.execute(sql, [match, *params, limit]) as cursor:
+        async with self.connection.execute(sql, [match, *params, limit, offset]) as cursor:
             return [_as_dict(row) for row in await cursor.fetchall()]
 
     # --------------------------------------------------------------- writes
@@ -335,6 +328,8 @@ class MemoryStore:
         identifiers: list[dict[str, str]],
         event: dict[str, Any] | None,
         expected_revision: int,
+        *,
+        on_commit: Callable[[aiosqlite.Connection], Awaitable[None]] | None = None,
     ) -> bool:
         """Insert or advance a record under an expected-revision check."""
 
@@ -342,14 +337,18 @@ class MemoryStore:
         next_revision = int(revision["revision"])
         async with self.transaction() as conn:
             async with conn.execute(
-                "SELECT current_revision FROM memory_record WHERE id = ?", (record_id,)
+                "SELECT current_revision, lifecycle FROM memory_record WHERE id = ?", (record_id,)
             ) as cursor:
                 existing = await cursor.fetchone()
             current = int(existing["current_revision"]) if existing is not None else 0
             if expected_revision == 0:
                 if existing is not None:
                     return False
-            elif current != expected_revision:
+            elif (
+                current != expected_revision
+                or existing is None
+                or existing["lifecycle"] == "withdrawn"
+            ):
                 return False
             if existing is None:
                 await conn.execute(
@@ -435,6 +434,8 @@ class MemoryStore:
                         event["created_at"],
                     ),
                 )
+            if on_commit is not None:
+                await on_commit(conn)
         return True
 
     async def withdraw(

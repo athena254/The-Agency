@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agency.admission.models import PilotError
+from agency.forge import board_bridge
 from agency.forge.admission import AdmissionError, admit_submission
 from agency.forge.external_agent import ExternalAgentReport, ExternalAgentStore
 from agency.forge.metrics import compute_metrics
@@ -29,7 +30,7 @@ from agency.forge.pipeline import ForgePipelineReport
 from agency.forge.promotion_ledger import PromotionLedger
 from agency.forge.repository_map_jobs import store_paths
 from agency.forge.repository_map_store import RepositoryMapStore
-from agency.prototype.pilot import _boundary
+from agency.prototype.pilot import _boundary, _conversation_store
 
 router = APIRouter(prefix="/api/pilot/forge", tags=["owner-forge"])
 
@@ -65,6 +66,7 @@ class ForgeJobRequest(BaseModel):
     test_paths: Annotated[list[_BoundedText], Field(max_length=16)] = Field(default_factory=list)
     scope: Literal["docs", "code"] | None = None
     authorize_code: bool = False
+    board_snapshot: board_bridge.Snapshot | None = None
 
 
 class DispatchRequest(BaseModel):
@@ -450,6 +452,21 @@ async def submit_job(request: Request) -> JSONResponse:
         payload = ForgeJobRequest.model_validate(body)
     except ValidationError:
         raise PilotError("invalid_request") from None
+    snapshot = payload.board_snapshot
+    if snapshot:
+        if not getattr(request.app.state, "board_enabled", False) or not getattr(
+            request.app.state, "board_forge_enabled", False
+        ):
+            raise PilotError("disabled")
+        store = await _conversation_store(request, _pilot)
+        task = await board_bridge.prepare(store, principal, snapshot, payload.task)
+        payload = payload.model_copy(update={"task": task})
+        body = {
+            **body,
+            "task": task,
+            "board_owner": principal.owner_id,
+            "board_target": board_bridge.target(_gateway(request)),
+        }
     fingerprint = hashlib.sha256(
         json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     ).hexdigest()
@@ -463,6 +480,8 @@ async def submit_job(request: Request) -> JSONResponse:
             approving_owner=principal.owner_id,
         ),
     )
+    if snapshot:
+        await board_bridge.link(store, principal, snapshot, _gateway(request), job)
     return JSONResponse(
         status_code=200 if replayed else 202,
         content={"job": job, "replayed": replayed, "caveats": list(_QUEUED_CAVEATS)},
