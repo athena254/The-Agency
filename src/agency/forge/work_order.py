@@ -13,8 +13,9 @@ failure tail; the renderer includes it as a RETRY NOTE only when present.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
-from typing import Literal, cast
+from typing import Annotated, Literal, cast
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -24,11 +25,36 @@ from agency.forge.apprentice_policy import (
     render_apprentice_policy,
 )
 from agency.forge.assignment_policy import APPROVED_FORGE_ROLES
+from agency.forge.external_agent import _redact_secrets
 from agency.forge.handoff import make_handoff, validate_handoff
 from agency.forge.protected_paths import protected_paths
 
 MAX_TASK_CHARS = 8000
 MAX_MAP_CONTEXT_CHARS = 800
+MAX_ORDER_ITEMS = 50
+MAX_ORDER_ITEM_CHARS = 200
+MAX_PUBLIC_EXAMPLE_CHARS = 500
+MAX_WORK_ORDER_CHARS = 24_000
+_TRUNCATION_MARK = "\n...[truncated]..."
+_REDACTED = "[redacted]"
+#: Private answers are never rendered: anything pointing at the holdout (or
+#: marked as a private answer / hidden test) is replaced wholesale, because a
+#: partial mask could leave the answer readable.
+_PRIVATE_MARKER_RE = re.compile(
+    r"(?i)\bholdout\b|\.factory[\\/]+holdout|\bprivate answer\b|\bhidden test\b"
+)
+
+BoundedItem = Annotated[str, Field(max_length=MAX_ORDER_ITEM_CHARS)]
+BoundedExample = Annotated[str, Field(max_length=MAX_PUBLIC_EXAMPLE_CHARS)]
+
+
+def _redact(text: str) -> str:
+    """One redaction path: reused credential patterns plus private-answer markers."""
+    cleaned = _redact_secrets(text)
+    if _PRIVATE_MARKER_RE.search(cleaned):
+        return _REDACTED
+    return cleaned
+
 
 _WORK_RULES = (
     "WORK RULES (Agency global rules — binding):\n"
@@ -69,6 +95,10 @@ class WorkOrder(BaseModel):
     promotion_evidence: PromotionEvidence | None = None
     regression_required: bool = False
     diff_budget_required: bool = False
+    # Minimum useful context; defaults keep legacy orders and old rows unchanged.
+    allowed_files: tuple[BoundedItem, ...] = Field(default=(), max_length=MAX_ORDER_ITEMS)
+    public_examples: tuple[BoundedExample, ...] = Field(default=(), max_length=MAX_ORDER_ITEMS)
+    forbidden_changes: tuple[BoundedItem, ...] = Field(default=(), max_length=MAX_ORDER_ITEMS)
 
     @field_validator("repo")
     @classmethod
@@ -92,21 +122,23 @@ def render_work_order(order: WorkOrder, *, map_context: str = "") -> str:
     ``map_context`` is an optional, already-bounded summary from Forge's private
     repository map. Empty (the default) keeps every legacy rendering unchanged.
     """
+    title = _redact(order.title)
+    task = _redact(order.task)
+    map_block = _redact(map_context.strip())[:MAX_MAP_CONTEXT_CHARS] if map_context else ""
     lines: list[str] = [
         "# STRIKER WORK ORDER",
         "",
         "OBJECTIVE:",
-        f"- {order.title}: {order.task}",
+        f"- {title}: {task}",
         "",
         "CONTEXT:",
         f"- repo: {order.repo}",
         "- You work only inside the isolated worktree the dispatcher gives you.",
         "",
     ]
-    if map_context:
-        block = map_context.strip()[:MAX_MAP_CONTEXT_CHARS]
+    if map_block:
         lines += ["REPOSITORY MAP (preparation context; not a gate result):"]
-        lines += [f"- {line}" for line in block.splitlines() if line.strip()]
+        lines += [f"- {line}" for line in map_block.splitlines() if line.strip()]
         lines.append("")
     if order.spec_ref:
         lines += [
@@ -127,12 +159,25 @@ def render_work_order(order: WorkOrder, *, map_context: str = "") -> str:
         "- Change nothing outside this worktree; do not modify sibling repos.",
         "- No network installs, no subprocess use, no edits to CI or gates.",
         "",
-        _WORK_RULES,
-        "",
     ]
-    if order.acceptance:
+    if order.allowed_files:
+        lines += ["ALLOWED FILES (hard):"]
+        lines += [f"- {_redact(item)}" for item in order.allowed_files]
+        lines.append("")
+    if order.forbidden_changes:
+        # Job-specific refusals are added to the repo-wide boundaries above.
+        lines += ["FORBIDDEN CHANGES (job-specific, hard):"]
+        lines += [f"- {_redact(item)}" for item in order.forbidden_changes]
+        lines.append("")
+    lines += [_WORK_RULES, ""]
+    acceptance = tuple(_redact(item) for item in order.acceptance)
+    if acceptance:
         lines += ["ACCEPTANCE (each item must hold verbatim):"]
-        lines += [f"- {item}" for item in order.acceptance]
+        lines += [f"- {item}" for item in acceptance]
+        lines.append("")
+    if order.public_examples:
+        lines += ["PUBLIC EXAMPLES (bounded; behavior the public checks cover):"]
+        lines += [f"- {_redact(item)}" for item in order.public_examples]
         lines.append("")
     if order.contract_sha256:
         lines += [
@@ -142,16 +187,14 @@ def render_work_order(order: WorkOrder, *, map_context: str = "") -> str:
             "- acceptance ids: " + (", ".join(order.acceptance_ids) or "none"),
             "",
         ]
+    test_command = _redact(order.test_command)
+    test_paths = tuple(_redact(path) for path in order.test_paths)
     lines += [
         "TESTS:",
+        (f"- run: {test_command}" if test_command else "- run the repo's standard test command"),
         (
-            f"- run: {order.test_command}"
-            if order.test_command
-            else "- run the repo's standard test command"
-        ),
-        (
-            "- test paths: " + ", ".join(order.test_paths)
-            if order.test_paths
+            "- test paths: " + ", ".join(test_paths)
+            if test_paths
             else "- test paths: none specified"
         ),
         "",
@@ -212,6 +255,8 @@ def render_work_order(order: WorkOrder, *, map_context: str = "") -> str:
             f"- spec_ref: {envelope.spec_ref}",
             "- provenance: blacksmith; status: draft",
         ]
+        if order.tool_budget:
+            lines.append(f"- budget: tools={order.tool_budget}")
     if order.regression_required:
         lines += [
             "",
@@ -227,13 +272,23 @@ def render_work_order(order: WorkOrder, *, map_context: str = "") -> str:
             "- Keep the change small. Oversized diffs need a written waiver with a named approver.",
         ]
     if order.failure_tail:
+        failure_tail = _redact(order.failure_tail)
         lines += [
             "",
             "RETRY NOTE:",
             f"- attempt {order.attempt} of {order.max_attempts}; previous attempt failed with:",
-            "- " + order.failure_tail.strip().replace("\n", "\n- "),
+            "- " + failure_tail.strip().replace("\n", "\n- "),
         ]
-    return "\n".join(lines)
+    rendered = "\n".join(lines)
+    if len(rendered) > MAX_WORK_ORDER_CHARS:
+        rendered = rendered[: MAX_WORK_ORDER_CHARS - len(_TRUNCATION_MARK)] + _TRUNCATION_MARK
+    return rendered
 
 
-__all__ = ["MAX_MAP_CONTEXT_CHARS", "MAX_TASK_CHARS", "WorkOrder", "render_work_order"]
+__all__ = [
+    "MAX_MAP_CONTEXT_CHARS",
+    "MAX_TASK_CHARS",
+    "MAX_WORK_ORDER_CHARS",
+    "WorkOrder",
+    "render_work_order",
+]

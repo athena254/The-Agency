@@ -5,18 +5,20 @@ Pure Python: no shelling out, no dynamic code execution, no dynamic imports.
 Wave order is *not* graph validation. A separate, optional convention on task
 bullets declares the graph explicitly::
 
-    - Build the store [id=T1] [paths=src/store.py] [test=tests/test_store.py]
-    - Seed it [id=T2] [depends=T1] [paths=src/seed.py] [acceptance=seeded rows]
+    - Build the store [id=T1] [paths=src/store.py] [test=tests/test_store.py] [stop=one item round-trips]
+    - Seed it [id=T2] [depends=T1] [paths=src/seed.py] [acceptance=seeded rows] [stop=rows visible]
 
 ``id`` names the task, ``depends`` lists prerequisite ids, ``paths`` lists the
-files the task may touch, and ``test``/``acceptance`` declares the testable
-behavior. :func:`read_task_waves` keeps plain bullets unchanged; only
-:func:`validate_task_graph` interprets the tags.
+files the task may touch, ``test``/``acceptance`` declares the testable
+behavior and ``stop`` the bounded stop condition. :func:`read_task_waves`
+keeps plain bullets unchanged; only :func:`validate_task_graph` interprets
+the tags.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, NamedTuple
 
@@ -34,7 +36,7 @@ _FEATURE_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 MAX_GRAPH_FINDINGS = 100
 _GRAPH_TAG_RE = re.compile(r"\[([a-z_]+)=([^\]]*)\]")
-_GRAPH_TAGS = frozenset({"id", "depends", "paths", "test", "acceptance"})
+_GRAPH_TAGS = frozenset({"id", "depends", "paths", "test", "acceptance", "stop"})
 
 
 class TaskWave(BaseModel):
@@ -65,6 +67,7 @@ class TaskNode(BaseModel):
     depends_on: tuple[BoundedTask, ...] = ()
     paths: tuple[BoundedTask, ...] = ()
     test: str = ""
+    stop: str = ""
 
 
 class TaskGraphReport(BaseModel):
@@ -74,10 +77,14 @@ class TaskGraphReport(BaseModel):
 
     gate: str
     nodes: tuple[TaskNode, ...] = ()
+    topological_order: tuple[str, ...] = ()
     cycles: tuple[tuple[str, ...], ...] = ()
     missing_prerequisites: tuple[str, ...] = ()
     overlapping_paths: tuple[str, ...] = ()
+    serialized_paths: tuple[str, ...] = ()
     untestable: tuple[str, ...] = ()
+    duplicate_ids: tuple[str, ...] = ()
+    missing_fields: tuple[str, ...] = ()
     findings: tuple[str, ...] = ()
 
 
@@ -100,33 +107,54 @@ def _csv(value: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in value.split(",") if part.strip())
 
 
-def _cycle_nodes(graph: dict[str, list[str]]) -> tuple[str, ...]:
-    """Nodes that cannot be topologically removed, i.e. cycle participants."""
+def _topological(graph: dict[str, list[str]]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Deterministic Kahn order, plus the nodes left over (cycle participants)."""
     indegree = {node: len(deps) for node, deps in graph.items()}
     dependents: dict[str, list[str]] = {node: [] for node in graph}
     for node, deps in graph.items():
         for dep in deps:
             dependents[dep].append(node)
-    queue = [node for node, degree in indegree.items() if degree == 0]
-    while queue:
-        node = queue.pop()
-        for child in dependents[node]:
+    ready = sorted(node for node, degree in indegree.items() if degree == 0)
+    order: list[str] = []
+    while ready:
+        node = ready.pop(0)
+        order.append(node)
+        for child in sorted(dependents[node]):
             indegree[child] -= 1
             if indegree[child] == 0:
-                queue.append(child)
-    return tuple(sorted(node for node, degree in indegree.items() if degree > 0))
+                ready.append(child)
+        ready.sort()
+    remaining = tuple(sorted(node for node, degree in indegree.items() if degree > 0))
+    return tuple(order), remaining
 
 
-def validate_task_graph(bundle: PlanBundle) -> TaskGraphReport:
-    """Block cycles, missing prerequisites, same-wave path overlaps and untestable tasks.
+def _normalize_task_path(raw: str) -> str:
+    path = raw.replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
+def validate_task_graph(
+    bundle: PlanBundle, *, isolation_proof: Sequence[str] = ()
+) -> TaskGraphReport:
+    """Block cycles, missing prerequisites, shared files and incomplete units.
 
     This is the graph check, separate from (and never implied by) wave order.
+    ``topological_order`` is the deterministic dependency order (cycle
+    participants are omitted). Two tasks touching one file are reported as
+    serialized across waves too, unless that path is named in
+    ``isolation_proof``; no existing coordinator supplies such a proof, so the
+    default is to serialize. Every unit must declare an allowed path, a test
+    and a stop condition.
+
     Legacy bullets without tags still validate structurally: they get a stable
-    synthetic id and are reported as untestable until they declare a test.
+    synthetic id and are reported as incomplete until they declare the fields.
     """
     nodes: list[TaskNode] = []
     findings: list[str] = []
     known: dict[str, TaskNode] = {}
+    duplicates: list[str] = []
     for wave in bundle.waves:
         for position, task in enumerate(wave.tasks, 1):
             text, tags = parse_task_tags(task)
@@ -138,8 +166,11 @@ def validate_task_graph(bundle: PlanBundle) -> TaskGraphReport:
                 depends_on=_csv(tags.get("depends", "")),
                 paths=_csv(tags.get("paths", "")),
                 test=(tags.get("test") or tags.get("acceptance") or "")[:MAX_TASK_CHARS],
+                stop=tags.get("stop", "")[:MAX_TASK_CHARS],
             )
             if task_id in known:
+                if task_id not in duplicates:
+                    duplicates.append(task_id)
                 findings.append(f"duplicate task id: {task_id}")
             else:
                 known[task_id] = node
@@ -149,19 +180,18 @@ def validate_task_graph(bundle: PlanBundle) -> TaskGraphReport:
     missing = sorted({dep for node in nodes for dep in node.depends_on if dep not in ids})
     findings.extend(f"missing prerequisite: {dep}" for dep in missing)
 
-    graph = {node.task_id: [dep for dep in node.depends_on if dep in ids] for node in nodes}
-    cycle_nodes = _cycle_nodes(graph)
+    graph = {node.task_id: sorted({dep for dep in node.depends_on if dep in ids}) for node in nodes}
+    order, cycle_nodes = _topological(graph)
     cycles: tuple[tuple[str, ...], ...] = (cycle_nodes,) if cycle_nodes else ()
     if cycle_nodes:
         findings.append(f"dependency cycle among: {', '.join(cycle_nodes)}")
 
     overlaps: list[str] = []
     owners: dict[int, dict[str, str]] = {}
+    shared: dict[str, list[tuple[int, str]]] = {}
     for node in nodes:
         for raw in node.paths:
-            path = raw.replace("\\", "/")
-            while path.startswith("./"):
-                path = path[2:]
+            path = _normalize_task_path(raw)
             wave_owners = owners.setdefault(node.wave, {})
             prior = wave_owners.get(path)
             if prior is not None and prior != node.task_id:
@@ -171,6 +201,31 @@ def validate_task_graph(bundle: PlanBundle) -> TaskGraphReport:
                 )
             else:
                 wave_owners[path] = node.task_id
+            touched = shared.setdefault(path, [])
+            if (node.wave, node.task_id) not in touched:
+                touched.append((node.wave, node.task_id))
+
+    proven = {_normalize_task_path(path) for path in isolation_proof}
+    serialized: list[str] = []
+    for path, touched in sorted(shared.items()):
+        if len(touched) < 2 or len({wave for wave, _ in touched}) < 2 or path in proven:
+            continue
+        labels = [f"{task_id}(w{wave})" for wave, task_id in touched]
+        serialized.append(f"{path}: {', '.join(labels)}")
+        findings.append(
+            f"serialized path (no isolation proof): {path} touched by {', '.join(labels)}"
+        )
+
+    missing_fields: list[str] = []
+    for node in nodes:
+        for field_name, present in (
+            ("paths", bool(node.paths)),
+            ("test", bool(node.test)),
+            ("stop", bool(node.stop)),
+        ):
+            if not present:
+                missing_fields.append(f"{node.task_id}:{field_name}")
+                findings.append(f"task {node.task_id} missing required field: {field_name}")
 
     untestable = tuple(node.task_id for node in nodes if not node.test)
     findings.extend(
@@ -182,10 +237,14 @@ def validate_task_graph(bundle: PlanBundle) -> TaskGraphReport:
     return TaskGraphReport(
         gate="PASS" if not unique else "FAIL",
         nodes=tuple(nodes),
+        topological_order=order,
         cycles=cycles,
         missing_prerequisites=tuple(missing),
         overlapping_paths=tuple(overlaps),
+        serialized_paths=tuple(serialized),
         untestable=untestable,
+        duplicate_ids=tuple(duplicates),
+        missing_fields=tuple(missing_fields),
         findings=unique,
     )
 
