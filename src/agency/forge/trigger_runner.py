@@ -3,13 +3,18 @@
 This module never installs a host scheduler, starts a process, dispatches a
 job or edits the bundle. It only decides whether an occurrence is due under a
 named owner, a kill switch and backpressure.
+
+It is inherently dry: there is no execution path to switch off, so a decision
+is the whole effect (a ``dry_run`` flag would change nothing). A disabled
+operator switch, a present kill marker or a missing owner all permit zero
+launches.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,6 +25,26 @@ from agency.forge.ci_feedback import is_valid_approver
 _CRON = re.compile(r"^\s*\*/(\d+)\s+\*\s+\*\s+\*\s+\*\s+(.+?)\s*$")
 _ON_CALENDAR = re.compile(r"^\s*OnCalendar=\*/(\d+)\s+\*\s+\*\s+\*\s+\*\s*$", re.MULTILINE)
 MAX_MINUTES = 60 * 24 * 7
+
+#: Maintenance cadence catalog: category -> (cadence, target kind).
+#: Target kinds are the existing scheduler TARGET_KINDS; this schedules work,
+#: it does not re-declare the maintenance failure-kind catalog (X20).
+MAINTENANCE_CADENCE: dict[str, tuple[str, str]] = {
+    "dependencies": ("daily", "forge_job_template"),
+    "defensive_security": ("daily", "forge_job_template"),
+    "telemetry": ("daily", "forge_job_template"),
+    "duplication": ("weekly", "forge_job_template"),
+    "dead_code": ("weekly", "forge_job_template"),
+    "performance": ("weekly", "forge_job_template"),
+    "documentation": ("weekly", "forge_job_template"),
+    "ui_review": ("weekly", "forge_job_template"),
+    "ci_intake": ("event", "ci_ingest"),
+}
+
+
+def stale_repository_reentry(*, stale: bool) -> str:
+    """A stale repository re-enters X02; this only flags it (no auto-adoption)."""
+    return "reenter:X02" if stale else ""
 
 
 class TriggerDecision(BaseModel):
@@ -57,13 +82,22 @@ def evaluate_trigger(
     *,
     owner: str,
     kill_switch: Path | None = None,
+    switch_enabled: bool = True,
     active_jobs: int = 0,
     max_concurrency: int = 4,
     now: datetime | None = None,
     state: Mapping[str, str] | None = None,
+    event_source_id: str = "",
+    trusted_sources: Collection[str] = (),
 ) -> TriggerDecision:
-    """Decide DISPATCH/HOLD/KILL from a generate-only schedule bundle."""
+    """Decide DISPATCH/HOLD/KILL from a generate-only schedule bundle.
+
+    ``switch_enabled=False`` is an explicit operator disable: it holds with
+    zero launches. The kill marker (present) still wins over it.
+    """
     moment = now or datetime.now(UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
     named = str(owner).strip()[:200]
     if not is_valid_approver(named):
         return TriggerDecision(
@@ -73,6 +107,16 @@ def evaluate_trigger(
         return TriggerDecision(
             key="", action="KILL", reason="kill_switch_present", owner=named, at=moment
         )
+    if not switch_enabled:
+        return TriggerDecision(
+            key="", action="HOLD", reason="switch_disabled", owner=named, at=moment
+        )
+    if trusted_sources:
+        source = str(event_source_id).strip()
+        if not source or source not in {str(item) for item in trusted_sources}:
+            return TriggerDecision(
+                key="", action="HOLD", reason="untrusted_event_source", owner=named, at=moment
+            )
     if not str(bundle_text).strip():
         return TriggerDecision(
             key="", action="HOLD", reason="empty_schedule", owner=named, at=moment
@@ -91,6 +135,10 @@ def evaluate_trigger(
         return TriggerDecision(key=key, action="DISPATCH", reason="due", owner=named, at=moment)
     try:
         previous = datetime.fromisoformat(last)
+        if previous.tzinfo is None:
+            # A naive state timestamp against an aware moment is a TypeError
+            # without this guard; it is bad state, not a crash.
+            raise ValueError("state timestamp has no timezone")
     except ValueError:
         return TriggerDecision(
             key=key, action="HOLD", reason="invalid_state", owner=named, at=moment

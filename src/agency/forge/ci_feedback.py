@@ -15,12 +15,20 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection
-from typing import Any
+from collections.abc import Collection, Mapping
+from datetime import UTC, datetime
+from typing import Any, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agency.forge.correlation import make_key
+from agency.forge.escalation import (
+    AWAITING_HUMAN,
+    DEFAULT_SLA_SECONDS,
+    EscalationAssessment,
+    EscalationPolicy,
+    evaluate_escalation,
+)
 
 MAX_INPUT_CHARS = 200_000
 MAX_EVENTS = 100
@@ -31,10 +39,23 @@ MAX_TITLE_CHARS = 200
 MAX_TASK_CHARS = 2000
 MAX_SOURCE_CHARS = 80
 MAX_TASK_ID_CHARS = 120
+MAX_TIMESTAMP_CHARS = 40
+MAX_SEVERITY_CHARS = 16
 
 # Only failing outcomes are ingested. A passing check is never a candidate.
 FAIL_GATES = frozenset({"FAIL", "FAILED", "FAILURE", "ERROR", "BLOCKED", "TIMED_OUT"})
 DEFAULT_ROLE = "striker"
+
+# Named rejection reasons for the opt-in ingestion policy.
+REJECTION_STALE_TIMESTAMP = "stale_timestamp"
+REJECTION_INVALID_TIMESTAMP = "invalid_timestamp"
+REJECTION_UNTRUSTED_SOURCE = "untrusted_source"
+
+# Incident runbook: a severity at or above this rank must follow it.
+_SEVERE_RANK = 3
+MAX_TIMELINE = 50
+MONITORING_UNPROVEN = "unproven_no_delivery_evidence"
+CAVEAT_NO_CUSTOMER_COMMUNICATION = "no_customer_communication"
 
 # Approver names that are labels, not an accountable named human.
 _NON_HUMAN_APPROVERS = frozenset(
@@ -114,6 +135,13 @@ _DETAIL_KEYS = ("detail", "message", "failure_detail", "output", "log", "error",
 _TASK_ID_KEYS = ("task_id", "job_id", "id", "name", "check", "test")
 _SOURCE_KEYS = ("source", "kind", "provider", "check_name", "workflow")
 _PATH_KEYS = ("test_paths", "paths", "changed_paths", "files", "path")
+# Metadata only: none of these feed the correlation key.
+_SOURCE_ID_KEYS = ("source_id", "sourceId", "event_id", "run_id", "fingerprint")
+_REVISION_KEYS = ("deployment_revision", "deploymentRevision", "revision", "commit", "sha")
+_TIMESTAMP_KEYS = ("timestamp", "created_at", "createdAt", "finished_at", "updated_at", "at")
+_SEVERITY_KEYS = ("severity", "level", "priority")
+_RELEASE_KEYS = ("release", "version", "release_id")
+_OWNER_KEYS = ("owner", "assignee", "responsible")
 
 
 class ApprovalError(ValueError):
@@ -131,6 +159,10 @@ class FailureEvent(BaseModel):
     detail: str = Field(default="", max_length=MAX_DETAIL_CHARS)
     test_paths: tuple[str, ...] = ()
     key: str = Field(min_length=1, max_length=64)
+    source_id: str = Field(default="", max_length=MAX_SOURCE_CHARS)
+    deployment_revision: str = Field(default="", max_length=MAX_SOURCE_CHARS)
+    timestamp: str = Field(default="", max_length=MAX_TIMESTAMP_CHARS)
+    severity: str = Field(default="", max_length=MAX_SEVERITY_CHARS)
 
 
 class CandidateJob(BaseModel):
@@ -146,6 +178,40 @@ class CandidateJob(BaseModel):
     task: str = Field(min_length=1, max_length=MAX_TASK_CHARS)
     role: str = Field(min_length=1, max_length=32)
     test_paths: tuple[str, ...] = ()
+    source_id: str = Field(default="", max_length=MAX_SOURCE_CHARS)
+    deployment_revision: str = Field(default="", max_length=MAX_SOURCE_CHARS)
+    timestamp: str = Field(default="", max_length=MAX_TIMESTAMP_CHARS)
+    severity: str = Field(default="", max_length=MAX_SEVERITY_CHARS)
+    release: str = Field(default="", max_length=MAX_SOURCE_CHARS)
+    owner: str = Field(default="", max_length=MAX_SOURCE_CHARS)
+
+
+class IngestPolicy(BaseModel):
+    """Opt-in freshness and trust policy for externally supplied CI payloads.
+
+    Without a policy every parsed event is kept, exactly as before. With one,
+    an event is rejected only for a *provided* timestamp that is unparsable or
+    older than ``max_age_seconds``, or for a source outside ``trusted_sources``
+    (an empty set means no source restriction). Missing metadata is never
+    rejected, so legacy payloads keep working.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_age_seconds: int = Field(ge=0)
+    trusted_sources: frozenset[str] = frozenset()
+    now: datetime
+
+
+class RejectedEvent(BaseModel):
+    """One bounded event refused by the ingestion policy, with a named reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    key: str = Field(min_length=1, max_length=64)
+    source: str = Field(default="", max_length=MAX_SOURCE_CHARS)
+    source_id: str = Field(default="", max_length=MAX_SOURCE_CHARS)
+    reason: str = Field(min_length=1, max_length=32)
 
 
 class IngestionReport(BaseModel):
@@ -158,6 +224,7 @@ class IngestionReport(BaseModel):
     duplicates: int = Field(ge=0)
     candidates: tuple[CandidateJob, ...] = ()
     keys: tuple[str, ...] = ()
+    rejected: tuple[RejectedEvent, ...] = ()
     caveats: tuple[str, ...] = CAVEATS
 
 
@@ -180,6 +247,28 @@ class ActionProposal(BaseModel):
         if not is_valid_approver(value):
             raise ValueError("an explicit, named human approver is required")
         return value.strip()
+
+
+class IncidentRecord(BaseModel):
+    """The incident runbook for one severe candidate; never a customer message.
+
+    The escalation assessment comes first, before any timeline entry. The
+    record has no customer channel: communication is a human decision outside
+    this module. ``monitoring`` stays unproven until observed delivery evidence
+    is supplied.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    candidate_key: str = Field(min_length=1, max_length=64)
+    severity: str = Field(default="", max_length=MAX_SEVERITY_CHARS)
+    escalation: EscalationAssessment
+    timeline: tuple[str, ...] = ()
+    mitigation: str = Field(default="", max_length=MAX_DETAIL_CHARS)
+    restoration_check: str = Field(default="", max_length=MAX_DETAIL_CHARS)
+    postmortem: str = Field(default="", max_length=MAX_DETAIL_CHARS)
+    monitoring: str = Field(default=MONITORING_UNPROVEN, max_length=MAX_DETAIL_CHARS)
+    caveats: tuple[str, ...] = (CAVEAT_NO_CUSTOMER_COMMUNICATION,)
 
 
 def redact_secrets(text: object) -> str:
@@ -302,6 +391,33 @@ def _normalize_gate(gate: str) -> str:
     return gate
 
 
+# Ranking only: severity is never a correlation key input.
+_SEVERITY_RANKS: dict[str, int] = {
+    "critical": 4,
+    "severe": 3,
+    "high": 3,
+    "major": 2,
+    "medium": 2,
+    "minor": 1,
+    "low": 1,
+}
+
+
+def _severity_rank(severity: str) -> int:
+    return _SEVERITY_RANKS.get(severity.strip().casefold(), 0)
+
+
+def _outranks(candidate: FailureEvent, current: FailureEvent) -> bool:
+    """True when ``candidate`` should represent a duplicate set instead."""
+    new_rank = _severity_rank(candidate.severity)
+    current_rank = _severity_rank(current.severity)
+    if new_rank != current_rank:
+        return new_rank > current_rank
+    return bool(candidate.timestamp) and (
+        not current.timestamp or candidate.timestamp < current.timestamp
+    )
+
+
 def _event_from_record(record: dict[str, Any], index: int) -> FailureEvent | None:
     gate = _normalize_gate(
         _first_string(record, "gate", "status", "result", "conclusion", "outcome").upper()
@@ -321,6 +437,18 @@ def _event_from_record(record: dict[str, Any], index: int) -> FailureEvent | Non
     source = redact_secrets(_first_string(record, *_SOURCE_KEYS) or "ci").strip()[:MAX_SOURCE_CHARS]
     detail = redact_secrets(_first_string(record, *_DETAIL_KEYS))[:MAX_DETAIL_CHARS]
     test_paths = _clean_paths(_first_value(record, *_PATH_KEYS))
+    source_id = redact_secrets(_first_string(record, *_SOURCE_ID_KEYS)).strip()[:MAX_SOURCE_CHARS]
+    deployment_revision = redact_secrets(_first_string(record, *_REVISION_KEYS)).strip()[
+        :MAX_SOURCE_CHARS
+    ]
+    timestamp = redact_secrets(_first_string(record, *_TIMESTAMP_KEYS)).strip()[
+        :MAX_TIMESTAMP_CHARS
+    ]
+    severity = (
+        redact_secrets(_first_string(record, *_SEVERITY_KEYS))
+        .strip()
+        .casefold()[:MAX_SEVERITY_CHARS]
+    )
     key = make_key(
         task_id,
         f"ci_failure:{gate}:{source}:{detail[:80]}",
@@ -333,16 +461,56 @@ def _event_from_record(record: dict[str, Any], index: int) -> FailureEvent | Non
         detail=detail,
         test_paths=test_paths,
         key=key,
+        source_id=source_id,
+        deployment_revision=deployment_revision,
+        timestamp=timestamp,
+        severity=severity,
     )
 
 
-def _events_from_records(records: list[dict[str, Any]]) -> tuple[FailureEvent, ...]:
+def _events_with_links(
+    records: list[dict[str, Any]],
+) -> tuple[tuple[FailureEvent, ...], dict[str, tuple[str, str]]]:
+    """Parse events and collect their (release, owner) links by event key."""
     events: list[FailureEvent] = []
+    links: dict[str, tuple[str, str]] = {}
     for index, record in enumerate(records[:MAX_EVENTS], start=1):
         event = _event_from_record(record, index)
-        if event is not None:
-            events.append(event)
-    return tuple(events)
+        if event is None:
+            continue
+        events.append(event)
+        release = redact_secrets(_first_string(record, *_RELEASE_KEYS)).strip()[:MAX_SOURCE_CHARS]
+        owner = redact_secrets(_first_string(record, *_OWNER_KEYS)).strip()[:MAX_SOURCE_CHARS]
+        links[event.key] = (release, owner)
+    return tuple(events), links
+
+
+def _events_from_records(records: list[dict[str, Any]]) -> tuple[FailureEvent, ...]:
+    return _events_with_links(records)[0]
+
+
+def _parse_timestamp(value: str) -> datetime | None:
+    """Parse an ISO timestamp; naive values are read as UTC like escalation does."""
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _rejection_reason(event: FailureEvent, policy: IngestPolicy) -> str:
+    """Named reason an event fails the opt-in policy, or '' when it is accepted."""
+    if policy.trusted_sources and event.source not in policy.trusted_sources:
+        return REJECTION_UNTRUSTED_SOURCE
+    if not event.timestamp:
+        return ""
+    parsed = _parse_timestamp(event.timestamp)
+    if parsed is None:
+        return REJECTION_INVALID_TIMESTAMP
+    now = policy.now if policy.now.tzinfo is not None else policy.now.replace(tzinfo=UTC)
+    if (now - parsed).total_seconds() > policy.max_age_seconds:
+        return REJECTION_STALE_TIMESTAMP
+    return ""
 
 
 def parse_ci_failures(
@@ -357,15 +525,29 @@ def build_candidate_jobs(
     *,
     role: str = DEFAULT_ROLE,
     seen_keys: Collection[str] = (),
+    links: Mapping[str, tuple[str, str]] | None = None,
 ) -> tuple[CandidateJob, ...]:
-    """Deduplicate events into proposals; stable keys make reruns idempotent."""
+    """Deduplicate events into ranked proposals; stable keys keep reruns idempotent.
+
+    One candidate per duplicate set: the most severe event (earliest timestamp
+    on a tie) represents its key. Candidates are ranked by severity with a
+    stable sort, so events with no severity keep their input order. ``links``
+    maps an event key to its (release, owner); it never affects the key.
+    """
     safe_role = redact_secrets(role).strip()[:32] or DEFAULT_ROLE
+    linked = dict(links or {})
     already = {str(key) for key in seen_keys}
-    candidates: list[CandidateJob] = []
+    unique: dict[str, FailureEvent] = {}
     for event in list(events)[:MAX_EVENTS]:
         if event.key in already:
             continue
-        already.add(event.key)
+        current = unique.get(event.key)
+        if current is None or _outranks(event, current):
+            unique[event.key] = event
+    ranked = sorted(unique.values(), key=lambda event: _severity_rank(event.severity), reverse=True)
+    candidates: list[CandidateJob] = []
+    for event in ranked:
+        release, owner = linked.get(event.key, ("", ""))
         title = f"Fix CI failure: {event.task_id} ({event.gate})"[:MAX_TITLE_CHARS]
         task = (
             f"Investigate and fix the {event.gate} gate failure from {event.source} "
@@ -381,6 +563,12 @@ def build_candidate_jobs(
                 task=redact_secrets(task)[:MAX_TASK_CHARS],
                 role=safe_role,
                 test_paths=event.test_paths,
+                source_id=event.source_id,
+                deployment_revision=event.deployment_revision,
+                timestamp=event.timestamp,
+                severity=event.severity,
+                release=release,
+                owner=owner,
             )
         )
     return tuple(candidates)
@@ -391,21 +579,39 @@ def ingest_ci_failures(
     *,
     role: str = DEFAULT_ROLE,
     seen_keys: Collection[str] = (),
+    policy: IngestPolicy | None = None,
 ) -> IngestionReport:
     """Parse, bound and deduplicate CI failures into candidate jobs.
 
     Pure capture: no dispatch, no merge, no push, no I/O. Pass the returned
     ``keys`` back as ``seen_keys`` on the next run to keep ingestion idempotent.
+    ``policy`` is opt-in: without it every parsed event is kept.
     """
     records = _coerce_payload(payload)
-    events = _events_from_records(records)
-    candidates = build_candidate_jobs(events, role=role, seen_keys=seen_keys)
+    events, links = _events_with_links(records)
+    accepted: list[FailureEvent] = []
+    rejected: list[RejectedEvent] = []
+    for event in events:
+        reason = _rejection_reason(event, policy) if policy is not None else ""
+        if reason:
+            rejected.append(
+                RejectedEvent(
+                    key=event.key,
+                    source=event.source,
+                    source_id=event.source_id,
+                    reason=reason,
+                )
+            )
+        else:
+            accepted.append(event)
+    candidates = build_candidate_jobs(accepted, role=role, seen_keys=seen_keys, links=links)
     return IngestionReport(
         received=len(records),
         failures=len(events),
-        duplicates=len(events) - len(candidates),
+        duplicates=len(accepted) - len(candidates),
         candidates=candidates,
         keys=tuple(candidate.key for candidate in candidates),
+        rejected=tuple(rejected),
     )
 
 
@@ -430,20 +636,84 @@ def authorize_candidate(
     )
 
 
+class _EscalationSubject(NamedTuple):
+    """Read-only incident view for the shared escalation evaluator."""
+
+    job_id: str
+    state: str
+    updated_at: str
+
+
+def is_severe(severity: str) -> bool:
+    """True for a severity that must follow the incident runbook."""
+    return _severity_rank(severity) >= _SEVERE_RANK
+
+
+def plan_incident(
+    candidate: CandidateJob,
+    *,
+    timeline: Collection[str] = (),
+    mitigation: str = "",
+    restoration_check: str = "",
+    postmortem: str = "",
+    now: datetime | None = None,
+    sla_seconds: int = DEFAULT_SLA_SECONDS,
+    delivery_evidence: str = "",
+) -> IncidentRecord:
+    """Plan the incident runbook for a severe candidate, escalation assessed first.
+
+    Capture-only: it names no customer channel (``caveats`` records that) and
+    never claims monitoring without observed delivery evidence.
+    """
+    if not is_severe(candidate.severity):
+        raise ValueError("the incident runbook requires a severe candidate")
+    subject = _EscalationSubject(
+        job_id=candidate.key,
+        state=AWAITING_HUMAN,
+        updated_at=candidate.timestamp,
+    )
+    assessment = evaluate_escalation(subject, EscalationPolicy(sla_seconds=sla_seconds), now=now)
+    entries: list[str] = [f"escalation: {assessment.suggestion}"[:MAX_DETAIL_CHARS]]
+    for entry in list(timeline)[:MAX_TIMELINE]:
+        text = redact_secrets(entry).strip()[:MAX_DETAIL_CHARS]
+        if text:
+            entries.append(text)
+    evidence = redact_secrets(delivery_evidence).strip()[:MAX_DETAIL_CHARS]
+    monitoring = (f"observed_delivery: {evidence}" if evidence else MONITORING_UNPROVEN)[
+        :MAX_DETAIL_CHARS
+    ]
+    return IncidentRecord(
+        candidate_key=candidate.key,
+        severity=candidate.severity,
+        escalation=assessment,
+        timeline=tuple(entries),
+        mitigation=redact_secrets(mitigation)[:MAX_DETAIL_CHARS],
+        restoration_check=redact_secrets(restoration_check)[:MAX_DETAIL_CHARS],
+        postmortem=redact_secrets(postmortem)[:MAX_DETAIL_CHARS],
+        monitoring=monitoring,
+    )
+
+
 __all__ = [
     "CAVEATS",
     "DEFAULT_ROLE",
     "FAIL_GATES",
     "MAX_EVENTS",
+    "MONITORING_UNPROVEN",
     "ActionProposal",
     "ApprovalError",
     "CandidateJob",
     "FailureEvent",
+    "IncidentRecord",
+    "IngestPolicy",
     "IngestionReport",
+    "RejectedEvent",
     "authorize_candidate",
     "build_candidate_jobs",
     "ingest_ci_failures",
+    "is_severe",
     "is_valid_approver",
     "parse_ci_failures",
+    "plan_incident",
     "redact_secrets",
 ]

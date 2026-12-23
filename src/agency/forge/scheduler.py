@@ -287,6 +287,9 @@ def generate_schedule(config: SchedulerConfig | dict[str, Any]) -> ScheduleBundl
 
 DEFAULT_MISSED_POLICY = "skip"
 DEFAULT_GRACE_S = 3600
+#: A claimed-but-undriven occurrence older than this is settled (failed),
+#: never dispatched: restart recovery is bounded by age, not unbounded.
+RECOVERY_BOUND_S = DEFAULT_GRACE_S
 TARGET_KINDS: frozenset[str] = frozenset({"forge_job_template", "briefing", "ci_ingest"})
 MISSED_POLICIES: frozenset[str] = frozenset({"skip", "run_once"})
 _MAX_SLOTS_PER_TICK = 10000
@@ -719,6 +722,10 @@ class DurableScheduler:
         """
         moment = self._now(now)
         now_text = moment.isoformat()
+        stop_switch = getattr(self, "_stop_switch", None)
+        if stop_switch is not None and Path(stop_switch).exists():
+            # Stop checks BEFORE any claim, not only after one.
+            return ()
         claimed: list[ForgeScheduleOccurrence] = []
         with self._txn() as conn:
             # Pre-existing pending rows (manual run_now): paused schedules
@@ -856,7 +863,21 @@ class DurableScheduler:
             " ORDER BY planned_at, rowid"
         ).fetchall()
         if rows:
-            recovered.extend(self._drive_claimed([self._occurrence_from_row(r) for r in rows]))
+            fresh: list[ForgeScheduleOccurrence] = []
+            for row in rows:
+                occ = self._occurrence_from_row(row)
+                planned = (
+                    occ.planned_at
+                    if isinstance(occ.planned_at, datetime)
+                    else _parse_dt(str(occ.planned_at))
+                )
+                age = (moment - planned).total_seconds() if planned is not None else None
+                if age is not None and age > RECOVERY_BOUND_S:
+                    # Too old to trust: settle it without dispatching.
+                    self._release_occurrence(occ, state="failed", reason="recovered_stale_claim")
+                    continue
+                fresh.append(occ)
+            recovered.extend(self._drive_claimed(fresh))
         return (*recovered, *self.claim_due(moment, limit=limit))
 
     tick = startup_tick
@@ -867,7 +888,21 @@ class DurableScheduler:
     ) -> tuple[ForgeScheduleOccurrence, ...]:
         running: list[ForgeScheduleOccurrence] = []
         for occ in claimed:
+            # Recheck the stop conditions AFTER the claim: a schedule paused,
+            # cancelled or a stop switch engaged in between must not dispatch.
             schedule = self.get_schedule(occ.schedule_id)
+            if schedule.state == "cancelled":
+                self._release_occurrence(
+                    occ, state="missed", reason="schedule_cancelled_after_claim"
+                )
+                continue
+            if schedule.state == "paused":
+                self._release_occurrence(occ, state="pending", reason="schedule_paused_after_claim")
+                continue
+            stop_switch = getattr(self, "_stop_switch", None)
+            if stop_switch is not None and Path(stop_switch).exists():
+                self._release_occurrence(occ, state="pending", reason="stop_switch_present")
+                continue
             try:
                 job_id = self._resolve_job(occ, schedule)
             except Exception as exc:  # noqa: BLE001 - record honestly, keep ticking
@@ -892,6 +927,28 @@ class DurableScheduler:
             if written.rowcount == 1:
                 running.append(occ.model_copy(update={"state": "running", "job_id": job_id}))
         return tuple(running)
+
+    def set_stop_switch(self, path: Path | None) -> None:
+        """Engage the stop switch: a present marker holds post-claim dispatch."""
+        self._stop_switch = Path(path) if path is not None else None
+
+    def _release_occurrence(self, occ: ForgeScheduleOccurrence, *, state: str, reason: str) -> bool:
+        """Give a claimed occurrence back (CAS on lease_gen); never dispatches."""
+        with self._txn() as conn:
+            written = conn.execute(
+                "UPDATE forge_schedule_occurrences SET state = ?, lease_gen = lease_gen + 1"
+                " WHERE occurrence_id = ? AND state = 'claimed' AND lease_gen = ?",
+                (state, occ.occurrence_id, occ.lease_gen),
+            )
+        if written.rowcount == 1:
+            logger.info(
+                "forge.durable_schedule_released",
+                occurrence_id=occ.occurrence_id,
+                state=state,
+                reason=reason,
+            )
+            return True
+        return False
 
     def _resolve_job(self, occ: ForgeScheduleOccurrence, schedule: ForgeSchedule) -> str:
         handler = self._handlers.get(schedule.target_kind)

@@ -253,3 +253,161 @@ def test_typed_targets_only_and_generate_api_intact(tmp_path: Path) -> None:
     # Existing generate-only API keeps working unchanged.
     bundle = generate_schedule({"command": "agency run", "schedule": "daily"})
     assert "agency run" in bundle.cron_line
+
+
+# --------------------------------------------------------------------------- #
+# F02: survive duplicate wakeups
+# --------------------------------------------------------------------------- #
+def _claimed_occurrence(store: DurableScheduler, schedule_id: str, *, planned_at: datetime) -> None:
+    store._conn.execute(
+        "INSERT INTO forge_schedule_occurrences"
+        " (occurrence_id, schedule_id, planned_at, state, job_id, lease_gen, manual)"
+        " VALUES (?, ?, ?, 'claimed', NULL, 1, 0)",
+        (f"occ-{schedule_id}", schedule_id, planned_at.isoformat()),
+    )
+    store._conn.commit()
+
+
+def _occurrence_states(store: DurableScheduler) -> list[str]:
+    return [row[0] for row in store._conn.execute("SELECT state FROM forge_schedule_occurrences")]
+
+
+def test_pause_after_claim_does_not_dispatch(tmp_path: Path) -> None:
+    db = tmp_path / "sched.db"
+    ops = FakeOps()
+    store = DurableScheduler(db, ops=ops, clock=lambda: T0)
+    try:
+        sched = _schedule(store, at=T0 + timedelta(minutes=5))
+        _claimed_occurrence(store, str(sched.schedule_id), planned_at=T0 + timedelta(minutes=5))
+        store.pause_schedule(str(sched.schedule_id))  # type: ignore[attr-defined]
+
+        assert store.startup_tick(T0 + timedelta(minutes=6)) == ()
+
+        assert ops.calls == []
+        assert _occurrence_states(store) == ["pending"]
+    finally:
+        store.close()
+
+
+def test_cancel_after_claim_does_not_dispatch(tmp_path: Path) -> None:
+    db = tmp_path / "sched.db"
+    ops = FakeOps()
+    store = DurableScheduler(db, ops=ops, clock=lambda: T0)
+    try:
+        sched = _schedule(store, at=T0 + timedelta(minutes=5))
+        _claimed_occurrence(store, str(sched.schedule_id), planned_at=T0 + timedelta(minutes=5))
+        store.cancel_schedule(str(sched.schedule_id))  # type: ignore[attr-defined]
+
+        assert store.startup_tick(T0 + timedelta(minutes=6)) == ()
+
+        assert ops.calls == []
+        assert _occurrence_states(store) == ["missed"]
+    finally:
+        store.close()
+
+
+def test_stop_switch_after_claim_does_not_dispatch(tmp_path: Path) -> None:
+    db = tmp_path / "sched.db"
+    ops = FakeOps()
+    store = DurableScheduler(db, ops=ops, clock=lambda: T0)
+    marker = tmp_path / "STOP"
+    marker.write_text("stop" + chr(10), encoding="utf-8")
+    try:
+        sched = _schedule(store, at=T0 + timedelta(minutes=5))
+        _claimed_occurrence(store, str(sched.schedule_id), planned_at=T0 + timedelta(minutes=5))
+        store.set_stop_switch(marker)
+
+        assert store.startup_tick(T0 + timedelta(minutes=6)) == ()
+
+        assert ops.calls == []
+        assert _occurrence_states(store) == ["pending"]
+    finally:
+        store.close()
+
+
+def test_duplicate_wakeups_never_double_fire(tmp_path: Path) -> None:
+    db = tmp_path / "sched.db"
+    ops = FakeOps()
+    store = DurableScheduler(db, ops=ops, clock=lambda: T0)
+    try:
+        sched = _schedule(store, at=T0 + timedelta(minutes=5))
+        _claimed_occurrence(store, str(sched.schedule_id), planned_at=T0 + timedelta(minutes=5))
+
+        first = store.startup_tick(T0 + timedelta(minutes=6))
+        second = store.startup_tick(T0 + timedelta(minutes=6))
+
+        assert len(first) == 1
+        assert second == ()
+        assert len(ops.calls) == 1
+    finally:
+        store.close()
+
+
+def test_startup_recovery_is_bounded_by_age(tmp_path: Path) -> None:
+    db = tmp_path / "sched.db"
+    ops = FakeOps()
+    store = DurableScheduler(db, ops=ops, clock=lambda: T0)
+    try:
+        sched = _schedule(store, at=T0 - timedelta(hours=2))
+        _claimed_occurrence(store, str(sched.schedule_id), planned_at=T0 - timedelta(hours=2))
+
+        assert store.startup_tick(T0) == ()
+
+        assert ops.calls == []
+        assert _occurrence_states(store) == ["failed"]
+    finally:
+        store.close()
+
+
+def test_execution_stays_disabled_by_default(tmp_path: Path) -> None:
+    store = DurableScheduler(tmp_path / "s.db", ops=FakeOps(), clock=lambda: T0)
+    try:
+        assert store._handlers == {}
+    finally:
+        store.close()
+
+
+# --------------------------------------------------------------------------- #
+# X21: UTC boundaries, decision-vs-schedule separation, pre-claim stop
+# --------------------------------------------------------------------------- #
+def test_cron_next_crosses_utc_boundaries() -> None:
+    from agency.forge.scheduler import cron_next
+
+    month = cron_next('0 0 1 * *', datetime(2026, 1, 31, 23, 59, tzinfo=UTC))
+    assert month == datetime(2026, 2, 1, 0, 0, tzinfo=UTC)
+    year = cron_next('0 0 1 1 *', datetime(2026, 12, 31, 23, 59, tzinfo=UTC))
+    assert year == datetime(2027, 1, 1, 0, 0, tzinfo=UTC)
+    day = cron_next('30 12 * * *', datetime(2026, 6, 1, 12, 30, tzinfo=UTC))
+    assert day == datetime(2026, 6, 2, 12, 30, tzinfo=UTC)
+
+
+def test_due_trigger_decision_installs_no_schedule(tmp_path: Path) -> None:
+    from agency.forge.scheduler import DurableScheduler
+    from agency.forge.trigger_runner import evaluate_trigger
+
+    decision = evaluate_trigger(
+        '*/15 * * * * forge run --db jobs.db', owner='Alice Smith', now=T0
+    )
+    assert decision.action == 'DISPATCH'
+    store = DurableScheduler(tmp_path / 's.db', ops=FakeOps(), clock=lambda: T0)
+    try:
+        rows = store._conn.execute('SELECT count(*) FROM forge_schedules').fetchone()[0]
+    finally:
+        store.close()
+    assert rows == 0, 'a due decision implies no installed scheduling'
+
+
+def test_stop_switch_is_checked_before_claim(tmp_path: Path) -> None:
+    db = tmp_path / 'sched.db'
+    ops = FakeOps()
+    marker = tmp_path / 'STOP'
+    marker.write_text('stop' + chr(10), encoding='utf-8')
+    store = DurableScheduler(db, ops=ops, clock=lambda: T0)
+    try:
+        _schedule(store, at=T0 + timedelta(minutes=5))
+        store.set_stop_switch(marker)
+        assert store.claim_due(T0 + timedelta(minutes=6)) == ()
+        assert store._conn.execute('SELECT count(*) FROM forge_schedule_occurrences').fetchone()[0] == 0
+        assert ops.calls == []
+    finally:
+        store.close()
