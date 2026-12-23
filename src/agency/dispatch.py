@@ -203,6 +203,78 @@ class TaskDispatcher:
         )
 
     # ------------------------------------------------------------------ #
+    # Cancellation
+    # ------------------------------------------------------------------ #
+
+    async def cancel(
+        self,
+        task_id: str,
+        *,
+        reason: str = "cancelled by owner",
+        remote_known: bool = True,
+    ) -> Task | None:
+        """Cancel one task without draining unrelated work.
+
+        Representation: ``TaskStatus`` has no CANCELLED and the transition
+        table has no cancel edge, so a cancelled task becomes terminal
+        ``FAILED`` with a ``cancelled`` reason in ``error`` - the smallest
+        shape every existing reader handles. A terminal row is immutable, so a
+        late worker result cannot resurrect it; the cancel write itself is
+        fenced on the claim snapshot (``lease_owner``/``lease_gen``), so a
+        reclaimed zombie can never cancel the live attempt.
+
+        A queued task is terminalized before it can be claimed. An active task
+        owned by this process has its runner cancelled first; one owned by
+        another process is terminalized with its stored snapshot and that
+        worker's late write is fenced. ``remote_known=False`` (a delegated job
+        whose remote status cannot be read) is surfaced as an explicit
+        uncertain reason - never a false success. Returns ``None`` when the
+        task does not exist.
+        """
+        task = await self._task_manager.get_task(task_id)
+        if task is None:
+            return None
+        reason_text = str(reason).strip()[:200] or "cancelled by owner"
+        error = (
+            f"cancelled: {reason_text}"
+            if remote_known
+            else (
+                f"cancelled_uncertain: {reason_text}; remote execution status unknown"
+                " - investigate before retrying"
+            )
+        )
+        try:
+            final: Task = await self._task_manager.update_status(
+                task_id,
+                TaskStatus.FAILED,
+                error=error,
+                expected_lease_owner=task.lease_owner,
+                expected_lease_gen=task.lease_gen,
+            )
+        except (KeyError, ValueError):
+            # Another writer (the worker itself) already terminalized it:
+            # report the stored truth instead of overwriting it.
+            stored = await self._task_manager.get_task(task_id)
+            if stored is None:
+                return None
+            final = stored
+        # Terminalize first, then cancel the local runner: a worker waking from
+        # cancellation finds an immutable terminal row and its late result is
+        # refused instead of winning the race.
+        runner = self._in_flight.get(task_id)
+        if runner is not None:
+            runner.cancel()
+            await asyncio.gather(runner, return_exceptions=True)
+        self._prune_event(task_id)
+        log.info(
+            "dispatcher.cancelled",
+            task_id=task_id,
+            remote_known=remote_known,
+            status=final.status.value,
+        )
+        return final
+
+    # ------------------------------------------------------------------ #
     # Lease renewal
     # ------------------------------------------------------------------ #
 

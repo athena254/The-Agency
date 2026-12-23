@@ -9,17 +9,22 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agency.admission.models import PilotError
+from agency.forge.admission import admit_submission
+from agency.forge.candidate import CandidateArtifact
+from agency.forge.evidence import EvidenceStore
 from agency.forge.external_agent import ExternalAgentReport
 from agency.forge.inspection import InspectionReport
 from agency.forge.orchestration import BlacksmithOps, JobState
 from agency.forge.security_scan import SecurityReport
 from agency.prototype import forge_api as forge_api_module
 from agency.prototype.forge_api import ForgeGateway, ForgeJobRequest
+from agency.tui.forge_app import build_from_spec
 
 
 @pytest.fixture(autouse=True)
@@ -512,6 +517,99 @@ def test_claim_is_compare_and_swapped_and_verdict_is_attempt_fenced(
         if worker is not None:
             worker.join(timeout=5)
         other.close()
+        ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# B06: one admitted task crosses the queue boundary exactly once
+# --------------------------------------------------------------------------- #
+def test_admitted_task_crosses_the_queue_boundary_exactly_once(tmp_path: Path) -> None:
+    """admission -> submit_once -> one durable job -> one claim/attempt -> status."""
+    repo = str(tmp_path)
+    payload = ForgeJobRequest(
+        request_id="req-integrated",
+        title="Document the sorter",
+        task="write docs for the sorter",
+        scope="docs",
+    )
+    admission = admit_submission(repo=repo, payload=payload, scope="docs")
+    assert admission.effective_scope == "docs"
+
+    calls: list[tuple[Any, ...]] = []
+
+    def runner(*args: Any, **_kwargs: Any) -> ExternalAgentReport:
+        calls.append(args)
+        return _pass_report()
+
+    ops = BlacksmithOps(
+        str(tmp_path / "queue.db"), runner=runner, evidence=EvidenceStore(":memory:")
+    )
+    try:
+        submitted: dict[str, Any] = {
+            "request_key": payload.request_id,
+            "fingerprint": "fp-integrated",
+            "title": payload.title,
+            "task": payload.task,
+            "repo": repo,
+            "scope": admission.effective_scope,
+            "acceptance_ids": admission.acceptance_ids,
+            "contract_sha256": admission.contract_digest,
+        }
+        job, replayed = ops.submit_once(**submitted)
+        assert replayed is False
+        assert ops.status().total == 1
+        assert ops.status().by_state == {"QUEUED": 1}
+
+        done = ops.dispatch_next()
+        assert done is not None
+        assert done.job_id == job.job_id
+        assert done.attempts == 1
+        assert done.state is JobState.AWAITING_HUMAN
+        assert done.gate == "PASS"
+        assert done.report_id == "synthetic-pass"
+        assert len(calls) == 1, "one dispatch must mean exactly one worker call"
+        assert ops.dispatch_next() is None, "nothing is left to claim"
+        assert ops.get(job.job_id).attempts == 1
+
+        again, replayed_again = ops.submit_once(**submitted)
+        assert replayed_again is True
+        assert again.job_id == job.job_id
+        assert ops.status().total == 1
+        assert ops.get(job.job_id).attempts == 1
+        assert len(calls) == 1
+    finally:
+        ops.close()
+
+
+def test_direct_build_is_not_a_queued_job(tmp_path: Path) -> None:
+    """build_from_spec produces a result, never a Blacksmith job row."""
+    ops = BlacksmithOps(str(tmp_path / "queue.db"), evidence=EvidenceStore(":memory:"))
+    try:
+        assert ops.status().total == 0
+        result = build_from_spec(
+            tmp_path,
+            "build a sorter\nscope: stdin\nacceptance: sorted\ntest_plan: pytest\nrepo: .\n",
+            agent_runner=lambda *_a, **_k: _pass_report(),
+            pipeline_runner=lambda *_a, **_k: SimpleNamespace(
+                gate="PASS",
+                inspection=SimpleNamespace(gate="PASS"),
+                security=SimpleNamespace(gate="PASS"),
+                tests=None,
+            ),
+            worktree_remover=lambda *_: None,
+            candidate_exporter=lambda _wt, out: CandidateArtifact(
+                artifact_id="candidate-direct",
+                base_commit="0" * 40,
+                format="git-patch",
+                sha256=hashlib.sha256(b"x").hexdigest(),
+                payload_path=str(out),
+                size_bytes=1,
+            ),
+        )
+        assert result.gate == "PASS"
+        assert ops.status().total == 0, "a direct build never touches the queue"
+        assert ops.dispatch_next() is None
+    finally:
         ops.close()
 
 

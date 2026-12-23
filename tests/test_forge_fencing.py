@@ -728,3 +728,116 @@ def test_contract_digest_is_bound_to_work_order_and_evidence(tmp_path: Path) -> 
         assert evidence.contract_sha256 == CONTRACT
     finally:
         ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# D06: recover without double execution
+# --------------------------------------------------------------------------- #
+_STALE_HEARTBEAT = "2000-01-01T00:00:00+00:00"
+
+
+def _die_with_stale_lease(ops: BlacksmithOps, job_id: str):  # type: ignore[no-untyped-def]
+    """Claim one job, then simulate process death with a stale lease."""
+    claimed = ops._claim_job(ops.get(job_id))
+    assert claimed is not None and claimed.state is JobState.DISPATCHED
+    stale = claimed.model_copy(update={"heartbeat_at": _STALE_HEARTBEAT})
+    ops._conn.execute(
+        "UPDATE forge_jobs SET document = ? WHERE job_id = ?",
+        (stale.model_dump_json(), job_id),
+    )
+    ops._conn.commit()
+    return stale
+
+
+def test_death_before_claim_leaves_one_claimable_job(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        job = ops.submit("t", "task", FAKE_REPO, scope="docs")
+    finally:
+        ops.close()
+
+    restarted = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        assert restarted.get(job.job_id).state is JobState.QUEUED
+        first = restarted.dispatch_next()
+        assert first is not None and first.job_id == job.job_id
+        assert first.attempts == 1
+        assert restarted.dispatch_next() is None, "the job must be claimed exactly once"
+    finally:
+        restarted.close()
+
+
+def test_death_after_claim_requires_investigation_and_fences_late_verdict(
+    tmp_path: Path,
+) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        job = ops.submit("t", "task", FAKE_REPO, scope="docs")
+        dead = _die_with_stale_lease(ops, job.job_id)
+    finally:
+        ops.close()
+
+    restarted = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        recovered = restarted.get(job.job_id)
+        assert recovered.state is JobState.UNCERTAIN
+        assert recovered.lease_gen == dead.lease_gen + 1  # retire_lease, one mechanism
+        assert recovered.attempts == dead.attempts
+        assert "needs_investigation" in recovered.recovery
+        assert restarted.dispatch_next() is None, "an unknown effect is never auto-resumed"
+
+        late = restarted.record_verdict(
+            job.job_id,
+            _report(),
+            lease_gen=dead.lease_gen,
+            attempt=dead.attempts,
+            owner=dead.lease_owner,
+        )
+
+        assert late is None
+        final = restarted.get(job.job_id)
+        assert final.state is JobState.UNCERTAIN
+        assert final.attempts == dead.attempts
+        assert final.report_id == "", "the late verdict wrote nothing"
+    finally:
+        restarted.close()
+
+
+def test_death_after_artifact_reconciles_by_attempt_and_keeps_it(tmp_path: Path) -> None:
+    ops = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        job = ops.submit("t", "task", FAKE_REPO, scope="docs")
+        claimed = ops._claim_job(ops.get(job.job_id))
+        assert claimed is not None
+        # The worker produced an artifact, then died before the verdict.
+        ops.checkpoints.record(
+            job_id=job.job_id,
+            contract_sha256=CONTRACT,
+            step_key="src/x.py",
+            content="x = 1\n",
+            attempt_no=claimed.attempts,
+            lease_gen=claimed.lease_gen,
+        )
+        stale = claimed.model_copy(update={"heartbeat_at": _STALE_HEARTBEAT})
+        ops._conn.execute(
+            "UPDATE forge_jobs SET document = ? WHERE job_id = ?",
+            (stale.model_dump_json(), job.job_id),
+        )
+        ops._conn.commit()
+    finally:
+        ops.close()
+
+    restarted = _ops(tmp_path, lambda *_a, **_k: _report())
+    try:
+        recovered = restarted.get(job.job_id)
+        assert recovered.state is JobState.UNCERTAIN
+        assert "reconciled_artifact_found" in recovered.recovery
+        assert "src/x.py" in recovered.recovery
+        # The artifact is never silently discarded...
+        checkpoint = restarted.checkpoints.load(job.job_id, CONTRACT, "src/x.py")
+        assert checkpoint is not None and checkpoint.content == "x = 1\n"
+        # ...and an expired lease is never assumed to have undone the write.
+        assert recovered.report_id == ""
+        assert restarted.dispatch_next() is None
+    finally:
+        restarted.close()

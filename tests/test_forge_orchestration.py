@@ -270,7 +270,8 @@ def test_runner_exception_fails_honestly(tmp_path) -> None:
 
 
 def test_status_reports_queue(tmp_path) -> None:
-    ops, _ = _ops(tmp_path, lambda *a, **k: _report("FAIL", failure="no"))
+    # Repairable evidence so the retry path (not the UNCERTAIN class) is exercised.
+    ops, _ = _ops(tmp_path, lambda *a, **k: _report("FAIL", failure="AssertionError: no"))
     try:
         ops.submit("t", "task", FAKE_REPO, role="striker")
         for _ in range(3):
@@ -385,14 +386,15 @@ def test_retry_carries_failure_tail(tmp_path) -> None:
     def runner(repo, command, task, **k):
         calls["n"] += 1
         tasks.append(task)
-        return _report("FAIL", failure="boom") if calls["n"] == 1 else _report()
+        # Repairable evidence: an assertion failure is retried with its context.
+        return _report("FAIL", failure="AssertionError: boom") if calls["n"] == 1 else _report()
 
     ops, _ = _ops(tmp_path, runner)
     try:
         ops.submit("Add x", "Add function x", FAKE_REPO, role="striker")
         first = ops.dispatch_next()
         assert first is not None and first.state is JobState.FAILED
-        assert first.failure_detail.endswith("| boom")
+        assert first.failure_detail.endswith("AssertionError: boom")
         second = ops.dispatch_next()
         assert second is not None and second.state is JobState.AWAITING_HUMAN
         assert "RETRY NOTE" in tasks[1]

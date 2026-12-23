@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agency.forge.slo_halts import HaltDecision, SLOPolicy, evaluate_slo_halts
+from agency.forge.slo_halts import HaltDecision, SLOPolicy, admit, evaluate_slo_halts
 
 
 def test_clean_metrics_without_cap_do_not_halt() -> None:
@@ -122,6 +122,111 @@ def test_decision_fields_are_bounded() -> None:
         HaltDecision(halt=True, reasons=tuple("r" for _ in range(21)), cost_reported=False)
     with pytest.raises(ValueError):
         HaltDecision(halt=True, caveats=("y" * 201,), cost_reported=False)
+
+
+def _policy() -> SLOPolicy:
+    return SLOPolicy(max_slots=2, deadline_s=10.0, cost_cap_usd=10.0)
+
+
+def _clean_cost(cost: float) -> dict[str, object]:
+    return {"cost_usd": cost, "cost_metered": True}
+
+
+@pytest.mark.parametrize(
+    ("active_slots", "action"),
+    [(1, "ADMIT"), (2, "WAIT"), (3, "HALT")],
+)
+def test_slot_boundaries(active_slots: int, action: str) -> None:
+    decision = admit(
+        _clean_cost(5.0), policy=_policy(), active_slots=active_slots, now=5.0, started_at=0.0
+    )
+
+    assert decision.action == action
+    assert decision.slots_used == active_slots
+    assert decision.slots_limit == 2
+    if action == "WAIT":
+        assert "slots_full_wait" in decision.reasons
+    if action == "HALT":
+        assert "slot_limit_exceeded" in decision.reasons
+
+
+@pytest.mark.parametrize(
+    ("now", "action"),
+    [(9.99, "ADMIT"), (10.0, "HALT"), (10.1, "HALT")],
+)
+def test_deadline_boundaries(now: float, action: str) -> None:
+    """Deadline uses the same >= halt rule as cost (at the deadline halts)."""
+    decision = admit(_clean_cost(5.0), policy=_policy(), active_slots=0, now=now, started_at=0.0)
+
+    assert decision.action == action
+    if action == "HALT":
+        assert "deadline_exceeded" in decision.reasons
+
+
+@pytest.mark.parametrize(
+    ("cost", "action"),
+    [(9.99, "ADMIT"), (10.0, "HALT"), (10.01, "HALT")],
+)
+def test_cost_boundaries(cost: float, action: str) -> None:
+    decision = admit(_clean_cost(cost), policy=_policy(), active_slots=0, now=0.0, started_at=0.0)
+
+    assert decision.action == action
+    if action == "HALT":
+        assert "cost_cap_exceeded" in decision.reasons
+
+
+def test_admission_is_evaluated_before_retry_too() -> None:
+    """The same pure check is used before initial work and before a retry."""
+    initial = admit(_clean_cost(1.0), policy=_policy(), active_slots=0, now=0.0, started_at=0.0)
+    retry = admit(_clean_cost(1.0), policy=_policy(), active_slots=2, now=0.0, started_at=0.0)
+    expired = admit(_clean_cost(1.0), policy=_policy(), active_slots=0, now=11.0, started_at=0.0)
+
+    assert initial.action == "ADMIT"
+    assert retry.action == "WAIT"  # another worker holds the final slot
+    assert expired.action == "HALT"
+
+
+def test_missing_clock_with_a_deadline_fails_closed() -> None:
+    decision = admit(_clean_cost(1.0), policy=_policy(), active_slots=0, now=None)
+
+    assert decision.action == "HALT"
+    assert "deadline_clock_unavailable" in decision.reasons
+
+
+def test_unmetered_cost_with_cap_halts_admission() -> None:
+    decision = admit({}, policy=_policy(), active_slots=0, now=0.0, started_at=0.0)
+
+    assert decision.action == "HALT"
+    assert "cost_unmetered_cap_set" in decision.reasons
+    assert "cost_not_metered" in decision.caveats
+    assert decision.cost_reported is False
+
+
+def test_halt_evidence_is_readable() -> None:
+    decision = admit(_clean_cost(20.0), policy=_policy(), active_slots=3, now=20.0, started_at=0.0)
+
+    assert decision.action == "HALT"
+    assert {"slot_limit_exceeded", "deadline_exceeded", "cost_cap_exceeded"} <= set(
+        decision.reasons
+    )
+    # Evidence stays readable: bounded, serializable, and no secrets.
+    payload = decision.model_dump_json()
+    assert "slot_limit_exceeded" in payload
+    assert all(len(reason) <= 200 for reason in decision.reasons)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"active_slots": True}, "active_slots"),
+        ({"active_slots": -1}, "active_slots"),
+        ({"active_slots": 0, "now": float("nan"), "started_at": 0.0}, "now"),
+        ({"active_slots": 0, "now": 1.0, "started_at": 2.0}, "now"),
+    ],
+)
+def test_admission_rejects_untrusted_inputs(kwargs: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        admit(_clean_cost(1.0), policy=_policy(), **kwargs)
 
 
 def test_slo_halts_source_has_no_process_execution() -> None:

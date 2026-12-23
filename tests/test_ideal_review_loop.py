@@ -8,7 +8,7 @@ from typing import Literal
 
 import pytest
 
-from agency.forge.review_loop import run_bounded_review_loop
+from agency.forge.review_loop import RepairContext, run_bounded_review_loop
 from agency.forge.reviewer import ReviewFinding, ReviewReport
 
 
@@ -145,6 +145,121 @@ def test_unresolved_high_finding_keeps_the_loop_going() -> None:
     assert seen == [1, 2]
     assert result.gate == "PASS"
     assert result.stopped_reason == "pass"
+
+
+def _failing(round_no: int, *, message: str = "boom") -> ReviewReport:
+    finding = ReviewFinding(rule_id=f"R{round_no}", severity="high", message=message)
+    return _report(score=2, gate="FAIL", findings=(finding,), unresolved_high=1)
+
+
+class _Store:
+    """Minimal injected attempt store (a dict satisfies the Protocol)."""
+
+    def __init__(self) -> None:
+        self.data: dict[str, int] = {}
+
+    def load(self, task_id: str) -> int:
+        return self.data.get(task_id, 0)
+
+    def save(self, task_id: str, attempts: int) -> None:
+        self.data[task_id] = attempts
+
+
+def test_repair_loop_fail_then_pass_uses_at_most_three_attempts() -> None:
+    repairs: list[RepairContext] = []
+    reviews = (_failing(1), _report(score=5))
+
+    result = run_bounded_review_loop(
+        "task-r1", lambda round_no: reviews[round_no - 1], repair=repairs.append
+    )
+
+    assert len(repairs) == 1  # one initial attempt + one repair
+    assert repairs[0].attempt == 2
+    assert result.attempts == 2
+    assert result.gate == "PASS"
+    assert result.stopped_reason == "pass"
+
+
+def test_identical_failure_twice_stops_early() -> None:
+    repairs: list[RepairContext] = []
+
+    result = run_bounded_review_loop("task-r2", lambda round_no: _failing(1), repair=repairs.append)
+
+    assert len(repairs) == 1  # no third worker call
+    assert result.stopped_reason == "identical_failure"
+    assert result.gate == "FAIL"
+
+
+def test_three_distinct_failures_stop_at_the_attempt_cap() -> None:
+    repairs: list[RepairContext] = []
+
+    result = run_bounded_review_loop(
+        "task-r3", lambda round_no: _failing(round_no), repair=repairs.append
+    )
+
+    assert len(repairs) == 2  # the bound: initial attempt + two repairs
+    assert result.attempts == 3
+    assert result.stopped_reason == "attempt_cap"
+    assert result.gate == "FAIL"
+
+
+def test_unchanged_diff_stops_early() -> None:
+    repairs: list[RepairContext] = []
+    diffs = iter(["diff-1", "diff-1", "diff-1"])
+
+    result = run_bounded_review_loop(
+        "task-r4",
+        lambda round_no: _failing(round_no),
+        repair=repairs.append,
+        diff_identity=lambda: next(diffs),
+    )
+
+    assert len(repairs) == 1
+    assert result.stopped_reason == "unchanged_diff"
+
+
+def test_attempt_cap_survives_a_restart() -> None:
+    store = _Store()
+    repairs: list[RepairContext] = []
+
+    first = run_bounded_review_loop(
+        "task-r5", lambda round_no: _failing(1), repair=repairs.append, attempt_store=store
+    )
+    assert first.stopped_reason == "identical_failure"
+    assert store.load("task-r5") == 2
+
+    second = run_bounded_review_loop(
+        "task-r5", lambda round_no: _failing(round_no), repair=repairs.append, attempt_store=store
+    )
+
+    assert len(repairs) == 2  # never more than two repairs across the restart
+    assert second.attempts == 3
+    assert second.stopped_reason == "attempt_cap"
+    assert store.load("task-r5") == 3
+
+
+def test_repair_context_is_sanitized_and_public() -> None:
+    repairs: list[RepairContext] = []
+    secret = "sk-abcdefghijklmnop1234"
+
+    run_bounded_review_loop(
+        "task-r6",
+        lambda round_no: _failing(1, message=f"hardcoded secret {secret}"),
+        repair=repairs.append,
+        allowed_files=("src/items.py", "tests/test_items.py"),
+        public_reproduction="python -m pytest tests/test_items.py",
+    )
+
+    context = repairs[0]
+    assert secret not in context.failure
+    assert "R1" in context.failure
+    assert context.allowed_files == ("src/items.py", "tests/test_items.py")
+    assert context.public_reproduction == "python -m pytest tests/test_items.py"
+
+
+def test_max_attempts_is_validated() -> None:
+    with pytest.raises(ValueError, match="max_attempts"):
+        run_bounded_review_loop("task-r7", lambda _: _report(), max_attempts=0)
 
 
 def test_review_loop_source_has_no_process_execution() -> None:

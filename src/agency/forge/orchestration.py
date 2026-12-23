@@ -38,7 +38,7 @@ from agency.forge.assignment_policy import (
     validate_forge_assignment,
 )
 from agency.forge.backlog import BacklogStore, slice_prd
-from agency.forge.checkpoints import CheckpointStore
+from agency.forge.checkpoints import Checkpoint, CheckpointStore
 from agency.forge.cost import CostStore, record_cost
 from agency.forge.evidence import EvidenceReport, EvidenceStore
 from agency.forge.external_agent import ExternalAgentReport, _failure_detail
@@ -253,6 +253,9 @@ class ForgeJob(BaseModel):
     risky_gold_file: str = ""
     risky_results_file: str = ""
     attempts: int = Field(default=0, ge=0)
+    #: Attempt this row was retried from (0 for a first attempt). The candidate
+    #: ID of a verdict is the existing ``artifact_sha256`` digest.
+    parent_attempt: int = Field(default=0, ge=0)
     # Structured striker-fallback ledger (SG-3/SG-5): strikes spent on this
     # job. Compat default keeps legacy documents loadable; the legacy
     # "apprentice_fallback" failure_detail substring still counts as one.
@@ -278,6 +281,10 @@ class ForgeJob(BaseModel):
     artifact_sha256: str = ""
     merge_report_id: str = ""
     failure_detail: str = Field(default="", max_length=MAX_DETAIL_CHARS)
+    #: Crash-recovery reconciliation outcome for a recovered attempt
+    #: ("" when none ran, else a bounded label such as
+    #: ``reconciled_artifact_found: ...`` or ``needs_investigation``).
+    recovery: str = Field(default="", max_length=MAX_DETAIL_CHARS)
     cost_usd: float = Field(default=0.0, ge=0)
     heartbeat_at: str = ""
     lease_owner: str = Field(default="", max_length=MAX_LEASE_OWNER_CHARS)
@@ -398,6 +405,105 @@ def _effective_strike_count(job: ForgeJob) -> int:
     """
     legacy = 1 if "apprentice_fallback" in (job.failure_detail or "") else 0
     return max(job.strike_count, legacy)
+
+
+#: What to do with a failure, decided from evidence before any retry. Only
+#: ``retry`` and ``repair`` may launch the worker again.
+RetryAction = Literal["setup", "stop", "uncertain", "repair", "retry"]
+
+#: Ordered evidence -> action. Policy refusal is checked before a missing tool
+#: (a refusal is a decision, not a setup problem); an unknown effect before a
+#: transient one (a timeout says nothing about the provider).
+_RETRY_EVIDENCE: tuple[tuple[RetryAction, tuple[str, ...]], ...] = (
+    (
+        "stop",
+        ("policy", "not allowed", "assignmentrefused", "apprentice_refuses", "denied"),
+    ),
+    (
+        "setup",
+        (
+            "worker command not found",
+            "not available",
+            "credential",
+            "api key",
+            "unauthorized",
+            "authentication",
+            "401",
+        ),
+    ),
+    (
+        "uncertain",
+        (
+            "timeout",
+            "timed out",
+            "uncertain",
+            "unknown",
+            "no result",
+            "interrupted",
+            "worker_exception",
+        ),
+    ),
+    (
+        "retry",
+        (
+            "econnrefused",
+            "econnreset",
+            "rate limit",
+            "429",
+            "502",
+            "503",
+            "504",
+            "temporarily",
+            "provider",
+            "connection reset",
+            "overloaded",
+        ),
+    ),
+    (
+        "repair",
+        (
+            "assert",
+            "tests=fail",
+            "test gate",
+            "inspection=fail",
+            "security=fail",
+            "review=fail",
+            "gate fail",
+            "failed",
+        ),
+    ),
+)
+
+
+def classify_failure(*, failure_detail: str = "", gate: str = "", state: str = "") -> RetryAction:
+    """Classify existing failure evidence into the action before any retry.
+
+    ``setup`` = missing tool/credentials, ``stop`` = policy violation,
+    ``uncertain`` = unknown external outcome (also the default: never
+    blind-retry an unknown effect), ``repair`` = reproducible assertion, and
+    ``retry`` = transient provider failure.
+    """
+    if (state or "").upper() == JobState.UNCERTAIN.value:
+        return "uncertain"
+    detail = (failure_detail or "").lower()
+    for action, tokens in _RETRY_EVIDENCE:
+        if any(token in detail for token in tokens):
+            return action
+    return "uncertain"
+
+
+#: Documented failure_detail convention for a BLOCKED job: the next human
+#: action is stated in the same bounded field (no new schema needed).
+NEXT_HUMAN_ACTION = (
+    "next human action: review the failure detail, then approve, reject or "
+    "explicitly resurrect the job (attempts exhausted)"
+)
+
+
+def _next_human_action(job: ForgeJob) -> str:
+    if job.failure_detail:
+        return f"{job.failure_detail} | {NEXT_HUMAN_ACTION}"[:MAX_DETAIL_CHARS]
+    return NEXT_HUMAN_ACTION[:MAX_DETAIL_CHARS]
 
 
 def trace_from_report(report: Any, *, job_id: str) -> JobTrace:
@@ -649,13 +755,47 @@ class BlacksmithOps:
             age = heartbeat_age_s(job.heartbeat_at, now=now)
             if age is not None and age <= self._lease_ttl_s:
                 continue
+            recovery = self._reconcile_attempt(job)
             self._transition(
-                job,
+                job.model_copy(update={"recovery": recovery}),
                 JobState.UNCERTAIN,
                 "job_uncertain",
-                "stale or missing lease; not resumed",
+                f"stale or missing lease; not resumed; {recovery}"[:MAX_DETAIL_CHARS],
                 retire_lease=True,
             )
+
+    def _reconcile_attempt(self, job: ForgeJob) -> str:
+        """Reconcile a dead attempt's on-disk artifacts by attempt ID.
+
+        Evidence written before a verdict is untrusted, but it is never
+        discarded: a checkpoint recorded by this job/attempt is reported, and
+        an effect that cannot be proven requires investigation. An expired
+        lease proves nothing about the write, so nothing is assumed undone.
+        Read-only; bounded to a short label.
+        """
+        try:
+            rows = self._conn.execute(
+                "SELECT document FROM forge_checkpoints WHERE job_id = ?",
+                (job.job_id,),
+            ).fetchall()
+        except Exception as exc:  # noqa: BLE001 - reconciliation never blocks startup
+            return f"needs_investigation: checkpoint read failed ({type(exc).__name__})"
+        artifacts: list[str] = []
+        for (document,) in rows:
+            try:
+                checkpoint = Checkpoint.model_validate_json(document)
+            except ValueError:
+                continue
+            if job.attempts and checkpoint.attempt_no == job.attempts:
+                artifacts.append(checkpoint.step_key[:120])
+        if artifacts:
+            return f"reconciled_artifact_found: attempt {job.attempts} wrote {', '.join(artifacts[:5])}"[
+                :MAX_DETAIL_CHARS
+            ]
+        return (
+            "needs_investigation: no artifact proves this attempt's effect; "
+            "an expired lease does not undo a write"
+        )[:MAX_DETAIL_CHARS]
 
     def heartbeat(
         self,
@@ -1193,6 +1333,28 @@ class BlacksmithOps:
             # can lag it); re-check against the column value we selected.
             if job.container:
                 continue
+            if job.state is JobState.FAILED:
+                action = classify_failure(
+                    failure_detail=job.failure_detail, gate=job.gate, state=job.state.value
+                )
+                if action not in ("retry", "repair"):
+                    # Classified before any retry: unknown effects become
+                    # UNCERTAIN, everything else blocks for a human.
+                    target = JobState.UNCERTAIN if action == "uncertain" else JobState.BLOCKED
+                    detail = (
+                        f"{job.failure_detail} | classified={action}"
+                        if job.failure_detail
+                        else f"classified={action}"
+                    )[:MAX_DETAIL_CHARS]
+                    updated = self._transition(
+                        job.model_copy(update={"failure_detail": detail}),
+                        target,
+                        "job_failure_classified",
+                        detail,
+                    )
+                    if updated is not None and blocked_fallback is None:
+                        blocked_fallback = updated
+                    continue
             if not job.depends_on:
                 return job, blocked_fallback
             outcomes = [(dep, self._dependency_state(dep)) for dep in job.depends_on]
@@ -1228,11 +1390,20 @@ class BlacksmithOps:
         )
         if not claimable:
             return None
+        if candidate.state is JobState.FAILED and classify_failure(
+            failure_detail=candidate.failure_detail,
+            gate=candidate.gate,
+            state=candidate.state.value,
+        ) not in ("retry", "repair"):
+            # Defense in depth: a candidate read before another controller
+            # classified it is never claimed.
+            return None
         now = _now()
         claimed = candidate.model_copy(
             update={
                 "state": JobState.DISPATCHED,
                 "attempts": candidate.attempts + 1,
+                "parent_attempt": candidate.attempts,
                 "lease_gen": candidate.lease_gen + 1,
                 "lease_owner": self._worker_id,
                 "heartbeat_at": now,
@@ -1851,10 +2022,18 @@ class BlacksmithOps:
         # fabricated bill. The label names the runner that actually produced
         # the report (fleet dispatches may land on any member).
         runner_label = " ".join(report.command[:2]).strip() or self._model or "apprentice"
+        run_key = f"{job.job_id[:40]}#a{job.attempts}"[:128]
         record_cost(
             self._costs,
-            run_id=f"{job.job_id[:40]}#a{job.attempts}"[:128],
+            run_id=run_key,
             model=runner_label[:128],
+            attempt=job.attempts,
+            status=(
+                "success"
+                if report.gate == "PASS"
+                else ("timeout" if report.exit_code == 124 else "failed")
+            ),
+            idempotency_key=run_key,
         )
         return self.record_verdict(
             job.job_id,
@@ -2001,19 +2180,23 @@ class BlacksmithOps:
 
     def _maybe_block(self, job: ForgeJob) -> ForgeJob | None:
         if job.state is JobState.FAILED and job.attempts >= self._max_attempts:
+            detail = _next_human_action(job)
             return self._transition(
-                job, JobState.BLOCKED, "job_blocked", "retries exhausted; escalate to human"
+                job.model_copy(update={"failure_detail": detail}),
+                JobState.BLOCKED,
+                "job_blocked",
+                detail,
             )
         return job
 
-    def resurrect_blocked(self) -> tuple[ForgeJob, ...]:
-        """Re-queue every BLOCKED/UNCERTAIN job with a fresh budget (audited).
+    def resurrect_blocked(self, *, human_approved: bool = False) -> tuple[ForgeJob, ...]:
+        """Re-queue BLOCKED jobs with a fresh budget (audited).
 
         Self-reliance: a run may spend two full attempt budgets per job before
-        giving up — provider windows come and go, and a blocked job from this
-        same run is worth one more pass without human prodding. UNCERTAIN jobs
-        (crash-recovery leftovers, including a killed orchestrator) get the
-        same honest second chance.
+        giving up, and a blocked job from this same run is worth one more pass
+        without human prodding. UNCERTAIN jobs have an unknown external effect
+        and are never blindly re-run: they are revived only with an explicit
+        human approval (``human_approved=True``), which the event records.
         """
         rows = self._conn.execute(
             "SELECT document FROM forge_jobs WHERE state = ? OR state = ?",
@@ -2022,11 +2205,18 @@ class BlacksmithOps:
         revived: list[ForgeJob] = []
         for document in rows:
             job = ForgeJob.model_validate_json(document[0])
+            action = classify_failure(
+                failure_detail=job.failure_detail, gate=job.gate, state=job.state.value
+            )
+            if job.state is JobState.UNCERTAIN and not human_approved:
+                continue
             requeued = self._transition(
                 job.model_copy(update={"attempts": 0}),
                 JobState.QUEUED,
                 "job_resurrected",
-                "blocked job re-queued with a fresh attempt budget",
+                f"job re-queued with a fresh attempt budget (classified={action}, "
+                f"human_approved={human_approved})",
+                expected=job,
             )
             if requeued is not None:
                 revived.append(requeued)
@@ -2127,6 +2317,7 @@ class BlacksmithOps:
         detail: str = "",
         *,
         retire_lease: bool = False,
+        expected: ForgeJob | None = None,
     ) -> ForgeJob | None:
         """Compare-and-set state transition; None means a newer write won.
 
@@ -2139,9 +2330,13 @@ class BlacksmithOps:
         ``retire_lease`` advances the generation in the same guarded write:
         recovery ends the lease, so the dead worker's tokens stop matching
         every later write from that worker.
+
+        ``expected`` is the stored row the guard must match when ``job`` is
+        deliberately a modified copy (e.g. a resurrection resetting attempts).
         """
+        guard = expected or job
         from_state = job.state.value
-        expected_owner = job.lease_owner if job.state is JobState.DISPATCHED else None
+        expected_owner = guard.lease_owner if guard.state is JobState.DISPATCHED else None
         updated = job.model_copy(
             update={
                 "state": to_state,
@@ -2171,8 +2366,8 @@ class BlacksmithOps:
                 updated.model_dump_json(),
                 updated.updated_at,
                 job.job_id,
-                job.attempts,
-                job.lease_gen,
+                guard.attempts,
+                guard.lease_gen,
             ]
             written = conn.execute(sql, params) if stored is None else None
             if written is not None and written.rowcount != 1:

@@ -365,3 +365,131 @@ async def test_dispatcher_passes_claimed_task_and_zombie_snapshot_is_fenced(tmp_
         assert final.output == {"summary": "live"}
     finally:
         await reopened.close()
+
+
+# --------------------------------------------------------------------------- #
+# D07: cancellation across layers
+# --------------------------------------------------------------------------- #
+@pytest.mark.asyncio
+async def test_cancel_queued_task_never_runs() -> None:
+    manager = TaskManager()
+    executed: list[str] = []
+
+    async def execute(task: Task) -> None:
+        executed.append(task.task_id)
+
+    dispatcher = TaskDispatcher(manager, execute, max_concurrency=1, poll_interval=0.01)
+    queued = await manager.create_task(title="queued", created_by="u")
+    other = await manager.create_task(title="other", created_by="u")
+
+    cancelled = await dispatcher.cancel(queued.task_id)
+
+    assert cancelled is not None
+    assert cancelled.status is TaskStatus.FAILED
+    assert "cancelled" in (cancelled.error or "")
+    dispatcher.start()
+    try:
+        await dispatcher.wait(other.task_id, timeout=10)
+    finally:
+        await dispatcher.stop()
+    assert queued.task_id not in executed, "a cancelled queued task must never run"
+    assert other.task_id in executed  # unrelated work is not drained
+
+
+@pytest.mark.asyncio
+async def test_cancel_active_worker_and_late_result_is_fenced() -> None:
+    manager = TaskManager()
+    started = asyncio.Event()
+    late_errors: list[Exception] = []
+
+    async def execute(task: Task) -> None:
+        started.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            # The worker wakes late and tries to record its result with the
+            # claim snapshot it was given.
+            try:
+                await manager.update_status(
+                    task.task_id,
+                    TaskStatus.COMPLETED,
+                    output={"summary": "late"},
+                    expected_lease_owner=task.lease_owner,
+                    expected_lease_gen=task.lease_gen,
+                )
+            except Exception as exc:  # noqa: BLE001 - recorded for the assertion
+                late_errors.append(exc)
+            raise
+
+    dispatcher = TaskDispatcher(manager, execute, max_concurrency=1, poll_interval=0.01)
+    dispatcher.start()
+    try:
+        task = await manager.create_task(title="active", created_by="u")
+        await asyncio.wait_for(started.wait(), timeout=10)
+        assert dispatcher.in_flight_count == 1
+
+        cancelled = await dispatcher.cancel(task.task_id)
+
+        assert cancelled is not None and cancelled.status is TaskStatus.FAILED
+        assert dispatcher.in_flight_count == 0
+        final = await manager.get_task(task.task_id)
+        assert final is not None
+        assert final.status is TaskStatus.FAILED
+        assert final.output != {"summary": "late"}
+        assert late_errors, "the late result must be refused"
+        assert "late" not in str(final.output)
+    finally:
+        await dispatcher.stop()
+
+
+@pytest.mark.asyncio
+async def test_cancel_delegated_job_with_unknown_remote_status() -> None:
+    manager = TaskManager()
+
+    async def noop(task: Task) -> None:
+        return None
+
+    dispatcher = TaskDispatcher(manager, noop, poll_interval=0.01)
+    parent = await manager.create_task(title="parent", created_by="u")
+    delegated = await manager.create_task(
+        title="delegated", created_by="u", parent_id=parent.task_id
+    )
+
+    cancelled = await dispatcher.cancel(delegated.task_id, remote_known=False)
+
+    assert cancelled is not None
+    assert cancelled.status is TaskStatus.FAILED
+    error = (cancelled.error or "").lower()
+    assert "uncertain" in error
+    assert "remote" in error
+    assert "investigate" in error
+
+
+@pytest.mark.asyncio
+async def test_cancel_unknown_task_returns_none() -> None:
+    manager = TaskManager()
+
+    async def noop(task: Task) -> None:
+        return None
+
+    assert await TaskDispatcher(manager, noop).cancel("no-such-task") is None
+
+
+def test_lease_recovery_settings_are_read_scoped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read the recovery defaults without enabling anything process-wide."""
+    import inspect
+
+    from agency.kernel import task_store
+
+    assert task_store.DEFAULT_LEASE_SECONDS == 300
+    monkeypatch.delenv(task_store.LEASE_SECONDS_ENV_VAR, raising=False)
+    assert task_store._resolve_lease_seconds(None) == 300
+    assert (
+        inspect.signature(task_store.TaskStore.requeue_running).parameters["expired_only"].default
+        is False
+    )
+    with monkeypatch.context() as scoped:
+        scoped.setenv(task_store.LEASE_SECONDS_ENV_VAR, "42")
+        assert task_store._resolve_lease_seconds(None) == 42
+    # The override was scoped: the default is back, and no recovery loop ran.
+    assert task_store._resolve_lease_seconds(None) == 300
