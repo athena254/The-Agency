@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -146,6 +147,139 @@ def _caveats(dry_run: bool, gate: str, authorized: bool) -> tuple[str, ...]:
     else:
         caveats.append("release_not_authorized")
     return tuple(caveats)
+
+
+class ReleasePacket(BaseModel):
+    """One bounded evidence packet for review. Never a write.
+
+    It is self-contained (the immutable candidate digest, not a worktree path),
+    so it survives cleanup. Draft-PR text is generated locally; no ``gh pr
+    create`` write path exists here.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    packet_id: str = Field(min_length=1)
+    created_at: datetime
+    spec_revision: str = Field(min_length=1)
+    base_sha: str = Field(min_length=1)
+    candidate_sha256: str = Field(min_length=1)
+    evidence_links: tuple[str, ...] = ()
+    dependency_inventory: tuple[str, ...] = ()
+    changes: tuple[str, ...] = ()
+    before_after: tuple[tuple[str, str], ...] = ()
+    rollback_owner: str = ""
+    manual_actions: tuple[str, ...] = ()
+    signed: bool = False
+    signature: str = ""
+    gate: GithubReleaseGate = "PASS"
+
+    def draft_pr_body(self) -> str:
+        """Deterministic draft-PR text (bounded); never submitted here."""
+        lines = [
+            "## Summary",
+            f"- spec revision: {self.spec_revision}",
+            f"- base: {self.base_sha}",
+            f"- candidate sha256: {self.candidate_sha256}",
+            "",
+            "## Changes",
+            *[f"- {item}" for item in self.changes[:32]],
+            "",
+            "## User-visible before/after",
+            *[f"- {before} -> {after}" for before, after in self.before_after[:16]],
+            "",
+            "## Evidence",
+            *[f"- {item}" for item in self.evidence_links[:32]],
+            "",
+            "## Dependencies",
+            *[f"- {item}" for item in self.dependency_inventory[:32]],
+            "",
+            f"Rollback owner: {self.rollback_owner or 'unassigned'}",
+            "Manual actions:",
+            *[f"- {item}" for item in self.manual_actions[:16]],
+            "",
+            f"Signature: {'present' if self.signed else 'MISSING'}",
+        ]
+        return chr(10).join(lines)[: _MAX_NOTES * 4]
+
+
+def package_release_packet(
+    *,
+    spec_revision: str,
+    base_sha: str,
+    candidate_sha256: str,
+    revalidate: Callable[[], str] | None = None,
+    evidence_links: Sequence[str] = (),
+    dependency_inventory: Sequence[str] = (),
+    changes: Sequence[str] = (),
+    before_after: Sequence[tuple[str, str]] = (),
+    rollback_owner: str = "",
+    manual_actions: Sequence[str] = (),
+    signature: str = "",
+    signing_required: bool = True,
+) -> ReleasePacket:
+    """Build one release packet from existing records.
+
+    ``revalidate`` runs BEFORE packaging (e.g. verify_candidate on the
+    integrated tree); a non-empty return refuses. The candidate binding is the
+    immutable artifact digest. No signature infrastructure exists, so a
+    required signature that is absent fails closed.
+    """
+    if revalidate is not None:
+        problem = str(revalidate() or "").strip()
+        if problem:
+            raise ValueError(f"candidate revalidation failed: {problem[:160]}")
+    for name, value in (
+        ("spec_revision", spec_revision),
+        ("base_sha", base_sha),
+        ("candidate_sha256", candidate_sha256),
+    ):
+        if not str(value).strip():
+            raise ValueError(f"{name} must be non-blank")
+    signed = bool(str(signature).strip())
+    if signing_required and not signed:
+        raise ValueError(
+            "unsigned artifact: signing is required and no signature infrastructure is available"
+        )
+    return ReleasePacket(
+        packet_id=str(uuid4()),
+        created_at=datetime.now(UTC),
+        spec_revision=str(spec_revision)[:200],
+        base_sha=str(base_sha)[:64],
+        candidate_sha256=str(candidate_sha256)[:128],
+        evidence_links=tuple(str(x)[:200] for x in evidence_links)[:64],
+        dependency_inventory=tuple(str(x)[:200] for x in dependency_inventory)[:64],
+        changes=tuple(str(x)[:200] for x in changes)[:64],
+        before_after=tuple((str(a)[:200], str(b)[:200]) for a, b in before_after)[:32],
+        rollback_owner=str(rollback_owner)[:200],
+        manual_actions=tuple(str(x)[:200] for x in manual_actions)[:32],
+        signed=signed,
+        signature=str(signature)[:200],
+    )
+
+
+def validate_release_packet(
+    packet: ReleasePacket,
+    *,
+    candidate_sha256: str = "",
+    base_sha: str = "",
+    signing_required: bool = True,
+) -> tuple[str, ...]:
+    """Reasons a packet cannot be reviewed/shipped (empty when it can)."""
+    findings: list[str] = []
+    if candidate_sha256 and packet.candidate_sha256 != candidate_sha256:
+        findings.append("stale_candidate")
+    if base_sha and packet.base_sha != base_sha:
+        findings.append("stale_base")
+    if signing_required and not packet.signed:
+        findings.append("unsigned")
+    if not packet.evidence_links:
+        findings.append("missing_evidence")
+    if not packet.rollback_owner:
+        findings.append("missing_rollback_owner")
+    if not packet.manual_actions:
+        findings.append("missing_manual_actions")
+    return tuple(findings)
 
 
 def plan_github_release(

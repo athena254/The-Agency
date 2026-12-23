@@ -1167,6 +1167,8 @@ def run_external_agent(
                     critics=critics,
                     gold_set=gold_set,
                     run=observed,
+                    # The builder's own model family may never approve its work.
+                    author_family=str(model or ""),
                 )
                 caveats.extend(risky_report.caveats)
 

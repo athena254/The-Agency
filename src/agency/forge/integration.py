@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shlex
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -41,6 +42,14 @@ def _git(repo: str | Path, *args: str) -> str:
         ["git", "-C", str(repo), *args], capture_output=True, text=True, check=False
     )
     return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _git_checked(repo: str | Path, *args: str) -> tuple[bool, str]:
+    """Return (ran, output): a failed git call is never read as an empty result."""
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=False
+    )
+    return result.returncode == 0, result.stdout if result.returncode == 0 else ""
 
 
 def _split_command(command: str) -> list[str]:
@@ -104,14 +113,38 @@ def propose_integration(
     output_branch: str,
     test_command: tuple[str, ...] | list[str] | str = (),
     test_timeout_s: int = DEFAULT_TEST_TIMEOUT_S,
+    open_prs: Mapping[str, str] | None = None,
 ) -> IntegrationReport:
-    """Copy disjoint changed paths into one worktree and gate on its tests."""
+    """Copy disjoint changed paths into one worktree and gate on its tests.
+
+    ``open_prs`` is an injected branch -> pull-request adapter (no network
+    here): any candidate with an open PR blocks unattended integration.
+    Overlap evidence that cannot be computed is a FAIL, never "no overlap".
+    """
     base = str(base_repo)
     command = _bounded_command(test_command)
     timeout = max(MIN_TEST_TIMEOUT_S, min(MAX_TEST_TIMEOUT_S, int(test_timeout_s)))
+    for branch in branches:
+        pull_request = (open_prs or {}).get(branch, "")
+        if pull_request:
+            return IntegrationReport(
+                gate="FAIL",
+                base=base,
+                branches=tuple(branches),
+                combined=(),
+                note=f"open pull request for {branch}: {pull_request}"[:200],
+            )
     changed: dict[str, set[str]] = {}
     for branch in branches:
-        path_text = _git(base, "diff", "--name-only", f"{output_branch}..{branch}")
+        ran, path_text = _git_checked(base, "diff", "--name-only", f"{output_branch}..{branch}")
+        if not ran:
+            return IntegrationReport(
+                gate="FAIL",
+                base=base,
+                branches=tuple(branches),
+                combined=(),
+                note=f"overlap evidence unavailable: git diff failed for {branch}",
+            )
         changed[branch] = {p for p in path_text.splitlines() if p}
     seen: set[str] = set()
     overlaps: set[str] = set()
@@ -133,9 +166,15 @@ def propose_integration(
     combined: list[str] = []
     for branch, paths in changed.items():
         for path in sorted(paths):
-            content = _git(base, "show", f"{branch}:{path}")
-            if not content:
-                continue
+            ran, content = _git_checked(base, "show", f"{branch}:{path}")
+            if not ran:
+                return IntegrationReport(
+                    gate="FAIL",
+                    base=base,
+                    branches=tuple(branches),
+                    combined=(),
+                    note=f"overlap evidence unavailable: cannot read {branch}:{path}"[:200],
+                )
             target = work / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
@@ -147,6 +186,26 @@ def propose_integration(
         check=False,
     )
     test_gate, returncode, timed_out = _run_test_command(work, command, timeout)
+
+    # Reuse the protected-path policy on the actual combined tree. The full
+    # merge queue needs inspection/security/review gates this proposal does not
+    # run, so it is not claimed here; a protected path simply needs a human.
+    from agency.forge.protected_paths import is_protected
+
+    protected_hits = tuple(p for p in combined if is_protected(p))
+    if protected_hits:
+        return IntegrationReport(
+            gate="FAIL",
+            base=base,
+            branches=tuple(branches),
+            combined=tuple(sorted(set(combined))),
+            test_gate=test_gate,
+            test_command=command,
+            test_returncode=returncode,
+            test_timed_out=timed_out,
+            note=("protected paths need explicit human approval: " + ", ".join(protected_hits[:8]))[:200],
+        )
+
     note = "disjoint work combined; "
     if test_gate == "PASS":
         note += "test command passed; ready for human review"

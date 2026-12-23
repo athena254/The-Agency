@@ -365,3 +365,97 @@ def test_ship_ref_only_fast_forward_when_target_not_checked_out(tmp_path: Path):
     ]
     assert status == []
     assert (repo / "dev.txt").read_text(encoding="utf-8") == "dev work\n"
+
+
+# --------------------------------------------------------------------------- #
+# X15: approval authorization is bound and invalidated at consumption
+# --------------------------------------------------------------------------- #
+def test_ship_invalidates_expired_revoked_and_rebound_approvals(tmp_path: Path):
+    from datetime import UTC, datetime, timedelta
+
+    from agency.forge.ship import ship_branch
+
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    wt = _make_worktree(repo, tmp_path)
+    (wt / "src").mkdir(exist_ok=True)
+    (wt / "src" / "auth.py").write_text("x = 1" + chr(10), encoding="utf-8")
+    _git(wt, "add", ".")
+    _git(wt, "commit", "-m", "auth change")
+    head = _git_out(wt, "rev-parse", "HEAD")
+    base = _git_out(repo, "rev-parse", "main")
+
+    def record(**over):
+        # Mapping form: the consumption binding also reads artifact_sha, which
+        # the frozen ApprovalRecord schema does not carry.
+        fields = {
+            "job_id": "job-1",
+            "approver": "alice",
+            "decision": "approve",
+            "caveats": ("gate_reviewed:auth",),
+            "environment": "local",
+            "expires_at": (now + timedelta(hours=1)).isoformat(),
+            "base_sha": base,
+            "artifact_sha": head,
+        }
+        fields.update(over)
+        return fields
+
+    common = {
+        "pipeline_gate": "PASS",
+        "smoke_gate": "PASS",
+        "approved": True,
+        "changed_paths": ("src/auth.py",),
+        "expected_sha": head,
+        "job_id": "job-1",
+        "attestation_now": now,
+        "proof_log": tmp_path / "proof.jsonl",
+    }
+    expired = ship_branch(
+        wt,
+        "main",
+        approvals=[record(expires_at=(now - timedelta(seconds=1)).isoformat())],
+        **common,
+    )
+    assert expired.merged is False
+    assert any("human_gate_missing:auth" in reason for reason in expired.blocked_reasons)
+
+    replayed = ship_branch(wt, "main", approvals=[record(job_id="job-2")], **common)
+    assert replayed.merged is False
+
+    substituted = ship_branch(
+        wt, "main", approvals=[record()], **{**common, "expected_sha": "0" * 40}
+    )
+    assert substituted.merged is False
+
+    positive = ship_branch(wt, "main", approvals=[record()], **common)
+    assert positive.merged is True
+
+
+def test_ship_refuses_a_stale_base(tmp_path: Path):
+    """X16: a target that moved after the candidate was cut is refused."""
+    from agency.forge.ship import ship_branch
+
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    wt = _make_worktree(repo, tmp_path)
+    head = _git_out(wt, "rev-parse", "HEAD")
+    base = _git_out(repo, "rev-parse", "main")
+    (repo / "moved.txt").write_text("x" + chr(10), encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "main moved")
+
+    report = ship_branch(
+        wt,
+        "main",
+        pipeline_gate="PASS",
+        smoke_gate="PASS",
+        approved=True,
+        expected_sha=head,
+        expected_base_sha=base,
+        proof_log=tmp_path / "proof-base.jsonl",
+    )
+
+    assert report.merged is False
+    assert any(reason.startswith("stale_base") for reason in report.blocked_reasons)

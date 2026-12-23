@@ -11,6 +11,8 @@ operations.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from agency.forge.apprentice_policy import (
@@ -32,6 +34,63 @@ ROLE_RUNNER_BINDING: dict[str, str] = {
     Role.APPRENTICE.value: RUNNER_INTERNAL,
     Role.BLACKSMITH.value: RUNNER_INTERNAL,
 }
+
+
+@dataclass(frozen=True, slots=True)
+class SpecialistBinding:
+    """One specialist responsibility bound to an existing worker.
+
+    Specialist codes (A03, C01, ...) are responsibility labels from the owner's
+    role table; they are never registered as new Forge worker identities.
+    """
+
+    code: str
+    worker_role: str
+    model: str
+    context: tuple[str, ...] = ()
+    checks: tuple[str, ...] = ()
+
+
+#: Approved specialist -> existing worker mapping (bounded, explicit).
+SPECIALIST_BINDINGS: dict[str, SpecialistBinding] = {
+    "A03": SpecialistBinding(
+        code="A03",
+        worker_role="blacksmith",
+        model="opencode/fixture-model-router@1.0.0",
+        context=("route table", "worker bindings"),
+        checks=("route_selected", "model_pinned", "fallback_recomputed"),
+    ),
+    "C01": SpecialistBinding(
+        code="C01",
+        worker_role="striker",
+        model="opencode/fixture-frontend@1.0.0",
+        context=("ui change set", "design tokens"),
+        checks=("visual_check", "accessibility_check"),
+    ),
+    "C02": SpecialistBinding(
+        code="C02",
+        worker_role="striker",
+        model="opencode/fixture-backend@1.0.0",
+        context=("api diff", "data model diff"),
+        checks=("contract_check", "data_check"),
+    ),
+    "C03": SpecialistBinding(
+        code="C03",
+        worker_role="striker",
+        model="opencode/fixture-mobile@1.0.0",
+        context=("app diff",),
+        checks=("build_check", "store_ready_check"),
+    ),
+}
+
+
+def specialist_binding(code: str) -> SpecialistBinding:
+    """Resolve a specialist code to its existing worker, pinned model and checks."""
+    normalized = str(code or "").strip().upper()
+    binding = SPECIALIST_BINDINGS.get(normalized)
+    if binding is None:
+        raise ValueError(f"unknown specialist code {code!r}")
+    return binding
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +117,104 @@ class AssignmentRefused(ValueError):
     def __init__(self, decision: AssignmentDecision) -> None:
         super().__init__(f"forge assignment refused ({decision.code}): {decision.reason}")
         self.decision = decision
+
+
+MAX_GRANT_PATHS = 64
+MAX_GRANT_TOOLS = 32
+MAX_GRANT_DESTINATIONS = 16
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptGrant:
+    """One attempt's bounded authority: paths, tools, destinations, time, spend.
+
+    Declared, not magically enforced: ``unenforced`` names the dimensions no
+    real enforcer covers today (network and time have none in Forge), and an
+    attempt with unenforced dimensions may not run unattended.
+    """
+
+    attempt_id: str
+    allowed_paths: tuple[str, ...] = ()
+    tool_ids: tuple[str, ...] = ()
+    network_destinations: tuple[str, ...] = ()
+    timeout_s: int = 0
+    max_spend_usd: float = 0.0
+    unenforced: tuple[str, ...] = ("network", "time")
+
+    def allows_tool(self, tool_id: str) -> bool:
+        return str(tool_id).strip() in self.tool_ids
+
+    def allows_path(self, path: str) -> bool:
+        normalized = str(path).replace("\\", "/").lstrip("./")
+        return any(
+            normalized == entry or normalized.startswith(entry.rstrip("/") + "/")
+            for entry in self.allowed_paths
+        )
+
+
+class AttemptAuthority:
+    """Disposable authority for one attempt, revoked exactly once."""
+
+    def __init__(self, grant: AttemptGrant) -> None:
+        self.grant = grant
+        self.revoked = False
+        self.revoke_reason = ""
+
+    def revoke(self, reason: str) -> bool:
+        if self.revoked:
+            return False
+        self.revoked = True
+        self.revoke_reason = str(reason)[:80]
+        return True
+
+    @contextmanager
+    def hold(self) -> Iterator[AttemptGrant]:
+        """Yield the grant and revoke it on completion, timeout, cancel or crash."""
+        try:
+            yield self.grant
+        except TimeoutError:
+            self.revoke("timeout")
+            raise
+        except Exception:  # a worker crash is any ordinary failure
+            self.revoke("worker_crash")
+            raise
+        except BaseException:  # cancellation is a BaseException
+            self.revoke("cancelled")
+            raise
+        else:
+            self.revoke("completed")
+
+
+def request_tool(authority: AttemptAuthority, tool_id: str) -> AssignmentDecision:
+    """Admit a tool request only inside the live attempt grant.
+
+    A revoked grant or an unlisted tool ID admits nothing (zero invocation).
+    """
+    if authority.revoked:
+        return AssignmentDecision.deny(
+            "grant_revoked", f"attempt grant was revoked ({authority.revoke_reason})"
+        )
+    if not authority.grant.allows_tool(tool_id):
+        return AssignmentDecision.deny(
+            "tool_out_of_scope", f"tool {tool_id!r} is not in this attempt's grant"
+        )
+    return AssignmentDecision.allow()
+
+
+def unattended_work_decision(grant: AttemptGrant, *, process_contained: bool) -> AssignmentDecision:
+    """Whether an attempt may run unattended.
+
+    A worktree alone is not containment, and a dimension without an enforcer is
+    not enforced: either one blocks unattended work honestly instead of
+    claiming protection.
+    """
+    problems: list[str] = []
+    if not process_contained:
+        problems.append("containment_unavailable")
+    problems.extend(f"unenforced:{name}" for name in grant.unenforced)
+    if problems:
+        return AssignmentDecision.deny("unattended_blocked", ", ".join(problems))
+    return AssignmentDecision.allow()
 
 
 def _norm(value: str) -> str:
@@ -194,13 +351,23 @@ def require_forge_assignment(
 __all__ = [
     "APPROVED_FORGE_ROLES",
     "ASSIGNABLE_WORKER_ROLES",
+    "MAX_GRANT_DESTINATIONS",
+    "MAX_GRANT_PATHS",
+    "MAX_GRANT_TOOLS",
     "ROLE_RUNNER_BINDING",
     "RUNNER_EXTERNAL",
     "RUNNER_INTERNAL",
+    "SPECIALIST_BINDINGS",
     "AssignmentDecision",
     "AssignmentRefused",
+    "AttemptAuthority",
+    "AttemptGrant",
+    "SpecialistBinding",
     "normalize_forge_role",
+    "request_tool",
     "require_forge_assignment",
+    "specialist_binding",
+    "unattended_work_decision",
     "validate_forge_assignment",
     "validate_forge_role",
 ]

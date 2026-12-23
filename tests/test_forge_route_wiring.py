@@ -421,3 +421,76 @@ def test_verify_runtime_missing_inputs_fails_closed() -> None:
     report = verify_runtime(".", [], [])
     assert report.gate == "FAIL"
     assert report.note == "missing_command_or_endpoints"
+
+
+# --------------------------------------------------------------------------- #
+# X09: worker selection, striker path and model fallback
+# --------------------------------------------------------------------------- #
+def test_tiny_edit_routes_to_the_internal_apprentice() -> None:
+    from agency.forge.routing import route_job
+
+    route = route_job("tiny edit", "fix a typo", changed_paths=("docs/readme.md",))
+    assert route.job_class == "trivial"
+    assert route.role == "apprentice"
+
+
+def test_explicit_striker_is_expressible_and_c02_is_not() -> None:
+    from agency.forge.routing import resolve_route
+
+    base = resolve_route("standard", "build a feature")
+    requested = resolve_route("standard", "build a feature", requested_role="striker")
+    assert requested.role == "striker"
+    assert requested.job_class == base.job_class
+    assert requested.tool_budget == base.tool_budget
+    assert requested.gates == base.gates
+    with pytest.raises(ValueError, match="assignable"):
+        resolve_route("standard", "x", requested_role="c02")
+
+
+def test_risky_route_apprentice_disagreement_is_explicit() -> None:
+    from agency.forge.assignment_policy import validate_forge_assignment
+    from agency.forge.routing import resolve_route
+
+    route = resolve_route("risky", "security change")
+    assert route.role == "apprentice"
+    decision = validate_forge_assignment(
+        role="apprentice", runner_kind="internal", job_class="risky"
+    )
+    assert decision.admitted is False
+    assert decision.code == "apprentice_policy_refused"
+
+
+def test_model_fallback_never_reduces_independence_or_adds_privilege() -> None:
+    from agency.forge.routing import ModelCandidate, select_available_model
+
+    primary = ModelCandidate(
+        model="m1", independence=2, tool_budget=10, permissions=("read", "write")
+    )
+    safe = ModelCandidate(model="m2", independence=3, tool_budget=8, permissions=("read",))
+    less_independent = ModelCandidate(
+        model="m3", independence=1, tool_budget=10, permissions=("read",)
+    )
+    more_privileged = ModelCandidate(
+        model="m4", independence=3, tool_budget=10, permissions=("read", "write", "admin")
+    )
+
+    selection = select_available_model(
+        primary,
+        [less_independent, more_privileged, safe],
+        available=lambda name: name != "m1",
+    )
+
+    assert selection.refused is False
+    assert selection.model == "m2"
+    assert selection.fallback_used is True
+    assert selection.independence >= primary.independence
+    assert set(selection.permissions) <= set(primary.permissions)
+    assert selection.tool_budget <= primary.tool_budget
+    assert any(line.startswith("fallback_selected") for line in selection.log)
+
+    refused = select_available_model(
+        primary, [less_independent, more_privileged], available=lambda name: name != "m1"
+    )
+    assert refused.refused is True
+    assert refused.model == ""
+    assert "no_safe_fallback" in refused.log

@@ -85,3 +85,23 @@ def test_verdict_parsing_defaults_to_uncertain() -> None:
 def test_configured_families_are_read_without_logging(monkeypatch) -> None:
     monkeypatch.setenv(CRITIC_FAMILIES_ENV, " claude , gpt , ")
     assert configured_critic_families() == ("claude", "gpt")
+
+
+# --------------------------------------------------------------------------- #
+# X13: independent reviewers
+# --------------------------------------------------------------------------- #
+def test_critic_prompt_carries_spec_diff_and_test_evidence_sanitized() -> None:
+    from agency.forge.critic_providers import MAX_PROMPT_CHARS, critic_prompt
+
+    prompt = critic_prompt(
+        "diff --git a/x.py" + chr(10) + "+token = 'sk-abcdefghijklmnop123456'",
+        spec="REQ-01: the list sorts",
+        test_evidence="pytest: 3 passed",
+    )
+
+    assert "REQ-01: the list sorts" in prompt
+    assert "TEST EVIDENCE" in prompt and "pytest: 3 passed" in prompt
+    assert "DIFF" in prompt
+    assert "sk-abcdefghijklmnop123456" not in prompt  # redacted
+    assert len(prompt) <= MAX_PROMPT_CHARS
+    assert len(critic_prompt("d" * (MAX_PROMPT_CHARS * 2))) <= MAX_PROMPT_CHARS

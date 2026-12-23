@@ -86,6 +86,8 @@ def apply_risky_review(
     gold_set: GoldSet | None = None,
     run: RunAdapter | None = None,
     author_id: str = "",
+    author_family: str = "",
+    adjudicator: CriticLike | None = None,
     max_retries: int = 2,
     max_diff_chars: int = 20_000,
     max_output_chars: int = 20_000,
@@ -106,6 +108,8 @@ def apply_risky_review(
         diff,
         critics,
         author_id=author_id,
+        author_family=author_family,
+        adjudicator=adjudicator,
         max_retries=max_retries,
         max_diff_chars=max_diff_chars,
     )

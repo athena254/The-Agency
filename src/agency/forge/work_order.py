@@ -75,6 +75,9 @@ class WorkOrder(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     task: str = Field(min_length=1, max_length=MAX_TASK_CHARS)
     repo: str = Field(min_length=1)
+    #: Durable job identity for correlation; the display title is never the
+    #: sole replay key. Defaulted so old callers and rows keep validating.
+    job_id: str = Field(default="", max_length=64)
     acceptance: tuple[str, ...] = ()
     test_paths: tuple[str, ...] = ()
     test_command: str = ""
@@ -225,8 +228,9 @@ def render_work_order(order: WorkOrder, *, map_context: str = "") -> str:
             "- Required headings: Goal, Approach, Files, Tests, Risks.",
             "- Forge refuses the result if that file is missing or incomplete.",
         ]
+    identity = (order.job_id.strip() or order.title)[:24]
     envelope = make_handoff(
-        task_id=f"{order.title[:24]}-{order.attempt}",
+        task_id=f"{identity}-{order.attempt}",
         from_="orchestrator",
         to=order.role,
         spec_ref=order.spec_ref or order.repo,

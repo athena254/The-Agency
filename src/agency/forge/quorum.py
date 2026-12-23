@@ -60,6 +60,10 @@ class QuorumReport(BaseModel):
     outcome: Outcome
     results: tuple[CriticResult, ...] = ()
     reasons: tuple[str, ...] = ()
+    #: One bounded line naming the adjudicator verdict, when one ran.
+    adjudication: str = ""
+    #: True when no independent adjudicator could resolve a disagreement.
+    escalated_to_human: bool = False
     caveats: tuple[str, ...] = QUORUM_CAVEATS
     note: str = (
         "Bounded two-family critic quorum; never self-approves and never authorizes a merge."
@@ -112,10 +116,18 @@ def run_quorum(
     diff: str,
     critics: Sequence[CriticLike],
     author_id: str = "",
+    author_family: str = "",
+    adjudicator: CriticLike | None = None,
     max_retries: int = 2,
     max_diff_chars: int = 20_000,
 ) -> QuorumReport:
-    """Run a bounded, two-family critic quorum and return an immutable report."""
+    """Run a bounded, two-family critic quorum and return an immutable report.
+
+    ``author_family`` rejects a builder reviewing its own family (even under a
+    different alias) and requires at least one reviewer family outside it.
+    A disagreement may be resolved only by an independent ``adjudicator``;
+    otherwise it escalates to a named human. No score is ever synthesized.
+    """
     _nonempty(task_id, "task_id")
     if max_retries < 0:
         raise ValueError("max_retries must be non-negative")
@@ -145,7 +157,9 @@ def run_quorum(
             exhausted = True
             verdict = "UNCERTAIN"
 
-        invalid = bool(author_id) and adapter.critic_id == author_id and verdict == "APPROVE"
+        same_builder = bool(author_id) and adapter.critic_id == author_id
+        same_family = bool(author_family) and adapter.model_family == author_family
+        invalid = (same_builder or same_family) and verdict == "APPROVE"
         effective: Verdict = "UNCERTAIN" if invalid else verdict
         results.append(
             CriticResult(
@@ -158,17 +172,27 @@ def run_quorum(
             )
         )
         if invalid:
-            reasons.append("self_approval_rejected")
+            reasons.append(
+                "builder_family_rejected"
+                if same_family and not same_builder
+                else "self_approval_rejected"
+            )
         if exhausted:
             reasons.append("critic_unavailable")
 
     families = {result.model_family for result in results}
+    adjudication = ""
+    escalated_to_human = False
     if len(results) < 2:
         outcome: Outcome = "ESCALATE"
         reasons.append("quorum_requires_two_critics")
     elif len(families) < 2:
         outcome = "ESCALATE"
         reasons.append("insufficient_model_family_diversity")
+    elif author_family and families == {author_family}:
+        # High risk needs a reviewer family outside the builder's.
+        outcome = "ESCALATE"
+        reasons.append("no_independent_family")
     elif all(result.exhausted for result in results):
         outcome = "UNCERTAIN"
     elif any(result.invalid for result in results):
@@ -183,10 +207,31 @@ def run_quorum(
     else:
         outcome = "ESCALATE"
         reasons.append("critic_disagreement")
+        if adjudicator is not None:
+            adj = _coerce_critic(adjudicator)
+            permitted = adj.model_family != author_family and adj.critic_id not in {
+                result.critic_id for result in results
+            }
+            if permitted:
+                adj_verdict = _as_verdict(adj.review(bounded))
+                adjudication = f"adjudicator:{adj.critic_id}:{adj_verdict}"[:200]
+                if adj_verdict in ("APPROVE", "REJECT"):
+                    outcome = adj_verdict
+                    reasons.append("adjudicated")
+                else:
+                    reasons.append("adjudicator_abstained")
+            else:
+                reasons.append("adjudicator_not_independent")
+
+    if outcome == "ESCALATE":
+        escalated_to_human = True
+        reasons.append("escalated_to_named_human")
 
     return QuorumReport(
         task_id=task_id,
         outcome=outcome,
         results=tuple(results),
         reasons=tuple(dict.fromkeys(reasons)),
+        adjudication=adjudication,
+        escalated_to_human=escalated_to_human,
     )

@@ -147,3 +147,74 @@ def test_approval_grant_binds_artifact_and_expiry() -> None:
 def test_no_context_keeps_existing_behavior() -> None:
     record = {"approver": "alice", "decision": "approve", "caveats": ("gate_reviewed:auth",)}
     assert attest_human_gates(["src/auth/login.py"], record).allowed is True
+
+
+# --------------------------------------------------------------------------- #
+# X10: classify risk twice
+# --------------------------------------------------------------------------- #
+def _classify(intended=(), observed=(), **over):
+    from agency.forge.human_gates import classify_risk
+
+    return classify_risk(intended, observed, **over)
+
+
+def test_stricter_of_intake_and_observed_diff_wins() -> None:
+    result = _classify(["docs/notes.md"], ["src/payments/checkout.py"])
+    assert "payments" in result.gates
+    assert set(result.intended_gates) | set(result.observed_gates) == set(result.gates)
+
+
+def test_renamed_permission_file_is_gated() -> None:
+    assert "permissions" in _classify([], ["src/permission.py"]).gates
+
+
+def test_win32_variant_does_not_evade_the_gate() -> None:
+    assert "permissions" in _classify([], ["src/permission."]).gates
+    assert "permissions" in _classify([], ["src/permission. "]).gates
+
+
+def test_sensitive_operation_in_innocuous_filename_is_held() -> None:
+    result = _classify(
+        [], ["src/util.py"], declared_operations={"src/util.py": "os.chmod(path, 0o777)"}
+    )
+    assert result.hold is True
+    assert "permissions" in result.gates
+    assert any("sensitive_operation" in reason for reason in result.reasons)
+
+
+def test_migration_is_high_risk():
+    from agency.forge.protected_paths import is_protected
+
+    medium = _classify([], ["db/migration_001.sql"])  # no marker-table entry
+    high = _classify([], ["migrations/001_init.sql"])  # protected path
+    assert "migrations" in medium.gates
+    assert "migrations" in high.gates
+    assert is_protected("migrations/001_init.sql") is True
+
+
+def test_257_paths_detect_sensitive_path_before_truncation() -> None:
+    from agency.forge.human_gates import MAX_PATHS, required_human_gates
+
+    paths = [f"src/file_{i}.py" for i in range(MAX_PATHS)] + ["src/payments/checkout.py"]
+    assert len(paths) == MAX_PATHS + 1
+
+    result = _classify([], paths)
+
+    assert result.overflow is True
+    assert result.hold is True
+    assert "payments" in result.gates  # position 257 is still scanned
+    assert "payments" in required_human_gates(paths)  # the plain helper too
+
+
+def test_missing_diff_cannot_lower_risk() -> None:
+    result = _classify(["src/payments/checkout.py"], [], observed_diff_available=False)
+    assert result.hold is True
+    assert "payments" in result.gates
+    assert "missing_observed_diff" in result.reasons
+
+
+def test_conflicting_classification_cannot_lower_risk() -> None:
+    result = _classify(["docs/x.md"], ["src/auth/login.py"], conflicting=True)
+    assert result.hold is True
+    assert "auth" in result.gates
+    assert "conflicting_classification" in result.reasons

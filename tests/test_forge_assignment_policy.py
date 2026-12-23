@@ -173,3 +173,34 @@ def test_require_forge_assignment_raises_zero_operation_decision() -> None:
     )
     assert result.admitted is True
     assert result.effective_tool_budget == 3
+
+
+# --------------------------------------------------------------------------- #
+# X09: bind specialist responsibilities to real workers
+# --------------------------------------------------------------------------- #
+def test_specialist_bindings_map_onto_existing_workers() -> None:
+    from agency.forge.assignment_policy import APPROVED_FORGE_ROLES, specialist_binding
+
+    for code, expected_role in (
+        ("A03", "blacksmith"),
+        ("C01", "striker"),
+        ("C02", "striker"),
+        ("C03", "striker"),
+    ):
+        binding = specialist_binding(code)
+        assert binding.code == code
+        assert binding.worker_role == expected_role
+        assert binding.worker_role in APPROVED_FORGE_ROLES
+        assert binding.model and "@" in binding.model  # pinned version
+        assert binding.context and binding.checks
+    with pytest.raises(ValueError, match="specialist"):
+        specialist_binding("Z99")
+
+
+def test_specialist_code_is_not_a_worker_identity() -> None:
+    from agency.forge.assignment_policy import specialist_binding, validate_forge_role
+
+    assert specialist_binding("C02").worker_role == "striker"
+    decision = validate_forge_role("c02")
+    assert decision.admitted is False
+    assert decision.code == "unknown_role"

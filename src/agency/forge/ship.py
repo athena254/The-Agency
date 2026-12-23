@@ -150,6 +150,10 @@ def ship_branch(
     requested_by: str = "",
     approved_by: str = "",
     repo_root: str | Path | None = None,
+    job_id: str = "",
+    base_sha: str = "",
+    attestation_now: datetime | None = None,
+    expected_base_sha: str = "",
     **kwargs: Any,
 ) -> ShipReport:
     wt = Path(worktree_root)
@@ -192,7 +196,20 @@ def ship_branch(
             blocked.append("approval_not_named")
         elif approved_by.casefold() == requested_by.casefold():
             blocked.append("approval_not_independent")
-    attestation = attest_human_gates(changed_paths, approvals) if changed_paths else None
+    # Bind the attestation to this candidate at consumption: the artifact sha
+    # (the same commit sha the release binding uses), the job and the base.
+    attestation = (
+        attest_human_gates(
+            changed_paths,
+            approvals,
+            job_id=str(job_id or kwargs.get("job_id", "") or ""),
+            artifact_sha=str(expected_sha or kwargs.get("expected_sha", "") or "").strip(),
+            base_sha=str(base_sha or kwargs.get("base_sha", "") or ""),
+            now=attestation_now,
+        )
+        if changed_paths
+        else None
+    )
     if attestation is not None and not attestation.allowed:
         blocked.extend(f"human_gate_missing:{gate}" for gate in attestation.missing_gates)
 
@@ -219,6 +236,18 @@ def ship_branch(
         head_sha = _git(wt, ["rev-parse", "HEAD"]).stdout.strip() if wt.is_dir() else ""
         if head_sha != expected_sha:
             blocked.append(f"expected_sha_mismatch:{expected_sha}!={head_sha}")
+
+    # Stale base (X16): the caller may bind the target head it reviewed. A
+    # moved target is refused instead of fast-forwarding onto unreviewed work.
+    expected_base = str(expected_base_sha or kwargs.get("expected_base_sha", "") or "").strip()
+    if expected_base:
+        actual_base = (
+            _git(main_repo, ["rev-parse", target_branch]).stdout.strip()
+            if wt.is_dir() and target_branch
+            else ""
+        )
+        if actual_base != expected_base:
+            blocked.append(f"stale_base:{expected_base}!={actual_base}")
 
     # R-6 shadow (default off): log the would-grant decision only. The
     # named-human ship approval above stays required either way.

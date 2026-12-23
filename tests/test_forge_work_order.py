@@ -104,6 +104,24 @@ def test_task_bounded_and_required():
         WorkOrder(**_order(repo="relative/path"))
 
 
+def test_same_title_prefix_in_distinct_jobs_stays_distinct(tmp_path: Path) -> None:
+    title = "Add weather lookup tool to the dashboard"
+
+    def task_id_line(text: str) -> str:
+        return next(line for line in text.splitlines() if line.startswith("- task_id:"))
+
+    first = render_work_order(
+        WorkOrder(title=title, task="t", repo=str(tmp_path), job_id="job-aaa")
+    )
+    second = render_work_order(
+        WorkOrder(title=title, task="t", repo=str(tmp_path), job_id="job-bbb")
+    )
+    legacy = render_work_order(WorkOrder(title=title, task="t", repo=str(tmp_path)))
+
+    assert task_id_line(first) != task_id_line(second)
+    assert task_id_line(legacy) not in (task_id_line(first), task_id_line(second))
+
+
 def test_allowed_files_rendered_from_the_order():
     text = render_work_order(_order(allowed_files=["src/items.py", "tests/test_items.py"]))
     assert "ALLOWED FILES (hard):" in text
