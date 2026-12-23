@@ -16,7 +16,9 @@ import shutil
 import sqlite3
 import threading
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -758,6 +760,42 @@ def _llm_review_one_round(
     return score, llm_findings, tests_note
 
 
+def _normalize_scope_path(raw: str) -> str:
+    path = str(raw).replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    return path.strip("/")
+
+
+def _scope_findings(
+    changed_paths: Sequence[str], allowed_paths: Sequence[str]
+) -> list[ReviewFinding]:
+    """Block changed files outside a caller-supplied allowed set.
+
+    An empty allowed set means the rule does not apply (backward compatible);
+    the deterministic reviewer never guesses an allowed set on its own.
+    """
+    allowed = tuple(
+        normalized for entry in allowed_paths if (normalized := _normalize_scope_path(entry))
+    )
+    if not allowed:
+        return []
+    findings: list[ReviewFinding] = []
+    for raw in changed_paths:
+        path = _normalize_scope_path(raw)
+        if not any(path == entry or path.startswith(entry + "/") for entry in allowed):
+            findings.append(
+                ReviewFinding(
+                    path=str(raw)[:200],
+                    line=1,
+                    rule_id="SCOPE001",
+                    severity="high",
+                    message=f"SCOPE001 changed file outside the allowed set: {str(raw)[:160]}",
+                )
+            )
+    return findings
+
+
 def run_review(
     root: str | Path,
     changed_paths: list[str] | None = None,
@@ -774,6 +812,7 @@ def run_review(
     delta_base_sha: str = "",
     shadow_llm: Any = None,
     fallback_llm: Any = None,
+    allowed_paths: Sequence[str] = (),
     **kwargs: Any,
 ) -> ReviewReport:
     real_root = _resolve_root(root)
@@ -906,6 +945,9 @@ def run_review(
 
     final_score = score
     final_findings = findings
+    scope_findings = _scope_findings(changed_paths, tuple(allowed_paths or ()))
+    if scope_findings:
+        final_findings = [*final_findings, *scope_findings]
     unresolved_high = sum(
         1 for f in final_findings if (not f.resolved) and f.severity in ("high", "critical")
     )
@@ -986,10 +1028,114 @@ def run_review(
 __all__ = [
     "CAVEATS",
     "MAX_ROUNDS",
+    "CalibrationCase",
+    "CalibrationOutcome",
+    "CalibrationReport",
     "ReviewFinding",
     "ReviewReport",
     "ReviewStore",
     "build_review_llm",
+    "calibrate_reviews",
     "review_provider_mode",
     "run_review",
 ]
+
+# --------------------------------------------------------------------------- #
+# Calibration against owner labels
+# --------------------------------------------------------------------------- #
+
+CalibrationLabel = Literal["clean", "faulty"]
+CalibrationBucket = Literal["correct", "false_accept", "false_reject", "unavailable"]
+
+
+@dataclass(frozen=True)
+class CalibrationCase:
+    """One owner-labeled diff and the review reports produced for it.
+
+    ``report=None`` means the reviewer was unavailable (provider down): it is
+    counted in its own bucket, never as a pass or a false reject.
+    ``shadow_gate`` overrides the report's recorded shadow verdict when a test
+    needs to model a disagreement explicitly.
+    """
+
+    name: str
+    owner_label: CalibrationLabel
+    report: ReviewReport | None = None
+    shadow_gate: str = ""
+
+
+@dataclass(frozen=True)
+class CalibrationOutcome:
+    name: str
+    owner_label: CalibrationLabel
+    review_gate: str
+    bucket: CalibrationBucket
+    disagreement: bool = False
+    judges_agree: bool = False
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class CalibrationReport:
+    outcomes: tuple[CalibrationOutcome, ...] = ()
+    false_accepts: tuple[str, ...] = ()
+    false_rejects: tuple[str, ...] = ()
+    unavailable: tuple[str, ...] = ()
+    disagreements: tuple[str, ...] = ()
+    agreed_but_label_disagrees: tuple[str, ...] = ()
+    note: str = (
+        "Owner labels are the ground truth. AI agreement is not correctness: two judges "
+        "agreeing on PASS for a faulty diff is still a false accept."
+    )
+
+
+def calibrate_reviews(cases: Sequence[CalibrationCase]) -> CalibrationReport:
+    """Classify review reports against owner labels, one bucket per case.
+
+    False accepts (faulty diff reviewed PASS) and false rejects (clean diff
+    reviewed FAIL) are kept separate; an unavailable reviewer is its own
+    bucket and primary/shadow disagreement is recorded without being resolved
+    by the judges agreeing with each other.
+    """
+    outcomes: list[CalibrationOutcome] = []
+    for case in cases:
+        if case.report is None:
+            outcomes.append(
+                CalibrationOutcome(
+                    name=case.name,
+                    owner_label=case.owner_label,
+                    review_gate="UNAVAILABLE",
+                    bucket="unavailable",
+                    detail="reviewer unavailable; not a pass and not a false reject",
+                )
+            )
+            continue
+        gate = case.report.gate
+        shadow = case.shadow_gate or case.report.shadow_gate
+        disagreement = bool(shadow) and shadow != gate
+        judges_agree = bool(shadow) and shadow == gate
+        if case.owner_label == "faulty":
+            bucket: CalibrationBucket = "false_accept" if gate == "PASS" else "correct"
+        else:
+            bucket = "false_reject" if gate == "FAIL" else "correct"
+        outcomes.append(
+            CalibrationOutcome(
+                name=case.name,
+                owner_label=case.owner_label,
+                review_gate=gate,
+                bucket=bucket,
+                disagreement=disagreement,
+                judges_agree=judges_agree,
+                detail=(f"owner={case.owner_label} review={gate} shadow={shadow or '-'}")[:200],
+            )
+        )
+    return CalibrationReport(
+        outcomes=tuple(outcomes),
+        false_accepts=tuple(o.name for o in outcomes if o.bucket == "false_accept"),
+        false_rejects=tuple(o.name for o in outcomes if o.bucket == "false_reject"),
+        unavailable=tuple(o.name for o in outcomes if o.bucket == "unavailable"),
+        disagreements=tuple(o.name for o in outcomes if o.disagreement),
+        agreed_but_label_disagrees=tuple(
+            o.name for o in outcomes if o.judges_agree and o.bucket != "correct"
+        ),
+    )

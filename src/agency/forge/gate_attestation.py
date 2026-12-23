@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, datetime
 from typing import cast
 
 from pydantic import BaseModel, ConfigDict
@@ -93,9 +94,28 @@ def _gates_from_record(record: object) -> frozenset[str]:
     return frozenset(gates)
 
 
+def _expiry_state(value: object, now: datetime) -> bool | None:
+    """True when expired, False when still valid, None when no expiry is carried."""
+    text = _as_text(value).strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return True  # an unparseable expiry fails closed
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed <= now
+
+
 def attest_human_gates(
     paths: Iterable[str],
     approvals: object,
+    *,
+    job_id: str = "",
+    artifact_sha: str = "",
+    base_sha: str = "",
+    now: datetime | None = None,
 ) -> GateAttestation:
     """Attest that every required human gate is named by a valid approval.
 
@@ -103,6 +123,14 @@ def attest_human_gates(
     valid records are unioned. A record counts only when it carries a named
     human approver and an approve decision. Missing required gates yield
     ``allowed=False``.
+
+    Optional binding context ties the decision to one candidate. Each supplied
+    dimension must be carried by at least one record and match it:
+    ``job_id`` (``ApprovalRecord.job_id``), ``artifact_sha`` (e.g.
+    ``ApprovalGrant.artifact_sha``, the same sha the release binding uses) and
+    ``base_sha`` (only records that carry it, e.g. a mapping). A carried
+    ``expires_at`` must be in the future and a carried ``revoked_at`` always
+    fails. Without context the legacy behavior is unchanged.
     """
     required = required_human_gates(paths)
 
@@ -114,6 +142,15 @@ def attest_human_gates(
     else:
         records = (approvals,)
 
+    moment = now or datetime.now(UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    expected = {
+        "job_id": str(job_id or "").strip(),
+        "artifact_sha": str(artifact_sha or "").strip(),
+        "base_sha": str(base_sha or "").strip(),
+    }
+
     reasons: list[str] = []
     if not required:
         reasons.append("no_required_gates")
@@ -121,6 +158,9 @@ def attest_human_gates(
         reasons.append("no_approval_record")
 
     attested: set[str] = set()
+    carried: dict[str, bool] = dict.fromkeys(expected, False)
+    mismatched: set[str] = set()
+    binding_blocked = False
     for record in records:
         if not _named_human(_field(record, "approver", "")):
             reasons.append("invalid_approver_ignored")
@@ -128,14 +168,44 @@ def attest_human_gates(
         if not _is_approve(_field(record, "decision", "")):
             reasons.append("decision_not_approve_ignored")
             continue
-        attested.update(_gates_from_record(record))
+        record_ok = True
+        for dimension, wanted in expected.items():
+            if not wanted:
+                continue
+            value = _as_text(_field(record, dimension, "")).strip()
+            if not value:
+                continue
+            carried[dimension] = True
+            if value != wanted:
+                mismatched.add(dimension)
+                record_ok = False
+        if _expiry_state(_field(record, "expires_at", ""), moment) is True:
+            reasons.append("decision_expired")
+            binding_blocked = True
+            record_ok = False
+        if _field(record, "revoked_at", None) is not None:
+            reasons.append("approval_revoked")
+            binding_blocked = True
+            record_ok = False
+        if record_ok:
+            attested.update(_gates_from_record(record))
+
+    for dimension, wanted in expected.items():
+        if not wanted:
+            continue
+        if not carried[dimension]:
+            reasons.append(f"{dimension}_unbound")
+            binding_blocked = True
+        elif dimension in mismatched:
+            reasons.append(f"{dimension}_mismatch")
+            binding_blocked = True
 
     missing = tuple(gate for gate in required if gate not in attested)
     if missing:
         reasons.append("missing_gate_attestation")
 
     return GateAttestation(
-        allowed=not missing,
+        allowed=not missing and not binding_blocked,
         required_gates=required,
         attested_gates=tuple(sorted(attested)),
         missing_gates=missing,

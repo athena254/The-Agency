@@ -41,6 +41,162 @@ def test_review_with_tests(tmp_path: Path):
     assert "tests_not_run" not in report.caveats
 
 
+def _review_pipeline_report(tmp_path: Path, review):
+    from datetime import UTC, datetime
+
+    from agency.forge.inspection import InspectionReport
+    from agency.forge.pipeline import ForgePipelineReport
+    from agency.forge.security_scan import SecurityReport
+
+    now = datetime.now(UTC)
+    return ForgePipelineReport(
+        report_id="p",
+        created_at=now,
+        root=str(tmp_path),
+        gate="FAIL" if review is None or review.gate != "PASS" else "PASS",
+        inspection=InspectionReport(report_id="i", created_at=now, root=str(tmp_path), gate="PASS"),
+        security=SecurityReport(
+            report_id="s",
+            created_at=now,
+            root=str(tmp_path),
+            gate="PASS",
+            scanned_files=0,
+            skipped_files=0,
+        ),
+        review=review,
+    )
+
+
+def test_calibration_corpus_classifies_each_case(tmp_path: Path):
+    from agency.forge.reviewer import CalibrationCase, calibrate_reviews
+
+    clean_root = tmp_path / "clean"
+    clean_root.mkdir()
+    _write(
+        clean_root,
+        "src/app.py",
+        "def index(items, i):" + "\n"
+        "    if i < 0 or i >= len(items):" + "\n"
+        "        raise IndexError(i)" + "\n"
+        "    return items[i]" + "\n",
+    )
+    clean = run_review(clean_root, ["src/app.py"])
+
+    boundary_root = tmp_path / "boundary"
+    boundary_root.mkdir()
+    _write(
+        boundary_root, "src/index.py", "def index(items, i):" + "\n" + "    return items[i]" + "\n"
+    )
+    boundary = run_review(boundary_root, ["src/index.py"])
+
+    removed_root = tmp_path / "removed"
+    removed_root.mkdir()
+    _write(removed_root, "src/app.py", "x = 1\n")
+    removed = run_review(removed_root, ["src/app.py", "tests/test_gone.py"])
+
+    scope_root = tmp_path / "scope"
+    scope_root.mkdir()
+    _write(scope_root, "src/app.py", "x = 1\n")
+    _write(scope_root, "src/unrelated.py", "y = 2\n")
+    scope = run_review(scope_root, ["src/app.py", "src/unrelated.py"], allowed_paths=["src/app.py"])
+
+    report = calibrate_reviews(
+        [
+            CalibrationCase("clean", "clean", clean),
+            CalibrationCase("boundary-bug", "faulty", boundary),
+            CalibrationCase("removed-test", "faulty", removed),
+            CalibrationCase("unintended-file", "faulty", scope),
+        ]
+    )
+
+    by_name = {outcome.name: outcome for outcome in report.outcomes}
+    assert by_name["clean"].bucket == "correct"
+    # The heuristic reviewer cannot honestly detect a missing bounds check:
+    # the miss is recorded as a false accept, never faked as a catch.
+    assert by_name["boundary-bug"].bucket == "false_accept"
+    assert by_name["removed-test"].bucket == "correct"
+    assert by_name["unintended-file"].bucket == "correct"
+    assert report.false_accepts == ("boundary-bug",)
+    assert report.false_rejects == ()
+    assert report.unavailable == ()
+
+
+def test_unavailable_reviewer_is_its_own_bucket():
+    from agency.forge.reviewer import CalibrationCase, calibrate_reviews
+
+    report = calibrate_reviews([CalibrationCase("provider-down", "faulty", None)])
+
+    assert report.outcomes[0].bucket == "unavailable"
+    assert report.unavailable == ("provider-down",)
+    assert report.false_accepts == ()
+    assert report.false_rejects == ()
+
+
+def test_shadow_disagreement_recorded_not_resolved(tmp_path: Path):
+    from agency.forge.reviewer import CalibrationCase, calibrate_reviews
+
+    _write(tmp_path, "ok.py", "x = 1\n")
+    review = run_review(tmp_path, ["ok.py"]).model_copy(update={"shadow_gate": "FAIL"})
+
+    report = calibrate_reviews([CalibrationCase("split", "clean", review)])
+
+    outcome = report.outcomes[0]
+    assert outcome.disagreement is True
+    assert report.disagreements == ("split",)
+    # The disagreement is recorded, not re-labeled by either judge.
+    assert outcome.bucket == "correct"
+
+
+def test_ai_agreement_alone_is_not_correctness(tmp_path: Path):
+    from agency.forge.reviewer import CalibrationCase, calibrate_reviews
+
+    _write(tmp_path, "ok.py", "x = 1\n")
+    both_judges_pass = run_review(tmp_path, ["ok.py"]).model_copy(
+        update={"gate": "PASS", "shadow_gate": "PASS"}
+    )
+
+    report = calibrate_reviews([CalibrationCase("agreed-but-faulty", "faulty", both_judges_pass)])
+
+    outcome = report.outcomes[0]
+    assert outcome.judges_agree is True
+    assert outcome.bucket == "false_accept"  # never "correct"
+    assert report.agreed_but_label_disagrees == ("agreed-but-faulty",)
+
+
+class _CriticalLLM:
+    async def generate(self, prompt, context=None):
+        return (
+            '{"score": 1, "findings": [{"path": "ok.py", "line": 1, '
+            '"rule_id": "CRIT", "severity": "critical", "message": "critical issue", '
+            '"resolved": false}], "summary": "bad"}'
+        )
+
+
+def test_critical_finding_blocks_promotion(tmp_path: Path):
+    from agency.forge.pipeline import qualify_pipeline
+
+    _write(tmp_path, "ok.py", "x = 1\n")
+    review = run_review(tmp_path, ["ok.py"], use_llm=True, llm=_CriticalLLM())
+
+    assert review.gate == "FAIL"
+    assert review.unresolved_high >= 1
+    qualified = qualify_pipeline(
+        _review_pipeline_report(tmp_path, review), required_checks=("review",)
+    )
+    assert qualified.gate == "FAIL"
+
+
+def test_missing_mandatory_review_blocks_at_qualification(tmp_path: Path):
+    from agency.forge.pipeline import qualify_pipeline
+
+    qualified = qualify_pipeline(
+        _review_pipeline_report(tmp_path, None), required_checks=("review",)
+    )
+
+    assert qualified.gate == "FAIL"
+    assert "review: not_run" in qualified.blockers
+
+
 def test_review_persistence(tmp_path: Path):
     _write(tmp_path, "ok.py", "x = 1\n")
     report = run_review(tmp_path, ["ok.py"])

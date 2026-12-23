@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -178,3 +179,146 @@ def test_root_python_unchanged(tmp_path: Path) -> None:
 
     assert report.language == "python"
     assert report.gate == "PASS", (report.stdout, report.stderr, report.note)
+
+
+# --------------------------------------------------------------------------- #
+# C02: adapter selection and distinct failure states
+# --------------------------------------------------------------------------- #
+def test_python_fixture_selects_pytest_and_reports_pass_and_fail(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "test_probe.py").write_text(
+        "def test_ok():\n    assert True\n\ndef test_bad():\n    assert False\n",
+        encoding="utf-8",
+    )
+
+    failed = test_runner.run_tests(repo, ["test_probe.py"])
+    assert failed.language == "python"
+    assert failed.command[:3] == (sys.executable, "-m", "pytest")
+    assert failed.gate == "FAIL"
+    assert failed.returncode == 1
+
+    (repo / "test_probe.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    passed = test_runner.run_tests(repo, ["test_probe.py"])
+    assert passed.language == "python"
+    assert passed.gate == "PASS"
+    assert passed.returncode == 0
+
+
+def test_javascript_package_script_selects_npm(tmp_path: Path) -> None:
+    if shutil.which("npm") is None or shutil.which("node") is None:
+        pytest.skip("npm/node unavailable")
+    repo = tmp_path / "js-repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        '{"name": "probe", "scripts": {"test": "node test.js"}}', encoding="utf-8"
+    )
+    (repo / "test.js").write_text("process.exit(0)\n", encoding="utf-8")
+
+    passed = test_runner.run_tests(repo, [])
+    assert passed.language == "node"
+    assert Path(passed.command[0]).name.lower().startswith("npm")
+    assert passed.command[1] == "test"
+    assert passed.gate == "PASS", (passed.stdout, passed.stderr, passed.note)
+
+    (repo / "test.js").write_text("process.exit(1)\n", encoding="utf-8")
+    failed = test_runner.run_tests(repo, [])
+    assert failed.language == "node"
+    assert failed.gate == "FAIL"
+
+
+def test_empty_python_suite_is_distinct_from_assertion_failure(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "test_probe.py").write_text("# no tests here\n", encoding="utf-8")
+
+    empty = test_runner.run_tests(repo, ["test_probe.py"])
+    assert empty.gate == "FAIL"
+    assert empty.returncode == 5
+    assert "no tests collected" in empty.note
+
+    (repo / "test_probe.py").write_text("def test_bad():\n    assert False\n", encoding="utf-8")
+    failed = test_runner.run_tests(repo, ["test_probe.py"])
+    assert failed.gate == "FAIL"
+    assert failed.returncode == 1
+    assert "no tests collected" not in failed.note
+
+
+def test_discovery_error_is_not_an_assertion_failure(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+
+    report = test_runner.run_tests(repo, ["does_not_exist.py"])
+
+    assert report.gate == "ERROR"
+    assert report.returncode == 4
+    assert "discovery" in report.note
+
+
+def test_missing_tool_is_skip_never_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real_which = shutil.which
+    monkeypatch.setattr(
+        test_runner.shutil,
+        "which",
+        lambda name: None if name == "php" else real_which(name),
+    )
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
+    comp = tmp_path / "components" / "php-users"
+    (comp / "tests").mkdir(parents=True)
+    (comp / "composer.json").write_text('{"name": "x/y"}', encoding="utf-8")
+    (comp / "tests" / "store_test.php").write_text('<?php echo "PASS";', encoding="utf-8")
+
+    report = test_runner.run_tests(tmp_path, ["components/php-users/tests/store_test.php"])
+
+    assert report.language == "php"
+    assert report.gate == "SKIP"
+    assert "not available" in report.note
+
+
+def test_cpp_requires_a_configured_build_and_collected_ctest_tests(tmp_path: Path) -> None:
+    if not all(shutil.which(tool) for tool in ("cmake", "ctest", "g++")):
+        pytest.skip("cmake/ctest/g++ unavailable")
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
+    comp = tmp_path / "cpp"
+    comp.mkdir()
+    (comp / "t.cpp").write_text("int main(){return 0;}\n", encoding="utf-8")
+    (comp / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.16)\nproject(x)\n"
+        "add_executable(t t.cpp)\nenable_testing()\nadd_test(NAME t COMMAND t)\n",
+        encoding="utf-8",
+    )
+
+    passing = test_runner.run_tests(tmp_path, ["cpp/t.cpp"])
+    assert passing.language == "cpp"
+    assert passing.gate == "PASS", (passing.stdout, passing.stderr, passing.note)
+
+    # A configured build with zero collected tests exits 0 but must not be PASS.
+    (comp / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.16)\nproject(x)\nenable_testing()\n",
+        encoding="utf-8",
+    )
+    empty = test_runner.run_tests(tmp_path, ["cpp/t.cpp"])
+    assert empty.language == "cpp"
+    assert empty.gate == "FAIL"
+    assert "no tests" in empty.note
+
+
+def test_unavailable_compiler_platform_is_unqualified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no C++ compiler (g++, c++ and MSVC cl all absent) cpp is SKIP, never PASS."""
+    real_which = shutil.which
+    monkeypatch.setattr(
+        test_runner.shutil,
+        "which",
+        lambda name: None if name in {"g++", "c++", "cl"} else real_which(name),
+    )
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
+    comp = tmp_path / "cpp"
+    comp.mkdir()
+    (comp / "t.cpp").write_text("int main(){return 0;}\n", encoding="utf-8")
+    (comp / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.16)\nproject(x)\n", encoding="utf-8"
+    )
+
+    report = test_runner.run_tests(tmp_path, ["cpp/t.cpp"])
+
+    assert report.language == "cpp"
+    assert report.gate == "SKIP"

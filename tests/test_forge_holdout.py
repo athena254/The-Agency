@@ -12,6 +12,7 @@ from agency.forge.holdout import (
     HOLDOUT_ROOT_ENV,
     HoldoutScenario,
     check_holdout_confidentiality,
+    worker_summary,
 )
 
 
@@ -183,3 +184,119 @@ def test_holdout_tuple_scenario(tmp_path: Path):
     report = run_holdout(tmp_path, [("named", sys.executable, "-c", "print('ok')")])
     assert report.gate == "PASS"
     assert report.scenarios[0].name == "named"
+
+
+# --------------------------------------------------------------------------- #
+# C03: catch a convincing wrong solution; category-only worker surface
+# --------------------------------------------------------------------------- #
+def test_hard_coded_candidate_fails_empty_and_duplicate_evaluator(tmp_path: Path) -> None:
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "sorter.py").write_text(
+        "def sort_lines(lines):\n"
+        "    if lines == ['b', 'a']:\n"
+        "        return ['a', 'b']\n"
+        "    return ['a', 'b']  # hard-coded public example\n",
+        encoding="utf-8",
+    )
+    (worktree / "test_public.py").write_text(
+        "from sorter import sort_lines\n\n\ndef test_public_example():\n"
+        "    assert sort_lines(['b', 'a']) == ['a', 'b']\n",
+        encoding="utf-8",
+    )
+    public = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "test_public.py"],
+        cwd=worktree,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert public.returncode == 0, public.stdout + public.stderr
+
+    def evaluator(assertion: str, message: str) -> list[str]:
+        return [
+            sys.executable,
+            "-c",
+            (
+                "import sys; sys.path.insert(0, '.'); "
+                f"from sorter import sort_lines; assert {assertion}, {message!r}"
+            ),
+        ]
+
+    report = run_holdout(
+        worktree,
+        [
+            {"name": "empty", "command": evaluator("sort_lines([]) == []", "empty input wrong")},
+            {
+                "name": "duplicate",
+                "command": evaluator("sort_lines(['a', 'a']) == ['a', 'a']", "duplicates wrong"),
+            },
+        ],
+    )
+
+    assert report.gate == "FAIL"
+    assert {s.name for s in report.scenarios if s.gate == "FAIL"} == {"empty", "duplicate"}
+    assert all(s.category == "assertion_failed" for s in report.scenarios)
+
+
+def test_no_evaluator_prevents_qualification(tmp_path: Path) -> None:
+    _write(tmp_path, "ok.py", "x = 1\n")
+
+    report = run_holdout(tmp_path, [])
+
+    assert report.gate == "FAIL"  # an empty evaluator set is never a pass
+    assert "missing evaluator" in report.reason.lower()
+    summary = worker_summary(report)
+    assert summary.gate == "FAIL"
+    assert summary.categories == ("missing_evaluator",)
+
+
+def test_timeout_and_error_categories_are_bounded(tmp_path: Path) -> None:
+    _write(tmp_path, "ok.py", "x = 1\n")
+    slow = run_holdout(
+        tmp_path,
+        [{"name": "slow", "command": [sys.executable, "-c", "import time; time.sleep(10)"]}],
+        timeout_s=1,
+    )
+    assert slow.scenarios[0].category == "timeout"
+    assert worker_summary(slow).categories == ("timeout",)
+
+    broken = run_holdout(
+        tmp_path, [{"name": "broken", "command": [str(tmp_path / "no-such-tool")]}]
+    )
+    assert broken.scenarios[0].gate == "ERROR"
+    assert broken.scenarios[0].category == "error"
+    assert worker_summary(broken).categories == ("error",)
+
+
+def test_worker_summary_carries_the_category_only(tmp_path: Path) -> None:
+    private_body = "the hidden answer is 42"
+    _write(tmp_path, "ok.py", "x = 1\n")
+    report = run_holdout(
+        tmp_path,
+        [
+            {
+                "name": "hidden",
+                "command": [
+                    sys.executable,
+                    "-c",
+                    f"raise AssertionError({private_body!r})",
+                ],
+            }
+        ],
+    )
+
+    assert report.gate == "FAIL"
+    # The evaluator-side report keeps raw output for the trusted side...
+    assert private_body in report.scenarios[0].stderr
+    # ...but the worker-facing projection carries the category only.
+    summary = worker_summary(report)
+    dumped = summary.model_dump_json()
+    assert summary.categories == ("assertion_failed",)
+    assert private_body not in dumped
+    assert "hidden" not in dumped
+    assert "raise AssertionError" not in dumped
+    # The private fixture is never written into the worktree.
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            assert private_body not in path.read_text(encoding="utf-8", errors="ignore")
