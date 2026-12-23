@@ -72,6 +72,12 @@ class StagedDryRunProof(BaseModel):
     decisions: tuple[str, ...] = ()
     gate: BoundedStr
     dry_run: bool = True
+    # Rehearsal evidence; defaulted so old reports load unchanged.
+    observed_version: str = ""
+    restored_at: str = ""
+    escalation_required: bool = False
+    simulated: bool = True
+    environment_id: str = ""
     note: str = _STAGED_NOTE
 
 
@@ -259,6 +265,91 @@ def run_staged_dry_run(
         decisions=tuple(decisions),
         gate=gate,
     )
+
+
+def rehearse_rollback(
+    plan: DeploymentPlan,
+    target: Any,
+    *,
+    version_a: str,
+    version_b: str,
+    environment_id: str = "",
+    authorized: bool = False,
+    clock: Callable[[], datetime] | None = None,
+) -> StagedDryRunProof:
+    """Stage A, try B, fail B's health check, then restore A on an injected local target.
+
+    ``target`` exposes ``deploy(version) -> bool``, ``health() -> bool``,
+    ``serve() -> str`` and ``fixture_bytes() -> bytes``. This is a rehearsal:
+    no remote call is made, no approval is created and no production state
+    changes. A refused restore (or changed response/fixtures after it) sets
+    ``escalation_required`` and holds promotion - it is never auto-approved.
+    ``simulated`` stays True: this is not observed production evidence.
+    """
+    at = (clock or (lambda: datetime.now(UTC)))()
+
+    steps: list[DeploymentStepResult] = []
+    decisions: list[str] = []
+
+    def record(step: str, status: str, detail: str) -> None:
+        steps.append(
+            DeploymentStepResult(
+                step=step,
+                status=status,
+                evidence_ref=detail[:200],
+                detail=detail[:200],
+                artifact_sha=plan.artifact_sha,
+                at=at,
+            )
+        )
+        decisions.append(f"{step}:{status}")
+
+    def proof(
+        gate: str, *, observed: str = "", restored: str = "", escalation: bool = False
+    ) -> StagedDryRunProof:
+        return StagedDryRunProof(
+            release_id=plan.release_id,
+            target=plan.target,
+            artifact_sha=plan.artifact_sha,
+            dry_run=plan.dry_run,
+            steps=tuple(steps),
+            decisions=tuple(decisions),
+            gate=gate,
+            observed_version=observed,
+            restored_at=restored,
+            escalation_required=escalation,
+            # Simulated and observed records stay separate: only an authorized
+            # staging target produces an observed record.
+            simulated=not authorized,
+            environment_id=environment_id,
+        )
+
+    if not plan.dry_run:
+        record("rehearsal", "FAIL", "rehearsal_requires_dry_run")
+        return proof("BLOCKED")
+    if not target.deploy(version_a) or target.health() is not True:
+        record("stage_A", "FAIL", "baseline_unavailable")
+        return proof("FAIL")
+    record("stage_A", "PASS", f"version:{version_a}")
+    original_response = str(target.serve())
+    original_fixtures = bytes(target.fixture_bytes())
+
+    target.deploy(version_b)
+    if target.health() is True:
+        record("health_B", "PASS", f"version:{version_b}")
+        return proof("PASS", observed=str(version_b))
+    record("health_B", "FAIL", "health_check_failed")
+
+    restored = target.deploy(version_a) and target.health() is True
+    if (
+        not restored
+        or str(target.serve()) != original_response
+        or bytes(target.fixture_bytes()) != original_fixtures
+    ):
+        record("restore_A", "FAIL", "rollback_failed")
+        return proof("FAIL", observed=str(getattr(target, "version", "")), escalation=True)
+    record("restore_A", "PASS", f"version:{version_a}")
+    return proof("PASS", observed=version_a, restored=at.isoformat())
 
 
 __all__ = [

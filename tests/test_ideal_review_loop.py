@@ -268,3 +268,46 @@ def test_review_loop_source_has_no_process_execution() -> None:
     )
     for forbidden in ("subprocess", "os.system", "eval(", "exec(", "importlib"):
         assert forbidden not in source
+
+
+# --------------------------------------------------------------------------- #
+# X14: five-point review policy
+# --------------------------------------------------------------------------- #
+def test_five_point_policy_requires_a_real_five() -> None:
+    from agency.forge.review_loop import five_point_verdict
+
+    perfect = run_bounded_review_loop("t", lambda _round: _report(score=5))
+    verdict = five_point_verdict(perfect)
+    assert verdict.passed is True
+    assert verdict.score == 5
+
+    four = run_bounded_review_loop("t", lambda _round: _report(score=4))
+    assert four.gate == "PASS"  # the loop's own threshold is 4
+    below = five_point_verdict(four)
+    assert below.passed is False
+    assert below.score == 4  # the actual score, never rounded up
+
+    finding = ReviewFinding(rule_id="R1", severity="medium", message="m")
+    with_finding = run_bounded_review_loop(
+        "t", lambda _round: _report(score=5, findings=(finding,))
+    )
+    assert with_finding.gate == "PASS"  # a medium finding still passes the loop
+    flagged = five_point_verdict(with_finding)
+    assert flagged.passed is False
+    assert flagged.actionable_findings == 1
+    assert flagged.reason.startswith("actionable_findings")
+
+
+def test_five_point_policy_at_the_cap_reports_the_actual_score() -> None:
+    from agency.forge.review_loop import five_point_verdict
+
+    capped = run_bounded_review_loop(
+        "t", lambda _round: _report(score=3, gate="FAIL"), max_rounds=2
+    )
+
+    verdict = five_point_verdict(capped)
+
+    assert capped.stopped_reason == "round_cap"
+    assert verdict.passed is False
+    assert verdict.score == 3
+    assert verdict.reason == "loop_not_passed:round_cap"

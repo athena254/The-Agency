@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+if TYPE_CHECKING:
+    from agency.forge.rollback_plan import RollbackPlan
 
 BoundedText = Annotated[str, StringConstraints(max_length=200)]
 
@@ -187,3 +190,162 @@ def admit(
         slots_limit=policy.max_slots,
         caveats=tuple(caveats),
     )
+
+
+# --------------------------------------------------------------------------- #
+# Progressive delivery: a policy validated before any trial
+# --------------------------------------------------------------------------- #
+RiskClass = Literal["low", "medium", "high"]
+RolloutAction = Literal["PROMOTE", "HOLD", "STOP", "LIVE_UNPROVEN"]
+
+#: Risk table: higher risk gets the slower exposure path.
+RISK_PATHS: dict[str, str] = {"low": "normal", "medium": "canary", "high": "slow_canary"}
+
+
+class RolloutPolicy(BaseModel):
+    """Environment-owned rollout contract. Every field is required before a trial."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    stages: tuple[BoundedText, ...] = Field(min_length=1, max_length=8)
+    sample_window_s: float = Field(gt=0)
+    min_sample: int = Field(ge=1)
+    error_limit: float = Field(ge=0, le=1)
+    latency_limit_ms: float = Field(gt=0)
+    stop_action: str = Field(min_length=1)
+    risk_class: RiskClass = "low"
+
+    @property
+    def path(self) -> str:
+        return RISK_PATHS.get(self.risk_class, "slow_canary")
+
+
+class TelemetrySample(BaseModel):
+    """One bounded telemetry observation from the trial window."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    samples: int = Field(ge=0)
+    errors: int = Field(ge=0)
+    latency_p95_ms: float = Field(ge=0)
+    captured_at: float
+
+
+class RolloutDecision(BaseModel):
+    """Immutable rollout verdict. Promotion is never implied by missing data."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    action: RolloutAction
+    path: str = "normal"
+    reasons: tuple[BoundedText, ...] = ()
+    recovery: str = ""
+
+
+def _require_clock(value: object, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number")  # noqa: TRY004 - numeric bound, field named
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be a finite number")
+    return number
+
+
+def evaluate_rollout(
+    policy: RolloutPolicy,
+    telemetry: TelemetrySample | None,
+    *,
+    now: float,
+    environment: str = "staging",
+    authority_current: bool = False,
+    staging_evidence: bool = False,
+    recovery_rehearsed: bool = False,
+    live_runner: bool = False,
+    rollback_plan: RollbackPlan | None = None,
+) -> RolloutDecision:
+    """Decide one rollout step from bounded telemetry.
+
+    Healthy promotes; insufficient or stale data HOLDs (never promotes); a
+    degraded error or latency reading STOPs exposure and requires the approved
+    recovery path (a validated rehearsed rollback plan, never a new engine).
+    Production needs current authority, staging evidence and rehearsed
+    recovery; with no authorized live runner it reports LIVE_UNPROVEN - there
+    is no production switch here.
+    """
+    moment = _require_clock(now, "now")
+    path_name = policy.path
+    if environment.strip().lower() == "prod":
+        missing = [
+            name
+            for name, present in (
+                ("current_authority", authority_current),
+                ("staging_evidence", staging_evidence),
+                ("rehearsed_recovery", recovery_rehearsed),
+            )
+            if not present
+        ]
+        if missing:
+            return RolloutDecision(
+                action="HOLD",
+                path=path_name,
+                reasons=tuple(f"production_missing:{name}" for name in missing),
+            )
+        return RolloutDecision(
+            action="LIVE_UNPROVEN",
+            path=path_name,
+            reasons=(
+                "no_authorized_live_runner"
+                if not live_runner
+                else "production_switch_not_implemented",
+            ),
+        )
+    if telemetry is None:
+        return RolloutDecision(action="HOLD", path=path_name, reasons=("no_telemetry",))
+    captured = _require_clock(telemetry.captured_at, "captured_at")
+    age = moment - captured
+    if age < 0:
+        raise ValueError("now must not be before captured_at")
+    if age > policy.sample_window_s:
+        return RolloutDecision(action="HOLD", path=path_name, reasons=("stale_telemetry",))
+    if telemetry.errors > telemetry.samples:
+        raise ValueError("errors must not exceed samples")
+    if telemetry.samples < policy.min_sample:
+        return RolloutDecision(
+            action="HOLD",
+            path=path_name,
+            reasons=(f"insufficient_sample:{telemetry.samples}<{policy.min_sample}",),
+        )
+    reasons: list[str] = []
+    error_rate = telemetry.errors / telemetry.samples if telemetry.samples else 0.0
+    if error_rate > policy.error_limit:
+        reasons.append(f"error_limit_exceeded:{error_rate:.4f}>{policy.error_limit}")
+    if telemetry.latency_p95_ms > policy.latency_limit_ms:
+        reasons.append(
+            f"latency_limit_exceeded:{telemetry.latency_p95_ms}>{policy.latency_limit_ms}"
+        )
+    if reasons:
+        from agency.forge.rollback_plan import validate_rollback_plan
+
+        recovery = "rollback_required"
+        if rollback_plan is None:
+            reasons.append("recovery_plan_missing")
+        else:
+            try:
+                plan_ok, _plan_reasons = validate_rollback_plan(rollback_plan)
+                # Approved recovery needs an actual rehearsal, not just a
+                # structurally valid plan (validate only demands that for prod).
+                valid = (
+                    bool(plan_ok)
+                    and bool(rollback_plan.rehearsed_at.strip())
+                    and rollback_plan.verified
+                )
+            except Exception:  # noqa: BLE001 - an invalid plan never promotes
+                valid = False
+            if valid:
+                recovery = "rehearsed_rollback_plan"
+            else:
+                reasons.append("recovery_plan_not_rehearsed")
+        return RolloutDecision(
+            action="STOP", path=path_name, reasons=tuple(reasons), recovery=recovery
+        )
+    return RolloutDecision(action="PROMOTE", path=path_name, reasons=("healthy",))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -17,7 +18,9 @@ from agency.forge.security_scan import SecurityReport
 from tests._fake_paths import FAKE_REPO
 
 
-def _report(gate: str = "PASS", *, token_usage: TokenUsage | None = None) -> ExternalAgentReport:
+def _report(
+    gate: str = "PASS", *, token_usage: TokenUsage | None = None, failure: str = ""
+) -> ExternalAgentReport:
     now = datetime.now(UTC)
     root = "D:/fake/worktree"
     return ExternalAgentReport(
@@ -27,6 +30,7 @@ def _report(gate: str = "PASS", *, token_usage: TokenUsage | None = None) -> Ext
         branch="blacksmith-test",
         task="t",
         exit_code=0 if gate == "PASS" else 1,
+        failure_detail=failure,
         changed_paths=("src/x.py",),
         token_usage=token_usage,
         inspection=InspectionReport(report_id=str(uuid4()), created_at=now, root=root, gate="PASS"),
@@ -59,12 +63,19 @@ def test_compute_metrics_first_pass_rework_and_verdict_mix(tmp_path) -> None:
     finally:
         ops.close()
 
-    fail_calls = {2, 4, 5, 6}
-    calls = {"n": 0}
+    flaky = {"failed": False}
 
-    def runner(*a, **k):
-        calls["n"] += 1
-        return _report("FAIL") if calls["n"] in fail_calls else _report()
+    def runner(_repo, _command, task, **_kwargs):
+        # Decide by the job in the rendered task, not a global call counter:
+        # the apprentice fallback can consume calls and shift the numbering.
+        # Repairable evidence: an evidence-less FAIL is classified UNCERTAIN
+        # by D01 and would not be retried.
+        if "dead" in task:
+            return _report("FAIL", failure="AssertionError: dead")
+        if "flaky" in task and not flaky["failed"]:
+            flaky["failed"] = True
+            return _report("FAIL", failure="AssertionError: flaky")
+        return _report()
 
     ops = BlacksmithOps(db, runner=runner)
     try:
@@ -201,3 +212,72 @@ def test_metrics_json_is_accepted_by_the_slo_evaluator_unmetered(tmp_path) -> No
     assert slo.exit_code == 0, slo.output
     assert "halt=True" in slo.output
     assert "cost_not_metered" in slo.output
+
+
+# --------------------------------------------------------------------------- #
+# E01: separate real evidence from demos
+# --------------------------------------------------------------------------- #
+def test_empty_queue_is_no_evidence(tmp_path: Path) -> None:
+    from agency.forge.orchestration import BlacksmithOps
+
+    db = tmp_path / "empty.db"
+    BlacksmithOps(str(db)).close()  # real schema, zero jobs
+
+    metrics = compute_metrics(db)
+
+    assert metrics.total_jobs == 0
+    assert metrics.no_evidence is True
+    assert "no_evidence" in metrics.caveats
+    # numeric API stays compatible
+    assert isinstance(metrics.first_pass_rate, float) and metrics.first_pass_rate == 0.0
+    assert isinstance(metrics.rework_rate, float) and metrics.rework_rate == 0.0
+
+
+def test_seed_only_history_is_no_evidence(tmp_path: Path) -> None:
+    from agency.forge.orchestration import BlacksmithOps
+
+    db = tmp_path / "seed.db"
+    ops = BlacksmithOps(str(db))
+    try:
+        ops.submit("seed", "seed task", str(tmp_path), language="local-deterministic")
+    finally:
+        ops.close()
+
+    metrics = compute_metrics(db)
+
+    assert metrics.local_seed_jobs == 1
+    assert metrics.no_evidence is True
+    assert metrics.direct_jobs == 0 and metrics.queue_jobs == 0
+
+
+def test_mixed_rows_split_cohorts_and_surface_counts(tmp_path: Path) -> None:
+    from agency.forge.evidence import EvidenceStore
+    from agency.forge.orchestration import BlacksmithOps
+
+    db = tmp_path / "mix.db"
+    ops = BlacksmithOps(
+        str(db), runner=lambda *_a, **_k: _report(), evidence=EvidenceStore(":memory:")
+    )
+    try:
+        direct = ops.submit("direct", "direct task", str(tmp_path), scope="docs")
+        ops.dispatch_submitted(direct.job_id)
+        ops.submit("queued", "queued task", str(tmp_path), scope="docs")
+        ops.dispatch_next()
+        # A missing dependency blocks with no report at all.
+        ops.submit("dep", "task", str(tmp_path), scope="docs", depends_on=("no-such-job",))
+        blocked = ops.dispatch_next()
+        assert blocked is not None and blocked.state.value == "BLOCKED"
+    finally:
+        ops.close()
+
+    metrics = compute_metrics(db)
+
+    # Cohorts come from the event log only; a job carrying both dispatch
+    # events is declared unprovable rather than guessed into one side.
+    assert metrics.queue_jobs >= 1
+    assert metrics.direct_jobs + metrics.queue_jobs + metrics.cohort_unprovable >= 2
+    assert metrics.total_attempts >= 2
+    assert metrics.failed_jobs == 0
+    assert metrics.unknown_cost_jobs == metrics.total_jobs  # no trace in the fake report
+    assert metrics.missing_reports >= 1
+    assert metrics.no_evidence is False

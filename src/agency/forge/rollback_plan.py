@@ -174,6 +174,25 @@ def mark_rehearsed(plan: RollbackPlan, evidence_ref: str, *, at: str) -> Rollbac
     return plan.model_copy(update={"rehearsed_at": at, "verified": True})
 
 
+def observed_rehearsal_time(proof: object) -> str:
+    """Return the observed restoration time, or raise.
+
+    A plan alone (no executed proof), or a simulated rehearsal, never satisfies
+    the rehearsal requirement: only an observed run on an authorized target
+    with a recorded restoration may feed `mark_rehearsed`.
+    """
+    if proof is None:
+        raise ValueError("a plan alone is not a rehearsal; run it on a target first")
+    if bool(getattr(proof, "simulated", True)):
+        raise ValueError("a simulated rehearsal is not observed evidence")
+    if str(getattr(proof, "gate", "")) != "PASS":
+        raise ValueError(f"the rehearsal did not pass: gate={getattr(proof, 'gate', '')!r}")
+    restored = str(getattr(proof, "restored_at", "") or "").strip()
+    if not restored:
+        raise ValueError("the proof records no observed restoration")
+    return restored
+
+
 __all__ = [
     "RollbackPlan",
     "load_rollback_plan",

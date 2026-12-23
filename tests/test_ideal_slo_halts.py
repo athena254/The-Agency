@@ -267,3 +267,140 @@ def test_null_cost_without_a_cap_reports_no_cost() -> None:
 
     assert decision.halt is False
     assert decision.cost_reported is False
+
+
+# --------------------------------------------------------------------------- #
+# X19: progressive delivery under an environment-owned policy
+# --------------------------------------------------------------------------- #
+def _rollout_policy(**over):
+    from agency.forge.slo_halts import RolloutPolicy
+
+    base = {
+        "stages": ("1%", "10%", "50%", "100%"),
+        "sample_window_s": 60.0,
+        "min_sample": 10,
+        "error_limit": 0.01,
+        "latency_limit_ms": 500.0,
+        "stop_action": "rollback",
+        "risk_class": "low",
+    }
+    base.update(over)
+    return RolloutPolicy(**base)
+
+
+def _telemetry(**over):
+    from agency.forge.slo_halts import TelemetrySample
+
+    base = {"samples": 100, "errors": 0, "latency_p95_ms": 100.0, "captured_at": 1000.0}
+    base.update(over)
+    return TelemetrySample(**base)
+
+
+def test_rollout_policy_is_validated_before_the_trial() -> None:
+    from pydantic import ValidationError
+
+    from agency.forge.slo_halts import RolloutPolicy
+
+    with pytest.raises(ValidationError):
+        RolloutPolicy(
+            stages=("1%",),
+            sample_window_s=60.0,
+            min_sample=10,
+            error_limit=0.1,
+            latency_limit_ms=100.0,
+        )  # no stop_action: refused before any trial
+    with pytest.raises(ValidationError):
+        _rollout_policy(min_sample=0)
+    with pytest.raises(ValidationError):
+        _rollout_policy(error_limit=2.0)
+
+
+def test_telemetry_states_hold_stop_or_promote() -> None:
+    from agency.forge.slo_halts import evaluate_rollout
+
+    policy = _rollout_policy()
+    assert evaluate_rollout(policy, _telemetry(), now=1010.0).action == "PROMOTE"
+    insufficient = evaluate_rollout(policy, _telemetry(samples=5), now=1010.0)
+    assert insufficient.action == "HOLD"
+    stale = evaluate_rollout(policy, _telemetry(captured_at=800.0), now=1010.0)
+    assert stale.action == "HOLD"
+    assert "stale_telemetry" in stale.reasons
+    absent = evaluate_rollout(policy, None, now=1010.0)
+    assert absent.action == "HOLD"
+
+    errored = evaluate_rollout(policy, _telemetry(errors=10), now=1010.0)
+    assert errored.action == "STOP"
+    assert any("error_limit" in reason for reason in errored.reasons)
+    assert "recovery_plan_missing" in errored.reasons
+    slow = evaluate_rollout(policy, _telemetry(latency_p95_ms=900.0), now=1010.0)
+    assert slow.action == "STOP"
+
+
+def test_degraded_telemetry_invokes_the_approved_recovery_path() -> None:
+    from agency.forge.rollback_plan import RollbackPlan
+    from agency.forge.slo_halts import evaluate_rollout
+
+    rehearsed = RollbackPlan(
+        plan_id="rb-1",
+        target="staging",
+        owner="danny",
+        steps=("restore previous version",),
+        rehearsed_at="2026-01-01T00:00:00+00:00",
+        verified=True,
+    )
+    decision = evaluate_rollout(
+        _rollout_policy(), _telemetry(errors=10), now=1010.0, rollback_plan=rehearsed
+    )
+    assert decision.action == "STOP"
+    assert decision.recovery == "rehearsed_rollback_plan"
+
+    unrehearsed = RollbackPlan(plan_id="rb-2", target="staging", owner="danny", steps=("restore",))
+    held = evaluate_rollout(
+        _rollout_policy(), _telemetry(errors=10), now=1010.0, rollback_plan=unrehearsed
+    )
+    assert held.action == "STOP"
+    assert held.recovery == "rollback_required"
+    assert "recovery_plan_not_rehearsed" in held.reasons
+
+
+def test_risk_paths_map_to_exposure_paths() -> None:
+    from agency.forge.slo_halts import RISK_PATHS, evaluate_rollout
+
+    assert RISK_PATHS == {"low": "normal", "medium": "canary", "high": "slow_canary"}
+    for risk, expected in (("low", "normal"), ("medium", "canary"), ("high", "slow_canary")):
+        decision = evaluate_rollout(_rollout_policy(risk_class=risk), _telemetry(), now=1010.0)
+        assert decision.path == expected
+
+
+def test_production_is_never_switched_on() -> None:
+    from agency.forge.slo_halts import evaluate_rollout
+
+    blocked = evaluate_rollout(
+        _rollout_policy(risk_class="high"), _telemetry(), now=1010.0, environment="prod"
+    )
+    assert blocked.action == "HOLD"
+    assert any(reason.startswith("production_missing") for reason in blocked.reasons)
+
+    unproven = evaluate_rollout(
+        _rollout_policy(),
+        _telemetry(),
+        now=1010.0,
+        environment="prod",
+        authority_current=True,
+        staging_evidence=True,
+        recovery_rehearsed=True,
+    )
+    assert unproven.action == "LIVE_UNPROVEN"
+    assert unproven.reasons == ("no_authorized_live_runner",)
+
+    even_with_runner = evaluate_rollout(
+        _rollout_policy(),
+        _telemetry(),
+        now=1010.0,
+        environment="prod",
+        authority_current=True,
+        staging_evidence=True,
+        recovery_rehearsed=True,
+        live_runner=True,
+    )
+    assert even_with_runner.action == "LIVE_UNPROVEN"  # no production switch exists

@@ -213,3 +213,70 @@ def test_deployment_source_has_no_process_execution_or_ship_import() -> None:
         "import agency.forge.ship",
     ):
         assert forbidden not in source
+
+
+# X18: staging and recovery evidence
+def test_staging_rehearsal_separates_simulated_and_observed() -> None:
+    from agency.forge.deployment import rehearse_rollback
+    from tests.test_forge_deployment_proof import _plan, _Target
+
+    simulated = rehearse_rollback(
+        _plan(), _Target(), version_a="A", version_b="B", environment_id="staging-1"
+    )
+    observed = rehearse_rollback(
+        _plan(),
+        _Target(),
+        version_a="A",
+        version_b="B",
+        environment_id="staging-1",
+        authorized=True,
+    )
+
+    assert simulated.simulated is True
+    assert observed.simulated is False
+    # Same immutable artifact and environment, separate records.
+    assert simulated.artifact_sha == observed.artifact_sha
+    assert observed.environment_id == "staging-1"
+    assert observed.observed_version == "A"
+    assert observed.restored_at
+    assert simulated.gate == observed.gate == "PASS"
+
+
+def test_invalid_rollback_plan_and_failed_rollback_hold_promotion() -> None:
+    from agency.forge.deployment import rehearse_rollback
+    from agency.forge.rollback_plan import (
+        RollbackPlan,
+        observed_rehearsal_time,
+        validate_rollback_plan,
+    )
+    from tests.test_forge_deployment_proof import _plan, _Target
+
+    unrehearsed = RollbackPlan(
+        plan_id="rb-1", target="prod", owner="danny", steps=("restore previous version",)
+    )
+    ok, reasons = validate_rollback_plan(unrehearsed)
+    assert ok is False  # holds promotion
+    assert any("rehearsed_at" in reason for reason in reasons)
+
+    failed = rehearse_rollback(
+        _plan(), _Target(refuse_restore=True), version_a="A", version_b="B", authorized=True
+    )
+    assert failed.escalation_required is True
+    assert failed.restored_at == ""
+    with pytest.raises(ValueError):
+        observed_rehearsal_time(failed)
+
+
+def test_mark_rehearsed_cannot_come_from_a_plan_alone() -> None:
+    from agency.forge.deployment import rehearse_rollback
+    from agency.forge.rollback_plan import observed_rehearsal_time
+    from tests.test_forge_deployment_proof import _plan, _Target
+
+    simulated = rehearse_rollback(_plan(), _Target(), version_a="A", version_b="B")
+    observed = rehearse_rollback(_plan(), _Target(), version_a="A", version_b="B", authorized=True)
+
+    with pytest.raises(ValueError, match="plan alone"):
+        observed_rehearsal_time(None)
+    with pytest.raises(ValueError, match="simulated"):
+        observed_rehearsal_time(simulated)
+    assert observed_rehearsal_time(observed) == observed.restored_at

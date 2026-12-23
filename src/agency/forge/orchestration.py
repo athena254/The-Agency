@@ -989,6 +989,8 @@ class BlacksmithOps:
         scope: Literal["docs", "code"] | None = None,
         acceptance_ids: tuple[str, ...] | list[str] = (),
         contract_sha256: str = "",
+        feature: str = "",
+        spec_required: bool | None = None,
         apprentice_identity: str | None = None,
         apprentice_scaffold: bool = False,
         role: str = "striker",
@@ -1021,6 +1023,14 @@ class BlacksmithOps:
         # (no silent truncation), aligned with submit().
         normalized_contract = _strict_contract_sha256(contract_sha256)
         normalized_test_paths, normalized_ids = _strict_contract_fields(test_paths, acceptance_ids)
+        normalized_feature = str(feature or "").strip()[:64]
+        if spec_required is True and not normalized_feature:
+            # Missing identity can never bypass qualification: refusing beats
+            # silently skipping the spec gate.
+            raise ValueError(
+                "a spec-required submission needs a feature identity; "
+                "omitting it would silently skip the spec gate"
+            )
         with self._transaction():
             row = self._conn.execute(
                 "SELECT job_id, fingerprint FROM forge_request_keys WHERE request_key = ?",
@@ -1069,6 +1079,10 @@ class BlacksmithOps:
                 step_index=max(-1, int(step_index)),
                 container=bool(container),
                 tool_budget=max(1, min(200, int(tool_budget))),
+                feature=normalized_feature,
+                spec_required=(
+                    bool(spec_required) if spec_required is not None else bool(normalized_feature)
+                ),
                 state=JobState.QUEUED,
                 created_at=now,
                 updated_at=now,
@@ -1649,7 +1663,12 @@ class BlacksmithOps:
                 )
             if not bundle.complete:
                 detail = f"spec gate failed: {', '.join(bundle.reasons)}"[:MAX_DETAIL_CHARS]
-                return self._transition(job, JobState.BLOCKED, "spec_gate_blocked", detail)
+                return self._transition(
+                    job.model_copy(update={"failure_detail": detail}),
+                    JobState.BLOCKED,
+                    "spec_gate_blocked",
+                    detail,
+                )
             scenarios = holdout_scenarios(bundle, repo=Path(job.repo))
             holdout_report = run_holdout(Path(job.repo), scenarios)
             holdout_detail = f"gate {holdout_report.gate}; report {holdout_report.report_id}"

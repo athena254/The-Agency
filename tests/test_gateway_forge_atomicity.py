@@ -844,3 +844,53 @@ def test_late_verdict_after_lease_recovery_is_fenced(tmp_path: Path) -> None:
         assert done.state is JobState.AWAITING_HUMAN
     finally:
         ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# X12: feature-bound qualification cannot be bypassed by omission
+# --------------------------------------------------------------------------- #
+def test_managed_submission_without_feature_identity_is_refused(tmp_path: Path) -> None:
+    from agency.forge.evidence import EvidenceStore
+
+    ops = BlacksmithOps(
+        str(tmp_path / "queue.db"),
+        runner=lambda *_a, **_k: _pass_report(),
+        evidence=EvidenceStore(":memory:"),
+    )
+    try:
+        # A managed (spec-required) request with no feature identity is
+        # refused instead of silently skipping the spec gate.
+        with pytest.raises(ValueError, match="feature"):
+            ops.submit_once(
+                request_key="managed-1",
+                fingerprint="fp-managed",
+                title="managed",
+                task="do managed work",
+                repo=str(tmp_path),
+                spec_required=True,
+            )
+
+        job, replayed = ops.submit_once(
+            request_key="managed-2",
+            fingerprint="fp-managed",
+            title="managed",
+            task="do managed work",
+            repo=str(tmp_path),
+            feature="checkout",
+            spec_required=True,
+        )
+        assert replayed is False
+        assert job.feature == "checkout"
+        assert job.spec_required is True
+
+        # Identity is bound, but no spec files exist: dispatch blocks at the
+        # spec gate rather than running the worker unqualified.
+        blocked = ops.dispatch_next()
+        assert blocked is not None
+        assert blocked.job_id == job.job_id
+        assert blocked.state is JobState.BLOCKED
+        assert "spec" in (blocked.failure_detail or "").lower()
+        assert blocked.report_id == ""  # no report was produced
+        assert blocked.job_id != "managed-2"  # job id is its own identity
+    finally:
+        ops.close()

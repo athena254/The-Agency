@@ -212,12 +212,60 @@ def run_bounded_review_loop(
     return finish("FAIL", "round_cap")
 
 
+FIVE_POINT_SCORE = 5
+
+
+class FivePointVerdict(BaseModel):
+    """Strict five-point policy outcome; the score is never rounded up."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    passed: bool
+    score: int | None = None
+    actionable_findings: int = 0
+    reason: str = ""
+
+
+def five_point_verdict(report: ReviewLoopReport) -> FivePointVerdict:
+    """Require a real 5/5 and zero actionable findings.
+
+    A 4/5, any actionable finding, or a run that stopped at the round cap is a
+    FAIL, and the reported score is the actual one (never rounded up).
+    """
+    actionable = sum(len(round_.finding_ids) for round_ in report.rounds)
+    if report.gate != "PASS" or report.stopped_reason != "pass":
+        return FivePointVerdict(
+            passed=False,
+            score=report.score,
+            actionable_findings=actionable,
+            reason=f"loop_not_passed:{report.stopped_reason}",
+        )
+    if report.score != FIVE_POINT_SCORE:
+        return FivePointVerdict(
+            passed=False,
+            score=report.score,
+            actionable_findings=actionable,
+            reason=f"score_below_five:{report.score}",
+        )
+    if actionable:
+        return FivePointVerdict(
+            passed=False,
+            score=report.score,
+            actionable_findings=actionable,
+            reason=f"actionable_findings:{actionable}",
+        )
+    return FivePointVerdict(passed=True, score=FIVE_POINT_SCORE, reason="five_of_five")
+
+
 __all__ = [
     "CAVEATS",
+    "FIVE_POINT_SCORE",
     "MAX_REPAIR_ATTEMPTS",
     "AttemptStore",
+    "FivePointVerdict",
     "LoopRound",
     "RepairContext",
     "ReviewLoopReport",
+    "five_point_verdict",
     "run_bounded_review_loop",
 ]
