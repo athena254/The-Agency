@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal, TypeVar, cast
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -27,6 +28,7 @@ from agency.prototype import board
 from agency.prototype.workspaces_api import (
     SUBMIT_WORK,
     VIEW,
+    HumanPrincipal,
     WorkspaceStore,
     _check_origin,
     _read_body,
@@ -35,6 +37,8 @@ from agency.prototype.workspaces_api import (
 )
 
 router = APIRouter(prefix="/api/workspaces", tags=["human-work"])
+
+_ModelT = TypeVar("_ModelT", bound=BaseModel)
 
 _Id = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 _Message = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
@@ -187,7 +191,7 @@ async def get_workspace_work(request: Request, workspace_id: str, request_id: st
         require_thread_owner=True,
     )
     queue = getattr(request.app.state, "human_work_queue", None)
-    progress = queue.progress(binding) if hasattr(queue, "progress") else {}
+    progress = queue.progress(binding) if queue is not None and hasattr(queue, "progress") else {}
     return JSONResponse(content={**binding.public_view(), **progress})
 
 
@@ -198,7 +202,9 @@ __all__ = [
 ]
 
 
-def _access(request: Request, workspace_id: str, write: bool = False):
+def _access(
+    request: Request, workspace_id: str, write: bool = False
+) -> tuple[str, str, Callable[[str], None], HumanPrincipal]:
     principal = authenticate(request)
     if not getattr(request.app.state, "board_enabled", False):
         raise PilotError("disabled")
@@ -211,7 +217,7 @@ def _access(request: Request, workspace_id: str, write: bool = False):
         realm="human", workspace_id=workspace_id, human_id=principal.human_id
     ).partition
 
-    def check(thread: str):
+    def check(thread: str) -> None:
         require_human_scope(principal, workspace_id, action=action, thread_id=thread)
 
     return bindings.db_path, owner, check, principal
@@ -226,11 +232,14 @@ async def topics(
     q: str | None = None,
     limit: int = 25,
     cursor: str | None = None,
-):
+) -> dict[str, Any]:
     db, owner, check, principal = _access(request, workspace_id)
+    if state not in (None, "open", "resolved", "saved"):
+        raise PilotError("invalid_request")
+    topic_state = cast(Literal["open", "resolved", "saved"] | None, state)
     from agency.prototype.board_store import run_sqlite_transaction
 
-    def list_topics():
+    def list_topics() -> dict[str, Any]:
         # Lock order is store.lock -> SQLite everywhere else (workspace
         # persistence, delivery). Opening the write transaction first and only
         # calling check() (which wants store.lock) per row would invert it and
@@ -242,7 +251,7 @@ async def topics(
                 lambda c: board.list_topics_in_tx(
                     c,
                     owner=owner,
-                    state=state,
+                    state=topic_state,
                     work_id=work_id,
                     q=q,
                     limit=limit,
@@ -255,10 +264,12 @@ async def topics(
 
 
 @router.get("/{workspace_id}/board/topics/{topic_id}")
-async def detail(request: Request, workspace_id: str, topic_id: str, after: int = 0):
+async def detail(
+    request: Request, workspace_id: str, topic_id: str, after: int = 0
+) -> dict[str, Any]:
     db, owner, check, _ = _access(request, workspace_id)
 
-    def get_topic():
+    def get_topic() -> dict[str, Any]:
         data = board.board_get_topic_sync(db, owner=owner, topic_id=topic_id, after=after)
         check(data["topic"]["thread_id"])
         return data
@@ -266,7 +277,7 @@ async def detail(request: Request, workspace_id: str, topic_id: str, after: int 
     return await asyncio.to_thread(get_topic)
 
 
-def parse_board(model, body):
+def parse_board(model: type[_ModelT], body: dict[str, Any]) -> _ModelT:
     try:
         return model.model_validate(body)
     except ValidationError:
@@ -274,12 +285,12 @@ def parse_board(model, body):
 
 
 @router.post("/{workspace_id}/board/topics")
-async def create_topic(request: Request, workspace_id: str):
+async def create_topic(request: Request, workspace_id: str) -> dict[str, Any]:
     body = await _read_body(request)
     db, owner, check, principal = _access(request, workspace_id, True)
     cmd = parse_board(board.OpenTopic, body)
 
-    def create():
+    def create() -> dict[str, Any]:
         check(cmd.thread_id)
         return board.board_create_topic_sync(
             db, owner=owner, actor_kind="human", actor_id=principal.human_id, cmd=cmd
@@ -290,29 +301,37 @@ async def create_topic(request: Request, workspace_id: str):
 
 @router.post("/{workspace_id}/board/topics/{topic_id}/posts")
 @router.post("/{workspace_id}/board/topics/{topic_id}/changes")
-async def mutate(request: Request, workspace_id: str, topic_id: str):
+async def mutate(request: Request, workspace_id: str, topic_id: str) -> dict[str, Any]:
     body = await _read_body(request)
     db, owner, check, principal = _access(request, workspace_id, True)
     change = request.url.path.endswith("/changes")
     cmd = parse_board(board.Change if change else board.Reply, body)
 
-    def apply():
+    def apply() -> dict[str, Any]:
         check(board.board_get_topic_sync(db, owner=owner, topic_id=topic_id)["topic"]["thread_id"])
-        op = board.board_change_sync if change else board.board_reply_sync
-        return op(
+        if change:
+            return board.board_change_sync(
+                db,
+                owner=owner,
+                actor_kind="human",
+                actor_id=principal.human_id,
+                topic_id=topic_id,
+                cmd=cast(board.Change, cmd),
+            )
+        return board.board_reply_sync(
             db,
             owner=owner,
             actor_kind="human",
             actor_id=principal.human_id,
             topic_id=topic_id,
-            cmd=cmd,
+            cmd=cast(board.Reply, cmd),
         )
 
     return await asyncio.to_thread(apply)
 
 
 @router.get("/{workspace_id}/work")
-async def recent_work(request: Request, workspace_id: str):
+async def recent_work(request: Request, workspace_id: str) -> dict[str, Any]:
     from contextlib import closing
 
     from agency.prototype.board_store import connect_sqlite

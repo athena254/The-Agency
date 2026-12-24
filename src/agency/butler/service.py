@@ -85,6 +85,8 @@ if TYPE_CHECKING:
         NativeCodingOutcome,
         NativeCodingRequest,
     )
+    from agency.board_scope import WorkBinding
+    from agency.butler.board_context import BoardReader
     from agency.factory.prompts import PromptRegistry
     from agency.factory.service import AgentFactory
     from agency.gateway.bridge import ButlerGateway, ForgeDraft
@@ -354,6 +356,8 @@ class ButlerService:
         forge_job_gateway: ForgeGateway | None = None,
     ) -> None:
         self._config = config or ButlerConfig()
+        # Optional human-board surface; app wiring opts in explicitly.
+        self.board_enabled = False
         self._orchestrator = orchestrator or AgencyOrchestrator()
         self._router = router or MessageRouter()
         self._owns_audit = audit_log is None
@@ -1628,7 +1632,11 @@ class ButlerService:
         return await executor.execute(request, grant=grant, model=model, hooks=hooks)
 
     @staticmethod
-    async def handle_workspace_message(binding, reader, model):
+    async def handle_workspace_message(
+        binding: WorkBinding,
+        reader: BoardReader,
+        model: Callable[[str, str], Awaitable[str]],
+    ) -> str:
         """Only the scoped dispatcher supplies a metered model and verified reader."""
         from agency.work_coordinator import classify_request
 

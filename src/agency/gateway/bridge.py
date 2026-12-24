@@ -31,6 +31,8 @@ from agency.gateway.contract import (
 )
 
 if TYPE_CHECKING:
+    from agency.board_scope import WorkScope
+    from agency.butler.board_context import ChannelBoardTurn
     from agency.butler.service import ButlerService
     from agency.butler.threads import ThreadStore
 
@@ -187,12 +189,18 @@ class ButlerGateway:
         ensure_board_schema(self._store.db_path)
 
     def _board_turn(
-        self, binding, thread_id, destination_id, request_id, message, parent_request_id
-    ):
+        self,
+        binding: PrincipalBinding,
+        thread_id: str,
+        destination_id: str,
+        request_id: str,
+        message: str,
+        parent_request_id: str | None,
+    ) -> ChannelBoardTurn:
         from agency.board_scope import recheck_gateway_scope
         from agency.butler.board_context import BoardReader, ChannelBoardTurn
 
-        def current(rid):
+        def current(rid: str | None) -> WorkScope:
             return recheck_gateway_scope(
                 self,
                 binding,
@@ -213,10 +221,12 @@ class ButlerGateway:
             parent_request_id=parent_request_id,
         )
 
-        def verify(scope):
+        def verify(scope: WorkScope) -> None:
+            stored = self._board.get(scope.partition, request_id)
             if (
                 current(request_id).partition != scope.partition
-                or self._board.get(scope.partition, request_id).scope() != scope
+                or stored is None
+                or stored.scope() != scope
             ):
                 raise AuthorizationError("not_found")
             if parent_request_id:
@@ -435,7 +445,7 @@ class ButlerGateway:
         }
         # Exactly one route and one execute. Authorization already happened.
         try:
-            options = {}
+            options: dict[str, Any] = {}
             if audience == "private" and hasattr(self, "_board"):
                 options["board_turn"] = self._board_turn(
                     binding, thread_id, destination_id, request_id, message, parent_request_id

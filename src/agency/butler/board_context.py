@@ -3,12 +3,15 @@
 import asyncio
 import json
 import sqlite3
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agency.admission.models import PilotError
+from agency.board_scope import WorkScope
 from agency.prototype.board import Body, _post_dict, list_topics_in_tx, search_saved_in_tx
 from agency.prototype.board_store import connect_sqlite
 
@@ -32,8 +35,8 @@ def structured_post(text: str) -> Post | None:
         return None
 
 
-def render_evidence(records):
-    selected = []
+def render_evidence(records: Iterable[Mapping[str, Any]]) -> str:
+    selected: list[dict[str, Any]] = []
     for record in records:
         row = {**record, "body": record["body"][:500]}
         if len(json.dumps([*selected, row], ensure_ascii=False)) <= 2900:
@@ -47,11 +50,11 @@ def render_evidence(records):
 
 
 class BoardReader:
-    def __init__(self, db_path, authorize):
+    def __init__(self, db_path: str | Path, authorize: Callable[[WorkScope], object]) -> None:
         self.db_path = db_path
         self.authorize = authorize
 
-    def read(self, scope, purpose, question):
+    def read(self, scope: WorkScope, purpose: str, question: str) -> str:
         with closing(connect_sqlite(self.db_path, timeout=0.2)) as c:
             c.execute("BEGIN")
             topics = list_topics_in_tx(
@@ -59,7 +62,7 @@ class BoardReader:
             )["topics"]
             # Accepted answers of every visible topic: two topics that answer the
             # same work differently are a conflict, never a silent merge.
-            answered = {}
+            answered: dict[str, str] = {}
             for t in topics:
                 if t["answer"] is not None:
                     row = c.execute(
@@ -69,7 +72,7 @@ class BoardReader:
                     if row is not None:
                         answered[t["id"]] = str(row["body"])
             conflict = len(set(answered.values())) > 1
-            rows = []
+            rows: list[dict[str, Any]] = []
             for t in topics:
                 answer = t["answer"]
                 # Current Forge/task status (newer than the accepted answer)
@@ -124,7 +127,14 @@ class BoardReader:
                     )
             return render_evidence(rows)
 
-    async def context(self, scope, question, *, purpose, remaining=0.25):
+    async def context(
+        self,
+        scope: WorkScope,
+        question: str,
+        *,
+        purpose: str,
+        remaining: float = 0.25,
+    ) -> str:
         if not scope or not scope.work_id:
             return ""
         self.authorize(scope)
@@ -138,8 +148,8 @@ class BoardReader:
         return data
 
 
-async def owner_context(db, owner, thread):
-    def read():
+async def owner_context(db: str | Path, owner: str, thread: str) -> str:
+    def read() -> str:
         with closing(connect_sqlite(db, timeout=0.2)) as c:
             c.execute("BEGIN")
             if not c.execute(
@@ -149,7 +159,7 @@ async def owner_context(db, owner, thread):
             topics = list_topics_in_tx(
                 c, owner=owner, thread_id=thread, work_id=thread, mode="legacy_group", limit=3
             )["topics"]
-            rows = []
+            rows: list[dict[str, Any]] = []
             for t in topics:
                 rows.extend(
                     _post_dict(r)
@@ -169,9 +179,9 @@ async def owner_context(db, owner, thread):
 class ChannelBoardTurn:
     """Created after gateway admission and never deserialized from a message."""
 
-    def __init__(self, scope, reader):
+    def __init__(self, scope: WorkScope, reader: BoardReader) -> None:
         self.scope = scope
         self.reader = reader
 
-    async def context(self, message, remaining):
+    async def context(self, message: str, remaining: float) -> str:
         return await self.reader.context(self.scope, message, purpose="status", remaining=remaining)

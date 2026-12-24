@@ -707,7 +707,9 @@ async def cancel_run(request: Request, thread_id: str, run_id: str) -> JSONRespo
     return JSONResponse(status_code=200 if replayed else 202, content=_run_body(data))
 
 
-async def _board_boundary(request: Request):
+async def _board_boundary(
+    request: Request,
+) -> tuple[ConversationStore, OwnerPrincipal, dict[str, Any] | None]:
     pilot, principal, body = await _boundary(request, write=request.method == "POST")
     if not getattr(request.app.state, "board_enabled", False):
         raise PilotError("disabled")
@@ -722,7 +724,7 @@ async def board_list(
     q: str | None = None,
     limit: int = 25,
     cursor: str | None = None,
-):
+) -> dict[str, Any]:
     store, p, _ = await _board_boundary(request)
     return await store.board_list_topics(
         p, state=state, work_id=work_id, q=q, limit=limit, cursor=cursor
@@ -730,7 +732,7 @@ async def board_list(
 
 
 @router.get("/board/topics/{topic_id}")
-async def board_detail(request: Request, topic_id: str, after: int = 0):
+async def board_detail(request: Request, topic_id: str, after: int = 0) -> dict[str, Any]:
     store, p, _ = await _board_boundary(request)
     if getattr(request.app.state, "board_forge_enabled", False):
         from agency.forge.board_bridge import refresh
@@ -743,12 +745,14 @@ async def board_detail(request: Request, topic_id: str, after: int = 0):
 @router.post("/board/topics")
 @router.post("/board/topics/{topic_id}/posts")
 @router.post("/board/topics/{topic_id}/changes")
-async def board_write(request: Request, topic_id: str | None = None):
+async def board_write(request: Request, topic_id: str | None = None) -> dict[str, Any]:
     from agency.prototype import board
     from agency.prototype.work_api import parse_board
 
     store, p, body = await _board_boundary(request)
-    if "topic_id" not in request.path_params:
+    if body is None:
+        raise PilotError("invalid_request")
+    if topic_id is None:
         cmd = parse_board(board.OpenTopic, body)
         if cmd.work_id != cmd.thread_id:
             raise PilotError("not_found")

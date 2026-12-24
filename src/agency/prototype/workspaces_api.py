@@ -387,17 +387,18 @@ class WorkspaceStore:
         self._persist(write, conn)
 
     def _persist_human(self, account: HumanAccount) -> None:
-        self._persist(
-            lambda c: c.execute(
+        def write(c: sqlite3.Connection) -> None:
+            c.execute(
                 "INSERT OR REPLACE INTO workspace_humans"
                 " (human_id, display_name, salt, secret_hash) VALUES (?, ?, ?, ?)",
                 (account.human_id, account.display_name, account.salt, account.secret_hash),
             )
-        )
+
+        self._persist(write)
 
     def _persist_session(self, session: Session) -> None:
-        self._persist(
-            lambda c: c.execute(
+        def write(c: sqlite3.Connection) -> None:
+            c.execute(
                 "INSERT OR REPLACE INTO workspace_sessions"
                 " (token, public_id, human_id, created_at, expires_at, revoked)"
                 " VALUES (?, ?, ?, ?, ?, ?)",
@@ -410,7 +411,8 @@ class WorkspaceStore:
                     int(session.revoked),
                 ),
             )
-        )
+
+        self._persist(write)
 
     def _persist_workspace(self, workspace: Workspace) -> None:
         values = (

@@ -28,7 +28,7 @@ _BUSY_RETRY_DELAY = 0.05
 def _is_readonly_error(exc: sqlite3.Error) -> bool:
     """True only for SQLITE_READONLY, never for a real write failure."""
     code = getattr(exc, "sqlite_errorcode", None)
-    if code is not None:
+    if isinstance(code, int):
         return (code & 0xFF) == sqlite3.SQLITE_READONLY
     text = str(exc).lower()
     return "readonly" in text or "read-only" in text

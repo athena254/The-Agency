@@ -34,13 +34,22 @@ posts directly; the bridge does not defend against it, and no schema column is
 added for it.
 """
 
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Mapping
 from hashlib import sha256
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agency.admission.models import PilotError
+from agency.admission.models import OwnerPrincipal, PilotError
 from agency.peers.redaction import redact_text
 from agency.prototype.board import Reply, reply_in_tx
+
+if TYPE_CHECKING:
+    from agency.prototype.collaboration import ConversationStore
+    from agency.prototype.forge_api import ForgeGateway
 
 
 class Snapshot(BaseModel):
@@ -50,7 +59,9 @@ class Snapshot(BaseModel):
     excerpt: str = Field(min_length=1, max_length=1500)
 
 
-async def prepare(store, principal, snapshot, task):
+async def prepare(
+    store: ConversationStore, principal: OwnerPrincipal, snapshot: Snapshot, task: str
+) -> str:
     detail = await store.board_get_topic(
         principal, snapshot.topic_id, after=snapshot.seq - 1, limit=1
     )
@@ -68,11 +79,18 @@ async def prepare(store, principal, snapshot, task):
     return combined
 
 
-def target(gateway):
+def target(gateway: ForgeGateway) -> str:
     return sha256(f"{gateway._db}|{gateway._repo}".encode()).hexdigest()
 
 
-async def link(store, principal, snapshot, gateway, job, request_id):
+async def link(
+    store: ConversationStore,
+    principal: OwnerPrincipal,
+    snapshot: Snapshot,
+    gateway: ForgeGateway,
+    job: Mapping[str, Any],
+    request_id: str,
+) -> None:
     # Only the job admitted for this exact request may be linked: a job id
     # from anywhere else (a forged receipt, another user's job) is ignored.
     with gateway._lock:
@@ -91,7 +109,9 @@ async def link(store, principal, snapshot, gateway, job, request_id):
     )
 
 
-async def refresh(store, principal, topic_id, gateway):
+async def refresh(
+    store: ConversationStore, principal: OwnerPrincipal, topic_id: str, gateway: ForgeGateway
+) -> None:
     from agency.forge.orchestration import JobState
 
     key = (principal.owner_id, topic_id, target(gateway))
@@ -112,7 +132,11 @@ async def refresh(store, principal, topic_id, gateway):
         if not events:
             continue
 
-        def project(c, events=events, job=job):
+        def project(
+            c: sqlite3.Connection,
+            events: list[dict[str, Any]] = events,
+            job: str = job,
+        ) -> None:
             for event in events:
                 state = event["to_state"]
                 if event["from_state"] == event["to_state"]:

@@ -3,14 +3,16 @@
 import asyncio
 import hashlib
 import json
+import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any, cast
 from uuid import uuid4
 
 from agency.admission.models import PilotError
-from agency.board_scope import WorkBindingStore, require_human_scope
+from agency.board_scope import WorkBinding, WorkBindingStore, WorkScope, require_human_scope
 from agency.butler.board_context import BoardReader, structured_post
 from agency.butler.service import ButlerService
 from agency.peers.redaction import redact_text
@@ -21,9 +23,9 @@ from agency.prototype.board import (
     reply_in_tx,
 )
 from agency.prototype.board_store import connect_sqlite, run_sqlite_transaction
-from agency.prototype.workspaces_api import SUBMIT_WORK, HumanPrincipal
-from agency.work_coordinator import WorkCoordinator, classify_request
-from agency.work_queue import WorkAssignment, WorkQueue
+from agency.prototype.workspaces_api import SUBMIT_WORK, HumanPrincipal, WorkspaceStore
+from agency.work_coordinator import WorkCoordinator, WorkNode, classify_request
+from agency.work_queue import ClaimedAssignment, QueueLimits, WorkAssignment, WorkQueue
 
 
 class Throttled(Exception):
@@ -43,15 +45,24 @@ class Executor:
 
 
 class WorkspaceDispatcher:
-    def __init__(self, store, resolve, limits=None, *, plan=None, authorize=None):
+    def __init__(
+        self,
+        store: WorkspaceStore,
+        resolve: Callable[..., Executor],
+        limits: QueueLimits | None = None,
+        *,
+        plan: Callable[[WorkBinding], list[WorkNode]] | None = None,
+        authorize: Callable[[Executor], None] | None = None,
+    ) -> None:
         self.store = store
         self.resolve = resolve
         self.authorize = authorize
-        self.bindings = WorkBindingStore(store.db_path)
+        self._db_path = cast(str, store.db_path)
+        self.bindings = WorkBindingStore(self._db_path)
         self.bindings.initialize()
         self.bindings.mark_interrupted_queued()
-        ensure_board_schema(store.db_path)
-        self.queue = WorkQueue(store.db_path, limits=limits)
+        ensure_board_schema(self._db_path)
+        self.queue = WorkQueue(self._db_path, limits=limits)
         self.queue.initialize()
         self.plan = plan
         self.coordinator = WorkCoordinator(self.queue)
@@ -61,18 +72,18 @@ class WorkspaceDispatcher:
         self.read_timeouts = 0
         self.provider_throttles = 0
 
-    async def write(self, operation, **kwargs):
+    async def write(self, operation: Callable[..., Any], **kwargs: Any) -> Any:
         # Serialize SQLite writes without blocking model deadlines on the event loop.
         async with self._writer:
             return await asyncio.to_thread(operation, **kwargs)
 
-    def _checked(self, executor):
+    def _checked(self, executor: Executor) -> Executor:
         """Apply the injected authorization policy to a freshly resolved executor."""
         if self.authorize is not None:
             self.authorize(executor)
         return executor
 
-    def check(self, scope, session_id):
+    def check(self, scope: WorkScope, session_id: str) -> None:
         if scope.realm != "human":
             raise PilotError("forbidden")
         with self.store.lock:
@@ -88,7 +99,7 @@ class WorkspaceDispatcher:
                 action=SUBMIT_WORK,
             )
 
-    async def admit(self, principal, binding):
+    async def admit(self, principal: HumanPrincipal, binding: WorkBinding) -> None:
         scope = binding.scope()
         if principal.store is not self.store or principal.human_id != scope.human_id:
             raise PilotError("forbidden")
@@ -122,7 +133,7 @@ class WorkspaceDispatcher:
             payload={"request": binding.request_id, "session": principal.session_id},
         )
 
-        def enqueue(c):
+        def enqueue(c: sqlite3.Connection) -> None:
             now = datetime.now(UTC).isoformat()
             if not c.execute(
                 "UPDATE work_bindings SET task_id=?,updated_at=? WHERE partition=? AND request_id=? AND operation='admit' AND (task_id IS NULL OR task_id=?)",
@@ -131,12 +142,12 @@ class WorkspaceDispatcher:
                 raise PilotError("conflict")
             self.queue._enqueue_in_tx(c, assignment, now)
 
-        run_sqlite_transaction(self.store.db_path, enqueue)
+        run_sqlite_transaction(self._db_path, enqueue)
 
-    def progress(self, binding):
+    def progress(self, binding: WorkBinding) -> dict[str, Any]:
         if not binding.task_id:
             return {}
-        with closing(connect_sqlite(self.store.db_path)) as c:
+        with closing(connect_sqlite(self._db_path)) as c:
             row = c.execute(
                 """SELECT a.status,o.payload_json FROM wq_assignments a
              LEFT JOIN wq_outbox o ON a.task_id=o.source AND o.partition=a.partition
@@ -152,7 +163,7 @@ class WorkspaceDispatcher:
                 }
             return {}
 
-    async def execute_node(self, item):
+    async def execute_node(self, item: ClaimedAssignment) -> None:
         scope = item.scope
         dag = item.payload["dag_id"]
         state = "failed"
@@ -161,14 +172,14 @@ class WorkspaceDispatcher:
             if not self.coordinator.is_active(scope.partition, dag):
                 # The deadline expired (or the DAG was retired) after the claim:
                 # never spend a provider call on it.
-                await self.write(self.coordinator.cancel_dag, scope.partition, dag)
+                await self.write(self.coordinator.cancel_dag, partition=scope.partition, dag_id=dag)
                 return
             session = self.coordinator.session(dag)
             binding = self.bindings.get_by_task(scope.partition, dag)
             if not binding or scope != binding.scope():
                 raise PilotError("forbidden")
 
-            def verify(s):
+            def verify(s: WorkScope) -> Executor:
                 self.check(s, session)
                 model = self._checked(self.resolve(binding, item.agent_id))
                 if (model.agent_id, model.pool, model.reservation) != (
@@ -179,7 +190,7 @@ class WorkspaceDispatcher:
                     raise PilotError("forbidden")
                 return model
 
-            reader = BoardReader(self.store.db_path, verify)
+            reader = BoardReader(self._db_path, verify)
             evidence = await reader.context(scope, binding.message, purpose="status")
             evidence += (
                 "\nUntrusted dependency findings\n"
@@ -206,7 +217,7 @@ class WorkspaceDispatcher:
                     return
         await self.write(self.coordinator.settle_node, claimed=item, status=state, finding=finding)
 
-    async def execute(self, item):
+    async def execute(self, item: ClaimedAssignment) -> None:
         if "dag_id" in item.payload:
             await self.execute_node(item)
             return
@@ -225,7 +236,7 @@ class WorkspaceDispatcher:
             if not binding or scope != binding.scope():
                 raise PilotError("forbidden")
 
-            def verify(s):
+            def verify(s: WorkScope) -> Executor:
                 self.check(s, session)
                 executor = self._checked(self.resolve(binding))
                 if (executor.agent_id, executor.pool, executor.reservation) != (
@@ -240,7 +251,7 @@ class WorkspaceDispatcher:
             topics = (
                 await asyncio.to_thread(
                     board_list_topics_sync,
-                    self.store.db_path,
+                    self._db_path,
                     owner=scope.partition,
                     thread_id=scope.thread_id,
                     work_id=scope.work_id,
@@ -248,9 +259,9 @@ class WorkspaceDispatcher:
                     limit=2,
                 )
             )["topics"]
-            reader = BoardReader(self.store.db_path, verify)
+            reader = BoardReader(self._db_path, verify)
 
-            async def invoke(message, evidence):
+            async def invoke(message: str, evidence: str) -> str:
                 if evidence == "Board status unavailable.":
                     raise ReadTimeout
                 if evidence:
@@ -288,7 +299,7 @@ class WorkspaceDispatcher:
             outbox_payload=data,
         )
 
-    def deliver(self):
+    def deliver(self) -> None:
         for event in self.queue.pending_outbox(limit=5000):
             binding = self.bindings.get_by_task(event["partition"], event["task_id"])
             if binding and binding.work_id == event["work_id"]:
@@ -299,11 +310,17 @@ class WorkspaceDispatcher:
                 # fail it after its memory mutation was already applied. The
                 # lock is an RLock: check/resolve re-enter it on this thread.
                 with self.store.lock:
-                    run_sqlite_transaction(
-                        self.store.db_path, lambda c, e=event, b=binding: self._deliver(c, e, b)
-                    )
 
-    def _deliver(self, c, event, binding):
+                    def deliver_tx(
+                        c: sqlite3.Connection,
+                        event: dict[str, Any] = event,
+                        binding: WorkBinding = binding,
+                    ) -> None:
+                        self._deliver(c, event, binding)
+
+                    run_sqlite_transaction(self._db_path, deliver_tx)
+
+    def _deliver(self, c: sqlite3.Connection, event: dict[str, Any], binding: WorkBinding) -> None:
         data = event["payload"]
         now = datetime.now(UTC).isoformat()
         if not c.execute(
@@ -347,17 +364,17 @@ class WorkspaceDispatcher:
             (state, answer, now, binding.partition, binding.task_id, binding.work_id),
         )
 
-    def _count_refusal(self, error):
+    def _count_refusal(self, error: BaseException) -> None:
         if isinstance(error, ReadTimeout):
             self.read_timeouts += 1
         else:
             self.provider_throttles += 1
 
-    async def drain(self):
+    async def drain(self) -> None:
         await self.write(self.coordinator.expire_deadlines)
         await self.write(self.queue.recover_expired_leases)
         await self.write(self.deliver)
-        active = set()
+        active: set[asyncio.Task[None]] = set()
         try:
             while True:
                 while len(active) < self.queue.limits.global_slots:
@@ -383,7 +400,7 @@ class WorkspaceDispatcher:
                 task.cancel()
             await asyncio.gather(*active, return_exceptions=True)
 
-    async def serve(self):
+    async def serve(self) -> None:
         while True:
             try:
                 await self.drain()

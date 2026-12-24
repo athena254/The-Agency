@@ -458,7 +458,7 @@ class WorkCoordinator:
             )
         return True
 
-    def session(self, dag_id):
+    def session(self, dag_id: str) -> str:
         conn = connect_sqlite(self._db_path)
         try:
             row = conn.execute(
@@ -466,7 +466,7 @@ class WorkCoordinator:
             ).fetchone()
             if not row:
                 raise PilotError("forbidden")
-            return row[0]
+            return str(row[0])
         finally:
             conn.close()
 

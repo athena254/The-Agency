@@ -83,7 +83,7 @@ async def backfill_jina(*, batch_size: int = 16) -> int:
                 ORDER BY m.record_id LIMIT ?""",
                 (after, provider.model, batch_size),
             ) as cur:
-                rows = await cur.fetchall()
+                rows = list(await cur.fetchall())
             if not rows:
                 return updated
             vectors = await provider.passages([row["body_md"] for row in rows])
