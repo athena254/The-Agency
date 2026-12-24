@@ -203,20 +203,19 @@ def test_striker_fallback_bounded_to_two_empty_strikes(tmp_path, monkeypatch):
     ops = BlacksmithOps(tmp_path / "q.db", runner=always_fail, max_retries=2)
     try:
         ops.submit("add farewell", "add farewell", str(repo), role="apprentice", route="standard")
-        seen = []
-        strike_counts = []
-        for _ in range(3):
-            done = ops.dispatch_next()
-            assert done is not None
-            seen.append((done.state, len(calls)))
-            strike_counts.append(done.strike_count)
+        done = ops.dispatch_next()
+        assert done is not None and done.state is JobState.FAILED
+        assert len(calls) == 2
+        assert done.strike_count == 2
         # SG-3/SG-5: attempt 1 apprentice infra -> empty strike + ONE edit-now
-        # retry (2 total, structured strike_count). Attempts 2-3: budget spent.
-        assert seen[0][1] == 2
-        assert strike_counts[0] == 2
-        assert seen[1][1] == 2
-        assert seen[2][0] is JobState.BLOCKED
-        assert seen[2][1] == 2
+        # retry (2 total, structured strike_count). Once the strike budget is
+        # spent, failure classification treats the unknown "striker exploded"
+        # outcome as UNCERTAIN instead of claiming another attempt.
+        classified = ops.dispatch_next()
+        assert classified is not None and classified.state is JobState.UNCERTAIN
+        assert classified.strike_count == 2
+        assert len(calls) == 2
+        assert ops.dispatch_next() is None
     finally:
         ops.close()
 
@@ -342,12 +341,11 @@ def test_apprentice_exception_fallback_bounded_to_two_strikes(tmp_path, monkeypa
         assert first.strike_count == 2
         assert "apprentice_fallback" in first.failure_detail
         second = ops.dispatch_next()
-        assert second is not None and second.state is JobState.FAILED
+        assert second is not None and second.state is JobState.UNCERTAIN
         assert len(calls) == 2  # strike budget spent: no further fallback
         assert "apprentice lane exploded" in second.failure_detail
-        third = ops.dispatch_next()
-        assert third is not None and third.state is JobState.BLOCKED
-        assert len(calls) == 2
+        assert "classified=uncertain" in second.failure_detail
+        assert ops.dispatch_next() is None
     finally:
         ops.close()
 
