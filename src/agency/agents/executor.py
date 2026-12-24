@@ -442,15 +442,5 @@ class AgentExecutor:
             return prompt
         return prompt + "\n\n" + profile_prompt_block(profile)
 
-    @staticmethod
-    async def _echo_backend(prompt: str, context: dict[str, Any]) -> dict[str, Any]:
-        """Deprecated legacy echo backend.
-
-        Kept for backwards compatibility only. New code paths use
-        :class:`~agency.llm.adapter.LLMAdapter` (which itself falls back
-        to echo mode when no credentials are configured).
-        """
-        return {"echo": prompt, "task_id": context.get("task_id")}
-
 
 __all__ = ["AgentExecutor", "ExecutionContext", "ExecutionResult", "ExecutionStatus"]

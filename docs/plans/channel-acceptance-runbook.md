@@ -59,7 +59,7 @@ evidence record.
 
 Shared infrastructure in the same package (not adapters, no row): `__init__.py`,
 `bridge.py`, `channel_controls.py`, `channel_ingress.py`, `channel_jobs.py`,
-`channel_keys.py`, `contract.py`, `profiles.py`, `provider_http.py`,
+`channel_keys.py`, `contract.py`, `lease_recovery.py`, `profiles.py`, `provider_http.py`,
 `webhook.py`.
 
 ## Evidence record

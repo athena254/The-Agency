@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agency.forge.approval_grants import log_would_grant_shadow
 from agency.forge.gate_attestation import GateAttestation, attest_human_gates
+from agency.forge.gate_value import gate_value
 
 logger = structlog.get_logger(__name__)
 
@@ -62,24 +63,6 @@ class ShipReport(BaseModel):
         "Local ship via git merge --ff-only; human approval required by default; "
         "requires pipeline PASS and smoke PASS."
     )
-
-
-def _gate_value(obj: Any) -> str:
-    if obj is None:
-        return "FAIL"
-    if isinstance(obj, bool):
-        return "PASS" if obj else "FAIL"
-    if isinstance(obj, str):
-        return obj.upper()
-    gate = getattr(obj, "gate", None)
-    if gate is not None:
-        return str(gate).upper()
-    if isinstance(obj, dict):
-        if "gate" in obj:
-            return str(obj["gate"]).upper()
-        if "status" in obj:
-            return str(obj["status"]).upper()
-    return str(obj).upper()
 
 
 def _git(repo: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -179,8 +162,8 @@ def ship_branch(
     stdout_parts: list[str] = []
     stderr_parts: list[str] = []
 
-    pg = _gate_value(pipeline_gate)
-    sg = _gate_value(smoke_gate)
+    pg = gate_value(pipeline_gate)
+    sg = gate_value(smoke_gate)
     if pg != "PASS":
         blocked.append(f"pipeline_gate_not_pass:{pg}")
     if sg != "PASS":

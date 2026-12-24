@@ -27,6 +27,7 @@ INFRASTRUCTURE = frozenset(
         "channel_jobs",
         "channel_keys",
         "contract",
+        "lease_recovery",
         "profiles",
         "provider_http",
         "webhook",

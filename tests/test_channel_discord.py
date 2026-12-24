@@ -210,7 +210,10 @@ def env(tmp_path: Path) -> Iterator[_Env]:
             ]
         )
         discord = DiscordInteractions(store, secret=SECRET, installations=installations)
-        app = create_provider_app(discord=discord)
+        # Generous handling timeout: these tests pin usage errors, not the 2.5s
+        # production backstop; under host load the default preempted the handler
+        # and turned a private usage reply into a 504.
+        app = create_provider_app(discord=discord, handling_timeout_s=60.0)
         yield _Env(
             store=store,
             threads=threads,

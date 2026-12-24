@@ -24,6 +24,7 @@ FORGE_DELEGATED_COMMANDS = frozenset(
         "approvals",
         "approve",
         "audit-replay",
+        "build-tool",
         "calibrate-export",
         "calibrate-score",
         "code",
@@ -51,6 +52,7 @@ FORGE_DELEGATED_COMMANDS = frozenset(
         "schedule",
         "seed-metrics",
         "self-improve",
+        "shared-tools",
         "ship",
         "slo",
         "spec",
@@ -59,6 +61,7 @@ FORGE_DELEGATED_COMMANDS = frozenset(
         "tool",
         "tools",
         "trigger",
+        "tune-tool",
         "verify",
     }
 )

@@ -15,7 +15,9 @@ api = api_fixture
 
 
 async def wait_done(client, task_id):
-    async with asyncio.timeout(10):
+    # 60s, not 10: the assertion is about the final state, and a loaded host can
+    # starve one task past a tight wall-clock deadline (observed once at 10s).
+    async with asyncio.timeout(60):
         while True:
             response = await client.get(f"/api/pilot/tasks/{task_id}")
             assert response.status_code == 200, response.text

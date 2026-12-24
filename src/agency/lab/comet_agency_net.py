@@ -84,7 +84,7 @@ from agency.lab.comet_smoke import (
     validate_binary_arg,
     validate_whole_timeout,
     verify_config,
-    version_supported,
+    version_gate,
 )
 from agency.peer_envelope import decode_envelope
 from agency.peers.canonical import digest_json
@@ -697,23 +697,12 @@ class AgencyNetRunner:
     # --- phases -----------------------------------------------------------
     def phase_version(self) -> None:
         """Pinned-version gate; runs before any node state exists."""
-        result = run_command(
-            self.hooks,
-            [str(self.binary), "version"],
-            self.deadline,
-            30.0,
-        )
-        stdout = result.stdout.strip()
-        version = stdout.split()[0] if stdout else ""
-        matches = version_supported(result.stdout)
-        self.binary_info = {
-            "path": str(self.binary),
-            "version": version,
-            "expected_version": EXPECTED_VERSION,
-            "matches": matches,
-        }
+        info, matches = version_gate(self.hooks, self.binary, self.deadline, 30.0)
+        self.binary_info = info
         if not matches:
-            raise LabError(f"binary version {version!r} does not match pinned {EXPECTED_VERSION}")
+            raise LabError(
+                f"binary version {info['version']!r} does not match pinned {EXPECTED_VERSION}"
+            )
 
     def phase_testnet(self) -> None:
         """Generate 4 homes, read node IDs, rewrite and verify configs."""

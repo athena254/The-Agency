@@ -208,6 +208,23 @@ def version_supported(stdout: str, expected: str = EXPECTED_VERSION) -> bool:
     return stdout.strip() == expected
 
 
+def version_gate(
+    hooks: LabHooks, binary: Path, deadline: Deadline, cap_s: float
+) -> tuple[dict[str, Any], bool]:
+    """Pinned-version check shared by the smoke and net phases: info, matches."""
+    result = run_command(hooks, [str(binary), "version"], deadline, cap_s)
+    stdout = result.stdout.strip()
+    version = stdout.split()[0] if stdout else ""
+    matches = version_supported(result.stdout)
+    info = {
+        "path": str(binary),
+        "version": version,
+        "expected_version": EXPECTED_VERSION,
+        "matches": matches,
+    }
+    return info, matches
+
+
 def read_kvstore_value(value_b64: str) -> str:
     """Decode an ABCI query ``response.value`` (base64) as text."""
     return base64.b64decode(value_b64).decode("utf-8")
@@ -927,23 +944,14 @@ class LabRunner:
     # --- phases ----------------------------------------------------------
     def phase_version(self) -> None:
         """Pinned-version gate; runs before any node state exists."""
-        result = run_command(
-            self.hooks,
-            [str(self.inputs.binary), "version"],
-            self.deadline,
-            VERSION_TIMEOUT_S,
+        info, matches = version_gate(
+            self.hooks, self.inputs.binary, self.deadline, VERSION_TIMEOUT_S
         )
-        stdout = result.stdout.strip()
-        version = stdout.split()[0] if stdout else ""
-        matches = version_supported(result.stdout)
-        self.binary_info = {
-            "path": str(self.inputs.binary),
-            "version": version,
-            "expected_version": EXPECTED_VERSION,
-            "matches": matches,
-        }
+        self.binary_info = info
         if not matches:
-            raise LabError(f"binary version {version!r} does not match pinned {EXPECTED_VERSION}")
+            raise LabError(
+                f"binary version {info['version']!r} does not match pinned {EXPECTED_VERSION}"
+            )
 
     def phase_testnet(self) -> None:
         """Generate 4 homes, read public node IDs, rewrite and verify configs."""

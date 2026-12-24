@@ -56,6 +56,7 @@ from agency.autonomy.loop_workers import (
     PiWorker,
     striker_label,
 )
+from agency.core.daemon import stop_daemon
 from agency.core.loopback import LOOPBACK_BIND_ERROR, require_loopback_bind_host
 from agency.forge.external_agent import run_external_agent
 from agency.forge.tool_catalog import get_tool, is_available, list_tools
@@ -260,39 +261,10 @@ def start(
 @app.command("stop")
 def stop() -> None:
     """Stop a daemonised Agency server started with ``agency start --daemon``."""
-    if not PID_FILE.exists():
-        _fail(f"no pid file at {PID_FILE}; is the server running?")
     try:
-        pid = int(PID_FILE.read_text(encoding="utf-8").strip())
-    except ValueError:
-        _fail(f"corrupt pid file at {PID_FILE}")
-        return
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        console.print(f"[yellow]No process {pid}; removing stale pid file.[/yellow]")
-        PID_FILE.unlink(missing_ok=True)
-        return
-    except OSError as exc:
-        if getattr(exc, "winerror", None) == 87:
-            console.print(f"[yellow]No process {pid}; removing stale pid file.[/yellow]")
-            PID_FILE.unlink(missing_ok=True)
-            return
-        _fail(f"could not signal pid {pid}: {exc}")
-        return
-    # Wait briefly for shutdown.
-    for _ in range(50):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            break
-        except OSError as exc:
-            if getattr(exc, "winerror", None) == 87:
-                break
-            raise
-        time.sleep(0.1)
-    PID_FILE.unlink(missing_ok=True)
-    console.print(f"[green]Stopped Agency server[/green] (pid {pid})")
+        stop_daemon(PID_FILE, "Agency server", console)
+    except RuntimeError as exc:
+        _fail(str(exc))
 
 
 @app.command("status")

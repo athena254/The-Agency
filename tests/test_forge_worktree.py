@@ -41,9 +41,7 @@ def _repo(path: Path) -> Path:
 
 def test_underscore_branch_is_accepted(tmp_path: Path) -> None:
     repo = _repo(tmp_path / "repo")
-    info = create_worktree(
-        repo, "ide/ide_abc123", base_ref="HEAD", worktree_root=tmp_path / "wts"
-    )
+    info = create_worktree(repo, "ide/ide_abc123", base_ref="HEAD", worktree_root=tmp_path / "wts")
     assert Path(info.worktree_path).is_dir()
 
 

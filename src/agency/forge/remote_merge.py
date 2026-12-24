@@ -30,6 +30,8 @@ from uuid import uuid4
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
+from agency.forge.gate_value import gate_value
+
 logger = structlog.get_logger(__name__)
 
 CAVEATS: tuple[str, ...] = (
@@ -39,23 +41,6 @@ CAVEATS: tuple[str, ...] = (
 )
 _DENIED_APPROVERS = frozenset({"agent", "forge", "auto", "system", "cli", "bot", "none"})
 _MAX_OUTPUT_CHARS = 2_000
-
-
-def _gate_value(obj: Any) -> str:
-    if obj is None:
-        return "FAIL"
-    if isinstance(obj, bool):
-        return "PASS" if obj else "FAIL"
-    if isinstance(obj, str):
-        return obj.upper()
-    if isinstance(obj, dict):
-        for key in ("gate", "status"):
-            if key in obj:
-                return str(obj[key]).upper()
-    gate = getattr(obj, "gate", None)
-    if gate is not None:
-        return str(gate).upper()
-    return str(obj).upper()
 
 
 def _git(repo: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -155,10 +140,10 @@ def plan_remote_merge(
     target_branch = str(target_branch).strip()
     gates = gates or {}
     gate_values = {
-        "pipeline": _gate_value(gates.get("pipeline", pipeline_gate)),
-        "security": _gate_value(gates.get("security", security_gate)),
-        "tests": _gate_value(gates.get("tests", test_gate)),
-        "review": _gate_value(gates.get("review", review_gate)),
+        "pipeline": gate_value(gates.get("pipeline", pipeline_gate)),
+        "security": gate_value(gates.get("security", security_gate)),
+        "tests": gate_value(gates.get("tests", test_gate)),
+        "review": gate_value(gates.get("review", review_gate)),
     }
     approval = str(approved_by or "").strip()
     allowed = _allow_list(allow_remotes)
