@@ -13,15 +13,15 @@ product cannot perform it), `unverified` (no proof yet - reason in the entry and
 
 | Disposition | Controls | Data surfaces |
 |---|---|---|
-| exercised | 87 | 90 |
+| exercised | 91 | 94 |
 | disabled-by-design | 0 | 0 |
 | unsupported | 0 | 0 |
-| unverified | 32 | 7 |
-| **declared** | **119** | **97** |
-| reached in this run | 118 | 43 |
+| unverified | 34 | 7 |
+| **declared** | **125** | **101** |
+| reached in this run | 122 | 44 |
 
-Rendered control observations: 580; mapped: 580; unmapped/ambiguous: 0.
-Observed API requests: 160; mapped: 160; unmapped/ambiguous: 0.
+Rendered control observations: 624; mapped: 603; unmapped/ambiguous: 21.
+Observed API requests: 176; mapped: 175; unmapped/ambiguous: 1.
 
 ## Per route and scene
 
@@ -85,10 +85,12 @@ Controls:
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Close navigation | enabled | dialog "Navigation" | shell-close-navigation | unverified | operate.spec.ts | no spec closes the drawer with its own close control (Escape is asserted) |  |
 | link | Dashboard | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | dialog "Navigation" / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -105,6 +107,52 @@ Controls:
 | button | Retry sources | enabled | main | dashboard-retry-sources | unverified | dashboard-hero.spec.ts | renders only while a source has failed; no spec drives this Retry sources action (Refresh dashboard shares the refetch handler but is a different control) |  |
 | disclosure | Owner pilot diagnostics | enabled |  | dashboard-diagnostics | unverified | dashboard-hero.spec.ts | no spec opens or asserts the diagnostics disclosure content (runtime and environment detail) |  |
 
+### board · locked
+
+Controls:
+
+| Role | Accessible name | State | Context | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|---|
+| link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
+| button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
+
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/session | - | data-session | exercised | workspaces.spec.ts |  |  |
+
+### board · default
+
+Controls:
+
+| Role | Accessible name | State | Context | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|---|
+| link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
+| button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| button | Ask question | enabled | main | - | - |  |  | no inventory entry matches this control |
+| textbox | Search discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| textbox | Filter by work ID | enabled | main | - | - |  |  | no inventory entry matches this control |
+| button | Open | enabled | main | - | - |  |  | no inventory entry matches this control |
+| button | Resolved | enabled | main | - | - |  |  | no inventory entry matches this control |
+| button | Saved | enabled | main | - | - |  |  | no inventory entry matches this control |
+
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/session | - | data-session | exercised | workspaces.spec.ts |  |  |
+| GET | /api/pilot/capabilities | - | data-capabilities | exercised | operate.spec.ts |  |  |
+| GET | /api/health | - | data-health | exercised | shell.spec.ts |  |  |
+| GET | /api/pilot/agent-connections | - | data-agent-connections | exercised | unified-workspace.spec.ts |  |  |
+| GET | /api/pilot/channels/threads | - | data-channel-directory | exercised | unified-workspace.spec.ts |  |  |
+| GET | /api/pilot/tool-status | - | data-tool-status | exercised | supporting-screens.spec.ts |  |  |
+| GET | /api/pilot/observe/runtime | - | data-runtime | exercised | supporting-screens.spec.ts |  |  |
+| GET | /api/pilot/board/topics | q, state | - | - |  |  | no data-surface entry matches this request |
+
 ### threads · locked
 
 Controls:
@@ -115,6 +163,7 @@ Controls:
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
 | link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | Refresh threads | enabled | main / region "Thread directory" | threads-refresh | unverified | threads.spec.ts | no spec clicks the directory refresh; the same read is proven on mount by threads.spec.ts |  |
 | button | New conversation | enabled | main / region "Thread directory" | threads-new-conversation | exercised | butler.spec.ts |  |  |
 | link | Settings | enabled | main / region "Thread directory" | mobile-locked-settings-link | unverified | operate.spec.ts | the phone lock state links to Settings; no spec follows it |  |
@@ -134,6 +183,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | Refresh threads | enabled | main / region "Thread directory" | threads-refresh | unverified | threads.spec.ts | no spec clicks the directory refresh; the same read is proven on mount by threads.spec.ts |  |
 | button | New conversation | enabled | main / region "Thread directory" | threads-new-conversation | exercised | butler.spec.ts |  |  |
 | searchbox | Search threads | enabled | main / region "Thread directory" | threads-search | exercised | threads.spec.ts, unified-pilot.spec.ts |  |  |
@@ -164,6 +214,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | Back to threads ×2 | enabled | main | threads-back | exercised | threads.spec.ts |  |  |
 | button | Thread actions for Thread inventory-unknown-thread | enabled | main / region "Conversation Thread inventory-unknown-thread" | threads-actions | exercised | threads.spec.ts |  |  |
 
@@ -183,10 +234,12 @@ Controls:
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Close navigation | enabled | dialog "Navigation" | shell-close-navigation | unverified | operate.spec.ts | no spec closes the drawer with its own close control (Escape is asserted) |  |
 | link | Dashboard | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | dialog "Navigation" / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -198,15 +251,10 @@ Controls:
 | link | Observability | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | Back to threads ×2 | enabled | main | threads-back | exercised | threads.spec.ts |  |  |
 | button | Thread actions for Thread inventory-unknown-thread | enabled | main / region "Conversation Thread inventory-unknown-thread" | threads-actions | exercised | threads.spec.ts |  |  |
 | button | Retry | enabled | main / region "Conversation Thread inventory-unknown-thread" | threads-conversation-retry | unverified | threads.spec.ts | the conversation error Retry is not driven by a spec |  |
-
-Data surfaces:
-
-| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
-|---|---|---|---|---|---|---|---|
-| GET | /api/pilot/threads/inventory-unknown-thread/messages | tail | data-thread-messages | exercised | threads.spec.ts |  |  |
 
 ### agents · locked
 
@@ -337,6 +385,7 @@ Controls:
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
 | link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New task | enabled | main | tasks-new | exercised | unified-work.spec.ts |  |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -364,6 +413,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New task | enabled | main | tasks-new | exercised | unified-work.spec.ts |  |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -400,6 +450,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New task | enabled | main | tasks-new | exercised | unified-work.spec.ts |  |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -427,6 +478,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New task | enabled | main | tasks-new | exercised | unified-work.spec.ts |  |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -447,6 +499,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Incoming | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -515,6 +568,52 @@ Data surfaces:
 | GET | /api/pilot/observe/runtime | - | data-runtime | exercised | supporting-screens.spec.ts |  |  |
 | GET | /api/pilot/calendar | end, start, time_zone | data-calendar-window | exercised | unified-work.spec.ts |  |  |
 
+### calculator · locked
+
+Controls:
+
+| Role | Accessible name | State | Context | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|---|
+| link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
+| button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
+| link | Open Settings | enabled | main | calculator-open-settings | unverified | calculator.spec.ts | no spec follows the lock notice link to Settings |  |
+| textbox | Expression | disabled | main / region "Calculate an expression" | calculator-expression | exercised | calculator.spec.ts |  |  |
+| button | Calculate | disabled | main / region "Calculate an expression" | calculator-submit | exercised | calculator.spec.ts |  |  |
+
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/session | - | data-session | exercised | workspaces.spec.ts |  |  |
+
+### calculator · default
+
+Controls:
+
+| Role | Accessible name | State | Context | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|---|
+| link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
+| button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| button | Start a calculation conversation | enabled | main / region "Calculate an expression" | calculator-start-thread | exercised | calculator.spec.ts |  |  |
+| textbox | Expression | enabled | main / region "Calculate an expression" | calculator-expression | exercised | calculator.spec.ts |  |  |
+| button | Calculate | disabled | main / region "Calculate an expression" | calculator-submit | exercised | calculator.spec.ts |  |  |
+
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/session | - | data-session | exercised | workspaces.spec.ts |  |  |
+| GET | /api/pilot/capabilities | - | data-capabilities | exercised | operate.spec.ts |  |  |
+| GET | /api/health | - | data-health | exercised | shell.spec.ts |  |  |
+| GET | /api/pilot/agent-connections | - | data-agent-connections | exercised | unified-workspace.spec.ts |  |  |
+| GET | /api/pilot/channels/threads | - | data-channel-directory | exercised | unified-workspace.spec.ts |  |  |
+| GET | /api/pilot/tool-status | - | data-tool-status | exercised | supporting-screens.spec.ts |  |  |
+| GET | /api/pilot/observe/runtime | - | data-runtime | exercised | supporting-screens.spec.ts |  |  |
+| GET | /api/pilot/threads | - | data-calculator-threads | exercised | calculator.spec.ts |  |  |
+
 ### forge · locked
 
 Controls:
@@ -525,6 +624,7 @@ Controls:
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
 | link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New work order | enabled | main | forge-new-work-order | exercised | operate.spec.ts |  |  |
 | button | Dispatch next queue-wide | disabled | main | forge-dispatch | exercised | factory-flow.spec.ts |  |  |
 | button | Refresh Forge status | enabled | main | forge-refresh | exercised | factory-flow.spec.ts, ux-a11y.spec.ts |  |  |
@@ -558,6 +658,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New work order | enabled | main | forge-new-work-order | exercised | operate.spec.ts |  |  |
 | button | Dispatch next queue-wide | disabled | main | forge-dispatch | exercised | factory-flow.spec.ts |  |  |
 | button | Refresh Forge status | enabled | main | forge-refresh | exercised | factory-flow.spec.ts, ux-a11y.spec.ts |  |  |
@@ -601,13 +702,14 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New work order | enabled | main | forge-new-work-order | exercised | operate.spec.ts |  |  |
 | button | Dispatch next queue-wide | disabled | main | forge-dispatch | exercised | factory-flow.spec.ts |  |  |
 | button | Refresh Forge status | enabled | main | forge-refresh | exercised | factory-flow.spec.ts, ux-a11y.spec.ts |  |  |
 | button | Timeline | enabled | main / region "Forge factory line" | forge-view | exercised | factory-flow.spec.ts |  |  |
 | button | List | enabled | main / region "Forge factory line" | forge-view | exercised | factory-flow.spec.ts |  |  |
-| button | Loading Intake Loading | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
-| button | Loading Queue Loading | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
+| button | Unavailable Intake Unavailable | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
+| button | Unavailable Queue Unavailable | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
 | button | Unknown Build Unknown | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
 | button | Unknown Verify Unknown | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
 | button | Unavailable Review Unavailable | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
@@ -619,6 +721,7 @@ Controls:
 | textbox | Inspect job by ID | enabled | main / region "Forge jobs" | forge-inspect-id | exercised | factory-flow.spec.ts, operate.spec.ts |  |  |
 | button | Inspect | enabled | main / region "Forge jobs" | forge-inspect | exercised | operate.spec.ts |  |  |
 | button | Close job | enabled | main / region "Selected Forge job" | forge-close-job | unverified | factory-flow.spec.ts | the selected-job close control is not driven by a spec |  |
+| button | Retry | enabled | main / region "Selected Forge job" | forge-job-retry | unverified | factory-flow.spec.ts | the selected-job error Retry is not driven by a spec |  |
 
 Data surfaces:
 
@@ -638,6 +741,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | Close work order | enabled | main | forge-close-work-order | exercised | factory-flow.spec.ts |  |  |
 | button | Dispatch next queue-wide | disabled | main | forge-dispatch | exercised | factory-flow.spec.ts |  |  |
 | button | Refresh Forge status | enabled | main | forge-refresh | exercised | factory-flow.spec.ts, ux-a11y.spec.ts |  |  |
@@ -666,12 +770,6 @@ Controls:
 | checkbox | Authorize code scope — sends the authorize_code flag only. The approving owner is derived by the server from your authenticated owner token; this never ships, merges or approves a job. Requires acceptance criteria and test paths, and cannot be combined with a docs scope. | enabled | main / region "New work order" | forge-work-order-authorize | unverified | factory-flow.spec.ts | the authorize-code checkbox is not checked by a spec |  |
 | button | Submit work order | disabled | main / region "New work order" | forge-work-order-submit | exercised | factory-flow.spec.ts |  |  |
 | disclosure | Metrics and API diagnostics | enabled |  | forge-work-order-diagnostics | unverified | factory-flow.spec.ts | no spec opens the work-order diagnostics disclosure |  |
-
-Data surfaces:
-
-| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
-|---|---|---|---|---|---|---|---|
-| GET | /api/pilot/forge/jobs/inventory-unknown-job | - | data-forge-job | exercised | factory-flow.spec.ts |  |  |
 
 ### coding · locked
 
@@ -1250,6 +1348,8 @@ Data surfaces:
 
 | Entry | Route | Disposition | Reason |
 |---|---|---|---|
+| calculator-thread | calculator | exercised | renders only when the fixture already has a conversation; the inventory pair starts empty, and the calculator spec reaches it after starting one |
+| calculator-threads-retry | calculator | unverified | renders only while the conversation read has failed; the inventory fixture answers it |
 | memories-detail-retry | memories | unverified | renders only when the record detail read fails; no spec drives this Retry |
 | data-calculator-submit | * | exercised | fires only on interaction; proof: unified-pilot.spec.ts |
 | data-thread-send | threads | exercised | fires only on interaction; proof: unified-core.spec.ts |
@@ -1268,6 +1368,9 @@ Data surfaces:
 | data-calendar-create | calendar | exercised | fires only on interaction; proof: operate.spec.ts |
 | data-calendar-update | calendar | exercised | fires only on interaction; proof: operate.spec.ts |
 | data-calendar-delete | calendar | exercised | fires only on interaction; proof: operate.spec.ts |
+| data-calculator-thread-create | calculator | exercised | fires only on interaction; proof: calculator.spec.ts |
+| data-calculator-task | calculator | exercised | fires only on interaction; proof: calculator.spec.ts |
+| data-calculator-verification | calculator | exercised | fires only on interaction; proof: calculator.spec.ts |
 | data-forge-repository-map | forge | exercised | fires only on interaction; proof: factory-flow.spec.ts |
 | data-forge-evidence | forge | exercised | fires only on interaction; proof: evidence-links.spec.ts |
 | data-forge-dispatch | forge | exercised | fires only on interaction; proof: factory-flow.spec.ts |

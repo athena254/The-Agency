@@ -131,10 +131,10 @@ test('agents directory pages the loaded set and keeps its row target readable', 
   const rows = table.locator('tbody tr')
   await expect(rows).toHaveCount(Math.min(25, loaded))
   if (loaded > 25) {
-    const first = await rows.first().innerText()
+    const first = await rows.first().locator('td').last().innerText()
     await page.getByTestId('agents-load-more').click()
     await expect(rows).toHaveCount(Math.min(50, loaded))
-    expect(await rows.first().innerText()).toBe(first)
+    expect(await rows.first().locator('td').last().innerText()).toBe(first)
   }
 
   await page.getByLabel('Search agents').fill('zzz-no-such-agent')

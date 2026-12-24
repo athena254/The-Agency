@@ -13,15 +13,15 @@ product cannot perform it), `unverified` (no proof yet - reason in the entry and
 
 | Disposition | Controls | Data surfaces |
 |---|---|---|
-| exercised | 87 | 90 |
+| exercised | 91 | 94 |
 | disabled-by-design | 0 | 0 |
 | unsupported | 0 | 0 |
-| unverified | 32 | 7 |
-| **declared** | **119** | **97** |
-| reached in this run | 113 | 44 |
+| unverified | 34 | 7 |
+| **declared** | **125** | **101** |
+| reached in this run | 118 | 45 |
 
-Rendered control observations: 997; mapped: 997; unmapped/ambiguous: 0.
-Observed API requests: 159; mapped: 159; unmapped/ambiguous: 0.
+Rendered control observations: 1152; mapped: 1089; unmapped/ambiguous: 63.
+Observed API requests: 177; mapped: 176; unmapped/ambiguous: 1.
 
 ## Per route and scene
 
@@ -34,6 +34,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -60,10 +61,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -96,6 +99,76 @@ Data surfaces:
 | GET | /api/pilot/planning-items | limit | data-dashboard-planning | exercised | dashboard-hero.spec.ts |  |  |
 | GET | /api/pilot/forge/status | - | data-dashboard-forge | exercised | dashboard-hero.spec.ts |  |  |
 
+### board · locked
+
+Controls:
+
+| Role | Accessible name | State | Context | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|---|
+| link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
+| button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
+
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/session | - | data-session | exercised | workspaces.spec.ts |  |  |
+
+### board · default
+
+Controls:
+
+| Role | Accessible name | State | Context | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|---|
+| link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
+| button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Skills | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Inventories | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Memories | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Evidence | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| button | Ask question | enabled | main | - | - |  |  | no inventory entry matches this control |
+| textbox | Search discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| textbox | Filter by work ID | enabled | main | - | - |  |  | no inventory entry matches this control |
+| button | Open | enabled | main | - | - |  |  | no inventory entry matches this control |
+| button | Resolved | enabled | main | - | - |  |  | no inventory entry matches this control |
+| button | Saved | enabled | main | - | - |  |  | no inventory entry matches this control |
+
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/session | - | data-session | exercised | workspaces.spec.ts |  |  |
+| GET | /api/pilot/capabilities | - | data-capabilities | exercised | operate.spec.ts |  |  |
+| GET | /api/health | - | data-health | exercised | shell.spec.ts |  |  |
+| GET | /api/pilot/agent-connections | - | data-agent-connections | exercised | unified-workspace.spec.ts |  |  |
+| GET | /api/pilot/channels/threads | - | data-channel-directory | exercised | unified-workspace.spec.ts |  |  |
+| GET | /api/pilot/tool-status | - | data-tool-status | exercised | supporting-screens.spec.ts |  |  |
+| GET | /api/pilot/observe/runtime | - | data-runtime | exercised | supporting-screens.spec.ts |  |  |
+| GET | /api/pilot/board/topics | q, state | - | - |  |  | no data-surface entry matches this request |
+
 ### threads · locked
 
 Controls:
@@ -105,6 +178,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -113,6 +187,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings ×2 | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | Refresh threads | enabled | main / region "Thread directory" | threads-refresh | unverified | threads.spec.ts | no spec clicks the directory refresh; the same read is proven on mount by threads.spec.ts |  |
 | button | New conversation | enabled | main / region "Thread directory" | threads-new-conversation | exercised | butler.spec.ts |  |  |
 
@@ -131,10 +206,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -145,6 +222,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | Refresh threads | enabled | main / region "Thread directory" | threads-refresh | unverified | threads.spec.ts | no spec clicks the directory refresh; the same read is proven on mount by threads.spec.ts |  |
 | button | New conversation | enabled | main / region "Thread directory" | threads-new-conversation | exercised | butler.spec.ts |  |  |
 | searchbox | Search threads | enabled | main / region "Thread directory" | threads-search | exercised | threads.spec.ts, unified-pilot.spec.ts |  |  |
@@ -175,10 +253,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -189,6 +269,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | Refresh threads | enabled | main / region "Thread directory" | threads-refresh | unverified | threads.spec.ts | no spec clicks the directory refresh; the same read is proven on mount by threads.spec.ts |  |
 | button | New conversation | enabled | main / region "Thread directory" | threads-new-conversation | exercised | butler.spec.ts |  |  |
 | searchbox | Search threads | enabled | main / region "Thread directory" | threads-search | exercised | threads.spec.ts, unified-pilot.spec.ts |  |  |
@@ -212,6 +293,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -241,10 +323,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -311,10 +395,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -366,6 +452,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -374,6 +461,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings ×2 | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New task | enabled | main | tasks-new | exercised | unified-work.spec.ts |  |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -400,10 +488,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -414,6 +504,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New task | enabled | main | tasks-new | exercised | unified-work.spec.ts |  |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -450,10 +541,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -464,6 +557,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New task | enabled | main | tasks-new | exercised | unified-work.spec.ts |  |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -491,10 +585,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -505,6 +601,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New task | enabled | main | tasks-new | exercised | unified-work.spec.ts |  |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -525,10 +622,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -539,6 +638,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Incoming | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -556,6 +656,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -590,10 +691,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -628,6 +731,76 @@ Data surfaces:
 | GET | /api/pilot/observe/runtime | - | data-runtime | exercised | supporting-screens.spec.ts |  |  |
 | GET | /api/pilot/calendar | end, start, time_zone | data-calendar-window | exercised | unified-work.spec.ts |  |  |
 
+### calculator · locked
+
+Controls:
+
+| Role | Accessible name | State | Context | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|---|
+| link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
+| button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
+| link | Open Settings | enabled | main | calculator-open-settings | unverified | calculator.spec.ts | no spec follows the lock notice link to Settings |  |
+| textbox | Expression | disabled | main / region "Calculate an expression" | calculator-expression | exercised | calculator.spec.ts |  |  |
+| button | Calculate | disabled | main / region "Calculate an expression" | calculator-submit | exercised | calculator.spec.ts |  |  |
+
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/session | - | data-session | exercised | workspaces.spec.ts |  |  |
+
+### calculator · default
+
+Controls:
+
+| Role | Accessible name | State | Context | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|---|
+| link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
+| button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Skills | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Inventories | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Memories | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Evidence | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| button | Start a calculation conversation | enabled | main / region "Calculate an expression" | calculator-start-thread | exercised | calculator.spec.ts |  |  |
+| textbox | Expression | enabled | main / region "Calculate an expression" | calculator-expression | exercised | calculator.spec.ts |  |  |
+| button | Calculate | disabled | main / region "Calculate an expression" | calculator-submit | exercised | calculator.spec.ts |  |  |
+
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/session | - | data-session | exercised | workspaces.spec.ts |  |  |
+| GET | /api/pilot/capabilities | - | data-capabilities | exercised | operate.spec.ts |  |  |
+| GET | /api/health | - | data-health | exercised | shell.spec.ts |  |  |
+| GET | /api/pilot/agent-connections | - | data-agent-connections | exercised | unified-workspace.spec.ts |  |  |
+| GET | /api/pilot/channels/threads | - | data-channel-directory | exercised | unified-workspace.spec.ts |  |  |
+| GET | /api/pilot/tool-status | - | data-tool-status | exercised | supporting-screens.spec.ts |  |  |
+| GET | /api/pilot/observe/runtime | - | data-runtime | exercised | supporting-screens.spec.ts |  |  |
+| GET | /api/pilot/threads | - | data-calculator-threads | exercised | calculator.spec.ts |  |  |
+
 ### forge · locked
 
 Controls:
@@ -637,6 +810,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -645,6 +819,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New work order | enabled | main | forge-new-work-order | exercised | operate.spec.ts |  |  |
 | button | Dispatch next queue-wide | disabled | main | forge-dispatch | exercised | factory-flow.spec.ts |  |  |
 | button | Refresh Forge status | enabled | main | forge-refresh | exercised | factory-flow.spec.ts, ux-a11y.spec.ts |  |  |
@@ -678,10 +853,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -692,6 +869,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New work order | enabled | main | forge-new-work-order | exercised | operate.spec.ts |  |  |
 | button | Dispatch next queue-wide | disabled | main | forge-dispatch | exercised | factory-flow.spec.ts |  |  |
 | button | Refresh Forge status | enabled | main | forge-refresh | exercised | factory-flow.spec.ts, ux-a11y.spec.ts |  |  |
@@ -735,10 +913,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -749,13 +929,14 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | New work order | enabled | main | forge-new-work-order | exercised | operate.spec.ts |  |  |
 | button | Dispatch next queue-wide | disabled | main | forge-dispatch | exercised | factory-flow.spec.ts |  |  |
 | button | Refresh Forge status | enabled | main | forge-refresh | exercised | factory-flow.spec.ts, ux-a11y.spec.ts |  |  |
 | button | Timeline | enabled | main / region "Forge factory line" | forge-view | exercised | factory-flow.spec.ts |  |  |
 | button | List | enabled | main / region "Forge factory line" | forge-view | exercised | factory-flow.spec.ts |  |  |
-| button | Loading Intake Loading | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
-| button | Loading Queue Loading | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
+| button | Unavailable Intake Unavailable | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
+| button | Unavailable Queue Unavailable | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
 | button | Unknown Build Unknown | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
 | button | Unknown Verify Unknown | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
 | button | Unavailable Review Unavailable | enabled | main / region "Forge factory line" | forge-station | exercised | factory-flow.spec.ts |  |  |
@@ -767,6 +948,7 @@ Controls:
 | textbox | Inspect job by ID | enabled | main / region "Forge jobs" | forge-inspect-id | exercised | factory-flow.spec.ts, operate.spec.ts |  |  |
 | button | Inspect | enabled | main / region "Forge jobs" | forge-inspect | exercised | operate.spec.ts |  |  |
 | button | Close job | enabled | main / region "Selected Forge job" | forge-close-job | unverified | factory-flow.spec.ts | the selected-job close control is not driven by a spec |  |
+| button | Retry | enabled | main / region "Selected Forge job" | forge-job-retry | unverified | factory-flow.spec.ts | the selected-job error Retry is not driven by a spec |  |
 
 Data surfaces:
 
@@ -786,10 +968,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -800,6 +984,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
 | button | Close work order | enabled | main | forge-close-work-order | exercised | factory-flow.spec.ts |  |  |
 | button | Dispatch next queue-wide | disabled | main | forge-dispatch | exercised | factory-flow.spec.ts |  |  |
 | button | Refresh Forge status | enabled | main | forge-refresh | exercised | factory-flow.spec.ts, ux-a11y.spec.ts |  |  |
@@ -838,6 +1023,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -862,10 +1048,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -905,10 +1093,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -940,6 +1130,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -969,10 +1160,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE ×2 | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1012,6 +1205,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1037,10 +1231,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1075,6 +1271,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1104,10 +1301,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1149,6 +1348,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1173,10 +1373,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1226,10 +1428,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1246,6 +1450,7 @@ Controls:
 | button | Checkpoints | enabled | main / region "Memory filters" | memories-dataset | exercised | memory.spec.ts |  |  |
 | textbox | Search memory | enabled | main / region "Memory filters" | memories-search | exercised | memory.spec.ts |  |  |
 | button | Refresh memory records | disabled | main / region "Memory records" | memories-refresh | unverified | memory.spec.ts | no spec clicks the refresh; a new search is the proven read path |  |
+| button | Retry | enabled | main / region "Record detail" | memories-detail-retry | unverified | memory.spec.ts | renders only when the record detail read fails; no spec drives this Retry |  |
 | combobox | Kind | enabled | main / region "New memory proposal" | memories-proposal-kind | exercised | memory.spec.ts |  |  |
 | combobox | Target scope | enabled | main / region "New memory proposal" | memories-proposal-scope | exercised | memory.spec.ts |  |  |
 | textbox | Title | enabled | main / region "New memory proposal" | memories-proposal-title | exercised | memory.spec.ts |  |  |
@@ -1272,6 +1477,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1298,10 +1504,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1338,10 +1546,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1365,6 +1575,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1393,10 +1604,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1432,10 +1645,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1460,6 +1675,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1485,10 +1701,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1530,6 +1748,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1583,10 +1802,12 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1648,8 +1869,9 @@ Data surfaces:
 | Entry | Route | Disposition | Reason |
 |---|---|---|---|
 | threads-conversation-retry | threads | unverified | the conversation error Retry is not driven by a spec |
+| calculator-thread | calculator | exercised | renders only when the fixture already has a conversation; the inventory pair starts empty, and the calculator spec reaches it after starting one |
+| calculator-threads-retry | calculator | unverified | renders only while the conversation read has failed; the inventory fixture answers it |
 | ide-breadcrumb-root | ide | unverified | the breadcrumb root link is not driven by a spec |
-| memories-detail-retry | memories | unverified | renders only when the record detail read fails; no spec drives this Retry |
 | data-calculator-submit | * | exercised | fires only on interaction; proof: unified-pilot.spec.ts |
 | data-thread-send | threads | exercised | fires only on interaction; proof: unified-core.spec.ts |
 | data-thread-create | threads | exercised | fires only on interaction; proof: butler.spec.ts |
@@ -1667,6 +1889,9 @@ Data surfaces:
 | data-calendar-create | calendar | exercised | fires only on interaction; proof: operate.spec.ts |
 | data-calendar-update | calendar | exercised | fires only on interaction; proof: operate.spec.ts |
 | data-calendar-delete | calendar | exercised | fires only on interaction; proof: operate.spec.ts |
+| data-calculator-thread-create | calculator | exercised | fires only on interaction; proof: calculator.spec.ts |
+| data-calculator-task | calculator | exercised | fires only on interaction; proof: calculator.spec.ts |
+| data-calculator-verification | calculator | exercised | fires only on interaction; proof: calculator.spec.ts |
 | data-forge-repository-map | forge | exercised | fires only on interaction; proof: factory-flow.spec.ts |
 | data-forge-evidence | forge | exercised | fires only on interaction; proof: evidence-links.spec.ts |
 | data-forge-dispatch | forge | exercised | fires only on interaction; proof: factory-flow.spec.ts |
