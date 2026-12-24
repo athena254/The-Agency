@@ -1,7 +1,9 @@
 # Documentation index
 
-Start with [CURRENT_STATE.md](CURRENT_STATE.md). It is the authoritative status
-for the current revision and says what was actually verified. The two normative
+Start with the [mission](../MISSION.md) for the intended owner experience
+and the [glossary](../GLOSSARY.md) for roles and authority. For implementation
+evidence, read the dated [current state](CURRENT_STATE.md) alongside the
+latest [gap entries](../gaps.md). The two normative
 direction documents are [SOURCE_CONSOLIDATED_BRIEF.md](SOURCE_CONSOLIDATED_BRIEF.md)
 (target design) and [SPEC_AGENCY_CORE_RECONCILIATION.md](SPEC_AGENCY_CORE_RECONCILIATION.md)
 (gap matrix between target and code).

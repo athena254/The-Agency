@@ -9,6 +9,20 @@
 > are recorded. The engineering order P0–P6 in
 > [`PRODUCTION_READINESS_PLAN.md`](PRODUCTION_READINESS_PLAN.md) still applies.
 
+## Product goals for autonomous operations
+
+These proposed demonstrations test the [mission](../MISSION.md). They do
+not change the engineering order, grant permissions, or establish readiness.
+
+| Demonstration | Evidence of success |
+|---|---|
+| Deliver a cross-domain outcome | Run the electronics shop example. Trace the recommendation to quotes, calculations, and a private preview. Show that no money was spent and no supplier was contacted. |
+| Add a specialty | Repeat in a new domain, such as crop price research. Show the capability gap, evaluation results, approved blueprint, scoped tools, and retirement of temporary access. Reuse the specialist on a second assignment. |
+| Operate unattended | Schedule a daily report, interrupt a run, and resume it. Verify one report per period, accurate costs, and a clear escalation when a source fails. Revoke the mandate and verify the next run stays stopped. |
+| Improve safely | Turn a recurring correction into a versioned workflow change. Compare results on saved examples, reject a regression, and show that unrelated workspaces cannot read the examples. |
+
+## Earlier implementation updates
+
 > November 22, 2026 update: a multi-workstream build session landed on `main`: the Forge
 > improvements wave (apprentice builder, multi-language gates, static transport shells,
 > review-gate hardening, `48fb5dd`), R-02 real subtask-specific specialist dispatch with

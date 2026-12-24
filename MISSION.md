@@ -2,14 +2,43 @@
 
 ## What The Agency is
 
-A governed multi-agent execution system. The owner talks to Butler, which routes
-work to Domain Agents for areas such as Coding, Personal, Work, Business, and
-Research. Each Domain Agent coordinates its Specialized Agents. A Specialized
-Agent can create a short-lived Subagent for a specific assignment. Forge has its
-own worker hierarchy with Blacksmith managing Strikers and Apprentices.
+The Agency aims to be an autonomous AI organization that can assemble and
+manage a workforce for digital work in any domain. The owner sets the
+objective and the limits. The Agency decides how to divide the work, equips
+the team, checks results, and brings consequential decisions back to the owner.
+A domain becomes usable when the team has the knowledge, tools, permissions,
+and means to verify its work.
 
-These are the approved role types. Planning, execution, and verification are
-runtime functions. The [glossary](GLOSSARY.md) defines each role. The
+## How a mission should run
+
+1. **Agree on the outcome.** Butler captures what success means, the deadline
+   or review schedule, spending limits, permitted actions, and when to stop.
+   It resolves ambiguity that would change the outcome or the owner's risk.
+2. **Assemble the team.** Butler routes the request to the appropriate Domain
+   Agent. For work spanning domains, identify one lead and record each
+   handoff. Reuse qualified Specialized Agents first. If expertise is missing,
+   the Agent Factory can propose a versioned blueprint, test it on representative
+   tasks, and seek approval before issuing an identity. A Specialized Agent
+   can delegate a bounded assignment to a short-lived Subagent.
+3. **Equip and coordinate.** Give each worker only the approved tools, data,
+   and budget its assignment needs. The orchestrator tracks dependencies and
+   runs independent work in parallel. A missing capability is a reason to
+   request help or propose a tool, never permission to expand access.
+4. **Keep work moving.** Save progress so work can resume after interruption.
+   Check whether an external action took effect before retrying. If the
+   outcome is uncertain, pause that action, continue independent authorized
+   work, and tell the owner what decision would unblock the team.
+5. **Verify and report.** Check results against the agreed criteria. Use
+   independent review for consequential claims. Butler summarizes outcomes,
+   evidence, costs, uncertainties, and decisions. The owner can inspect,
+   redirect, pause, or cancel work at any time.
+6. **Close or continue.** End temporary assignments and withdraw their access.
+   Continue recurring work only while its mandate remains valid. Preserve
+   decisions and lessons within the authorized workspace. Test proposed
+   improvements before promoting them to shared skills or workflows.
+
+These are product goals. Planning, execution, and verification are runtime
+functions within the approved role hierarchy. The [glossary](GLOSSARY.md) defines each role. The
 [Agent Factory enforcement plan](docs/plans/2026-11-29-agent-hierarchy-and-skill-loading.md)
 tracks the work needed to enforce the hierarchy in the current implementation.
 Lattice coordination, memory, policy, audit, sandbox, and the registries support
@@ -45,8 +74,24 @@ Propose more.
 
 ## Success looks like
 
-- A human files an issue or supplies a PRD.
-- The factory checks it against this mission. It then plans, builds, and proves
-  the work, and merges it with human approval.
-- Every merge carries evidence: inspection report, security scan, test run,
-  and (when available) scenario proof.
+An owner asks, "Prepare a plan for an online electronics shop in Kenya with
+KSh 100,000 in starting capital. Do not spend money or contact suppliers."
+
+Research gathers dated public quotes. Business models inventory, delivery,
+and a cash reserve. Coding prepares a private storefront preview. A reviewer
+checks the totals and flags one expired quote. The team excludes that quote
+from the recommendation and shows how the missing price affects the decision.
+The capital figure is a planning constraint. It grants no spending authority.
+
+By morning, Butler can show the owner a feasible plan or explain why the
+numbers do not work. The owner can inspect sources, see the preview, and
+decide whether to authorize outreach. No order, message, or launch occurs.
+
+For software work, Forge applies the same principle. Blacksmith coordinates
+Strikers and Apprentices. A change needs inspection, a security scan, tests,
+scenario proof when available, and human approval to merge. The human retains
+the release decision.
+
+See the [target design](docs/SOURCE_CONSOLIDATED_BRIEF.md) and
+[roadmap](docs/ROADMAP.md) for the engineering direction. Check
+[current state](docs/CURRENT_STATE.md) for implementation evidence.

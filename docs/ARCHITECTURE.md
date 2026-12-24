@@ -19,6 +19,25 @@ Anything below that depicts "ATHENA Core" as the Agency's internal core, or rout
 all Agency execution through ATHENA bridges/daemons, is **historical/superseded**.
 It is preserved in §5+ for context, not as build guidance.
 
+## Target operating model for a mission
+
+This is the intended division of responsibility for the [mission](../MISSION.md).
+The current implementation is described separately below.
+
+| Responsibility | How the parts work together |
+|---|---|
+| Owner control | Butler receives objectives and reports decisions. Mission Control shows active work, evidence, remaining budget, and pause or cancel controls. Both use the same mission record. |
+| Team formation | Domain Agents coordinate specialists. Agent Factory evaluates blueprints. Identity and runtime registries control who can run. A team can change without changing the owner's grant. |
+| Execution | The orchestrator schedules assignments and handoffs. Lattice records coordination decisions. The kernel checks each operation against policy, scope, and remaining resources. |
+| Continuity | Persist checkpoints, action receipts, and verification evidence by workspace and mission. On recovery, reconcile outstanding actions and recheck authority before resuming. |
+| Improvement | Retain scoped lessons after a worker retires. Evaluate reusable skills and workflows through their registries. Route software changes through Forge and human release review. |
+
+Autonomy varies by assignment. A team may advise, prepare a draft, wait for
+approval to act, or repeat an authorized operation until its mandate expires.
+For example, permission to refresh a price comparison every morning covers
+neither purchasing nor sharing the report externally. Revocation must also
+stop queued and delegated actions before they execute.
+
 ## 1. Canonical current Agency diagram (actual code)
 
 ```text

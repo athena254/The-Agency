@@ -1,9 +1,15 @@
 # The Agency
 
-The Agency is a governed multi-agent execution system. You talk to a Butler
-gateway. An orchestrator routes work to agents and tools. Every state change
-goes through kernel policies, an audit log and sandbox isolation. A human
-makes the release decision.
+The Agency is a prototype for an autonomous AI organization. You give Butler
+an outcome, a budget, and limits on what the team may do. The goal is for
+The Agency to assemble qualified agents for any digital domain, equip them
+with approved tools, and return verified work. You retain control over
+commitments, releases, and when the work stops.
+
+For example, a team could research suppliers, model costs, and prepare a
+storefront while you are offline. Butler would bring you the evidence and
+ask for a decision before placing an order. [The mission](MISSION.md)
+describes this experience and the limits on autonomy.
 
 Status: pre-production prototype. It has not been qualified for daily use, and
 it is not a deployed production runtime. Beta model/tool ingress is disabled.

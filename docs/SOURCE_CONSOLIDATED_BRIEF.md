@@ -1,5 +1,12 @@
 # The Agency: Consolidated Architecture, Product Direction, and Implementation Brief
 
+> **Product direction, December 23, 2026.** Read this brief through the
+> [mission](../MISSION.md). The system should operate as an autonomous AI
+> organization across digital domains. Its agents, skills, tools, and workflows
+> serve owner-defined outcomes. Forge is the software department. The
+> [roadmap](ROADMAP.md) describes how to demonstrate this direction.
+> The original 51 sections follow unchanged.
+
 > Purpose: This document consolidates the architectural, product, engineering, and roadmap decisions discussed for **The Agency** so a coding agent can use it as a single source of truth while implementing and improving the repository.
 
 Repository:
