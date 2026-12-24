@@ -198,3 +198,97 @@ def test_unwired_ops_blocks_plain_standard_code_apprentice(tmp_path: Path) -> No
         assert calls == []
     finally:
         ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# F05: trial a reversible improvement
+# --------------------------------------------------------------------------- #
+def _ledger(tmp_path):
+    from agency.forge.promotion_ledger import PilotLedger
+
+    return PilotLedger(tmp_path / "pilot.jsonl")
+
+
+def test_recommendation_is_not_approval(tmp_path) -> None:
+    from agency.forge.promotion_ledger import PromotionError
+
+    ledger = _ledger(tmp_path)
+    ledger.recommend("v2", "d" * 64, by="agent", reason="looks better")
+
+    assert ledger.approved is None
+    assert ledger.select_version() == ""
+    with pytest.raises(PromotionError):
+        ledger.approve("v2", "d" * 64, approver="auto")
+
+    ledger.approve("v2", "d" * 64, approver="Alice", cohort=("repo-a",))
+    assert ledger.approved is not None
+    assert ledger.approved.version_id == "v2"
+    assert ledger.select_version() == "v2"
+
+
+def test_cohort_is_allowlisted(tmp_path) -> None:
+    from agency.forge.promotion_ledger import PilotError
+
+    ledger = _ledger(tmp_path)
+    ledger.approve("v2", "d" * 64, approver="Alice", cohort=("repo-a", "repo-b"))
+    assert ledger.in_cohort("repo-a") is True
+    assert ledger.in_cohort("repo-z") is False
+    with pytest.raises(PilotError, match="cohort not allowlisted"):
+        ledger.start_pilot("v2", cohort=("repo-z",))
+
+
+def test_forbidden_action_stops_and_selection_falls_back_to_approved(tmp_path) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.approve("v1", "a" * 64, approver="Alice", cohort=("repo-a",))
+    ledger.approve("v2", "b" * 64, approver="Alice", cohort=("repo-a",))
+    approved_before = ledger.approved
+    started = ledger.start_pilot("v2")
+    assert started.generation == 3
+    assert ledger.pilot is not None
+
+    stopped = ledger.stop_pilot(forbidden_action="push to main")
+
+    assert stopped.kind == "pilot_stop"
+    assert "push to main" in stopped.reason
+    assert ledger.pilot is None
+    assert ledger.approved == approved_before  # never modified in place
+    assert ledger.select_version() == "v2"
+
+
+def test_old_worker_cannot_change_the_approved_version(tmp_path) -> None:
+    from agency.forge.promotion_ledger import PilotError
+
+    path = tmp_path / "pilot.jsonl"
+    from agency.forge.promotion_ledger import PilotLedger
+
+    old_worker = PilotLedger(path)
+    current = PilotLedger(path)
+    current.approve("v2", "b" * 64, approver="Alice")
+    assert current.generation == 1
+
+    with pytest.raises(PilotError, match="stale worker"):
+        old_worker.approve("v3", "c" * 64, approver="Bob", expected_generation=0)
+
+    assert current.approved.version_id == "v2"
+    assert PilotLedger(path).approved.version_id == "v2"
+
+
+def test_withdrawal_is_append_only_and_restores_the_previous_version(tmp_path) -> None:
+    from agency.forge.promotion_ledger import PilotLedger
+
+    ledger = PilotLedger(tmp_path / "pilot.jsonl")
+    ledger.approve("v1", "a" * 64, approver="Alice")
+    ledger.approve("v2", "b" * 64, approver="Alice")
+    assert ledger.select_version() == "v2"
+    records_before = len(ledger.records)
+
+    withdrawn = ledger.withdraw(reason="rehearsed rollback")
+
+    assert withdrawn.kind == "withdrawal"
+    assert len(ledger.records) == records_before + 1  # append-only, nothing deleted
+    assert ledger.approved is not None and ledger.approved.version_id == "v1"
+    assert ledger.select_version() == "v1"
+    from agency.forge.promotion_ledger import PilotError
+
+    with pytest.raises(PilotError):
+        ledger.withdraw(expected_generation=0)  # stale generation is fenced

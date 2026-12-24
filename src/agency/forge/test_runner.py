@@ -12,6 +12,7 @@ out of the inspection gate, which must remain process-free.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -307,6 +308,16 @@ def _prepare_workdir(root: Path) -> tuple[Path, Path, str | None]:
     return tmpdir, workdir, None
 
 
+#: CTest's summary tail: "... tests passed out of 4" / "0 tests failed out of 4".
+_CTEST_TOTAL_RE = re.compile(r"out of (\d+)")
+
+
+def _ctest_collected(stdout: str) -> int:
+    """Number of CTest-collected tests (0 when the suite is empty)."""
+    match = _CTEST_TOTAL_RE.search(stdout or "")
+    return int(match.group(1)) if match is not None else 0
+
+
 def _cpp_test_steps(cmake: str, ctest: str, cwd: str) -> list[tuple[list[str], str]]:
     """Configure, build and test commands for a C++ component.
 
@@ -410,6 +421,7 @@ def run_tests(
     test_cwd = run_dir if run_dir.is_dir() else workdir
 
     start = time.monotonic()
+    note_override = ""
     try:
         env = dict(os.environ)
         src_dir = workdir / "src"
@@ -452,6 +464,22 @@ def run_tests(
         stderr = (proc.stderr or "")[:MAX_OUTPUT_BYTES]
         gate: TestGate = "PASS" if proc.returncode == 0 else "FAIL"
         rc = proc.returncode
+        note_override = ""
+        if language == "python" and rc in (4, 5):
+            # pytest: 4 = usage/discovery error, 5 = no tests collected. Neither
+            # is an assertion failure, and neither may read as a pass.
+            if rc == 4:
+                gate = "ERROR"
+                note_override = "test discovery/usage error (pytest exit 4)"
+            else:
+                note_override = "no tests collected (pytest exit 5)"
+        elif language == "cpp" and gate == "PASS" and _ctest_collected(stdout) == 0:
+            # A configured build with an empty CTest suite exits 0; that is not proof.
+            gate = "FAIL"
+            note_override = (
+                "ctest collected no tests: a C++ run needs a configured build and at "
+                "least one collected test"
+            )
     except subprocess.TimeoutExpired as exc:
         duration = time.monotonic() - start
         raw_out: bytes | bytearray | str | None = exc.stdout
@@ -482,7 +510,7 @@ def run_tests(
     logger.info(
         "forge.tests_run", root=str(real_root), gate=gate, rc=rc, duration=round(duration, 2)
     )
-    return TestReport(
+    final = TestReport(
         report_id=report_id,
         created_at=created_at,
         root=str(real_root),
@@ -495,3 +523,4 @@ def run_tests(
         stdout=stdout,
         stderr=stderr,
     )
+    return final.model_copy(update={"note": note_override}) if note_override else final

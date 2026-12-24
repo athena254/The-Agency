@@ -201,3 +201,71 @@ def test_submit_and_dispatch_carry_holdout_scenarios(tmp_path) -> None:
     assert job.holdout_scenarios == (scenario,)
     ops.dispatch_next()
     assert seen and seen[0].get("holdout_scenarios") == (scenario,)
+
+
+# --------------------------------------------------------------------------- #
+# X13: independent reviewers
+# --------------------------------------------------------------------------- #
+def _critic(critic_id: str, family: str, verdict: str):
+    from agency.forge.quorum import CriticAdapter
+
+    return CriticAdapter(critic_id=critic_id, model_family=family, review=lambda _diff: verdict)
+
+
+def test_builder_family_under_another_alias_is_rejected() -> None:
+    from agency.forge.quorum import run_quorum
+
+    report = run_quorum(
+        "job-1",
+        "diff",
+        [_critic("builder-alias", "family-a", "APPROVE"), _critic("other", "family-b", "APPROVE")],
+        author_family="family-a",
+    )
+    assert report.outcome == "ESCALATE"
+    assert any(result.invalid for result in report.results)
+    assert "builder_family_rejected" in report.reasons
+
+
+def test_high_risk_needs_a_reviewer_outside_the_builder_family() -> None:
+    from agency.forge.quorum import run_quorum
+
+    report = run_quorum(
+        "job-1",
+        "diff",
+        [_critic("c1", "family-a", "APPROVE"), _critic("c2", "family-a", "APPROVE")],
+        author_family="family-a",
+    )
+    assert report.outcome == "ESCALATE"
+    assert report.escalated_to_human is True
+
+
+def test_disagreement_uses_an_independent_adjudicator() -> None:
+    from agency.forge.quorum import run_quorum
+
+    report = run_quorum(
+        "job-1",
+        "diff",
+        [_critic("c1", "family-a", "APPROVE"), _critic("c2", "family-b", "REJECT")],
+        author_family="family-z",
+        adjudicator=_critic("judge", "family-c", "REJECT"),
+    )
+    assert report.outcome == "REJECT"
+    assert report.adjudication.startswith("adjudicator:judge:REJECT")
+    assert report.escalated_to_human is False
+
+
+def test_unresolved_disagreement_escalates_to_a_named_human() -> None:
+    from agency.forge.quorum import run_quorum
+
+    report = run_quorum(
+        "job-1",
+        "diff",
+        [_critic("c1", "family-a", "APPROVE"), _critic("c2", "family-b", "REJECT")],
+        author_family="family-z",
+        adjudicator=_critic("judge", "family-z", "APPROVE"),  # not permitted
+    )
+    assert report.outcome == "ESCALATE"
+    assert report.escalated_to_human is True
+    assert "adjudicator_not_independent" in report.reasons
+    assert "escalated_to_named_human" in report.reasons
+    assert report.adjudication == ""

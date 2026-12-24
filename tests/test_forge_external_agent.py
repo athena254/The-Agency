@@ -1143,3 +1143,214 @@ Path("README.md").write_text("hi" + chr(10) + "changed" + chr(10))
     # ...but the full stream was metered before truncation.
     assert report.token_usage is not None
     assert report.token_usage.prompt_tokens == 5
+
+
+# --------------------------------------------------------------------------- #
+# C04: the complete route uses independent checks
+# --------------------------------------------------------------------------- #
+FAILING_HOLDOUT = {"name": "hidden", "command": [sys.executable, "-c", "raise SystemExit(1)"]}
+PASSING_HOLDOUT = {"name": "hidden", "command": [sys.executable, "-c", "print('ok')"]}
+
+
+def _feature_agent(tmp_path: Path) -> Path:
+    return _write_agent(
+        tmp_path,
+        "from pathlib import Path"
+        + chr(10)
+        + "Path('feature.py').write_text('x = 1' + chr(10))"
+        + chr(10),
+    )
+
+
+def test_direct_route_with_failing_required_holdout_is_not_qualified(tmp_path, monkeypatch):
+    import agency.tui.forge_app  # noqa: F401 - ensure the module is in sys.modules
+    from agency.tui.forge_app import build_from_spec
+
+    forge_app = sys.modules["agency.tui.forge_app"]
+    repo = _git_repo(tmp_path)
+    agent = _feature_agent(tmp_path)
+    monkeypatch.setattr(forge_app, "build_worker_command", lambda **_: (sys.executable, str(agent)))
+    captured: list[ExternalAgentReport] = []
+
+    def direct_runner(repo_root, command, task, **kwargs):
+        report = run_external_agent(
+            repo_root,
+            command,
+            task,
+            route="risky",
+            holdout_scenarios=(FAILING_HOLDOUT,),
+            **kwargs,
+        )
+        captured.append(report)
+        return report
+
+    result = build_from_spec(
+        repo,
+        "build a sorter"
+        + chr(10)
+        + "scope: stdin"
+        + chr(10)
+        + "acceptance: sorted output"
+        + chr(10),
+        agent_runner=direct_runner,
+        run_tests_flag=False,
+        candidate_dir=tmp_path / "candidates",
+    )
+
+    assert captured[0].holdout_gate == "FAIL"
+    assert captured[0].gate == "FAIL"
+    # No qualified artifact is advertised.
+    assert result.gate == "FAIL"
+    assert result.candidate_id == ""
+    assert not list((tmp_path / "candidates").glob("*.patch"))
+
+
+def test_direct_route_positive_control(tmp_path, monkeypatch):
+    import agency.tui.forge_app  # noqa: F401 - ensure the module is in sys.modules
+    from agency.tui.forge_app import build_from_spec
+
+    forge_app = sys.modules["agency.tui.forge_app"]
+    repo = _git_repo(tmp_path)
+    agent = _feature_agent(tmp_path)
+    monkeypatch.setattr(forge_app, "build_worker_command", lambda **_: (sys.executable, str(agent)))
+    captured: list[ExternalAgentReport] = []
+
+    def direct_runner(repo_root, command, task, **kwargs):
+        report = run_external_agent(
+            repo_root,
+            command,
+            task,
+            route="risky",
+            holdout_scenarios=(PASSING_HOLDOUT,),
+            **kwargs,
+        )
+        captured.append(report)
+        return report
+
+    result = build_from_spec(
+        repo,
+        "build a sorter"
+        + chr(10)
+        + "scope: stdin"
+        + chr(10)
+        + "acceptance: sorted output"
+        + chr(10),
+        agent_runner=direct_runner,
+        run_tests_flag=False,
+        candidate_dir=tmp_path / "candidates",
+    )
+
+    assert captured[0].holdout_gate == "PASS"
+    assert result.gate == "PASS", result
+    assert result.candidate_id
+
+
+def test_queued_route_with_failing_required_holdout_is_not_a_qualified_pass(
+    tmp_path, striker_on_path
+):
+    from agency.forge.evidence import EvidenceStore
+    from agency.forge.orchestration import BlacksmithOps, JobState
+
+    repo = _git_repo(tmp_path)
+    agent = _feature_agent(tmp_path)
+    captured: list[ExternalAgentReport] = []
+
+    def queued_runner(repo_root, command, task, **kwargs):
+        kwargs.pop("route", None)
+        report = run_external_agent(
+            repo_root,
+            command,
+            task,
+            route="risky",
+            holdout_scenarios=(FAILING_HOLDOUT,),
+            **kwargs,
+        )
+        captured.append(report)
+        return report
+
+    ops = BlacksmithOps(
+        str(tmp_path / "jobs.db"),
+        runner=queued_runner,
+        command=(sys.executable, str(agent)),
+        evidence=EvidenceStore(":memory:"),
+    )
+    try:
+        job = ops.submit("t", "task", str(repo), role="striker", scope="docs")
+        done = ops.dispatch_next()
+    finally:
+        ops.close()
+
+    assert captured and captured[0].holdout_gate == "FAIL"
+    assert done is not None and done.job_id == job.job_id
+    assert done.gate != "PASS"
+    assert done.state is not JobState.AWAITING_HUMAN
+
+
+def test_protected_test_change_rejected_even_when_visible_tests_pass(tmp_path):
+    repo = _git_repo(
+        tmp_path,
+        extra_files={
+            "tests/test_guard.py": "def test_ok():" + chr(10) + "    assert True" + chr(10)
+        },
+    )
+    agent = _write_agent(
+        tmp_path,
+        "from pathlib import Path"
+        + chr(10)
+        + "Path('tests/test_guard.py').write_text("
+        + "'def test_ok():' + chr(10) + '    assert True' + chr(10) + chr(10) "
+        + "+ 'def test_added():' + chr(10) + '    assert True' + chr(10))"
+        + chr(10),
+    )
+
+    report = run_external_agent(
+        str(repo),
+        [sys.executable, str(agent)],
+        "change a protected test",
+        cleanup=True,
+        protected_paths=("tests/test_guard.py",),
+        run_tests_flag=True,
+        test_paths=["tests/test_guard.py"],
+    )
+
+    # The visible tests really pass...
+    assert report.tests is not None and report.tests.gate == "PASS"
+    assert report.inspection.gate == "PASS"
+    # ...but a protected test file was edited, so the gate rejects it.
+    assert report.gate == "FAIL"
+    assert report.protected_paths == ("tests/test_guard.py",)
+
+
+def test_required_holdout_that_is_absent_fails_closed(tmp_path):
+    repo = _git_repo(tmp_path)
+    agent = _readme_agent(tmp_path)
+
+    report = run_external_agent(
+        str(repo),
+        [sys.executable, str(agent)],
+        "change readme",
+        route="risky",
+        holdout_required=True,
+        cleanup=True,
+    )
+
+    assert report.holdout_gate == "FAIL"
+    assert report.gate == "FAIL"
+
+
+def test_required_holdout_that_runs_and_passes_is_allowed(tmp_path):
+    repo = _git_repo(tmp_path)
+    agent = _readme_agent(tmp_path)
+
+    report = run_external_agent(
+        str(repo),
+        [sys.executable, str(agent)],
+        "change readme",
+        route="risky",
+        holdout_required=True,
+        holdout_scenarios=(PASSING_HOLDOUT,),
+        cleanup=True,
+    )
+
+    assert report.holdout_gate == "PASS"
+    assert report.gate == "PASS"

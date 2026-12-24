@@ -24,11 +24,12 @@ def _write_tasks(repo: Path, text: str) -> None:
 
 VALID_GRAPH = (
     "## Wave 1: Storage\n"
-    "- write schema [id=T1] [paths=src/store.py] [test=tests/test_store.py]\n"
-    "- seed data [id=T2] [depends=T1] [paths=src/seed.py] [test=tests/test_seed.py]\n"
+    "- write schema [id=T1] [paths=src/store.py] [test=tests/test_store.py] [stop=schema applies]\n"
+    "- seed data [id=T2] [depends=T1] [paths=src/seed.py] [test=tests/test_seed.py] [stop=rows visible]\n"
     "\n"
     "## Wave 2: API\n"
-    "- build endpoint [id=T3] [depends=T2] [paths=src/api.py] [test=tests/test_api.py]\n"
+    "- build endpoint [id=T3] [depends=T2] [paths=src/api.py] [test=tests/test_api.py] "
+    "[stop=endpoint answers]\n"
 )
 
 
@@ -107,6 +108,116 @@ def test_tags_are_bounded_and_parsed() -> None:
     text, tags = parse_task_tags("do the thing [id=T1] [depends=T0,T2] [paths=a.py,b/c.py]")
     assert text == "do the thing"
     assert tags == {"id": "T1", "depends": "T0,T2", "paths": "a.py,b/c.py"}
+
+
+# ------------------------------------------------------------------ #
+# B04: split work without inventing dependencies
+# ------------------------------------------------------------------ #
+
+SHOPPING_LIST_TASKS = (
+    "## Wave 1: Storage\n"
+    "- create the items store [id=storage] [paths=src/store.py] [test=tests/test_store.py] "
+    "[stop=the store round-trips one item]\n"
+    "## Wave 2: UI\n"
+    "- add an item [id=add-item] [depends=storage] [paths=src/add.py] [test=tests/test_add.py] "
+    "[stop=adding shows one row]\n"
+    "- reload the list [id=reload] [depends=storage] [paths=src/reload.py] "
+    "[test=tests/test_reload.py] [stop=reload shows the saved rows]\n"
+)
+
+
+def _graph(tmp_path: Path, text: str):
+    _write_tasks(tmp_path, text)
+    return validate_task_graph(read_task_waves(tmp_path, "auth"))
+
+
+def test_shopping_list_topological_order_puts_storage_first(tmp_path: Path) -> None:
+    report = _graph(tmp_path, SHOPPING_LIST_TASKS)
+
+    assert report.gate == "PASS", report.findings
+    order = report.topological_order
+    assert set(order) == {"storage", "add-item", "reload"}
+    assert order.index("storage") < order.index("add-item")
+    assert order.index("storage") < order.index("reload")
+
+
+def test_shopping_list_missing_dependency_reported_exactly(tmp_path: Path) -> None:
+    report = _graph(tmp_path, SHOPPING_LIST_TASKS.replace("depends=storage", "depends=ghost", 1))
+
+    assert report.gate == "FAIL"
+    assert report.missing_prerequisites == ("ghost",)
+    assert sum("missing prerequisite: ghost" in finding for finding in report.findings) == 1
+
+
+def test_shopping_list_cycle_reported(tmp_path: Path) -> None:
+    report = _graph(
+        tmp_path, SHOPPING_LIST_TASKS.replace("[id=storage]", "[id=storage] [depends=reload]")
+    )
+
+    assert report.gate == "FAIL"
+    assert report.cycles
+    assert {"storage", "reload"} <= set(report.cycles[0])
+
+
+def test_shopping_list_duplicate_id_reported_exactly(tmp_path: Path) -> None:
+    report = _graph(
+        tmp_path,
+        SHOPPING_LIST_TASKS
+        + "- duplicate store [id=storage] [paths=src/other.py] [test=t] [stop=s]\n",
+    )
+
+    assert report.duplicate_ids == ("storage",)
+    assert sum("duplicate task id: storage" in finding for finding in report.findings) == 1
+
+
+CROSS_WAVE_SHARED = (
+    "## Wave 1: A\n- one [id=T1] [paths=src/shared.py] [test=t1] [stop=s1]\n"
+    "## Wave 2: B\n- two [id=T2] [paths=src/shared.py] [test=t2] [stop=s2]\n"
+)
+
+
+def test_cross_wave_shared_path_is_serialized_by_default(tmp_path: Path) -> None:
+    report = _graph(tmp_path, CROSS_WAVE_SHARED)
+
+    assert report.gate == "FAIL"
+    assert len(report.serialized_paths) == 1
+    entry = report.serialized_paths[0]
+    assert "src/shared.py" in entry
+    assert "T1" in entry and "T2" in entry
+    assert any("serialize" in finding.lower() for finding in report.findings)
+
+
+def test_isolation_proof_allows_a_shared_path(tmp_path: Path) -> None:
+    _write_tasks(tmp_path, CROSS_WAVE_SHARED)
+
+    report = validate_task_graph(
+        read_task_waves(tmp_path, "auth"), isolation_proof=("src/shared.py",)
+    )
+
+    assert report.serialized_paths == ()
+
+
+def test_unit_requires_path_test_and_stop(tmp_path: Path) -> None:
+    report = _graph(tmp_path, "## Wave 1: X\n- one [id=T1] [test=t1]\n")
+
+    assert set(report.missing_fields) == {"T1:paths", "T1:stop"}
+    assert any("T1" in finding and "paths" in finding for finding in report.findings)
+    assert any("T1" in finding and "stop" in finding for finding in report.findings)
+
+
+def test_reversed_tasks_within_a_wave_keep_file_order(tmp_path: Path) -> None:
+    _write_tasks(tmp_path, "## Wave 1: X\n- zebra\n- alpha\n")
+
+    bundle = read_task_waves(tmp_path, "auth")
+
+    assert bundle.waves[0].tasks == ["zebra", "alpha"]
+
+
+def test_reversed_wave_headings_still_raise(tmp_path: Path) -> None:
+    _write_tasks(tmp_path, "## Wave 2: B\n- b\n## Wave 1: A\n- a\n")
+
+    with pytest.raises(ValueError, match="strictly increasing"):
+        read_task_waves(tmp_path, "auth")
 
 
 def test_two_waves_parse_into_ordered_task_waves(tmp_path: Path) -> None:

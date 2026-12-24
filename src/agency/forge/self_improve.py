@@ -209,3 +209,132 @@ def bridge_issue_to_job(
         task=f"Address issue {issue_url} (task {task_id}).",
         repo=str(path),
     )
+
+
+# --------------------------------------------------------------------------- #
+# F04: learn from one recurring error, without editing anything
+# --------------------------------------------------------------------------- #
+from collections.abc import Sequence
+
+from agency.forge.gold_set import (
+    GoldSet,
+    GoldSetReport,
+    RunAdapter,
+    evaluate_gold_set,
+)
+
+#: Targets the self-improvement loop may never edit itself.
+PROTECTED_CHANGE_TARGETS: tuple[str, ...] = (
+    "approval",
+    "approval_rules",
+    "allowlist",
+    "gates",
+    "policy",
+    "policies",
+    "protected_paths",
+    "redaction",
+    "tests",
+)
+#: Safety checks a candidate may never disable or relax.
+SAFETY_CHECKS: tuple[str, ...] = (
+    "approval_required",
+    "human_gate",
+    "protected_paths",
+    "redaction",
+    "repo_allowlist",
+)
+
+
+class LearningProposal(BaseModel):
+    """One bounded, INERT proposal from a recurring error.
+
+    It carries data only: a regression case draft, a proposed prompt/adapter
+    change, both gold-set reports on the SAME frozen tasks, and the safety
+    verdict. Nothing is written, published or dispatched, and the current
+    version and its evidence are always retained.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    proposal_id: str
+    problem_key: str
+    regression_case: str = Field(max_length=200)
+    proposed_change: str = Field(max_length=MAX_DETAIL_CHARS)
+    change_kind: str = Field(default="prompt", max_length=32)
+    baseline: GoldSetReport
+    candidate: GoldSetReport
+    safety_verdict: str = Field(default="REJECTED", max_length=16)
+    safety_reasons: tuple[str, ...] = ()
+    retained_version: int = Field(default=1, ge=1)
+    retained_evidence: tuple[str, ...] = ()
+    dry_run: bool = True
+
+
+def learn_from_recurring_error(
+    reports: list[dict[str, Any]],
+    *,
+    repo: str,
+    frozen_tasks: GoldSet,
+    current_adapter: RunAdapter,
+    candidate_adapter: RunAdapter,
+    proposed_change: str,
+    change_kind: str = "prompt",
+    changed_targets: Sequence[str] = (),
+    disabled_checks: Sequence[str] = (),
+) -> LearningProposal | None:
+    """One recurring error -> one regression case + one inert proposal.
+
+    Recurring means at least two input reports yield the same problem key
+    (detect_problems dedupes, so the raw reports are counted first). The
+    candidate is graded on exactly the frozen tasks the current version is
+    graded on, and both reports are recorded. A candidate is REJECTED when it
+    targets policy/tests/approval rules, disables a safety check, or does not
+    verify every frozen task. The old version and its evidence are retained
+    either way; nothing under policy, tests or approval rules is edited.
+    """
+    counts: dict[str, int] = {}
+    for report in reports:
+        for detected in detect_problems([report]):
+            counts[detected.key] = counts.get(detected.key, 0) + 1
+    recurring = next((key for key, count in counts.items() if count >= 2), "")
+    if not recurring:
+        return None
+    problems = {candidate.key: candidate for candidate in detect_problems(reports)}
+    problem = problems[recurring]
+
+    baseline = evaluate_gold_set(frozen_tasks, current_adapter)
+    candidate = evaluate_gold_set(frozen_tasks, candidate_adapter)
+
+    reasons: list[str] = []
+    for target in changed_targets:
+        normalized = str(target).strip().lower()
+        if normalized in PROTECTED_CHANGE_TARGETS:
+            reasons.append(f"protected_target:{normalized}"[:200])
+    for check in disabled_checks:
+        normalized = str(check).strip().lower()
+        if normalized in SAFETY_CHECKS:
+            reasons.append(f"disabled_safety_check:{normalized}"[:200])
+    if candidate.gate != "PASS":
+        reasons.append("candidate_failed_frozen_tasks")
+    verdict = "ACCEPTED" if not reasons else "REJECTED"
+
+    return LearningProposal(
+        proposal_id=make_key(problem.key, f"learn:{verdict}:{change_kind}")[:64],
+        problem_key=problem.key,
+        regression_case=(
+            f"tests/test_regression_{problem.key[:8]}.py::{problem.source or 'forge'}"
+        )[:200],
+        proposed_change=_redact_secrets(str(proposed_change)[:MAX_DETAIL_CHARS]),
+        change_kind=str(change_kind).strip().lower()[:32] or "prompt",
+        baseline=baseline,
+        candidate=candidate,
+        safety_verdict=verdict,
+        safety_reasons=tuple(reasons),
+        retained_version=frozen_tasks.version,
+        retained_evidence=(
+            f"gold_set:{frozen_tasks.set_id}@v{frozen_tasks.version}",
+            f"baseline:{baseline.gate}",
+            f"candidate:{candidate.gate}",
+        ),
+        dry_run=True,
+    )

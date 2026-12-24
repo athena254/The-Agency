@@ -6,6 +6,7 @@ its own; caveats are preserved and extended.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -47,19 +48,37 @@ class ForgePipelineReport(BaseModel):
 
     @property
     def checks(self) -> dict[str, str]:
-        """Per-required-check status: passed, failed, skipped or not_run."""
+        """Per-check state: passed, failed, skipped, timeout, error,
+        no_tests_collected or not_run.
 
-        def status(gate: str | None, *, ran: bool) -> str:
+        States come from each report's own gate; a test run that exited 5
+        (pytest "no tests collected") is distinguished from a generic failure
+        instead of collapsing into ``failed``.
+        """
+
+        def status(gate: str | None, *, ran: bool, returncode: int | None = None) -> str:
             if not ran:
                 return "not_run"
-            return {"PASS": "passed", "FAIL": "failed", "SKIP": "skipped"}.get(
-                (gate or "").upper(), "failed"
-            )
+            normalized = (gate or "").upper()
+            if normalized == "FAIL" and returncode == 5:
+                return "no_tests_collected"
+            return {
+                "PASS": "passed",
+                "FAIL": "failed",
+                "SKIP": "skipped",
+                "TIMEOUT": "timeout",
+                "ERROR": "error",
+            }.get(normalized, "failed")
 
+        tests = self.tests
         return {
             "inspection": status(self.inspection.gate, ran=True),
             "security_scan": status(self.security.gate, ran=True),
-            "tests": status(self.tests.gate if self.tests else None, ran=self.tests is not None),
+            "tests": status(
+                tests.gate if tests else None,
+                ran=tests is not None,
+                returncode=tests.returncode if tests else None,
+            ),
             "review": status(
                 self.review.gate if self.review else None, ran=self.review is not None
             ),
@@ -67,10 +86,128 @@ class ForgePipelineReport(BaseModel):
 
     @property
     def missing_evidence(self) -> tuple[str, ...]:
-        """Checks that cannot count as evidence: failed, skipped or not run."""
-        return tuple(
-            name for name, state in self.checks.items() if state in ("failed", "skipped", "not_run")
-        )
+        """Checks that cannot count as evidence: anything that is not passed."""
+        return tuple(name for name, state in self.checks.items() if state != "passed")
+
+
+#: Specialist evidence a change may require, keyed by kind.
+EVIDENCE_KINDS: tuple[str, ...] = (
+    "dependency_origin",
+    "license_inventory",
+    "performance",
+    "resilience",
+    "browser",
+    "accessibility",
+    "device_review",
+)
+#: References that are a claim, not evidence.
+_UNVERIFIED_EVIDENCE_PREFIXES = ("claim:", "documented", "tbd")
+
+
+class QualificationReport(BaseModel):
+    """Boundary decision: every trusted-policy check ran and passed.
+
+    ``limited`` marks an accepted decision whose evidence has bounded scope
+    (a heuristic audit is never a full security qualification).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    gate: PipelineGate
+    required_checks: tuple[str, ...] = ()
+    blockers: tuple[str, ...] = ()
+    limited: bool = False
+    limitations: tuple[str, ...] = ()
+    evidence_recorded: tuple[str, ...] = ()
+
+
+def qualify_pipeline(
+    report: ForgePipelineReport,
+    *,
+    required_checks: Sequence[str],
+    requested_edit: bool = True,
+    security_audit: Any = None,
+    require_security_audit: bool = False,
+    specialist_evidence: Mapping[str, str] | None = None,
+    required_evidence: Sequence[str] = (),
+) -> QualificationReport:
+    """Require every policy check to have run and passed before qualifying.
+
+    This is the delivery boundary, separate from :func:`run_pipeline` so an
+    ordinary diagnostic run keeps its lightweight semantics. A required check
+    that is missing, skipped, timed out, errored, collected no tests, failed or
+    did not run blocks with its exact state. An empty change cannot qualify a
+    requested edit even when the pipeline's own gates are trivially green.
+
+    Optional inputs (backward compatible): a ``SecurityAuditReport`` when the
+    policy requires one (missing, failed, unresolved findings or incomplete
+    phases block; an accepted heuristic audit is ``limited``), and a
+    caller-supplied mapping of specialist evidence checked against
+    ``required_evidence`` (a bare documentation claim never counts).
+    """
+    checks = report.checks
+    required = tuple(dict.fromkeys(str(name) for name in required_checks))
+    blockers: list[str] = []
+    for name in required:
+        state = checks.get(name)
+        if state is None:
+            blockers.append(f"{name}: missing")
+        elif state != "passed":
+            blockers.append(f"{name}: {state}")
+    if requested_edit and not report.inspection.files:
+        blockers.append("empty change for a requested edit")
+
+    limited = False
+    limitations: list[str] = []
+    if require_security_audit:
+        if security_audit is None:
+            blockers.append("security_audit: missing")
+        else:
+            from agency.forge.security_audit import PHASES
+
+            if security_audit.gate != "PASS":
+                blockers.append("security_audit: failed")
+            if security_audit.findings:
+                blockers.append(
+                    f"security_audit: unresolved_findings:{len(security_audit.findings)}"
+                )
+            completed = {phase.phase: phase.status for phase in security_audit.phases}
+            incomplete = [name for name in PHASES if completed.get(name) != "PASS"]
+            if incomplete:
+                limitations.append("security_audit: incomplete_phases:" + ",".join(incomplete))
+                limited = True
+            if security_audit.gate == "PASS":
+                # Its PASS is heuristic: accepted only as a limited input.
+                limitations.append("security_audit: heuristic_pass_limited_scope")
+                limited = True
+
+    evidence = {
+        str(kind).strip(): str(ref).strip()[:200]
+        for kind, ref in (specialist_evidence or {}).items()
+        if str(kind).strip()
+    }
+    recorded: list[str] = []
+    for kind in required_evidence:
+        ref = evidence.get(str(kind), "")
+        if not ref:
+            blockers.append(f"specialist_evidence: missing {kind}")
+        elif ref.lower().startswith(_UNVERIFIED_EVIDENCE_PREFIXES):
+            blockers.append(f"specialist_evidence: unverified claim for {kind}")
+        else:
+            recorded.append(f"{kind}={ref}")
+    for kind, ref in sorted(evidence.items()):
+        entry = f"{kind}={ref}"
+        if entry not in recorded:
+            recorded.append(entry)
+
+    return QualificationReport(
+        gate="PASS" if not blockers else "FAIL",
+        required_checks=required,
+        blockers=tuple(blockers),
+        limited=limited,
+        limitations=tuple(limitations),
+        evidence_recorded=tuple(recorded),
+    )
 
 
 _SCHEMA = """

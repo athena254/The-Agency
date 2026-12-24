@@ -60,3 +60,95 @@ async def test_shared_lifecycle(tmp_path):
     with closing(sqlite3.connect(catalog)) as db, db:
         db.execute("UPDATE revisions SET code='damaged' WHERE version=2")
     assert NAME not in second._resolve_allowed_tools("bob")
+
+
+# --------------------------------------------------------------------------- #
+# X11: constrain tool access and cost for one attempt
+# --------------------------------------------------------------------------- #
+def _grant(**over):
+    from agency.forge.assignment_policy import AttemptGrant
+
+    base = {
+        "attempt_id": "job-1#a1",
+        "allowed_paths": ("src/a.py",),
+        "tool_ids": ("read", "edit"),
+        "network_destinations": ("127.0.0.1:8080",),
+        "timeout_s": 60,
+        "max_spend_usd": 1.5,
+    }
+    base.update(over)
+    return AttemptGrant(**base)
+
+
+def test_attempt_grant_carries_every_bounded_dimension() -> None:
+    grant = _grant()
+    assert grant.allows_tool("read") is True
+    assert grant.allows_tool("shell") is False
+    assert grant.allows_path("src/a.py") is True
+    assert grant.allows_path("src/a.py/deep/more.py") is True
+    assert grant.allows_path("src/b.py") is False
+    assert grant.network_destinations == ("127.0.0.1:8080",)
+    assert grant.timeout_s == 60
+    assert grant.max_spend_usd == 1.5
+
+
+def test_out_of_scope_tool_request_is_refused_with_no_invocation() -> None:
+    from agency.forge.assignment_policy import AttemptAuthority, request_tool
+
+    invoked: list[str] = []
+    authority = AttemptAuthority(_grant())
+
+    def invoke(tool_id: str) -> None:
+        invoked.append(tool_id)
+
+    decision = request_tool(authority, "shell")
+    if decision.admitted:
+        invoke("shell")
+
+    assert decision.admitted is False
+    assert decision.code == "tool_out_of_scope"
+    assert invoked == []
+
+    allowed = request_tool(authority, "read")
+    assert allowed.admitted is True
+
+
+def test_grant_is_revoked_on_every_exit_path() -> None:
+    from agency.forge.assignment_policy import AttemptAuthority
+
+    cases = (
+        ("completed", None),
+        ("timeout", TimeoutError("slow")),
+        ("worker_crash", RuntimeError("boom")),
+        ("cancelled", BaseException("cancel")),
+    )
+    for reason, error in cases:
+        authority = AttemptAuthority(_grant(attempt_id=f"job-1#{reason}"))
+        caught: list[BaseException] = []
+        try:
+            with authority.hold():
+                if error is not None:
+                    raise error
+        except BaseException as exc:  # noqa: BLE001 - the test drives every exit path
+            caught.append(exc)
+        assert len(caught) == (0 if error is None else 1)
+        assert authority.revoked is True
+        assert authority.revoke_reason == reason
+        assert authority.revoke("again") is False  # revoked exactly once
+        from agency.forge.assignment_policy import request_tool
+
+        assert request_tool(authority, "read").code == "grant_revoked"
+
+
+def test_worktree_alone_is_not_containment() -> None:
+    from agency.forge.assignment_policy import unattended_work_decision
+
+    decision = unattended_work_decision(_grant(), process_contained=False)
+    assert decision.admitted is False
+    assert decision.code == "unattended_blocked"
+    assert "containment_unavailable" in decision.reason
+    assert "unenforced:network" in decision.reason
+    assert "unenforced:time" in decision.reason
+
+    contained = unattended_work_decision(_grant(unenforced=()), process_contained=True)
+    assert contained.admitted is True

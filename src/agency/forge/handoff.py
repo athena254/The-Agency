@@ -12,15 +12,19 @@ authorize merge, release, or deploy.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from agency.forge.evidence import EvidenceReport, EvidenceStore
 
 RiskClass = Literal["low", "medium", "high", "critical"]
 HandoffStatus = Literal["draft", "ready", "accepted", "rejected"]
 
 MAX_BUDGET_KEYS = 16
+MAX_ARTIFACT_REFS = 16
+MAX_ATTEMPT_ID_CHARS = 128
 _REQUIRED_TEXT = ("task_id", "from_", "to", "spec_ref", "producer")
 
 
@@ -58,6 +62,88 @@ class HandoffValidation(BaseModel):
 
     def __bool__(self) -> bool:
         return self.ok
+
+
+class HandoffBinding(BaseModel):
+    """A packet bound to the exact task and candidate a consumer expected."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    gate: Literal["PASS", "FAIL"]
+    findings: tuple[str, ...] = ()
+    task_id: str = ""
+    resolved_artifacts: tuple[str, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        return self.gate == "PASS"
+
+
+def bind_handoff(
+    packet: HandoffEnvelope | Mapping[str, Any],
+    *,
+    expected_task_id: str,
+    expected_spec_ref: str,
+    known_tasks: Collection[str] = (),
+    artifact_resolver: Mapping[str, str] | None = None,
+    expected_artifact_digest: str = "",
+) -> HandoffBinding:
+    """Resolve a packet's references and bind them to one expected task/candidate.
+
+    Structural validation is not trust: this consumer checks the task is known,
+    the spec revision is the expected one, and every artifact reference
+    resolves to the exact expected candidate digest. A missing producer is
+    rejected explicitly. Nothing is executed and no builder prose is trusted.
+    """
+    raw = packet if isinstance(packet, Mapping) else packet.model_dump(by_alias=True)
+    validation = validate_handoff(packet)
+    if not validation.ok or validation.envelope is None:
+        structural = list(validation.findings)
+        if not str(raw.get("producer") or "").strip():
+            structural.append("missing_producer")
+        return HandoffBinding(gate="FAIL", findings=tuple(dict.fromkeys(structural)))
+
+    env = validation.envelope
+    findings: list[str] = []
+    if env.task_id != expected_task_id:
+        findings.append("task_mismatch")
+    if env.task_id not in known_tasks:
+        findings.append("unknown_task")
+    if env.spec_ref != expected_spec_ref:
+        findings.append("spec_revision_mismatch")
+    resolved: list[str] = []
+    for ref in env.artifacts[:MAX_ARTIFACT_REFS]:
+        digest = (artifact_resolver or {}).get(ref)
+        if digest is None:
+            findings.append(f"unresolved_artifact:{ref[:80]}")
+            continue
+        resolved.append(digest)
+        if expected_artifact_digest and digest != expected_artifact_digest:
+            findings.append("artifact_mismatch")
+    return HandoffBinding(
+        gate="FAIL" if findings else "PASS",
+        findings=tuple(dict.fromkeys(findings)),
+        task_id=env.task_id,
+        resolved_artifacts=tuple(resolved),
+    )
+
+
+def attempt_report_id(job_id: str, attempt: int) -> str:
+    """Durable evidence key for one attempt: job identity, never a display title."""
+    if not _nonblank(job_id) or isinstance(attempt, bool) or attempt < 1:
+        raise ValueError("job_id must be nonblank and attempt must be >= 1")
+    return f"{job_id.strip()}#a{int(attempt)}"[:MAX_ATTEMPT_ID_CHARS]
+
+
+def reconstruct_attempt(
+    store: EvidenceStore, *, job_id: str, attempt: int
+) -> EvidenceReport | None:
+    """Load one attempt's stored evidence by durable identity.
+
+    Reads only the injected report store: the builder's prose (packet fields,
+    titles) is never consulted, so a restart cannot be spoofed by a claim.
+    """
+    return store.load(attempt_report_id(job_id, attempt))
 
 
 def _nonblank(value: object) -> bool:

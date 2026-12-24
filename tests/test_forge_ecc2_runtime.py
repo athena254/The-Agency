@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import importlib
 import socket
+import subprocess
+import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -21,6 +25,7 @@ from agency.forge.runtime_specs import (
     RuntimeSpec,
     spec_for,
 )
+from agency.forge.runtime_verify import verify_runtime
 
 # --- runtime specs ---------------------------------------------------------
 
@@ -167,3 +172,169 @@ def test_corrupt_line_is_ignored(tmp_path: Path) -> None:
     path = tmp_path / "ledger.jsonl"
     path.write_text("{not json}\n", encoding="utf-8")
     assert _ledger(path).is_promoted("apprentice") is False
+
+
+# --- runtime verification (C05) -------------------------------------------
+
+_SERVER = """
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"status": "ok"}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+"""
+
+
+def _ephemeral_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _server_fixture(tmp_path: Path) -> Path:
+    server = tmp_path / "server.py"
+    server.write_text(_SERVER, encoding="utf-8")
+    return server
+
+
+def _endpoint_closed(url: str) -> bool:
+    try:
+        urllib.request.urlopen(url, timeout=1)
+    except (urllib.error.URLError, OSError):
+        return True
+    return False
+
+
+def test_local_fixture_on_ephemeral_port_passes(tmp_path: Path) -> None:
+    server = _server_fixture(tmp_path)
+    report = None
+    endpoint = ""
+    # Bounded retry: the port is allocated test-side, so a rare race with
+    # another listener is retried rather than hardcoded away.
+    for _ in range(3):
+        port = _ephemeral_port()
+        endpoint = f"http://127.0.0.1:{port}/health"
+        report = verify_runtime(
+            tmp_path,
+            [sys.executable, str(server), str(port)],
+            [endpoint],
+            timeout_s=10,
+            expected_body='"status": "ok"',
+        )
+        if report.gate == "PASS":
+            break
+    assert report is not None
+    assert report.gate == "PASS", report.note
+    assert report.statuses == ((endpoint, 200),)
+    assert report.body_checks == ((endpoint, "matched"),)
+    # Child cleanup after success: nothing listens on the port any more.
+    assert _endpoint_closed(endpoint)
+
+
+def test_wrong_body_with_http_200_fails(tmp_path: Path) -> None:
+    server = _server_fixture(tmp_path)
+    port = _ephemeral_port()
+    endpoint = f"http://127.0.0.1:{port}/health"
+
+    report = verify_runtime(
+        tmp_path,
+        [sys.executable, str(server), str(port)],
+        [endpoint],
+        timeout_s=5,
+        expected_body="definitely not in the body",
+    )
+
+    assert report.statuses == ((endpoint, 200),)  # the HTTP layer said OK...
+    assert report.body_checks == ((endpoint, "mismatch"),)
+    assert report.gate == "FAIL"  # ...but the body is not meaningful
+    assert _endpoint_closed(endpoint)
+
+
+def test_startup_failure_returns_a_fail_report(tmp_path: Path) -> None:
+    report = verify_runtime(
+        tmp_path,
+        [str(tmp_path / "no-such-tool")],
+        ["http://127.0.0.1:1/health"],
+        timeout_s=1,
+    )
+
+    assert report.gate == "FAIL"
+    assert "start" in report.note
+
+
+def test_deadline_expiry_fails_and_terminates_child(tmp_path: Path) -> None:
+    child = tmp_path / "child.py"
+    child.write_text(
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "beat = Path(sys.argv[1])\n"
+        "i = 0\n"
+        "while True:\n"
+        "    beat.write_text(str(i))\n"
+        "    i += 1\n"
+        "    time.sleep(0.2)\n",
+        encoding="utf-8",
+    )
+    beat = tmp_path / "beat.txt"
+    port = _ephemeral_port()
+
+    started = time.monotonic()
+    report = verify_runtime(
+        tmp_path,
+        [sys.executable, str(child), str(beat)],
+        [f"http://127.0.0.1:{port}/never"],
+        timeout_s=1,
+    )
+    elapsed = time.monotonic() - started
+
+    assert report.gate == "FAIL"
+    assert report.note
+    assert elapsed < 30
+    assert beat.is_file(), "the child never ran"
+    last = beat.read_text()
+    time.sleep(0.6)
+    assert beat.read_text() == last, "the child was not terminated"
+
+
+def test_cleanup_waits_after_kill(tmp_path: Path) -> None:
+    calls: list[object] = []
+
+    class FakeProc:
+        def terminate(self) -> None:
+            calls.append("terminate")
+
+        def wait(self, timeout: int | None = None) -> int:
+            calls.append(("wait", timeout))
+            if len([c for c in calls if isinstance(c, tuple)]) == 1:
+                raise subprocess.TimeoutExpired("cmd", timeout)
+            return 0
+
+        def kill(self) -> None:
+            calls.append("kill")
+
+    def _never(*_args: object, **_kwargs: object) -> object:
+        raise urllib.error.URLError("not listening")
+
+    report = verify_runtime(
+        tmp_path,
+        ["fake-command"],
+        ["http://127.0.0.1:1/health"],
+        timeout_s=1,
+        popen=lambda *_a, **_k: FakeProc(),
+        urlopen=_never,
+        sleep=lambda _s: None,
+    )
+
+    assert report.gate == "FAIL"
+    assert calls == ["terminate", ("wait", 5), "kill", ("wait", 5)]

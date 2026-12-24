@@ -16,7 +16,10 @@ from agency.forge.collaboration import exchange_findings
 from agency.forge.handoff import (
     MAX_BUDGET_KEYS,
     HandoffEnvelope,
+    attempt_report_id,
+    bind_handoff,
     make_handoff,
+    reconstruct_attempt,
     validate_handoff,
 )
 from agency.forge.regression_first import (
@@ -426,3 +429,122 @@ def test_check_regression_first_rejects_invalid_raw_mapping() -> None:
 def test_check_regression_first_is_fail_closed_on_ambiguous_input() -> None:
     assert check_regression_first(None).ok is False  # type: ignore[arg-type]
     assert check_regression_first(42).ok is False  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------------- #
+# X08: use the existing handoff contract
+# --------------------------------------------------------------------------- #
+def _packet() -> HandoffEnvelope:
+    return make_handoff(
+        task_id="job-17/attempt-1/review",
+        parent_id="job-17/attempt-1",
+        from_="striker",
+        to="reviewer",
+        spec_ref="specs/list@fixture-v1",
+        producer="striker/fixture-model@v1",
+        risk_class="medium",
+        artifacts=("candidate:fixture-17",),
+        acceptance=("REQ-01",),
+        budget={"tools": 4, "minutes": 5},
+        evidence=("tests:fixture-17",),
+        status="ready",
+    )
+
+
+def test_two_hop_round_trip_preserves_provenance(tmp_path) -> None:
+    from agency.forge.work_order import WorkOrder, render_work_order
+
+    first = _packet()
+    assert validate_handoff(first.model_dump(by_alias=True)).ok
+    second = make_handoff(
+        task_id="job-17/attempt-1/ship",
+        parent_id=first.task_id,
+        from_="reviewer",
+        to="shipper",
+        spec_ref=first.spec_ref,
+        producer="reviewer/fixture-model@v2",
+        risk_class=first.risk_class,
+        artifacts=first.artifacts,
+        acceptance=first.acceptance,
+        budget=first.budget,
+        evidence=(*first.evidence, "review:fixture-17"),
+        status="ready",
+    )
+    assert validate_handoff(second.model_dump(by_alias=True)).ok
+    assert second.parent_id == first.task_id
+    assert second.acceptance == ("REQ-01",)
+    assert second.budget == {"tools": 4, "minutes": 5}
+    assert second.artifacts == ("candidate:fixture-17",)
+    assert "fixture-model@v1" in first.producer
+    assert "fixture-model@v2" in second.producer
+
+    text = render_work_order(
+        WorkOrder(
+            title="hop",
+            task="t",
+            repo=str(tmp_path),
+            spec_ref=second.spec_ref,
+            acceptance=second.acceptance,
+        )
+    )
+    assert second.spec_ref in text
+    assert "REQ-01" in text
+
+
+def test_consumption_rejects_unbound_references() -> None:
+    packet = _packet()
+    resolver = {"candidate:fixture-17": "sha-17"}
+    base = {
+        "expected_task_id": packet.task_id,
+        "expected_spec_ref": packet.spec_ref,
+        "known_tasks": {packet.task_id},
+        "artifact_resolver": resolver,
+        "expected_artifact_digest": "sha-17",
+    }
+    assert bind_handoff(packet, **base).gate == "PASS"
+
+    unknown = bind_handoff(packet, **{**base, "known_tasks": set()})
+    assert ("unknown_task" in unknown.findings) is True
+
+    wrong_spec = bind_handoff(packet, **{**base, "expected_spec_ref": "specs/list@fixture-v2"})
+    assert "spec_revision_mismatch" in wrong_spec.findings
+
+    substituted = bind_handoff(
+        packet,
+        **{**base, "artifact_resolver": {"candidate:fixture-17": "sha-EVIL"}},
+    )
+    assert "artifact_mismatch" in substituted.findings
+
+    wire = packet.model_dump(by_alias=True)
+    missing_producer = bind_handoff({**wire, "producer": ""}, **base)
+    assert missing_producer.gate == "FAIL"
+    assert "missing_producer" in missing_producer.findings
+
+
+def test_attempt_reconstructs_from_stored_evidence_after_restart(tmp_path) -> None:
+    from agency.forge.evidence import EvidenceReport, EvidenceStore
+
+    db = tmp_path / "evidence.db"
+    store = EvidenceStore(db)
+    store.save(
+        EvidenceReport(
+            report_id=attempt_report_id("job-17", 1),
+            created_at=datetime.now(UTC),
+            root=str(tmp_path),
+            gate="PASS",
+            command=("python", "-m", "pytest"),
+            returncode=0,
+        )
+    )
+    store.close()
+
+    reopened = EvidenceStore(db)  # restart: nothing in memory survives
+    try:
+        record = reconstruct_attempt(reopened, job_id="job-17", attempt=1)
+        missing = reconstruct_attempt(reopened, job_id="job-17", attempt=2)
+    finally:
+        reopened.close()
+    assert record is not None
+    assert record.gate == "PASS"
+    assert record.root == str(tmp_path)
+    assert missing is None

@@ -39,6 +39,8 @@ MAX_SCENARIOS = 64
 
 HoldoutGate = Literal["PASS", "FAIL"]
 ScenarioGate = Literal["PASS", "FAIL", "TIMEOUT", "ERROR"]
+#: Bounded failure categories; the worker sees these and nothing else.
+FailureCategory = Literal["assertion_failed", "timeout", "error", "no_tests", "missing_evaluator"]
 
 CAVEATS: tuple[str, ...] = (
     "holdout_not_a_security_review",
@@ -55,6 +57,9 @@ class HoldoutScenarioResult(BaseModel):
     name: str
     command: tuple[str, ...] = ()
     gate: ScenarioGate
+    #: Bounded category for the worker-facing surface; raw output stays here
+    #: for the trusted evaluator.
+    category: FailureCategory | Literal[""] = ""
     returncode: int | None = None
     duration_s: float = Field(default=0.0, ge=0)
     stdout: str = ""
@@ -76,10 +81,36 @@ class HoldoutReport(BaseModel):
     root: str
     gate: HoldoutGate
     scenarios: tuple[HoldoutScenarioResult, ...] = ()
+    #: Why the gate is FAIL when it is not a scenario failure (e.g. no evaluator).
+    reason: str = ""
     caveats: tuple[str, ...] = CAVEATS
     note: str = (
         "Bounded holdout scenario run; not a security review; does not authorize merge or deploy."
     )
+
+
+class HoldoutWorkerSummary(BaseModel):
+    """The only holdout surface a worker sees: gate, bounded categories, reason.
+
+    Deliberately carries no scenario names, commands, stdout/stderr or private
+    fixture content.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    gate: HoldoutGate
+    categories: tuple[FailureCategory, ...] = ()
+    reason: str = ""
+
+
+def worker_summary(report: HoldoutReport) -> HoldoutWorkerSummary:
+    """Project a holdout report down to what a worker may learn."""
+    if not report.scenarios:
+        return HoldoutWorkerSummary(
+            gate=report.gate, categories=("missing_evaluator",), reason=report.reason
+        )
+    categories = tuple(sorted({result.category for result in report.scenarios if result.category}))
+    return HoldoutWorkerSummary(gate=report.gate, categories=categories, reason=report.reason)
 
 
 _SCHEMA = """
@@ -382,11 +413,23 @@ def _run_one(
         name=name,
         command=tuple(cmd),
         gate=gate,
+        category=_category(gate, returncode),
         returncode=returncode,
         duration_s=round(duration, 3),
         stdout=stdout,
         stderr=stderr,
     )
+
+
+def _category(gate: ScenarioGate, returncode: int | None) -> FailureCategory | Literal[""]:
+    """Bounded category for one scenario result; never derived from output text."""
+    if gate == "PASS":
+        return ""
+    if gate == "TIMEOUT":
+        return "timeout"
+    if gate == "ERROR":
+        return "error"
+    return "no_tests" if returncode == 5 else "assertion_failed"
 
 
 def run_holdout(
@@ -411,8 +454,13 @@ def run_holdout(
         name, cmd = _normalize_scenario(item)
         results.append(_run_one(real_root, name, cmd, timeout_s, overlay_root))
 
-    overall: HoldoutGate = "PASS" if all(r.gate == "PASS" for r in results) else "FAIL"
-    # empty scenarios? overall PASS? Usually no scenarios -> PASS? Keep PASS.
+    reason = ""
+    if results:
+        overall: HoldoutGate = "PASS" if all(r.gate == "PASS" for r in results) else "FAIL"
+    else:
+        # No evaluator is not a vacuous pass: nothing independent was checked.
+        overall = "FAIL"
+        reason = "missing evaluator: no holdout scenarios were supplied"
     logger.info("forge.holdout", root=str(real_root), gate=overall, n=len(results))
     return HoldoutReport(
         report_id=report_id,
@@ -420,5 +468,6 @@ def run_holdout(
         root=str(real_root),
         gate=overall,
         scenarios=tuple(results),
+        reason=reason,
         caveats=CAVEATS,
     )

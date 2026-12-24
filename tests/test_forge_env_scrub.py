@@ -121,3 +121,18 @@ def test_external_agent_child_env_scrubs_sentinel_and_restores_parent(
     # Parent env is unchanged after the run (no durable .env load).
     assert dict(os.environ) == parent_before
     assert "FORGE_SENTINEL_SECRET" not in os.environ
+
+
+# --------------------------------------------------------------------------- #
+# X11: a parent-environment credential never reaches the child or a report
+# --------------------------------------------------------------------------- #
+def test_parent_credential_is_scrubbed_and_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "sk-abcdefghijklmnop123456"
+    monkeypatch.setenv("RELEASE_TOKEN", secret)
+
+    child = scrubbed_child_env(dict(os.environ), {})
+
+    assert secret not in str(child)
+    assert os.environ["RELEASE_TOKEN"] == secret  # parent untouched
+    redacted = ea._redact_secrets(f"worker failed with token {secret}")
+    assert secret not in redacted

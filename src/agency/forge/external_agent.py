@@ -800,6 +800,7 @@ def run_external_agent(
     risky_critics: tuple[str, ...] = (),
     critic_families: tuple[str, ...] = (),
     holdout_scenarios: tuple[dict[str, object], ...] = (),
+    holdout_required: bool = False,
     risky_gold_file: str = "",
     risky_results_file: str = "",
 ) -> ExternalAgentReport:
@@ -1119,6 +1120,7 @@ def run_external_agent(
         risky_report: RiskyReviewReport | None = None
         critic_error = ""
         holdout_gate = ""
+        holdout_ran = False
         if effective_route.job_class == "risky" and (risky_critics or critic_families):
             gold_set: GoldSet | None = None
             if risky_gold_file:
@@ -1165,6 +1167,8 @@ def run_external_agent(
                     critics=critics,
                     gold_set=gold_set,
                     run=observed,
+                    # The builder's own model family may never approve its work.
+                    author_family=str(model or ""),
                 )
                 caveats.extend(risky_report.caveats)
 
@@ -1173,7 +1177,12 @@ def run_external_agent(
                 worktree_path, [dict(item) for item in holdout_scenarios], timeout_s=120
             )
             holdout_gate = str(holdout_report.gate)
+            holdout_ran = True
             caveats.append("holdout_unseen")
+        if holdout_required and not holdout_ran:
+            # A required independent check that did not run is a failure, never a pass.
+            holdout_gate = "FAIL"
+            caveats.append("holdout_required_not_run")
 
         post_repo_state = _tracked_changes(real_repo)
         baseline = set(pre_repo_state)

@@ -14,13 +14,23 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from agency.forge.ci_feedback import is_valid_approver
+from agency.forge.ci_feedback import is_valid_approver, redact_secrets
 
 BoundedStr = Annotated[str, StringConstraints(max_length=200)]
 
 MAX_CANDIDATES = 20
 _CAVEAT_DRY_RUN = "dry_run_no_effect"
 _CAVEAT_APPROVER = "non_named_approver"
+
+# Optional fixture metadata carried on signals; never a candidate key input.
+_METADATA_KEYS: tuple[str, ...] = (
+    "source_id",
+    "deployment_revision",
+    "timestamp",
+    "severity",
+    "release",
+    "owner",
+)
 
 _KIND_SIGNAL_KEYS: dict[str, str] = {
     "dependency_scan": "ci_failure",
@@ -49,6 +59,21 @@ def _as_items(value: object) -> list[str]:
     return [item.strip()[:200] for item in raw_items if item.strip()]
 
 
+def _metadata(signals: Mapping[str, object] | None) -> dict[str, str]:
+    """Redacted, bounded fixture metadata from signals; empty when absent."""
+    if not signals:
+        return {}
+    values: dict[str, str] = {}
+    for name in _METADATA_KEYS:
+        raw = signals.get(name)
+        if raw in (None, "", [], ()):
+            continue
+        text = redact_secrets(raw).strip()[:200]
+        if text:
+            values[name] = text
+    return values
+
+
 MAINTENANCE_KINDS: tuple[str, ...] = (
     "dependency_scan",
     "security_reaudit",
@@ -69,6 +94,12 @@ class MaintenanceCandidate(BaseModel):
     source: BoundedStr
     repo: BoundedStr
     evidence_ref: BoundedStr
+    source_id: BoundedStr = ""
+    deployment_revision: BoundedStr = ""
+    timestamp: BoundedStr = ""
+    severity: BoundedStr = ""
+    release: BoundedStr = ""
+    owner: BoundedStr = ""
 
 
 class MaintenanceReport(BaseModel):
@@ -107,6 +138,7 @@ def plan_maintenance(
         named = ""
     source = _KIND_SIGNAL_KEYS.get(kind, "")
     items = _as_items(signals.get(source)) if source and signals else []
+    metadata = _metadata(signals)
     candidates: list[MaintenanceCandidate] = []
     seen: set[str] = set()
     for item in items:
@@ -124,6 +156,7 @@ def plan_maintenance(
                 source=source,
                 repo=repo_name,
                 evidence_ref=evidence_ref,
+                **metadata,
             )
         )
         if len(candidates) >= MAX_CANDIDATES:

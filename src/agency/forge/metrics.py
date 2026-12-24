@@ -40,6 +40,19 @@ class ForgeMetrics(BaseModel):
     total_tokens: int | None = Field(default=None, ge=0)
     cost_usd: float | None = Field(default=None, ge=0)
     cost_metered: bool = False
+    # Additive operational counts; every one is defaulted so existing readers
+    # (slo_halts, loop_metrics, CLI, MCP, prototype API) keep working.
+    #: True when no real (non-seed) job produced a verdict: an empty
+    #: denominator is "no evidence", not a perfect score.
+    no_evidence: bool = False
+    total_attempts: int = Field(default=0, ge=0)
+    failed_jobs: int = Field(default=0, ge=0)
+    manual_rescues: int = Field(default=0, ge=0)
+    unknown_cost_jobs: int = Field(default=0, ge=0)
+    missing_reports: int = Field(default=0, ge=0)
+    direct_jobs: int = Field(default=0, ge=0)
+    queue_jobs: int = Field(default=0, ge=0)
+    cohort_unprovable: int = Field(default=0, ge=0)
     caveats: tuple[str, ...] = ()
 
 
@@ -47,7 +60,18 @@ _SCHEMA_TABLE = "forge_jobs"
 
 
 def compute_metrics(db_path: str | Path) -> ForgeMetrics:
-    """Compute :class:`ForgeMetrics` from a BlacksmithOps database (read-only)."""
+    """Compute :class:`ForgeMetrics` from a BlacksmithOps database (read-only).
+
+    ``missing_reports`` counts a job that reached a verdict-bearing state
+    (``PASSED``/``AWAITING_HUMAN``/``FAILED``/``BLOCKED``) without a recorded
+    ``report_id`` - a verdict nobody can trace back to a report.
+
+    Cohorts come from the existing event log only (the job schema has no
+    origin column): ``dispatch_submitted`` is the direct route and
+    ``job_dispatched`` is the queue. A job carrying both is counted as
+    ``cohort_unprovable`` rather than guessed into one side, and local seed
+    jobs are never counted as real cohort evidence.
+    """
     path = Path(db_path)
     if not path.is_file():
         return ForgeMetrics(
@@ -61,10 +85,15 @@ def compute_metrics(db_path: str | Path) -> ForgeMetrics:
             rework_rate=0.0,
             avg_attempts=0.0,
             verdict_mix={},
+            no_evidence=True,
         )
     conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
     try:
         rows = conn.execute(f"SELECT state, attempts, document FROM {_SCHEMA_TABLE}").fetchall()
+        try:
+            events = conn.execute("SELECT job_id, event, detail FROM forge_job_events").fetchall()
+        except sqlite3.OperationalError:
+            events = []
     except sqlite3.OperationalError:
         # Fresh/foreign database without the jobs table: honest zeros.
         return ForgeMetrics(
@@ -78,6 +107,7 @@ def compute_metrics(db_path: str | Path) -> ForgeMetrics:
             rework_rate=0.0,
             avg_attempts=0.0,
             verdict_mix={},
+            no_evidence=True,
         )
     finally:
         conn.close()
@@ -90,6 +120,8 @@ def compute_metrics(db_path: str | Path) -> ForgeMetrics:
     tokens_jobs = 0
     cost_sum = 0.0
     cost_jobs = 0
+    failed_jobs = unknown_cost_jobs = missing_reports = 0
+    seed_ids: set[str] = set()
     for state, attempts, document in rows:
         by_state[state] = by_state.get(state, 0) + 1
         attempts_sum += int(attempts or 0)
@@ -108,6 +140,12 @@ def compute_metrics(db_path: str | Path) -> ForgeMetrics:
             gate = payload.get("gate", "") or "-"
             if payload.get("language") == "local-deterministic":
                 local_seed_jobs += 1
+                seed_ids.add(str(payload.get("job_id") or ""))
+            if state in ("PASSED", "AWAITING_HUMAN", "FAILED", "BLOCKED") and not str(
+                payload.get("report_id") or ""
+            ):
+                missing_reports += 1
+            job_cost_metered = False
             trace = payload.get("trace")
             if isinstance(trace, dict):
                 tokens = trace.get("total_tokens")
@@ -123,9 +161,27 @@ def compute_metrics(db_path: str | Path) -> ForgeMetrics:
                 ):
                     cost_sum += float(cost)
                     cost_jobs += 1
+                    job_cost_metered = True
+            if not job_cost_metered:
+                unknown_cost_jobs += 1
         except (TypeError, ValueError):
             gate = "-"
+        if gate == "FAIL":
+            failed_jobs += 1
         verdict_mix[gate] = verdict_mix.get(gate, 0) + 1
+
+    direct_ids: set[str] = set()
+    queue_ids: set[str] = set()
+    manual_rescues = 0
+    for job_id, event, detail in events:
+        if event == "dispatch_submitted":
+            direct_ids.add(str(job_id))
+        elif event == "job_dispatched":
+            queue_ids.add(str(job_id))
+        elif event == "job_resurrected" and "human_approved=True" in str(detail or ""):
+            manual_rescues += 1
+    direct_ids -= seed_ids
+    queue_ids -= seed_ids
 
     total = len(rows)
     caveats: list[str] = []
@@ -135,6 +191,10 @@ def compute_metrics(db_path: str | Path) -> ForgeMetrics:
         caveats.append("cost_not_metered")
     if tokens_jobs and tokens_jobs < total:
         caveats.append("token_usage_partial")
+    real_jobs = total - local_seed_jobs
+    no_evidence = passed == 0 or real_jobs <= 0
+    if no_evidence:
+        caveats.append("no_evidence")
     return ForgeMetrics(
         total_jobs=total,
         by_state=by_state,
@@ -150,6 +210,15 @@ def compute_metrics(db_path: str | Path) -> ForgeMetrics:
         total_tokens=tokens_sum if tokens_jobs else None,
         cost_usd=cost_sum if cost_jobs else None,
         cost_metered=cost_jobs > 0,
+        no_evidence=no_evidence,
+        total_attempts=attempts_sum,
+        failed_jobs=failed_jobs,
+        manual_rescues=manual_rescues,
+        unknown_cost_jobs=unknown_cost_jobs,
+        missing_reports=missing_reports,
+        direct_jobs=len(direct_ids - queue_ids),
+        queue_jobs=len(queue_ids - direct_ids),
+        cohort_unprovable=len(direct_ids & queue_ids),
         caveats=tuple(caveats),
     )
 
@@ -183,6 +252,16 @@ def format_metrics(metrics: ForgeMetrics) -> str:
         lines.append(f"  cost: ${metrics.cost_usd:.4f}")
     else:
         lines.append("  cost: not metered")
+    if metrics.no_evidence:
+        lines.append("  no evidence: no real verdict from a non-seed job")
+    if metrics.direct_jobs or metrics.queue_jobs:
+        lines.append(f"  cohorts: direct={metrics.direct_jobs} queue={metrics.queue_jobs}")
+    if metrics.cohort_unprovable:
+        lines.append(f"  cohort unprovable: {metrics.cohort_unprovable}")
+    if metrics.manual_rescues:
+        lines.append(f"  manual rescues: {metrics.manual_rescues}")
+    if metrics.missing_reports:
+        lines.append(f"  missing reports: {metrics.missing_reports}")
     return "\n".join(lines)
 
 

@@ -86,13 +86,26 @@ def configured_critic_families() -> tuple[str, ...]:
     return tuple(part.strip() for part in raw.split(",") if part.strip())
 
 
-def critic_prompt(diff: str) -> str:
-    bounded = diff[:MAX_PROMPT_CHARS]
-    return (
-        "You are an independent code reviewer. Review the diff below and reply "
-        "with exactly one verdict token: APPROVE, REJECT or UNCERTAIN, followed "
-        "by one short reason. Do not approve without evidence.\n\nDIFF:\n" + bounded
+def critic_prompt(diff: str, *, spec: str = "", test_evidence: str = "") -> str:
+    """Bounded, sanitized critic input: spec, diff and test evidence only.
+
+    Nothing else about the builder's workspace is passed, and every section is
+    redacted with the existing gold-set redactor before it is joined.
+    """
+    from agency.forge.gold_set import redact_secrets
+
+    share = MAX_PROMPT_CHARS // 3
+    sections = (
+        ("SPEC", redact_secrets(str(spec))[:share] or "(none)"),
+        ("DIFF", redact_secrets(str(diff))[:share]),
+        ("TEST EVIDENCE", redact_secrets(str(test_evidence))[:share] or "(none)"),
     )
+    body = "\n\n".join(f"{name}:\n{text}" for name, text in sections)
+    return (
+        "You are an independent code reviewer. Review the change below and reply "
+        "with exactly one verdict token: APPROVE, REJECT or UNCERTAIN, followed "
+        "by one short reason. Do not approve without evidence.\n\n" + body
+    )[:MAX_PROMPT_CHARS]
 
 
 def verdict_from_text(text: str) -> str:
@@ -119,21 +132,30 @@ def build_live_critics(
     *,
     loader: Callable[[str], LLMConfig] | None = None,
     generate: Callable[[LLMConfig, str], str] | None = None,
+    spec: str = "",
+    test_evidence: str = "",
 ) -> tuple[CriticAdapter, ...]:
     """Build bounded CriticAdapters, or fail closed with a named reason."""
     names = tuple(presets) if presets is not None else configured_critic_families()
     specs = resolve_critic_specs(names, loader=loader)
     call = generate or _default_generate
     critics: list[CriticAdapter] = []
-    for spec in specs:
+    for spec_item in specs:
 
-        def review(diff: str, *, _spec: LiveCriticSpec = spec) -> str:
-            return verdict_from_text(call(_spec.config, critic_prompt(diff)))
+        def review(
+            diff: str,
+            *,
+            _spec: LiveCriticSpec = spec_item,
+            _spec_text: str = spec,
+            _evidence: str = test_evidence,
+        ) -> str:
+            prompt = critic_prompt(diff, spec=_spec_text, test_evidence=_evidence)
+            return verdict_from_text(call(_spec.config, prompt))
 
         critics.append(
             CriticAdapter(
-                critic_id=f"live:{spec.preset}",
-                model_family=spec.family,
+                critic_id=f"live:{spec_item.preset}",
+                model_family=spec_item.family,
                 review=review,
             )
         )

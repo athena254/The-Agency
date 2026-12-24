@@ -163,3 +163,144 @@ def test_audit_source_has_no_process_execution() -> None:
     )
     for forbidden in ("subprocess", "os.system", "eval(", "exec(", "importlib"):
         assert forbidden not in source
+
+
+# --------------------------------------------------------------------------- #
+# X14: the trusted delivery decision consumes the audit report
+# --------------------------------------------------------------------------- #
+def _green_pipeline_report(tmp_path):
+    from tests.test_forge_pipeline import _pipeline_report
+
+    return _pipeline_report(tmp_path, None).model_copy(update={"gate": "PASS"})
+
+
+def _audit(gate="PASS", *, findings=(), phases=None):
+    from datetime import UTC, datetime
+
+    from agency.forge.security_audit import PHASES, AuditPhaseResult, SecurityAuditReport
+
+    return SecurityAuditReport(
+        report_id="audit-1",
+        created_at=datetime.now(UTC),
+        root=".",
+        gate=gate,
+        phases=(
+            tuple(phases)
+            if phases is not None
+            else tuple(AuditPhaseResult(phase=phase, status="PASS") for phase in PHASES)
+        ),
+        findings=tuple(findings),
+    )
+
+
+def _sec_finding():
+    from agency.forge.security_scan import SecurityFinding
+
+    return SecurityFinding(path="x.py", line=1, rule_id="SEC001", severity="high", message="eval")
+
+
+def test_qualification_consumes_the_security_audit(tmp_path) -> None:
+    from agency.forge.pipeline import qualify_pipeline
+
+    green = _green_pipeline_report(tmp_path)
+    checks = ("inspection", "security_scan")
+
+    missing = qualify_pipeline(
+        green, required_checks=checks, requested_edit=False, require_security_audit=True
+    )
+    assert missing.gate == "FAIL"
+    assert "security_audit: missing" in missing.blockers
+
+    failed = qualify_pipeline(
+        green,
+        required_checks=checks,
+        requested_edit=False,
+        require_security_audit=True,
+        security_audit=_audit("FAIL"),
+    )
+    assert "security_audit: failed" in failed.blockers
+
+    unresolved = qualify_pipeline(
+        green,
+        required_checks=checks,
+        requested_edit=False,
+        require_security_audit=True,
+        security_audit=_audit(findings=(_sec_finding(),)),
+    )
+    assert any(b.startswith("security_audit: unresolved_findings") for b in unresolved.blockers)
+
+    heuristic = qualify_pipeline(
+        green,
+        required_checks=checks,
+        requested_edit=False,
+        require_security_audit=True,
+        security_audit=_audit(),
+    )
+    assert heuristic.gate == "PASS"
+    assert heuristic.limited is True
+    assert "security_audit: heuristic_pass_limited_scope" in heuristic.limitations
+
+
+def test_qualification_limits_an_incomplete_audit(tmp_path) -> None:
+    from agency.forge.pipeline import qualify_pipeline
+    from agency.forge.security_audit import AuditPhaseResult
+
+    green = _green_pipeline_report(tmp_path)
+    report = qualify_pipeline(
+        green,
+        required_checks=("inspection",),
+        requested_edit=False,
+        require_security_audit=True,
+        security_audit=_audit(phases=(AuditPhaseResult(phase="recon", status="SKIP"),)),
+    )
+    assert report.gate == "PASS"
+    assert report.limited is True
+    assert any("incomplete_phases" in limitation for limitation in report.limitations)
+
+
+def test_specialist_evidence_matrix(tmp_path) -> None:
+    from agency.forge.pipeline import qualify_pipeline
+
+    green = _green_pipeline_report(tmp_path)
+    required = ("dependency_origin", "license_inventory", "browser", "accessibility")
+
+    missing = qualify_pipeline(
+        green,
+        required_checks=("inspection",),
+        requested_edit=False,
+        specialist_evidence={"browser": "playwright-report-1"},
+        required_evidence=required,
+    )
+    assert missing.gate == "FAIL"
+    assert "specialist_evidence: missing dependency_origin" in missing.blockers
+
+    claim = qualify_pipeline(
+        green,
+        required_checks=("inspection",),
+        requested_edit=False,
+        specialist_evidence={
+            "dependency_origin": "pip-audit-1",
+            "license_inventory": "sbom-1",
+            "browser": "playwright-1",
+            "accessibility": "documented",
+        },
+        required_evidence=required,
+    )
+    assert claim.gate == "FAIL"
+    assert "specialist_evidence: unverified claim for accessibility" in claim.blockers
+
+    complete = qualify_pipeline(
+        green,
+        required_checks=("inspection",),
+        requested_edit=False,
+        specialist_evidence={
+            "dependency_origin": "pip-audit-1",
+            "license_inventory": "sbom-1",
+            "browser": "playwright-1",
+            "accessibility": "axe-1",
+            "performance": "k6-1",
+        },
+        required_evidence=required,
+    )
+    assert complete.gate == "PASS"
+    assert len(complete.evidence_recorded) == 5  # consolidation records every kind

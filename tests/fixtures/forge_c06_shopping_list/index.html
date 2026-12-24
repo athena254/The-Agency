@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shopping list</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, sans-serif;
+      }
+      body {
+        margin: 0;
+        padding: 1rem;
+      }
+      .app {
+        max-width: 36rem;
+        margin: 0 auto;
+      }
+      h1 {
+        font-size: 1.5rem;
+      }
+      form label {
+        display: block;
+        margin-bottom: 0.25rem;
+      }
+      .row {
+        display: flex;
+        gap: 0.5rem;
+      }
+      #new-item {
+        flex: 1;
+        min-width: 0;
+        padding: 0.5rem;
+        font: inherit;
+      }
+      button {
+        padding: 0.5rem 0.75rem;
+        font: inherit;
+      }
+      ul {
+        list-style: none;
+        padding: 0;
+        margin: 1rem 0;
+      }
+      li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        padding: 0.5rem 0;
+        border-bottom: 1px solid #8884;
+      }
+      li label {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-width: 0;
+      }
+      li.done .name {
+        text-decoration: line-through;
+        opacity: 0.7;
+      }
+      #empty-state {
+        color: #666;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="app">
+      <h1>Shopping list</h1>
+      <form id="add-form" autocomplete="off">
+        <label for="new-item">New item</label>
+        <div class="row">
+          <input id="new-item" name="item" type="text" required />
+          <button type="submit">Add</button>
+        </div>
+      </form>
+      <ul id="items" aria-label="Shopping items"></ul>
+      <p id="empty-state" data-testid="empty-state">Your list is empty.</p>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>

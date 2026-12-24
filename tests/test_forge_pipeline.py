@@ -2,9 +2,152 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from agency.forge import run_pipeline
+from agency.forge.inspection import InspectionReport
+from agency.forge.pipeline import ForgePipelineReport, qualify_pipeline
+from agency.forge.security_scan import SecurityReport
+from agency.forge.test_runner import TestReport
+
+
+def _test_report(gate: str, *, returncode: int | None = None) -> TestReport:
+    return TestReport(
+        report_id="t",
+        created_at=datetime.now(UTC),
+        root=".",
+        workdir="w",
+        command=("python", "-m", "pytest"),
+        gate=gate,  # type: ignore[arg-type]
+        returncode=returncode,
+        duration_s=0.0,
+    )
+
+
+def _pipeline_report(tmp_path: Path, tests: TestReport | None) -> ForgePipelineReport:
+    now = datetime.now(UTC)
+    return ForgePipelineReport(
+        report_id="r",
+        created_at=now,
+        root=str(tmp_path),
+        gate="FAIL",
+        inspection=InspectionReport(report_id="i", created_at=now, root=str(tmp_path), gate="PASS"),
+        security=SecurityReport(
+            report_id="s",
+            created_at=now,
+            root=str(tmp_path),
+            gate="PASS",
+            scanned_files=0,
+            skipped_files=0,
+        ),
+        tests=tests,
+    )
+
+
+@pytest.mark.parametrize(
+    ("gate", "returncode", "state"),
+    [
+        ("PASS", 0, "passed"),
+        ("FAIL", 1, "failed"),
+        ("SKIP", None, "skipped"),
+        ("TIMEOUT", None, "timeout"),
+        ("ERROR", None, "error"),
+        ("FAIL", 5, "no_tests_collected"),
+    ],
+)
+def test_check_state_table(tmp_path: Path, gate: str, returncode: int | None, state: str) -> None:
+    report = _pipeline_report(tmp_path, _test_report(gate, returncode=returncode))
+
+    assert report.checks["tests"] == state
+    assert ("tests" in report.missing_evidence) is (state != "passed")
+
+
+def test_check_state_not_run_when_tests_absent(tmp_path: Path) -> None:
+    report = _pipeline_report(tmp_path, None)
+    assert report.checks["tests"] == "not_run"
+    assert "tests" in report.missing_evidence
+
+
+def test_qualification_requires_every_policy_check_to_run_and_pass(tmp_path: Path) -> None:
+    _write(tmp_path, "ok.py", "x = 1\n")
+    report = run_pipeline(tmp_path, ["ok.py"], run_tests_flag=False, run_review_flag=False)
+
+    blocked = qualify_pipeline(report, required_checks=("inspection", "security_scan", "tests"))
+    assert blocked.gate == "FAIL"
+    assert "tests: not_run" in blocked.blockers
+
+    passed = qualify_pipeline(report, required_checks=("inspection", "security_scan"))
+    assert passed.gate == "PASS"
+    assert passed.blockers == ()
+
+
+@pytest.mark.parametrize(
+    ("gate", "returncode", "blocker"),
+    [
+        ("SKIP", None, "tests: skipped"),
+        ("TIMEOUT", None, "tests: timeout"),
+        ("ERROR", None, "tests: error"),
+        ("FAIL", 5, "tests: no_tests_collected"),
+        ("FAIL", 1, "tests: failed"),
+    ],
+)
+def test_qualification_blocks_each_nonpassing_state(
+    tmp_path: Path, gate: str, returncode: int | None, blocker: str
+) -> None:
+    report = _pipeline_report(tmp_path, _test_report(gate, returncode=returncode))
+
+    qualified = qualify_pipeline(report, required_checks=("tests",))
+
+    assert qualified.gate == "FAIL"
+    assert blocker in qualified.blockers
+
+
+def test_qualification_blocks_a_missing_check(tmp_path: Path) -> None:
+    report = _pipeline_report(tmp_path, _test_report("PASS", returncode=0))
+
+    qualified = qualify_pipeline(report, required_checks=("inspection", "holdout"))
+
+    assert qualified.gate == "FAIL"
+    assert "holdout: missing" in qualified.blockers
+
+
+def test_empty_change_cannot_qualify_a_requested_edit(tmp_path: Path) -> None:
+    # The real pipeline already refuses an empty change set...
+    real = run_pipeline(tmp_path, [], run_tests_flag=False, run_review_flag=False)
+    assert real.gate == "FAIL"
+    assert "empty_change_set" in " ".join(r.reason for r in real.inspection.rejected)
+
+    # ...and the boundary blocks it independently, even for a trivially green report.
+    now = datetime.now(UTC)
+    green = ForgePipelineReport(
+        report_id="r-green",
+        created_at=now,
+        root=str(tmp_path),
+        gate="PASS",
+        inspection=InspectionReport(report_id="i", created_at=now, root=str(tmp_path), gate="PASS"),
+        security=SecurityReport(
+            report_id="s",
+            created_at=now,
+            root=str(tmp_path),
+            gate="PASS",
+            scanned_files=0,
+            skipped_files=0,
+        ),
+    )
+    assert green.inspection.files == ()
+    qualified = qualify_pipeline(
+        green, required_checks=("inspection", "security_scan"), requested_edit=True
+    )
+    assert qualified.gate == "FAIL"
+    assert "empty change for a requested edit" in qualified.blockers
+
+    diagnostic = qualify_pipeline(
+        green, required_checks=("inspection", "security_scan"), requested_edit=False
+    )
+    assert diagnostic.gate == "PASS"
 
 
 def _write(root: Path, name: str, data: str) -> str:

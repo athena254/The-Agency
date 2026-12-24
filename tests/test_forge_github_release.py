@@ -325,3 +325,114 @@ def test_dirty_tree_existing_tag_and_sha_mismatch_block(
     assert "tag_exists_locally" in existing.blocked_reasons
     assert existing.created is False
     assert existing.commands == ()
+
+
+# --------------------------------------------------------------------------- #
+# X17: package evidence for review
+# --------------------------------------------------------------------------- #
+def test_release_packet_carries_every_required_field() -> None:
+    from agency.forge.github_release import package_release_packet, validate_release_packet
+
+    packet = package_release_packet(
+        spec_revision="specs/list@fixture-v1",
+        base_sha="b" * 40,
+        candidate_sha256="c" * 64,
+        evidence_links=("evidence:r1", "holdout:h1"),
+        dependency_inventory=("pydantic==2.13.0",),
+        changes=("src/list.py",),
+        before_after=(("button disabled", "button enabled"),),
+        rollback_owner="danny",
+        manual_actions=("revert the merge commit",),
+        signature="sig:owner",
+    )
+
+    for field in (
+        "spec_revision",
+        "base_sha",
+        "candidate_sha256",
+        "evidence_links",
+        "dependency_inventory",
+        "changes",
+        "before_after",
+        "rollback_owner",
+        "manual_actions",
+    ):
+        assert getattr(packet, field), field
+    assert validate_release_packet(packet, candidate_sha256="c" * 64, base_sha="b" * 40) == ()
+
+    body = packet.draft_pr_body()
+    for expected in (
+        "specs/list@fixture-v1",
+        "c" * 64,
+        "button disabled -> button enabled",
+        "danny",
+    ):
+        assert expected in body
+
+
+def test_release_packet_rejects_stale_and_unsigned_artifacts() -> None:
+    from agency.forge.github_release import package_release_packet, validate_release_packet
+
+    with pytest.raises(ValueError, match="unsigned"):
+        package_release_packet(
+            spec_revision="s",
+            base_sha="b",
+            candidate_sha256="c",
+            rollback_owner="danny",
+            manual_actions=("revert",),
+        )
+
+    packet = package_release_packet(
+        spec_revision="s",
+        base_sha="b",
+        candidate_sha256="c",
+        rollback_owner="danny",
+        manual_actions=("revert",),
+        signature="sig:owner",
+    )
+    assert "stale_candidate" in validate_release_packet(packet, candidate_sha256="d")
+    assert "stale_base" in validate_release_packet(packet, base_sha="e")
+    assert "unsigned" in validate_release_packet(
+        packet.model_copy(update={"signed": False, "signature": ""})
+    )
+
+
+def test_release_packet_revalidates_before_packaging_and_survives_cleanup(tmp_path) -> None:
+    import shutil
+
+    from agency.forge.github_release import package_release_packet
+
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    (worktree / "candidate.patch").write_text("x", encoding="utf-8")
+    calls: list[str] = []
+
+    def revalidate() -> str:
+        calls.append("checked")
+        assert worktree.is_dir()
+        return ""
+
+    packet = package_release_packet(
+        spec_revision="s",
+        base_sha="b",
+        candidate_sha256="c" * 64,
+        revalidate=revalidate,
+        evidence_links=("e",),
+        rollback_owner="danny",
+        manual_actions=("revert",),
+        signature="sig:owner",
+    )
+    assert calls == ["checked"]
+
+    shutil.rmtree(worktree)  # cleanup after packaging
+    assert not worktree.exists()
+    assert packet.candidate_sha256 == "c" * 64  # the packet is self-contained
+
+    with pytest.raises(ValueError, match="revalidation"):
+        package_release_packet(
+            spec_revision="s",
+            base_sha="b",
+            candidate_sha256="c",
+            revalidate=lambda: "artifact digest mismatch",
+            signature="sig:owner",
+        )

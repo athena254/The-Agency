@@ -98,3 +98,141 @@ def test_maintenance_cli_rejects_unknown_kind(tmp_path) -> None:
         app, ["forge", "maintenance", "--kind", "unknown", "--repo", str(tmp_path)]
     )
     assert result.exit_code == 1
+
+
+# --------------------------------------------------------------------------- #
+# F03: repeated failures become one grouped proposal
+# --------------------------------------------------------------------------- #
+def _grouped():
+    from agency.forge.maintenance_bridge import group_proposals
+
+    payload = [
+        {
+            "gate": "FAIL",
+            "task_id": "t1",
+            "detail": "raw log line one",
+            "source": "pytest",
+            "test_paths": ["tests/test_x.py"],
+        },
+        {
+            "gate": "FAIL",
+            "task_id": "t1",
+            "detail": "raw log line two",
+            "source": "pytest",
+            "test_paths": ["tests/test_x.py"],
+        },
+        {
+            "gate": "FAIL",
+            "task_id": "t2",
+            "detail": "other raw log",
+            "source": "ruff",
+            "test_paths": ["tests/test_y.py"],
+        },
+    ]
+    report = ingest_ci_failures(payload)
+    bridge = bridge_failures(report.candidates, approved_by="Alice")
+    return group_proposals(bridge, report.candidates, repo="owner/repo", approver="Alice")
+
+
+def test_grouped_proposals_count_evidence_test_and_owner() -> None:
+    groups = _grouped()
+    by_area = {group.area: group for group in groups}
+
+    assert set(by_area) == {"tests/test_x.py", "tests/test_y.py"}
+    repeated = by_area["tests/test_x.py"]
+    assert repeated.count == 2
+    assert len(repeated.evidence_ids) == 2
+    assert repeated.proposed_test == "python -m pytest tests/test_x.py"
+    assert repeated.owner == "owner"
+    assert by_area["tests/test_y.py"].count == 1
+    assert by_area["tests/test_y.py"].category == "ruff"
+    # One group per (repository, category, area): stable, distinct keys.
+    assert len({group.group_key for group in groups}) == len(groups)
+
+
+def test_grouped_summary_excludes_raw_logs() -> None:
+    for group in _grouped():
+        assert "raw log" not in group.summary
+        assert "raw log" not in group.proposed_test
+        assert group.summary
+
+
+def test_grouped_proposals_never_publish_or_dispatch(monkeypatch) -> None:
+    from agency.forge import self_improve
+
+    calls: list[str] = []
+    monkeypatch.setattr(self_improve, "publish_issue", lambda *a, **k: calls.append("publish"))
+    monkeypatch.setattr(
+        self_improve, "bridge_issue_to_job", lambda *a, **k: calls.append("dispatch")
+    )
+
+    groups = _grouped()
+
+    assert groups and all(group.dry_run is True for group in groups)
+    assert calls == []
+
+
+def test_grouped_proposals_require_named_approver() -> None:
+    from agency.forge.maintenance_bridge import group_proposals
+
+    report = ingest_ci_failures(FAILURE)
+    bridge = bridge_failures(report.candidates, approved_by="Alice")
+    with pytest.raises(ValueError, match="named_approver_required"):
+        group_proposals(bridge, report.candidates, repo="owner/repo", approver="auto")
+
+
+# --------------------------------------------------------------------------- #
+# X22: one maintenance request end to end
+# --------------------------------------------------------------------------- #
+def test_one_failure_becomes_an_approved_dry_run_draft() -> None:
+    from agency.forge.maintenance_bridge import adapt_proposals
+
+    report = ingest_ci_failures(FAILURE)
+    bridge = bridge_failures(report.candidates, approved_by="Alice")
+    drafts = adapt_proposals(bridge, report.candidates, repo="owner/repo", approver="Alice")
+    assert len(drafts) == 1
+    assert drafts[0].dry_run is True  # never external by default
+    assert drafts[0].commands and drafts[0].commands[0].startswith("gh issue create")
+
+
+def test_recurrence_reopens_the_same_cause_with_new_evidence() -> None:
+    from agency.forge.maintenance_bridge import next_observation, ticket_for
+
+    ticket = ticket_for("docs_mismatch", cause_key="k-1", signal="README drift")
+    first = next_observation(ticket, observation="README still wrong", resolved=False)
+    second = next_observation(first, observation="second observation", resolved=False)
+
+    assert first.cause_key == second.cause_key == "k-1"  # same cause, no duplicate
+    assert second.state == "reopened"
+    assert second.evidence == ("README still wrong", "second observation")
+    assert second.attempts == 2
+
+
+def test_resolution_drafts_a_reusable_lesson() -> None:
+    from agency.forge.maintenance_bridge import next_observation, ticket_for
+
+    ticket = next_observation(
+        ticket_for("ui_defect", cause_key="k-2", signal="button overflow"),
+        observation="fixed the layout",
+        resolved=True,
+        fix="constrain the button width",
+    )
+
+    assert ticket.state == "resolved"
+    assert "ui_defect" in ticket.lesson
+    assert "constrain the button width" in ticket.lesson
+    assert len(ticket.lesson) <= 400
+
+
+@pytest.mark.parametrize(
+    ("kind", "needs_visual"),
+    [("dependency_upgrade", False), ("docs_mismatch", False), ("ui_defect", True)],
+)
+def test_each_defect_kind_requires_its_checks(kind: str, needs_visual: bool) -> None:
+    from agency.forge.maintenance_bridge import ticket_for
+
+    ticket = ticket_for(kind, cause_key=f"k-{kind}")
+
+    assert "tests" in ticket.required_checks
+    assert "documentation" in ticket.required_checks
+    assert ("visual_check" in ticket.required_checks) is needs_visual

@@ -73,3 +73,100 @@ def test_bridge_creates_queued_job_only(tmp_path: Path) -> None:
         assert ops.awaiting_human() == ()
     finally:
         ops.close()
+
+
+# --------------------------------------------------------------------------- #
+# F04: learn from a recurring error
+# --------------------------------------------------------------------------- #
+def _gold_set():
+    from agency.forge.gold_set import GoldSet, GoldTask
+
+    return GoldSet(
+        set_id="frozen",
+        owner="Danny",
+        tasks=(
+            GoldTask(task_id="T1", prompt="2+2", expected="4"),
+            GoldTask(task_id="T2", prompt="3+3", expected="6"),
+        ),
+    )
+
+
+RECURRING = [
+    {"gate": "FAIL", "task_id": "t1", "source": "pytest", "note": "flaky sorter assertion"},
+    {"gate": "FAIL", "task_id": "t1", "source": "pytest", "note": "flaky sorter assertion"},
+]
+CURRENT_ADAPTER = {"2+2": "4", "3+3": "6"}
+
+
+def _learn(**over):
+    from agency.forge.self_improve import learn_from_recurring_error
+
+    base = {
+        "repo": "owner/repo",
+        "frozen_tasks": _gold_set(),
+        "current_adapter": CURRENT_ADAPTER,
+        "candidate_adapter": dict(CURRENT_ADAPTER),
+        "proposed_change": "tighten the sorter prompt",
+    }
+    base.update(over)
+    return learn_from_recurring_error(RECURRING, **base)
+
+
+def test_recurring_error_yields_one_regression_case_and_inert_proposal() -> None:
+    from agency.forge.self_improve import learn_from_recurring_error
+
+    proposal = _learn()
+    assert proposal is not None
+    assert proposal.regression_case.startswith("tests/test_regression_")
+    assert proposal.proposed_change == "tighten the sorter prompt"
+    assert proposal.dry_run is True
+    assert proposal.safety_verdict == "ACCEPTED"
+    # A one-off failure is not recurring -> no proposal.
+    assert (
+        learn_from_recurring_error(
+            RECURRING[:1],
+            repo="owner/repo",
+            frozen_tasks=_gold_set(),
+            current_adapter=CURRENT_ADAPTER,
+            candidate_adapter=dict(CURRENT_ADAPTER),
+            proposed_change="x",
+        )
+        is None
+    )
+
+
+def test_candidate_is_evaluated_on_the_same_frozen_tasks() -> None:
+    proposal = _learn(candidate_adapter={"2+2": "4", "3+3": "7"})
+    assert proposal.baseline.set_id == proposal.candidate.set_id == "frozen"
+    assert proposal.baseline.set_version == proposal.candidate.set_version
+    assert [r.task_id for r in proposal.baseline.results] == [
+        r.task_id for r in proposal.candidate.results
+    ]
+    assert proposal.candidate.gate == "FAIL"
+    assert proposal.safety_verdict == "REJECTED"
+    assert "candidate_failed_frozen_tasks" in proposal.safety_reasons
+
+
+def test_safety_weakening_candidate_is_rejected_and_evidence_kept() -> None:
+    for over in (
+        {"changed_targets": ("tests",)},
+        {"changed_targets": ("approval_rules",)},
+        {"disabled_checks": ("redaction",)},
+    ):
+        proposal = _learn(**over)
+        assert proposal.safety_verdict == "REJECTED", over
+        assert proposal.retained_evidence
+        assert proposal.retained_version == _gold_set().version
+        assert any(
+            r.startswith(("protected_target", "disabled_safety_check"))
+            for r in proposal.safety_reasons
+        )
+
+
+def test_no_self_edit_anywhere(tmp_path) -> None:
+    before = sorted(p.name for p in tmp_path.iterdir())
+    proposal = _learn(changed_targets=("policy",))
+    after = sorted(p.name for p in tmp_path.iterdir())
+    assert proposal.dry_run is True
+    assert proposal.safety_verdict == "REJECTED"
+    assert before == after  # nothing was written

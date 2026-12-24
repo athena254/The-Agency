@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
+
+from agency.forge.assignment_policy import ASSIGNABLE_WORKER_ROLES
 
 JobClass = str  # trivial | standard | risky
 
@@ -126,15 +129,106 @@ def resolve_route(
     route: str,
     task: str = "",
     changed_paths: tuple[str, ...] | list[str] = (),
+    *,
+    requested_role: str = "",
 ) -> JobRoute:
     """Resolve the effective route from an explicit name, then fall back to text.
 
     An explicit, known route name (``trivial``/``standard``/``risky``) is
     authoritative and ignores prose/paths; anything else is classified from
     the task text and changed paths for callers that only supply prose.
+
+    ``requested_role`` lets a caller explicitly request an assignable worker
+    identity (for example an external Striker). The job class, budget and gates
+    are preserved; a non-assignable identity (``c02``) is refused here, before
+    any work.
+
+    Known disagreement, deliberately not papered over: the ``risky`` route
+    names the apprentice lane while the apprentice policy refuses risky work.
+    The assignment check is the authority, so such a job is refused there.
     """
     key = str(route or "").strip().lower()
-    return _ROUTES[key] if key in _ROUTES else route_job("", task, changed_paths=changed_paths)
+    base = _ROUTES[key] if key in _ROUTES else route_job("", task, changed_paths=changed_paths)
+    role = str(requested_role or "").strip().lower()
+    if not role:
+        return base
+    if role not in ASSIGNABLE_WORKER_ROLES:
+        raise ValueError(f"requested role {requested_role!r} is not an assignable worker identity")
+    return replace(base, role=role)
+
+
+@dataclass(frozen=True)
+class ModelCandidate:
+    """One launchable model with the properties a fallback must preserve."""
+
+    model: str
+    independence: int = 0
+    tool_budget: int = 0
+    permissions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ModelSelection:
+    """Chosen model after availability, or an explicit refusal."""
+
+    model: str = ""
+    independence: int = 0
+    tool_budget: int = 0
+    permissions: tuple[str, ...] = ()
+    fallback_used: bool = False
+    refused: bool = False
+    log: tuple[str, ...] = ()
+
+
+def select_available_model(
+    primary: ModelCandidate,
+    fallbacks: Sequence[ModelCandidate],
+    *,
+    available: Callable[[str], bool],
+) -> ModelSelection:
+    """Pick an available model without reducing independence or adding privilege.
+
+    The requested model is kept when available. A fallback is accepted only
+    when it is at least as independent, no more privileged and no more
+    expensive (tool budget) than the primary; every rejection is logged. If
+    nothing qualifies the launch is refused - never silently downgraded.
+    """
+    if not primary.model.strip():
+        raise ValueError("primary model must be named")
+    log: list[str] = []
+    if available(primary.model):
+        return ModelSelection(
+            model=primary.model,
+            independence=primary.independence,
+            tool_budget=primary.tool_budget,
+            permissions=primary.permissions,
+            log=(f"model_available:{primary.model}",),
+        )
+    log.append(f"model_unavailable:{primary.model}")
+    for candidate in fallbacks:
+        if candidate.independence < primary.independence:
+            log.append(f"fallback_rejected:{candidate.model}:less_independent")
+            continue
+        if not set(candidate.permissions) <= set(primary.permissions):
+            log.append(f"fallback_rejected:{candidate.model}:more_privileged")
+            continue
+        if candidate.tool_budget > primary.tool_budget:
+            log.append(f"fallback_rejected:{candidate.model}:over_budget")
+            continue
+        if not available(candidate.model):
+            log.append(f"fallback_unavailable:{candidate.model}")
+            continue
+        log.append(f"fallback_selected:{candidate.model}")
+        return ModelSelection(
+            model=candidate.model,
+            independence=candidate.independence,
+            tool_budget=candidate.tool_budget,
+            permissions=candidate.permissions,
+            fallback_used=True,
+            log=tuple(log),
+        )
+    log.append("no_safe_fallback")
+    return ModelSelection(refused=True, log=tuple(log))
 
 
 def apply_route_model(command: list[str], model: str) -> tuple[list[str], str]:

@@ -240,6 +240,120 @@ class TaskDispatcher:
         )
 
     # ------------------------------------------------------------------ #
+    # Cancellation
+    # ------------------------------------------------------------------ #
+
+    async def cancel(
+        self,
+        task_id: str,
+        *,
+        reason: str = "cancelled by owner",
+        remote_known: bool = True,
+    ) -> Task | None:
+        """Cancel one task without draining unrelated work.
+
+        Representation: ``TaskStatus`` has no CANCELLED and the transition
+        table has no cancel edge, so a cancelled task becomes terminal
+        ``FAILED`` with a ``cancelled`` reason in ``error`` - the smallest
+        shape every existing reader handles. A terminal row is immutable, so a
+        late worker result cannot resurrect it; the cancel write itself is
+        fenced on the claim snapshot (``lease_owner``/``lease_gen``), so a
+        reclaimed zombie can never cancel the live attempt.
+
+        A queued task is terminalized before it can be claimed. An active task
+        owned by this process is terminalized from its claim snapshot first
+        and then has its runner cancelled, so a worker waking from cancellation
+        observes a terminal row and its late result is refused. A task owned by
+        another process is left untouched unless ``remote_known=False`` (a
+        delegated job whose remote status cannot be read): then it is
+        terminalized from its stored snapshot and surfaced with an explicit
+        uncertain reason - never a false success. Returns the cancelled
+        ``Task`` on success (truthy for existing boolean callers), or ``None``
+        when the task is unknown, already terminal, or was not stopped.
+        """
+        task = await self._task_manager.get_task(task_id)
+        if task is None or task.status in _TERMINAL:
+            return None
+        if not remote_known:
+            reason_text = str(reason).strip()[:200] or "cancelled by owner"
+            error = (
+                f"cancelled_uncertain: {reason_text}; remote execution status unknown"
+                " - investigate before retrying"
+            )
+            try:
+                final = await self._task_manager.update_status(
+                    task_id,
+                    TaskStatus.FAILED,
+                    error=error,
+                    expected_lease_owner=task.lease_owner,
+                    expected_lease_gen=task.lease_gen,
+                )
+            except (KeyError, ValueError):
+                stored = await self._task_manager.get_task(task_id)
+                if stored is not None and stored.status is TaskStatus.FAILED:
+                    final = stored
+                else:
+                    return None
+            runner = self._in_flight.get(task_id)
+            if runner is not None and not runner.done():
+                runner.cancel()
+                await asyncio.gather(runner, return_exceptions=True)
+            self._prune_event(task_id)
+            log.info(
+                "dispatcher.cancelled",
+                task_id=task_id,
+                remote_known=False,
+                status=final.status.value,
+            )
+            return final
+        if task.status is TaskStatus.PENDING:
+            try:
+                final = await self._task_manager.update_status(
+                    task_id, TaskStatus.FAILED, error="cancelled before execution"
+                )
+            except (KeyError, ValueError):
+                return None  # Another consumer won the claim.
+            return (
+                final
+                if final.status is TaskStatus.FAILED
+                and final.error == "cancelled before execution"
+                else None
+            )
+
+        runner = self._in_flight.get(task_id)
+        if runner is None or runner is asyncio.current_task() or runner.done():
+            return None
+        # Terminalize first from the claim snapshot: a worker waking from
+        # cancellation must find an immutable terminal row so its late result
+        # is refused instead of winning the race.
+        try:
+            final = await self._task_manager.update_status(
+                task_id,
+                TaskStatus.FAILED,
+                error="cancelled during execution",
+                expected_lease_owner=task.lease_owner,
+                expected_lease_gen=task.lease_gen,
+            )
+        except (KeyError, ValueError):
+            return None
+        # Give a newly scheduled runner a chance to enter its cleanup block.
+        await asyncio.sleep(0)
+        if runner.done() or runner.cancelling() or not runner.cancel():
+            return final if final.status is TaskStatus.FAILED else None
+        await asyncio.gather(runner, return_exceptions=True)
+        if not runner.cancelled():
+            return None
+        observed = await self._task_manager.get_task(task_id)
+        if observed is None or observed.lease_gen != task.lease_gen:
+            return None
+        if (
+            observed.status is TaskStatus.FAILED
+            and observed.error == "cancelled during execution"
+        ):
+            return observed
+        return None
+
+    # ------------------------------------------------------------------ #
     # Lease renewal
     # ------------------------------------------------------------------ #
 
@@ -261,37 +375,6 @@ class TaskDispatcher:
     # ------------------------------------------------------------------ #
     # Waiting for results
     # ------------------------------------------------------------------ #
-
-    async def cancel(self, task_id: str) -> bool:
-        """Confirm a local stop or withdraw a pending task. Never claim a remote stop."""
-        task = await self._task_manager.get_task(task_id)
-        if task is None or task.status in _TERMINAL:
-            return False
-        if task.status is TaskStatus.PENDING:
-            try:
-                final = await self._task_manager.update_status(
-                    task_id, TaskStatus.FAILED, error="cancelled before execution"
-                )
-            except (KeyError, ValueError):
-                return False  # Another consumer won the claim.
-            return final.status is TaskStatus.FAILED and final.error == "cancelled before execution"
-
-        runner = self._in_flight.get(task_id)
-        if runner is None or runner is asyncio.current_task() or runner.done():
-            return False
-        # Give a newly scheduled runner a chance to enter its cleanup block.
-        await asyncio.sleep(0)
-        if runner.done() or runner.cancelling() or not runner.cancel():
-            return False
-        await asyncio.gather(runner, return_exceptions=True)
-        if not runner.cancelled():
-            return False
-        observed = await self._task_manager.get_task(task_id)
-        if observed is None or observed.lease_gen != task.lease_gen:
-            return False
-        return (
-            observed.status is TaskStatus.FAILED and observed.error == "cancelled during execution"
-        )
 
     async def wait(self, task_id: str, *, timeout: float | None = None) -> Task:
         """Wait until ``task_id`` completes and return its final state.

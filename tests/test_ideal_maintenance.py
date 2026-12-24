@@ -150,3 +150,28 @@ def test_maintenance_source_has_no_process_execution_or_queue_calls() -> None:
         ".put(",
     ):
         assert forbidden not in source
+
+
+def test_metadata_fixtures_link_release_and_owner_without_changing_keys(tmp_path) -> None:
+    signals = {
+        "ci_failure": ["unit-test-fail"],
+        "source_id": "ci-run-42",
+        "deployment_revision": "rev-abc123",
+        "timestamp": "2026-12-21T10:00:00+00:00",
+        "severity": "high",
+        "release": "v1.2.3",
+        "owner": "Alice Example",
+    }
+    report = plan_maintenance(tmp_path, "dependency_scan", signals=signals)
+    candidate = report.candidates[0]
+    assert candidate.source_id == "ci-run-42"
+    assert candidate.deployment_revision == "rev-abc123"
+    assert candidate.timestamp == "2026-12-21T10:00:00+00:00"
+    assert candidate.severity == "high"
+    assert candidate.release == "v1.2.3"
+    assert candidate.owner == "Alice Example"
+
+    plain = plan_maintenance(
+        tmp_path, "dependency_scan", signals={"ci_failure": ["unit-test-fail"]}
+    )
+    assert candidate.key == plain.candidates[0].key
