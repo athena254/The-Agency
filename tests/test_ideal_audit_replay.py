@@ -496,5 +496,7 @@ def test_verdicts_and_seven_day_protocol_never_claim_fixture_success() -> None:
     assert first.verdict == "PROVEN"
     with pytest.raises(ValueError, match="already"):
         claim_seven_day(first, candidate_digest="cand-1", elapsed_days=7, live_observed=True)
-    accelerated = claim_seven_day(None, candidate_digest="cand-2", elapsed_days=7, live_observed=False)
+    accelerated = claim_seven_day(
+        None, candidate_digest="cand-2", elapsed_days=7, live_observed=False
+    )
     assert accelerated.verdict == "IMPLEMENTED_NEEDS_PROOF"

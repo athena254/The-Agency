@@ -315,8 +315,7 @@ class TaskDispatcher:
                 return None  # Another consumer won the claim.
             return (
                 final
-                if final.status is TaskStatus.FAILED
-                and final.error == "cancelled before execution"
+                if final.status is TaskStatus.FAILED and final.error == "cancelled before execution"
                 else None
             )
 
@@ -346,10 +345,7 @@ class TaskDispatcher:
         observed = await self._task_manager.get_task(task_id)
         if observed is None or observed.lease_gen != task.lease_gen:
             return None
-        if (
-            observed.status is TaskStatus.FAILED
-            and observed.error == "cancelled during execution"
-        ):
+        if observed.status is TaskStatus.FAILED and observed.error == "cancelled during execution":
             return observed
         return None
 

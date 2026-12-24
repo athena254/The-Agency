@@ -367,10 +367,14 @@ class MemoryService:
             )
             params.extend(ids)
             exact_where = (
-                exact_scope + " AND r.lifecycle IN ('active', 'proposed')"
-                if review_proposals
-                else where
-            ) + " AND " + predicate
+                (
+                    exact_scope + " AND r.lifecycle IN ('active', 'proposed')"
+                    if review_proposals
+                    else where
+                )
+                + " AND "
+                + predicate
+            )
             count = await self._store.count_records(exact_where, params)
             if not count:
                 return {"items": [], "next_cursor": None, "retrieval_status": "no_results"}

@@ -209,44 +209,44 @@ def reconstruct_run(
 
 #: The ten factory stages one real run must leave evidence for, in order.
 CHAIN_STAGES: tuple[str, ...] = (
-    'owner_intent',
-    'spec',
-    'independent_checks',
-    'assignments',
-    'tool_grants',
-    'attempt_costs',
-    'candidate',
-    'release_status',
-    'monitored_outcome',
-    'follow_up',
+    "owner_intent",
+    "spec",
+    "independent_checks",
+    "assignments",
+    "tool_grants",
+    "attempt_costs",
+    "candidate",
+    "release_status",
+    "monitored_outcome",
+    "follow_up",
 )
 
 #: The six separate capability claims from the extension plan.
 CAPABILITY_CLAIMS: tuple[str, ...] = (
-    'repository_adoption',
-    'governed_planning',
-    'level_4_candidate',
-    'staged_delivery',
-    'production_operation',
-    'selected_level_5_capabilities',
+    "repository_adoption",
+    "governed_planning",
+    "level_4_candidate",
+    "staged_delivery",
+    "production_operation",
+    "selected_level_5_capabilities",
 )
 
-Verdict = Literal['PROVEN', 'IMPLEMENTED_NEEDS_PROOF', 'BLOCKED', 'ALREADY_PROVEN']
+Verdict = Literal["PROVEN", "IMPLEMENTED_NEEDS_PROOF", "BLOCKED", "ALREADY_PROVEN"]
 
 
 class ChainStage(BaseModel):
-    '''One recorded link of a real run: the stage and its evidence reference.'''
+    """One recorded link of a real run: the stage and its evidence reference."""
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     step: BoundedRef
     evidence_ref: BoundedRef
 
 
 class ChainReport(BaseModel):
-    '''Result of walking the ten-stage chain. A missing link is an exact gap.'''
+    """Result of walking the ten-stage chain. A missing link is an exact gap."""
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     gate: Gate
     stages: tuple[BoundedRef, ...] = ()
@@ -255,42 +255,42 @@ class ChainReport(BaseModel):
 
 
 def trace_chain(stages: Sequence[ChainStage]) -> ChainReport:
-    '''Walk one run through the ten stages in canonical order.
+    """Walk one run through the ten stages in canonical order.
 
     A deleted evidence link names the EXACT missing step in gaps (never generic
     drift). Duplicate, unknown or out-of-order stages are refused.
-    '''
+    """
     seen: list[str] = []
     for stage in stages[: len(CHAIN_STAGES)]:
         step = stage.step.strip()
         if step not in CHAIN_STAGES:
-            raise ValueError(f'unknown chain stage: {step!r}')
+            raise ValueError(f"unknown chain stage: {step!r}")
         if step in seen:
-            raise ValueError(f'duplicate chain stage: {step!r}')
+            raise ValueError(f"duplicate chain stage: {step!r}")
         seen.append(step)
     if seen != [step for step in CHAIN_STAGES if step in set(seen)]:
-        raise ValueError('chain stages must follow the canonical order')
+        raise ValueError("chain stages must follow the canonical order")
     missing = tuple(step for step in CHAIN_STAGES if step not in set(seen))
     return ChainReport(
-        gate='PASS' if not missing else 'FAIL',
+        gate="PASS" if not missing else "FAIL",
         stages=tuple(seen),
         missing=missing,
-        gaps=tuple(f'missing_stage:{step}' for step in missing),
+        gaps=tuple(f"missing_stage:{step}" for step in missing),
     )
 
 
 class CapabilityVerdict(BaseModel):
-    '''One of the six claims with its status and evidence.'''
+    """One of the six claims with its status and evidence."""
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     claim: BoundedRef
     status: Verdict
-    route: BoundedRef = ''
+    route: BoundedRef = ""
     evidence: tuple[BoundedRef, ...] = ()
-    reviewer: str = Field(default='', max_length=MAX_OWNER_CHARS)
-    remaining: BoundedText = ''
-    expires: BoundedText = ''
+    reviewer: str = Field(default="", max_length=MAX_OWNER_CHARS)
+    remaining: BoundedText = ""
+    expires: BoundedText = ""
     live_observed: bool = False
 
 
@@ -300,19 +300,19 @@ def make_verdict(
     *,
     live_observed: bool = False,
     evidence: Sequence[str] = (),
-    reviewer: str = '',
-    route: str = '',
-    remaining: str = '',
-    expires: str = '',
+    reviewer: str = "",
+    route: str = "",
+    remaining: str = "",
+    expires: str = "",
 ) -> CapabilityVerdict:
-    '''Build a bounded verdict; a fixture, seed or dry-run is never PROVEN.'''
+    """Build a bounded verdict; a fixture, seed or dry-run is never PROVEN."""
     normalized = str(claim).strip()
     if normalized not in CAPABILITY_CLAIMS:
-        raise ValueError(f'unknown capability claim: {claim!r}')
-    if status == 'PROVEN' and not live_observed:
-        raise ValueError('PROVEN requires observed live evidence, not a fixture, seed or dry-run')
-    if status == 'PROVEN' and not tuple(evidence):
-        raise ValueError('PROVEN requires evidence ids')
+        raise ValueError(f"unknown capability claim: {claim!r}")
+    if status == "PROVEN" and not live_observed:
+        raise ValueError("PROVEN requires observed live evidence, not a fixture, seed or dry-run")
+    if status == "PROVEN" and not tuple(evidence):
+        raise ValueError("PROVEN requires evidence ids")
     return CapabilityVerdict(
         claim=normalized,
         status=status,
@@ -327,33 +327,33 @@ def make_verdict(
 
 #: Role -> demonstrated evidence (an existing test file) or 'unavailable'.
 ROLE_EVIDENCE: dict[str, str] = {
-    'A01': 'tests/test_forge_orchestration_wiring.py',
-    'A03': 'tests/test_forge_route_wiring.py',
-    'A05': 'tests/test_forge_cost.py',
-    'A08': 'tests/test_forge_ecc_eval.py',
-    'B02': 'tests/test_ideal_spec_gate.py',
-    'B06': 'tests/test_ideal_spec_gate.py',
-    'C01': 'tests/test_forge_agent_skills.py',
-    'C08': 'tests/test_forge_merge_queue.py',
-    'D01': 'tests/test_forge_reviewer.py',
-    'D02': 'tests/test_forge_test_runner.py',
+    "A01": "tests/test_forge_orchestration_wiring.py",
+    "A03": "tests/test_forge_route_wiring.py",
+    "A05": "tests/test_forge_cost.py",
+    "A08": "tests/test_forge_ecc_eval.py",
+    "B02": "tests/test_ideal_spec_gate.py",
+    "B06": "tests/test_ideal_spec_gate.py",
+    "C01": "tests/test_forge_agent_skills.py",
+    "C08": "tests/test_forge_merge_queue.py",
+    "D01": "tests/test_forge_reviewer.py",
+    "D02": "tests/test_forge_test_runner.py",
 }
 
 
 def role_evidence(role: str) -> str:
-    '''Evidence for one role, or the explicit word unavailable.'''
-    return ROLE_EVIDENCE.get(str(role).strip().upper(), 'unavailable')
+    """Evidence for one role, or the explicit word unavailable."""
+    return ROLE_EVIDENCE.get(str(role).strip().upper(), "unavailable")
 
 
 class SevenDayRecord(BaseModel):
-    '''One seven-day protocol record per candidate (never two).'''
+    """One seven-day protocol record per candidate (never two)."""
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     candidate_digest: BoundedRef
     elapsed_days: int = Field(default=0, ge=0)
     live_observed: bool = False
-    verdict: Verdict = 'IMPLEMENTED_NEEDS_PROOF'
+    verdict: Verdict = "IMPLEMENTED_NEEDS_PROOF"
 
 
 def claim_seven_day(
@@ -363,16 +363,16 @@ def claim_seven_day(
     elapsed_days: int,
     live_observed: bool,
 ) -> SevenDayRecord:
-    '''Record the seven-day protocol once per candidate.
+    """Record the seven-day protocol once per candidate.
 
     A second run for the same candidate is refused. Fixture or accelerated-clock
     time never counts as live success: only seven elapsed days with a live
     observation can be PROVEN.
-    '''
+    """
     if record is not None and record.candidate_digest == str(candidate_digest):
-        raise ValueError(f'seven-day protocol already recorded for {candidate_digest}')
+        raise ValueError(f"seven-day protocol already recorded for {candidate_digest}")
     verdict: Verdict = (
-        'PROVEN' if live_observed and int(elapsed_days) >= 7 else 'IMPLEMENTED_NEEDS_PROOF'
+        "PROVEN" if live_observed and int(elapsed_days) >= 7 else "IMPLEMENTED_NEEDS_PROOF"
     )
     return SevenDayRecord(
         candidate_digest=str(candidate_digest)[:MAX_REF_CHARS],

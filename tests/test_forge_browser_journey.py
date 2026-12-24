@@ -83,7 +83,9 @@ def _has_chromium(browsers: Path) -> bool:
 def test_shopping_list_journey_in_real_browser() -> None:
     node = shutil.which("node")
     if node is None:
-        pytest.fail(f"node is not installed, so the browser journey cannot run ({MISSING_EVIDENCE})")
+        pytest.fail(
+            f"node is not installed, so the browser journey cannot run ({MISSING_EVIDENCE})"
+        )
     checkout = _main_checkout()
     if checkout is None:
         pytest.fail(
@@ -100,7 +102,9 @@ def test_shopping_list_journey_in_real_browser() -> None:
     evidence_dir = Path(tempfile.mkdtemp(prefix="forge-c06-"))
     env = os.environ.copy()
     env[EVIDENCE_ENV] = str(evidence_dir)
-    env["AGENCY_PLAYWRIGHT_MODULE"] = str(checkout / "gui" / "node_modules" / "@playwright" / "test")
+    env["AGENCY_PLAYWRIGHT_MODULE"] = str(
+        checkout / "gui" / "node_modules" / "@playwright" / "test"
+    )
     result = subprocess.run(
         [node, str(JOURNEY)],
         cwd=str(FIXTURE_DIR),
@@ -112,9 +116,7 @@ def test_shopping_list_journey_in_real_browser() -> None:
         env=env,
         check=False,
     )
-    report = (
-        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}\nevidence: {evidence_dir}"
-    )
+    report = f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}\nevidence: {evidence_dir}"
     if result.returncode != 0:
         pytest.fail(f"browser journey exited {result.returncode}\n{report}")
 
@@ -131,7 +133,9 @@ def test_shopping_list_journey_in_real_browser() -> None:
     )
 
     breaks = summary["persistenceBreak"]
-    assert set(breaks) == {"desktop", "mobile"}, f"expected a persistence break per profile: {breaks}"
+    assert set(breaks) == {"desktop", "mobile"}, (
+        f"expected a persistence break per profile: {breaks}"
+    )
     assert all(entry.get("observed") is True for entry in breaks.values()), (
         f"the deliberate persistence break must be observed: {breaks}"
     )

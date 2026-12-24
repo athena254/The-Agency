@@ -1163,7 +1163,9 @@ class AgencyOrchestrator:
                         "typed": typed_admission,
                     },
                 }
-                if "_butler_memory" in parent.input or parent.title.startswith("Butler message from "):
+                if "_butler_memory" in parent.input or parent.title.startswith(
+                    "Butler message from "
+                ):
                     child_input["_butler_memory"] = parent.input.get("_butler_memory")
                 if assignment is not None:
                     child_input[_CAPABILITY_ASSIGNMENT_KEY] = assignment
@@ -2583,7 +2585,9 @@ class AgencyOrchestrator:
         execution_agent_id = self._resolve_execution_agent(task) or task.created_by
         # Use only the durable admission binding. Old queued turns lack a
         # verified binding and must never fall back to the shared executor.
-        private_turn = "_butler_memory" in task.input or task.title.startswith("Butler message from ")
+        private_turn = "_butler_memory" in task.input or task.title.startswith(
+            "Butler message from "
+        )
         binding = task.input.get("_butler_memory")
         memory_scope = None
         if isinstance(binding, list) and len(binding) == 2:

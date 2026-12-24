@@ -177,22 +177,22 @@ def test_maintenance_cadence_catalog_reuses_existing_target_kinds() -> None:
 
 
 def test_untrusted_event_source_is_refused_before_any_claim() -> None:
-    trusted = ('ci-webhook-1',)
+    trusted = ("ci-webhook-1",)
     refused = evaluate_trigger(
-        _bundle(), owner=OWNER, now=NOW, event_source_id='unknown-webhook', trusted_sources=trusted
+        _bundle(), owner=OWNER, now=NOW, event_source_id="unknown-webhook", trusted_sources=trusted
     )
-    assert refused.action == 'HOLD'
-    assert refused.reason == 'untrusted_event_source'
+    assert refused.action == "HOLD"
+    assert refused.reason == "untrusted_event_source"
     missing = evaluate_trigger(_bundle(), owner=OWNER, now=NOW, trusted_sources=trusted)
-    assert missing.reason == 'untrusted_event_source'
+    assert missing.reason == "untrusted_event_source"
     allowed = evaluate_trigger(
-        _bundle(), owner=OWNER, now=NOW, event_source_id='ci-webhook-1', trusted_sources=trusted
+        _bundle(), owner=OWNER, now=NOW, event_source_id="ci-webhook-1", trusted_sources=trusted
     )
-    assert allowed.action == 'DISPATCH'
+    assert allowed.action == "DISPATCH"
 
 
 def test_stale_repository_flags_reentry_only() -> None:
     from agency.forge.trigger_runner import stale_repository_reentry
 
-    assert stale_repository_reentry(stale=True) == 'reenter:X02'
-    assert stale_repository_reentry(stale=False) == ''
+    assert stale_repository_reentry(stale=True) == "reenter:X02"
+    assert stale_repository_reentry(stale=False) == ""

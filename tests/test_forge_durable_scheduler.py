@@ -373,11 +373,11 @@ def test_execution_stays_disabled_by_default(tmp_path: Path) -> None:
 def test_cron_next_crosses_utc_boundaries() -> None:
     from agency.forge.scheduler import cron_next
 
-    month = cron_next('0 0 1 * *', datetime(2026, 1, 31, 23, 59, tzinfo=UTC))
+    month = cron_next("0 0 1 * *", datetime(2026, 1, 31, 23, 59, tzinfo=UTC))
     assert month == datetime(2026, 2, 1, 0, 0, tzinfo=UTC)
-    year = cron_next('0 0 1 1 *', datetime(2026, 12, 31, 23, 59, tzinfo=UTC))
+    year = cron_next("0 0 1 1 *", datetime(2026, 12, 31, 23, 59, tzinfo=UTC))
     assert year == datetime(2027, 1, 1, 0, 0, tzinfo=UTC)
-    day = cron_next('30 12 * * *', datetime(2026, 6, 1, 12, 30, tzinfo=UTC))
+    day = cron_next("30 12 * * *", datetime(2026, 6, 1, 12, 30, tzinfo=UTC))
     assert day == datetime(2026, 6, 2, 12, 30, tzinfo=UTC)
 
 
@@ -385,29 +385,30 @@ def test_due_trigger_decision_installs_no_schedule(tmp_path: Path) -> None:
     from agency.forge.scheduler import DurableScheduler
     from agency.forge.trigger_runner import evaluate_trigger
 
-    decision = evaluate_trigger(
-        '*/15 * * * * forge run --db jobs.db', owner='Alice Smith', now=T0
-    )
-    assert decision.action == 'DISPATCH'
-    store = DurableScheduler(tmp_path / 's.db', ops=FakeOps(), clock=lambda: T0)
+    decision = evaluate_trigger("*/15 * * * * forge run --db jobs.db", owner="Alice Smith", now=T0)
+    assert decision.action == "DISPATCH"
+    store = DurableScheduler(tmp_path / "s.db", ops=FakeOps(), clock=lambda: T0)
     try:
-        rows = store._conn.execute('SELECT count(*) FROM forge_schedules').fetchone()[0]
+        rows = store._conn.execute("SELECT count(*) FROM forge_schedules").fetchone()[0]
     finally:
         store.close()
-    assert rows == 0, 'a due decision implies no installed scheduling'
+    assert rows == 0, "a due decision implies no installed scheduling"
 
 
 def test_stop_switch_is_checked_before_claim(tmp_path: Path) -> None:
-    db = tmp_path / 'sched.db'
+    db = tmp_path / "sched.db"
     ops = FakeOps()
-    marker = tmp_path / 'STOP'
-    marker.write_text('stop' + chr(10), encoding='utf-8')
+    marker = tmp_path / "STOP"
+    marker.write_text("stop" + chr(10), encoding="utf-8")
     store = DurableScheduler(db, ops=ops, clock=lambda: T0)
     try:
         _schedule(store, at=T0 + timedelta(minutes=5))
         store.set_stop_switch(marker)
         assert store.claim_due(T0 + timedelta(minutes=6)) == ()
-        assert store._conn.execute('SELECT count(*) FROM forge_schedule_occurrences').fetchone()[0] == 0
+        assert (
+            store._conn.execute("SELECT count(*) FROM forge_schedule_occurrences").fetchone()[0]
+            == 0
+        )
         assert ops.calls == []
     finally:
         store.close()

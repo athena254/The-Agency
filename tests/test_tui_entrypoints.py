@@ -43,7 +43,6 @@ FORGE_DELEGATED_COMMANDS = frozenset(
         "metrics",
         "pak-sync",
         "pipeline",
-        "build-tool",
         "shared-tools",
         "tune-tool",
         "plan",
@@ -52,7 +51,6 @@ FORGE_DELEGATED_COMMANDS = frozenset(
         "schedule",
         "seed-metrics",
         "self-improve",
-        "shared-tools",
         "ship",
         "slo",
         "spec",
@@ -61,7 +59,6 @@ FORGE_DELEGATED_COMMANDS = frozenset(
         "tool",
         "tools",
         "trigger",
-        "tune-tool",
         "verify",
     }
 )

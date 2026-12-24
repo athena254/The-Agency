@@ -424,6 +424,15 @@
  },
  {
   "method": "POST",
+  "normalized_path": "/api/pilot/memory/records/{record_id}/implements",
+  "access": "owner_bearer",
+  "ui_destination": "Library \u2192 Memory",
+  "exclusion_reason": null,
+  "client": null,
+  "test": "tests/test_memory_api.py::test_checkpoint_relation_api"
+ },
+ {
+  "method": "POST",
   "normalized_path": "/api/pilot/memory/records/{record_id}/approve",
   "access": "owner_bearer",
   "ui_destination": "Library \u2192 Memory",

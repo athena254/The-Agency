@@ -203,7 +203,9 @@ def propose_integration(
             test_command=command,
             test_returncode=returncode,
             test_timed_out=timed_out,
-            note=("protected paths need explicit human approval: " + ", ".join(protected_hits[:8]))[:200],
+            note=("protected paths need explicit human approval: " + ", ".join(protected_hits[:8]))[
+                :200
+            ],
         )
 
     note = "disjoint work combined; "
