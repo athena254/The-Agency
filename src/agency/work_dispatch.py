@@ -292,9 +292,16 @@ class WorkspaceDispatcher:
         for event in self.queue.pending_outbox(limit=5000):
             binding = self.bindings.get_by_task(event["partition"], event["task_id"])
             if binding and binding.work_id == event["work_id"]:
-                run_sqlite_transaction(
-                    self.store.db_path, lambda c, e=event, b=binding: self._deliver(c, e, b)
-                )
+                # WorkspaceStore persistence holds store.lock and then writes
+                # SQLite. Take the same lock first here so the order is always
+                # store.lock -> SQLite; otherwise a delivery holding the write
+                # transaction can stall a persist for the 5 s busy timeout and
+                # fail it after its memory mutation was already applied. The
+                # lock is an RLock: check/resolve re-enter it on this thread.
+                with self.store.lock:
+                    run_sqlite_transaction(
+                        self.store.db_path, lambda c, e=event, b=binding: self._deliver(c, e, b)
+                    )
 
     def _deliver(self, c, event, binding):
         data = event["payload"]

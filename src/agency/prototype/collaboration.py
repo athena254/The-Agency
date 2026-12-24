@@ -357,10 +357,22 @@ class ConversationStore:
                 raise PilotError("store")
             return await asyncio.to_thread(self._transaction, work)
 
+    async def _read(self, work: Callable[[sqlite3.Connection], _T]) -> _T:
+        # Reads take a deferred snapshot, never the write lock, so they do not
+        # queue behind writers; the gate only serializes writes.
+        if not self._ready:
+            raise PilotError("store")
+        return await asyncio.to_thread(self._read_transaction, work)
+
     def _transaction(self, work: Callable[[sqlite3.Connection], _T]) -> _T:
         from agency.prototype.board_store import run_sqlite_transaction
 
         return run_sqlite_transaction(self._db_path, work)
+
+    def _read_transaction(self, work: Callable[[sqlite3.Connection], _T]) -> _T:
+        from agency.prototype.board_store import run_sqlite_read
+
+        return run_sqlite_read(self._db_path, work)
 
     async def put_thread(
         self,
@@ -900,7 +912,7 @@ class ConversationStore:
 
         self._owner(principal)
         _validate_id(topic_id)
-        return await self._write(
+        return await self._read(
             lambda conn: get_topic_in_tx(
                 conn,
                 owner=principal.owner_id,
@@ -925,7 +937,7 @@ class ConversationStore:
         from agency.prototype.board import list_topics_in_tx
 
         self._owner(principal)
-        return await self._write(
+        return await self._read(
             lambda conn: list_topics_in_tx(
                 conn,
                 owner=principal.owner_id,
@@ -950,7 +962,7 @@ class ConversationStore:
         from agency.prototype.board import search_saved_in_tx
 
         self._owner(principal)
-        return await self._write(
+        return await self._read(
             lambda conn: search_saved_in_tx(
                 conn,
                 owner=principal.owner_id,

@@ -8,6 +8,7 @@ every request.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from pathlib import Path
 from typing import Annotated, Any
@@ -213,7 +214,7 @@ def _access(request: Request, workspace_id: str, write: bool = False):
     def check(thread: str):
         require_human_scope(principal, workspace_id, action=action, thread_id=thread)
 
-    return bindings.db_path, owner, check, principal.human_id
+    return bindings.db_path, owner, check, principal
 
 
 @router.get("/{workspace_id}/board/topics")
@@ -226,30 +227,43 @@ async def topics(
     limit: int = 25,
     cursor: str | None = None,
 ):
-    db, owner, check, _ = _access(request, workspace_id)
+    db, owner, check, principal = _access(request, workspace_id)
     from agency.prototype.board_store import run_sqlite_transaction
 
-    return run_sqlite_transaction(
-        db,
-        lambda c: board.list_topics_in_tx(
-            c,
-            owner=owner,
-            state=state,
-            work_id=work_id,
-            q=q,
-            limit=limit,
-            cursor=cursor,
-            authorize=check,
-        ),
-    )
+    def list_topics():
+        # Lock order is store.lock -> SQLite everywhere else (workspace
+        # persistence, delivery). Opening the write transaction first and only
+        # calling check() (which wants store.lock) per row would invert it and
+        # stall both sides on the 5 s busy timeout under contention. The RLock
+        # is re-entered by check() on this same worker thread.
+        with principal.store.lock:
+            return run_sqlite_transaction(
+                db,
+                lambda c: board.list_topics_in_tx(
+                    c,
+                    owner=owner,
+                    state=state,
+                    work_id=work_id,
+                    q=q,
+                    limit=limit,
+                    cursor=cursor,
+                    authorize=check,
+                ),
+            )
+
+    return await asyncio.to_thread(list_topics)
 
 
 @router.get("/{workspace_id}/board/topics/{topic_id}")
 async def detail(request: Request, workspace_id: str, topic_id: str, after: int = 0):
     db, owner, check, _ = _access(request, workspace_id)
-    data = board.board_get_topic_sync(db, owner=owner, topic_id=topic_id, after=after)
-    check(data["topic"]["thread_id"])
-    return data
+
+    def get_topic():
+        data = board.board_get_topic_sync(db, owner=owner, topic_id=topic_id, after=after)
+        check(data["topic"]["thread_id"])
+        return data
+
+    return await asyncio.to_thread(get_topic)
 
 
 def parse_board(model, body):
@@ -262,24 +276,39 @@ def parse_board(model, body):
 @router.post("/{workspace_id}/board/topics")
 async def create_topic(request: Request, workspace_id: str):
     body = await _read_body(request)
-    db, owner, check, actor = _access(request, workspace_id, True)
+    db, owner, check, principal = _access(request, workspace_id, True)
     cmd = parse_board(board.OpenTopic, body)
-    check(cmd.thread_id)
-    return board.board_create_topic_sync(
-        db, owner=owner, actor_kind="human", actor_id=actor, cmd=cmd
-    )
+
+    def create():
+        check(cmd.thread_id)
+        return board.board_create_topic_sync(
+            db, owner=owner, actor_kind="human", actor_id=principal.human_id, cmd=cmd
+        )
+
+    return await asyncio.to_thread(create)
 
 
 @router.post("/{workspace_id}/board/topics/{topic_id}/posts")
 @router.post("/{workspace_id}/board/topics/{topic_id}/changes")
 async def mutate(request: Request, workspace_id: str, topic_id: str):
     body = await _read_body(request)
-    db, owner, check, actor = _access(request, workspace_id, True)
-    check(board.board_get_topic_sync(db, owner=owner, topic_id=topic_id)["topic"]["thread_id"])
+    db, owner, check, principal = _access(request, workspace_id, True)
     change = request.url.path.endswith("/changes")
     cmd = parse_board(board.Change if change else board.Reply, body)
-    op = board.board_change_sync if change else board.board_reply_sync
-    return op(db, owner=owner, actor_kind="human", actor_id=actor, topic_id=topic_id, cmd=cmd)
+
+    def apply():
+        check(board.board_get_topic_sync(db, owner=owner, topic_id=topic_id)["topic"]["thread_id"])
+        op = board.board_change_sync if change else board.board_reply_sync
+        return op(
+            db,
+            owner=owner,
+            actor_kind="human",
+            actor_id=principal.human_id,
+            topic_id=topic_id,
+            cmd=cmd,
+        )
+
+    return await asyncio.to_thread(apply)
 
 
 @router.get("/{workspace_id}/work")
@@ -289,21 +318,25 @@ async def recent_work(request: Request, workspace_id: str):
     from agency.prototype.board_store import connect_sqlite
 
     db, owner, check, _ = _access(request, workspace_id)
-    items = []
-    with closing(connect_sqlite(db)) as c:
-        for row in c.execute(
-            """SELECT request_id,work_id,thread_id,state,updated_at FROM work_bindings
-            WHERE partition=? AND operation='admit' ORDER BY created_at DESC""",
-            (owner,),
-        ):
-            try:
-                check(row["thread_id"])
-            except PilotError:
-                continue
-            items.append(dict(row))
-            if len(items) == 50:
-                break
+
+    def recent() -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        with closing(connect_sqlite(db)) as c:
+            for row in c.execute(
+                """SELECT request_id,work_id,thread_id,state,updated_at FROM work_bindings
+                WHERE partition=? AND operation='admit' ORDER BY created_at DESC""",
+                (owner,),
+            ):
+                try:
+                    check(row["thread_id"])
+                except PilotError:
+                    continue
+                items.append(dict(row))
+                if len(items) == 50:
+                    break
+        return items
+
     return {
-        "items": items,
+        "items": await asyncio.to_thread(recent),
         "enabled": getattr(request.app.state, "human_work_queue", None) is not None,
     }

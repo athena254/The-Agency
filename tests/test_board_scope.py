@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Self
 
 import pytest
 from fastapi import FastAPI
@@ -50,6 +53,34 @@ def _make_app(store: WorkspaceStore, *, work_queue: object | None = None) -> Fas
     app.add_exception_handler(PilotError, workspaces_error_handler)
     app.include_router(work_router)
     return app
+
+
+class _OwnershipLock:
+    """RLock-compatible lock that reports whether the calling thread holds it."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._depth = threading.local()
+
+    def acquire(self, *args, **kwargs) -> bool:
+        acquired = self._lock.acquire(*args, **kwargs)
+        if acquired:
+            self._depth.value = getattr(self._depth, "value", 0) + 1
+        return acquired
+
+    def release(self) -> None:
+        self._depth.value -= 1
+        self._lock.release()
+
+    def owned(self) -> bool:
+        return getattr(self._depth, "value", 0) > 0
+
+    def __enter__(self) -> Self:
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.release()
 
 
 def test_same_id_different_users(tmp_path: Path) -> None:
@@ -354,6 +385,67 @@ def test_sqlite_transaction_helper_atomic(tmp_path: Path) -> None:
         verify.close()
 
 
+def test_work_binding_read_does_not_block_writer(tmp_path: Path) -> None:
+    """A binding read takes no write lock: a writer holding one does not stall it."""
+    db = tmp_path / "bindings.db"
+    bindings = WorkBindingStore(db)
+    bindings.initialize()
+    base = WorkScope.base(realm="human", workspace_id="ws-one", human_id="alice")
+    binding, replayed = bindings.admit(base, request_id="req-1", thread_id="thr-1", message="hello")
+    assert replayed is False
+
+    holder = sqlite3.connect(str(db), isolation_level=None)
+    try:
+        holder.execute("BEGIN IMMEDIATE")
+        holder.execute(
+            "INSERT INTO work_bindings(partition,request_id,operation,fingerprint,thread_id,"
+            "work_id,state,created_at,updated_at) VALUES "
+            "('p','held','admit','fp','t','w','queued','2026-01-01T00:00:00+00:00',"
+            "'2026-01-01T00:00:00+00:00')"
+        )
+        started = time.monotonic()
+        got = bindings.get(binding.partition, "req-1")
+        elapsed = time.monotonic() - started
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+    assert got is not None and got.work_id == binding.work_id
+    assert elapsed < 2.0  # a write-lock-taking read would sit out the busy timeout
+
+
+def test_reads_work_on_a_read_only_database(tmp_path: Path) -> None:
+    """A read-only database keeps its journal mode: opening succeeds and reads work."""
+    import os
+    import stat
+
+    db = tmp_path / "readonly.db"
+    conn = sqlite3.connect(str(db), isolation_level=None)
+    try:
+        conn.executescript(WORK_SCOPE_SCHEMA)
+        conn.execute(
+            "INSERT INTO work_bindings(partition,request_id,operation,fingerprint,thread_id,"
+            "work_id,state,created_at,updated_at) VALUES "
+            "('p','r','admit','fp','t','w','queued','2026-01-01T00:00:00+00:00',"
+            "'2026-01-01T00:00:00+00:00')"
+        )
+    finally:
+        conn.close()
+    os.chmod(db, stat.S_IREAD)
+    try:
+        bindings = WorkBindingStore(db)
+        binding = bindings.get("p", "r")
+        assert binding is not None and binding.work_id == "w"
+        assert [b.request_id for b in bindings.get_by_work("p", "w")] == ["r"]
+        check = sqlite3.connect(str(db), isolation_level=None)
+        try:
+            assert str(check.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "delete"
+        finally:
+            check.close()
+    finally:
+        os.chmod(db, stat.S_IWRITE | stat.S_IREAD)
+
+
 @pytest.mark.asyncio
 async def test_private_search(tmp_path):
     store = _setup_store(tmp_path / "work.db")
@@ -534,6 +626,59 @@ async def test_revocation_between_completion_and_delivery(tmp_path):
             ).fetchone()[0]
         assert posts == 1  # only the question, never the worker finding
         assert threads == 1  # the admitted thread, referenced by the binding
+    store.close()
+
+
+@pytest.mark.asyncio
+async def test_delivery_transaction_starts_under_the_workspace_lock(tmp_path, monkeypatch):
+    """Delivery must take store.lock before opening its SQLite transaction.
+
+    WorkspaceStore persistence holds store.lock and *then* writes SQLite. If
+    delivery took the SQLite write lock first, a concurrent persist would
+    block on the database while holding the lock delivery is waiting for:
+    a 5 s busy-timeout stall and a failed persist after memory was mutated.
+    """
+    from agency import work_dispatch
+    from agency.work_dispatch import Executor, WorkspaceDispatcher
+
+    store = _setup_store(tmp_path / "lock-order.db")
+
+    def resolve(binding):
+        async def model(message, evidence):
+            return "done"
+
+        return Executor("worker-a", model, "test", 0)
+
+    pool = WorkspaceDispatcher(store, resolve)
+    app = _make_app(store, work_queue=pool)
+    app.state.board_enabled = True
+    session = store.open_session("alice")
+    headers = {"Cookie": f"{COOKIE_NAME}={session.token}", "Origin": "http://127.0.0.1"}
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://127.0.0.1/api/workspaces/ws-one/",
+        headers=headers,
+    ) as c:
+        admitted = await c.post("work", json={"request_id": "order", "message": "investigate"})
+        assert admitted.status_code == 202, admitted.text
+    item = pool.queue.claim_next(worker_id="w1")
+    assert item is not None
+    await pool.execute(item)
+    assert len(pool.queue.pending_outbox()) == 1
+
+    store.lock = _OwnershipLock()
+    observed: list[bool] = []
+    real = work_dispatch.run_sqlite_transaction
+
+    def probe(db_path, work, **kwargs):
+        observed.append(store.lock.owned())
+        return real(db_path, work, **kwargs)
+
+    monkeypatch.setattr(work_dispatch, "run_sqlite_transaction", probe)
+    pool.deliver()
+
+    assert observed == [True]
+    assert pool.queue.pending_outbox() == []
     store.close()
 
 
@@ -1004,3 +1149,181 @@ async def test_model_supplied_actor_id_is_rejected(tmp_path):
         store.close()
     assert calls == ["analyze"]
     assert [p["actor_id"] for p in posts] == ["alice"]
+
+
+@pytest.mark.asyncio
+async def test_board_route_does_not_block_the_event_loop(tmp_path, monkeypatch):
+    """A board handler must yield the event loop while its SQLite work runs.
+
+    FastAPI serves async handlers on the loop itself. A synchronous board call
+    with a 5 s SQLite busy timeout inside one would freeze every other request,
+    so the handler must offload the blocking work to a worker thread.
+    """
+    import asyncio
+    import time
+
+    from agency.prototype import board
+
+    store = _setup_store(tmp_path / "heartbeat.db")
+    app = _make_app(store, work_queue=object())
+    app.state.board_enabled = True
+    session = store.open_session("alice")
+    headers = {"Cookie": f"{COOKIE_NAME}={session.token}", "Origin": "http://127.0.0.1"}
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://127.0.0.1/api/workspaces/ws-one/",
+            headers=headers,
+        ) as c:
+            admitted = (await c.post("work", json={"request_id": "hb", "message": "ask"})).json()
+            topic = (
+                await c.post(
+                    "board/topics",
+                    json={
+                        "request_id": "open",
+                        "thread_id": admitted["thread_id"],
+                        "work_id": admitted["work_id"],
+                        "title": "Heartbeat",
+                        "body": "beat",
+                    },
+                )
+            ).json()["topic_id"]
+
+            real = board.board_get_topic_sync
+            ticks = [0]
+            observed: dict[str, int] = {}
+
+            def slow_get(*args, **kwargs):
+                observed["start"] = ticks[0]
+                time.sleep(0.3)
+                observed["end"] = ticks[0]
+                return real(*args, **kwargs)
+
+            monkeypatch.setattr(board, "board_get_topic_sync", slow_get)
+
+            async def ticker() -> None:
+                while True:
+                    await asyncio.sleep(0.01)
+                    ticks[0] += 1
+
+            task = asyncio.create_task(ticker())
+            try:
+                response = await c.get("board/topics/" + topic)
+            finally:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            assert response.status_code == 200
+            # The ticker advanced while the 0.3 s board call was in flight.
+            assert observed["end"] - observed["start"] >= 5
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_topics_transaction_starts_under_the_workspace_lock(tmp_path, monkeypatch):
+    """The topics route must take store.lock before opening its SQLite transaction.
+
+    WorkspaceStore persistence holds store.lock and *then* writes SQLite. A
+    board read that takes the SQLite write lock first and only then calls back
+    into authorization (which wants store.lock) deadlocks against a concurrent
+    persist until the 5 s busy timeout expires.
+    """
+    from agency.prototype import board_store
+
+    store = _setup_store(tmp_path / "board-lock-order.db")
+    app = _make_app(store, work_queue=object())
+    app.state.board_enabled = True
+    session = store.open_session("alice")
+    headers = {"Cookie": f"{COOKIE_NAME}={session.token}", "Origin": "http://127.0.0.1"}
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://127.0.0.1/api/workspaces/ws-one/",
+            headers=headers,
+        ) as c:
+            admitted = (await c.post("work", json={"request_id": "lo", "message": "ask"})).json()
+            created = await c.post(
+                "board/topics",
+                json={
+                    "request_id": "open",
+                    "thread_id": admitted["thread_id"],
+                    "work_id": admitted["work_id"],
+                    "title": "Order",
+                    "body": "order",
+                },
+            )
+            assert created.status_code == 200, created.text
+
+        store.lock = _OwnershipLock()
+        observed: list[bool] = []
+        real = board_store.run_sqlite_transaction
+
+        def probe(db_path, work, **kwargs):
+            observed.append(store.lock.owned())
+            return real(db_path, work, **kwargs)
+
+        monkeypatch.setattr(board_store, "run_sqlite_transaction", probe)
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://127.0.0.1/api/workspaces/ws-one/",
+            headers=headers,
+        ) as c:
+            response = await c.get("board/topics")
+        assert response.status_code == 200, response.text
+        assert observed == [True]
+    finally:
+        store.close()
+
+
+# --- Fail-closed decoding of stored binding state ---------------------------
+#
+# The closed state set is enforced on writes, but a database written by older
+# code (or by direct SQL) can still hold a value this code does not know.
+# Decoding must raise a typed error, never surface a half-valid binding.
+
+_KNOWN_BINDING_STATES = [
+    "queued",
+    "running",
+    "completed",
+    "failed",
+    "blocked",
+    "cancelled",
+    "uncertain",
+    "decision_needed",
+]
+
+
+def _binding_with_state(
+    tmp_path: Path, state: str, *, db_name: str = "bindings.db"
+) -> tuple[WorkBindingStore, WorkScope]:
+    db = tmp_path / db_name
+    bindings = WorkBindingStore(db)
+    bindings.initialize()
+    base = WorkScope.base(realm="human", workspace_id="ws-one", human_id="alice")
+    bindings.admit(base, request_id="req-1", thread_id="thr-1", message="hello")
+    run_sqlite_transaction(
+        db,
+        lambda c: c.execute("UPDATE work_bindings SET state=? WHERE request_id='req-1'", (state,)),
+    )
+    return bindings, base
+
+
+@pytest.mark.parametrize("state", _KNOWN_BINDING_STATES)
+def test_every_known_binding_state_decodes(tmp_path: Path, state: str) -> None:
+    bindings, base = _binding_with_state(tmp_path, state)
+    binding = bindings.get(base.partition, "req-1")
+    assert binding is not None and binding.state == state
+    assert [b.state for b in bindings.get_by_work(base.partition, binding.work_id)] == [state]
+
+
+@pytest.mark.parametrize("state", ["", "pending", "QUEUED", "legacy-unknown"])
+def test_unknown_binding_state_fails_closed(tmp_path: Path, state: str) -> None:
+    bindings, base = _binding_with_state(tmp_path, state)
+    with pytest.raises(PilotError) as exc_info:
+        bindings.get(base.partition, "req-1")
+    assert exc_info.value.code == "store"
+    # Replay admission decodes the same row: it must never return it as replayed.
+    with pytest.raises(PilotError) as exc_info:
+        bindings.admit(base, request_id="req-1", thread_id="thr-1", message="hello")
+    assert exc_info.value.code == "store"

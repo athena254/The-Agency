@@ -7,7 +7,6 @@ const VIEWER={id:'e2e-viewer',secret:'e2e-viewer-secret'}
 const WORKSPACE_A='e2e-workspace-a'
 const WORKSPACE_B='e2e-workspace-b'
 const SNAPSHOT_KEY='board-flash-snapshots'
-const MARKER_KEY='board-private-marker'
 
 test('owner asks, replies, accepts, saves and reopens from the keyboard',async({page})=>{
  await gotoMC(page,'/settings')
@@ -57,24 +56,25 @@ function contextOptions():BrowserContextOptions{
 }
 
 /**
- * Record every DOM snapshot that contains the marker (read from sessionStorage
- * at snapshot time), attributed to the workspace the shell selector shows.
- * Snapshots accumulate in sessionStorage across route changes and reloads, so a
- * leak painted in a later scope can never be forgotten by navigation.
+ * Record every DOM snapshot that contains the marker, attributed to the
+ * workspace the shell selector shows at that moment. Snapshots accumulate in
+ * sessionStorage across route changes and reloads, so a leak painted in a later
+ * scope can never be forgotten by navigation.
  */
-async function installFlashRecorder(context:BrowserContext):Promise<void>{
-  await context.addInitScript(()=>{
+async function installFlashRecorder(context:BrowserContext,marker:string):Promise<void>{
+  await context.addInitScript((marker:string)=>{
     const snapshotKey='board-flash-snapshots'
     const markerKey='board-private-marker'
+    try{sessionStorage.setItem(markerKey,marker)}catch{/* ignored */}
     let state:{total:number,leaks:{workspace:string|null,text:string}[]}={total:0,leaks:[]}
     try{const saved=sessionStorage.getItem(snapshotKey);if(saved)state=JSON.parse(saved)}catch{/* start fresh */}
     const flush=()=>{try{sessionStorage.setItem(snapshotKey,JSON.stringify(state))}catch{/* storage can be unavailable */}}
     const record=()=>{
       state.total+=1
       const text=document.body?document.body.textContent??'':''
-      let marker=''
-      try{marker=sessionStorage.getItem(markerKey)??''}catch{/* ignored */}
-      if(marker&&text.includes(marker)){
+      let current=''
+      try{current=sessionStorage.getItem(markerKey)??''}catch{/* ignored */}
+      if(current&&text.includes(current)){
         const selector=document.querySelector('#workspace-selector') as HTMLSelectElement|null
         state.leaks.push({workspace:selector?selector.value:null,text:text.slice(0,400)})
         if(state.leaks.length>20)state.leaks.shift()
@@ -88,11 +88,7 @@ async function installFlashRecorder(context:BrowserContext):Promise<void>{
       const target=event.target as HTMLElement|null
       if(target&&target.id==='workspace-selector')requestAnimationFrame(record)
     },true)
-  })
-}
-
-async function setMarker(page:Page,marker:string):Promise<void>{
-  await page.evaluate(([key,value])=>{try{sessionStorage.setItem(key,value)}catch{/* ignored */}},[MARKER_KEY,marker])
+  },marker)
 }
 
 async function readSnapshots(page:Page):Promise<FlashSnapshots>{
@@ -106,6 +102,19 @@ async function signInHuman(page:Page,account:{id:string,secret:string}):Promise<
   await page.getByLabel('Secret',{exact:true}).fill(account.secret)
   await page.getByRole('button',{name:'Sign in to workspaces'}).click()
   await expect(page.getByText(`Signed in as ${account.id}`).first()).toBeVisible()
+}
+
+/**
+ * The board keys a thread on its workspace resource ID (require_human_scope
+ * re-checks that resource), so resolve the seeded pilot thread's resource row.
+ */
+async function threadResourceId(page:Page,threadId:string):Promise<string>{
+  const response=await page.request.get(`/api/workspaces/${WORKSPACE_A}/resources`)
+  expect(response.ok(),`resources: ${response.status()}`).toBeTruthy()
+  const rows=((await response.json()) as {resources:{id:string,kind:string,payload?:{pilot_id?:string}}[]}).resources
+  const row=rows.find(entry=>entry.kind==='thread'&&entry.payload?.pilot_id===threadId)
+  expect(row,'the seeded thread must be a workspace resource').toBeTruthy()
+  return row!.id
 }
 
 async function navigateViaSidebar(page:Page,name:string,url:RegExp):Promise<void>{
@@ -127,23 +136,26 @@ async function openDeepLink(page:Page,path:string):Promise<void>{
 }
 
 /*
-  Two signed-in contexts, one workspace switch and one revoked deep link.
+  Two signed-in contexts, one board topic, one workspace switch and one revoked
+  deep link.
 
-  The flash recorder proves that private text shown under one workspace is
-  never painted under another: the administrator's private resource is real
-  private text, the viewer never receives it, and a switch to workspace B must
-  leave no snapshot of it attributed to B. The board itself is asserted
-  fail-closed for the viewer: without work.submit no action control renders,
-  and a deep link after sign-out returns to the sign-in gate.
+  The administrator opens a topic whose title and body carry a unique SECRET and
+  replies to it. The viewer cannot read it, gets no action control at all (no
+  work.submit grant means nothing renders, not even disabled), and the flash
+  recorder proves the SECRET is never painted in the viewer context. Switching
+  the administrator's shell to workspace B drops the topic without ever painting
+  it under B, and after the viewer's session is revoked the deep link returns to
+  the sign-in gate.
 */
 test('two signed-in contexts: workspace switch, revoked deep link and no private-text flash',async({browser})=>{
   test.setTimeout(180_000)
+  const secret=`BOARD-SECRET-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,8)}`
   const options=contextOptions()
   const contextA=await browser.newContext(options)
   const contextB=await browser.newContext(options)
   try{
-    await installFlashRecorder(contextA)
-    await installFlashRecorder(contextB)
+    await installFlashRecorder(contextA,secret)
+    await installFlashRecorder(contextB,secret)
     const pageA=await contextA.newPage()
     const pageB=await contextB.newPage()
 
@@ -152,52 +164,67 @@ test('two signed-in contexts: workspace switch, revoked deep link and no private
     await expect(pageA.getByTestId('workspace-selector')).toHaveValue(WORKSPACE_A)
     await signInHuman(pageB,VIEWER)
 
-    // The administrator's private resource is real private text: the viewer's
-    // directory never lists it, and its server ID is the flash marker.
-    const resourcesA=pageA.getByTestId('workspace-resources-table')
-    await expect(resourcesA).toContainText('E2E seeded forge job')
-    await resourcesA.getByRole('row').filter({hasText:'E2E seeded forge job'}).filter({hasText:'private'}).getByRole('button',{name:'Details'}).click()
-    const detailA=pageA.getByTestId('workspace-resource-detail')
-    await expect(detailA).toBeVisible()
-    const privateId=(await detailA.textContent())?.match(/res_[A-Za-z0-9_-]+/)?.[0]??''
-    expect(privateId,'the private resource ID is the flash marker').not.toBe('')
-    await setMarker(pageA,privateId)
-    await setMarker(pageB,privateId)
-    await expect(pageB.getByText(privateId)).toHaveCount(0)
+    // A seeds a workspace thread (owner bearer), admits human work on it and
+    // opens a topic carrying the SECRET in title and body; the topic id is
+    // captured from the URL.
+    const csrf=(await (await pageA.request.get('/api/session')).json()).csrf_token as string
+    const seeded=await pageA.request.post('/api/e2e/seed-workspace-channel',{headers:{Authorization:'Bearer '+(process.env.AGENCY_OWNER_TOKEN??'e2e-owner-token'),'X-Prototype-CSRF':csrf},data:{}})
+    expect(seeded.ok(),`seed-workspace-channel: ${seeded.status()}`).toBeTruthy()
+    const threadId=await threadResourceId(pageA,((await seeded.json()) as {thread_id:string}).thread_id)
+    const admitted=await pageA.request.post(`/api/workspaces/${WORKSPACE_A}/work`,{data:{request_id:`e2e-admit-${Date.now().toString(36)}`,message:'Board topic admission',thread_id:threadId}})
+    expect(admitted.ok(),`work admission: ${admitted.status()} ${await admitted.text()}`).toBeTruthy()
+    const workId=((await admitted.json()) as {work_id:string}).work_id
+    await navigateViaSidebar(pageA,'Board',/\/board/)
+    await pageA.getByRole('button',{name:'Ask question'}).click()
+    await pageA.getByLabel('Private thread ID').fill(threadId)
+    await pageA.getByLabel('Work ID',{exact:true}).fill(workId)
+    await pageA.getByLabel('Question title').fill(`Private ${secret}`)
+    await pageA.getByLabel('Question',{exact:true}).fill(`Body ${secret}`)
+    await pageA.getByRole('button',{name:'Post question'}).click()
+    await expect(pageA).toHaveURL(/topic=/)
+    const topicId=new URL(pageA.url()).searchParams.get('topic')??''
+    expect(topicId,'the topic id comes from the URL').not.toBe('')
+    await expect(pageA.getByText(secret).first()).toBeVisible()
+    // A reply makes the Accept control relevant on a visible topic.
+    await pageA.getByLabel('Reply',{exact:true}).fill('A second voice')
+    await pageA.getByRole('button',{name:'Reply',exact:true}).click()
+    await expect(pageA.getByRole('button',{name:'Accept',exact:true})).toBeVisible()
 
-    // Switch the administrator's shell to workspace B: the private text leaves
-    // the DOM and no snapshot under B's scope may ever have contained it.
-    await pageA.getByTestId('workspace-selector').selectOption(WORKSPACE_B)
-    await expect(resourcesA).toHaveCount(0)
-    await expect(pageA.getByText('No resources are visible to this session in this workspace.')).toBeVisible()
-    await expect(pageA.getByText(privateId)).toHaveCount(0)
-
-    // The viewer has no work.submit grant: the board renders no action at all,
-    // not a disabled one.
+    // The viewer has no work.submit grant: no action renders, not even a
+    // disabled one, and A's topic is not in B's directory.
     await navigateViaSidebar(pageB,'Board',/\/board/)
+    await expect(pageB.getByText('No matching discussions.')).toBeVisible()
     await expect(pageB.getByRole('button',{name:'Ask question'})).toHaveCount(0)
 
     // An unauthorized topic deep link stays unavailable and control-free.
-    await openDeepLink(pageB,'/mission-control/board?topic=topic-not-yours-0001')
+    await openDeepLink(pageB,`/mission-control/board?topic=${encodeURIComponent(topicId)}`)
     await expect(pageB.getByRole('alert').filter({hasText:'Discussion unavailable'})).toBeVisible()
     await expect(pageB.getByRole('button',{name:'Ask question'})).toHaveCount(0)
     await expect(pageB.getByLabel('Reply')).toHaveCount(0)
     await expect(pageB.getByRole('button',{name:'Accept',exact:true})).toHaveCount(0)
+    await expect(pageB.getByText(secret)).toHaveCount(0)
+
+    // Switching the administrator's shell to workspace B drops the topic: it
+    // leaves the DOM and is never painted under B's scope.
+    await pageA.getByTestId('workspace-selector').selectOption(WORKSPACE_B)
+    await expect(pageA.getByText(secret)).toHaveCount(0)
+    await expect(pageA.getByRole('alert').filter({hasText:'Discussion unavailable'})).toBeVisible()
 
     // Revoked session: the same deep link returns to the sign-in gate.
     const signOut=await pageB.request.delete('/api/workspaces/session')
     expect(signOut.ok()).toBeTruthy()
-    await gotoMC(pageB,'/board?topic=topic-not-yours-0001')
+    await gotoMC(pageB,`/board?topic=${encodeURIComponent(topicId)}`)
     await expect(pageB.getByText('Select a signed-in workspace or connect the owner pilot.')).toBeVisible()
-    await expect(pageB.getByRole('button',{name:'Ask question'})).toHaveCount(0)
+    await expect(pageB.getByText(secret)).toHaveCount(0)
     await expect(pageB.getByLabel('Reply')).toHaveCount(0)
 
     const flashA=await readSnapshots(pageA)
     expect(flashA.total,'the recorder observed the administrator context').toBeGreaterThan(0)
+    expect(flashA.leaks.some(leak=>leak.workspace===WORKSPACE_A),'sanity: the SECRET was recorded while workspace A was selected').toBe(true)
     expect(flashA.leaks.filter(leak=>leak.workspace===WORKSPACE_B),'workspace B never paints workspace A private text').toEqual([])
     const flashB=await readSnapshots(pageB)
     expect(flashB.total,'the recorder observed the viewer context').toBeGreaterThan(0)
-    expect(flashB.leaks,'the viewer context never paints the private marker').toEqual([])
+    expect(flashB.leaks,'the viewer context never paints the SECRET').toEqual([])
   }finally{
     await contextA.close()
     await contextB.close()

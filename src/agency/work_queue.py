@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS wq_users (
     last_served_seq INTEGER NOT NULL DEFAULT 0,
     spent_budget    REAL NOT NULL DEFAULT 0.0
 );
+-- The status CHECK only applies to newly created databases: CREATE TABLE IF
+-- NOT EXISTS leaves an existing wq_assignments table (and its rows) untouched.
 CREATE TABLE IF NOT EXISTS wq_assignments (
     task_id                TEXT PRIMARY KEY,
     partition              TEXT NOT NULL,
@@ -48,7 +50,8 @@ CREATE TABLE IF NOT EXISTS wq_assignments (
     payload_json           TEXT NOT NULL DEFAULT '{}',
     priority               INTEGER NOT NULL DEFAULT 0,
     enqueue_seq            INTEGER NOT NULL,
-    status                 TEXT NOT NULL DEFAULT 'pending',
+    status                 TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending','running','completed','failed','cancelled','uncertain')),
     lease_owner            TEXT,
     lease_gen              INTEGER NOT NULL DEFAULT 0,
     lease_expires_at       TEXT,
@@ -87,6 +90,43 @@ def _now() -> datetime:
 
 def _iso(dt: datetime) -> str:
     return dt.isoformat()
+
+
+# Closed sets for stored values. The schema CHECK only protects databases
+# created after it existed; rows inherited from an older database (or written
+# by direct SQL) can still hold anything, so every decode checks membership.
+_ASSIGNMENT_STATUSES = frozenset(
+    {"pending", "running", "completed", "failed", "cancelled", "uncertain"}
+)
+# Terminal states delivery may apply to a work binding: the settlement
+# outcomes plus ``blocked`` when delivery authorization is revoked.
+_OUTBOX_STATES = frozenset({"completed", "failed", "cancelled", "uncertain", "blocked"})
+
+
+def _known_status(value: object) -> str:
+    """Return a stored assignment status, failing closed on an unknown one."""
+    status = str(value)
+    if status not in _ASSIGNMENT_STATUSES:
+        raise PilotError("store")
+    return status
+
+
+def _decode_outbox_payload(raw: object) -> dict[str, Any]:
+    """Decode an outbox payload, rejecting any ``state`` the code cannot reason about.
+
+    ``state`` is optional in the stored payload (delivery only needs it when it
+    turns the payload into a binding decision), but when present it must be one
+    of the known terminal states.
+    """
+    try:
+        payload = json.loads(str(raw))
+    except ValueError:
+        raise PilotError("store") from None
+    if not isinstance(payload, dict):
+        raise PilotError("store")
+    if "state" in payload and payload["state"] not in _OUTBOX_STATES:
+        raise PilotError("store")
+    return payload
 
 
 @dataclass(frozen=True)
@@ -133,6 +173,7 @@ class ClaimedAssignment:
 
 
 def _row_to_claimed(row: sqlite3.Row) -> ClaimedAssignment:
+    _known_status(row["status"])
     return ClaimedAssignment(
         task_id=str(row["task_id"]),
         scope=WorkScope(
@@ -304,23 +345,33 @@ class WorkQueue:
 
             # Snapshot active counts once inside the transaction.
             running_by_user: dict[str, int] = {}
-            reserved_by_user: dict[str, float] = {}
             running_by_agent: dict[str, int] = {}
             running_by_pool: dict[str, int] = {}
             running_forge = 0
             for r in conn.execute(
-                "SELECT partition, agent_id, provider_pool, cost_reservation, requires_forge_sandbox "
+                "SELECT partition, agent_id, provider_pool, requires_forge_sandbox "
                 "FROM wq_assignments WHERE status='running'"
             ).fetchall():
                 p = str(r["partition"])
                 running_by_user[p] = running_by_user.get(p, 0) + 1
-                reserved_by_user[p] = reserved_by_user.get(p, 0.0) + float(r["cost_reservation"])
                 a = str(r["agent_id"])
                 running_by_agent[a] = running_by_agent.get(a, 0) + 1
                 pool = str(r["provider_pool"])
                 running_by_pool[pool] = running_by_pool.get(pool, 0) + 1
                 if r["requires_forge_sandbox"]:
                     running_forge += 1
+
+            # Committed budget spans every non-terminal assignment: a pending
+            # retry (for example in backoff) still holds its reservation until
+            # it settles. Settled rows are terminal and already charged to
+            # ``spent_budget``, so they are not counted twice.
+            reserved_by_user: dict[str, float] = {}
+            for r in conn.execute(
+                "SELECT partition, cost_reservation FROM wq_assignments "
+                "WHERE status IN ('pending', 'running')"
+            ).fetchall():
+                p = str(r["partition"])
+                reserved_by_user[p] = reserved_by_user.get(p, 0.0) + float(r["cost_reservation"])
 
             # Users with pending work ordered by last_served_seq ASC (round-robin).
             user_rows = conn.execute(
@@ -359,11 +410,9 @@ class WorkQueue:
                         and running_forge >= limits.forge_sandbox_slots
                     ):
                         continue
-                    cost = float(row["cost_reservation"])
-                    if (
-                        limits.user_budget_limit is not None
-                        and (spent + cost) > limits.user_budget_limit
-                    ):
+                    # ``spent`` already includes this candidate's own
+                    # reservation, so compare the committed total directly.
+                    if limits.user_budget_limit is not None and spent > limits.user_budget_limit:
                         continue
 
                     serve_seq = _next_counter(conn, "serve_seq")
@@ -408,8 +457,18 @@ class WorkQueue:
         outbox_source: str | None = None,
         outbox_payload: Mapping[str, Any] | None = None,
     ) -> bool:
-        """Atomically settle a task under its exact lease and append outbox row."""
-        if status not in {"completed", "failed", "cancelled"}:
+        """Atomically settle a task under its exact lease and append outbox row.
+
+        The cost reservation is charged to the partition's ``spent_budget``
+        exactly once at terminal settlement for ``completed``, ``failed`` and
+        ``uncertain`` outcomes: provider cost is incurred whatever the reported
+        outcome, so failed or uncertain work must not be invisible to
+        ``user_budget_limit``. ``cancelled`` is an explicit release and charges
+        nothing. A requeued task keeps its reservation counted against the user
+        budget while pending and is charged when the retry finally settles. A
+        replay of an already-settled lease is a no-op and never charges twice.
+        """
+        if status not in {"completed", "failed", "cancelled", "uncertain"}:
             raise PilotError("invalid_request")
         now_iso = _iso(_now())
 
@@ -419,9 +478,12 @@ class WorkQueue:
                 "FROM wq_assignments WHERE task_id=?",
                 (task_id,),
             ).fetchone()
+            if row is None:
+                return False
+            # An unknown stored status is neither running nor safely terminal.
+            stored_status = _known_status(row["status"])
             if (
-                row is None
-                or str(row["status"]) != "running"
+                stored_status != "running"
                 or str(row["lease_owner"]) != lease_owner
                 or int(row["lease_gen"]) != lease_gen
                 or row["lease_expires_at"] <= _iso(_now())
@@ -441,7 +503,7 @@ class WorkQueue:
                     lease_gen,
                 ),
             )
-            if status == "completed":
+            if status in {"completed", "failed", "uncertain"}:
                 cost = float(row["cost_reservation"])
                 if cost > 0:
                     conn.execute(
@@ -478,7 +540,11 @@ class WorkQueue:
         lease_gen: int,
         delay_seconds: float,
     ) -> bool:
-        """Release slot and defer retry when a provider throttles."""
+        """Release the slot and defer retry when a provider throttles.
+
+        The reservation stays counted against the user budget while the task
+        is pending and is charged at its final settlement.
+        """
         now = _now()
         until = _iso(now + timedelta(seconds=max(0.0, delay_seconds)))
         now_iso = _iso(now)
@@ -502,9 +568,12 @@ class WorkQueue:
                 "WHERE partition=? AND task_id=? AND status IN ('pending', 'running')",
                 (now_iso, partition, task_id),
             )
-            if cur.rowcount and conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_bindings'"
-            ).fetchone():
+            if (
+                cur.rowcount
+                and conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_bindings'"
+                ).fetchone()
+            ):
                 # Same durable workspace database: retire the admitted binding
                 # so a cancelled request never stays queued/running forever and
                 # a terminal state is never overwritten.
@@ -553,7 +622,7 @@ class WorkQueue:
                     "partition": str(r["partition"]),
                     "work_id": str(r["work_id"]),
                     "task_id": str(r["task_id"]),
-                    "payload": json.loads(str(r["payload_json"])),
+                    "payload": _decode_outbox_payload(r["payload_json"]),
                     "created_at": str(r["created_at"]),
                 }
                 for r in rows
@@ -579,7 +648,7 @@ class WorkQueue:
             rows = conn.execute(
                 "SELECT status, COUNT(*) AS cnt FROM wq_assignments GROUP BY status"
             ).fetchall()
-            return {str(r["status"]): int(r["cnt"]) for r in rows}
+            return {_known_status(r["status"]): int(r["cnt"]) for r in rows}
         finally:
             conn.close()
 

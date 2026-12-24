@@ -19,7 +19,11 @@ from uuid import uuid4
 
 from agency.admission.models import PilotError
 from agency.peers.redaction import redact_text
-from agency.prototype.board_store import connect_sqlite, run_sqlite_transaction
+from agency.prototype.board_store import (
+    connect_sqlite,
+    run_sqlite_read,
+    run_sqlite_transaction,
+)
 
 if TYPE_CHECKING:
     from agency.gateway.bridge import ButlerGateway
@@ -202,6 +206,12 @@ class WorkBinding:
 
 
 def _row_to_binding(row: sqlite3.Row) -> WorkBinding:
+    state = str(row["state"])
+    if state not in _VALID_STATES:
+        # A database written before the closed state set (or by direct SQL)
+        # can hold a value this code cannot reason about: fail closed instead
+        # of surfacing a half-valid binding.
+        raise PilotError("store")
     return WorkBinding(
         partition=str(row["partition"]),
         request_id=str(row["request_id"]),
@@ -216,7 +226,7 @@ def _row_to_binding(row: sqlite3.Row) -> WorkBinding:
         task_id=row["task_id"],
         forge_job_id=row["forge_job_id"],
         message=str(row["message"]),
-        state=str(row["state"]),
+        state=state,
         answer=row["answer"],
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
@@ -359,51 +369,51 @@ class WorkBindingStore:
     ) -> WorkBinding | None:
         _validate_id(request_id)
         _validate_id(operation)
-        conn = connect_sqlite(self._db_path)
-        try:
+
+        def work(conn: sqlite3.Connection) -> WorkBinding | None:
             row = conn.execute(
                 "SELECT * FROM work_bindings WHERE partition=? AND request_id=? AND operation=?",
                 (partition, request_id, operation),
             ).fetchone()
             return None if row is None else _row_to_binding(row)
-        finally:
-            conn.close()
+
+        return run_sqlite_read(self._db_path, work)
 
     def get_by_work(self, partition: str, work_id: str) -> list[WorkBinding]:
         _validate_id(work_id)
-        conn = connect_sqlite(self._db_path)
-        try:
+
+        def work(conn: sqlite3.Connection) -> list[WorkBinding]:
             rows = conn.execute(
                 "SELECT * FROM work_bindings WHERE partition=? AND work_id=? ORDER BY created_at, request_id",
                 (partition, work_id),
             ).fetchall()
             return [_row_to_binding(row) for row in rows]
-        finally:
-            conn.close()
+
+        return run_sqlite_read(self._db_path, work)
 
     def get_by_task(self, partition: str, task_id: str) -> WorkBinding | None:
         _validate_id(task_id)
-        conn = connect_sqlite(self._db_path)
-        try:
+
+        def work(conn: sqlite3.Connection) -> WorkBinding | None:
             row = conn.execute(
                 "SELECT * FROM work_bindings WHERE partition=? AND task_id=? ORDER BY created_at DESC LIMIT 1",
                 (partition, task_id),
             ).fetchone()
             return None if row is None else _row_to_binding(row)
-        finally:
-            conn.close()
+
+        return run_sqlite_read(self._db_path, work)
 
     def get_by_forge_job(self, partition: str, job_id: str) -> WorkBinding | None:
         _validate_id(job_id)
-        conn = connect_sqlite(self._db_path)
-        try:
+
+        def work(conn: sqlite3.Connection) -> WorkBinding | None:
             row = conn.execute(
                 "SELECT * FROM work_bindings WHERE partition=? AND forge_job_id=? ORDER BY created_at DESC LIMIT 1",
                 (partition, job_id),
             ).fetchone()
             return None if row is None else _row_to_binding(row)
-        finally:
-            conn.close()
+
+        return run_sqlite_read(self._db_path, work)
 
     def link_task(
         self, partition: str, request_id: str, task_id: str, *, operation: str = "admit"

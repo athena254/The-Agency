@@ -1,4 +1,38 @@
-"""Explicit, owner-approved excerpts and minimal committed Forge events."""
+"""Explicit, owner-approved excerpts and minimal committed Forge events.
+
+Board -> Forge: :func:`prepare` re-reads the reviewed snapshot from the board
+and refuses any excerpt that is not a verbatim, redacted post body.
+
+Forge -> Board: :func:`link` records one durable link for a trusted request and
+:func:`refresh` projects that job's committed events into the topic.
+
+Cursor semantics
+----------------
+``board_forge.cursor`` is the highest ``forge_job_events.seq`` already consumed
+for a link. It advances past every consumed event, including fenced no-ops
+(``from_state == to_state``) and states that are not projected. The event
+sequence is append-only and increasing, so a later projectable event always has
+a higher seq and is projected exactly once: a skipped event can never hide one
+that follows it. The post source ``forge:<job>:<seq>`` is a second, independent
+dedupe guard.
+
+Operational constraint: the target is path-bound
+------------------------------------------------
+:func:`target` is ``sha256("<absolute db>|<absolute repo>")``. A gateway
+restarted with the same absolute paths recomputes the same target and keeps
+matching its durable links. Moving the Forge database or the repo changes the
+digest: old links stay in the table but silently stop projecting. Keep those
+paths stable across restarts, or expect to re-link.
+
+Threat model boundary
+---------------------
+A ``board_forge`` row is trusted as much as the board database itself. The link
+stores the job id but not the request id, so a row inserted by direct DB
+tampering could project an existing job's events into a topic. That is only
+reachable with write access to the board database, which already allows editing
+posts directly; the bridge does not defend against it, and no schema column is
+added for it.
+"""
 
 from hashlib import sha256
 

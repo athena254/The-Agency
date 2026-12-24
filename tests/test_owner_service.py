@@ -1132,6 +1132,135 @@ async def test_inflight_bound_rejects_new_turn_but_not_replay(concrete, monkeypa
         await service.stop()
 
 
+def owner_stack(tmp_path: Path, owner_id: str = "owner"):
+    """A full owner-pilot stack over persistent paths, as one process holds it."""
+    from agency.admission.service import OwnerPilotService
+
+    store = OwnerPilotStore(str(tmp_path / "owner.db"))
+    threads = ThreadStore(str(tmp_path / "owner.db"))
+    backend = BetaBudgetStore(str(tmp_path / "quota.db"))
+    budget = OwnerBudgetAdapter(backend, store)
+    audit = BetaAuditLog(tmp_path / "audit.db")
+    config = LLMConfig(
+        provider=ProviderKind.OPENAI,
+        model="synthetic-model",
+        api_key=SecretStr("SYNTHETIC_KEY"),
+        base_url="https://provider.invalid/v1",
+        timeout=10.0,
+    )
+    orchestrator = AgencyOrchestrator(
+        llm=LLMAdapter(provider="echo", model="echo"), memory_db_path=":memory:"
+    )
+    butler = ButlerService(orchestrator=orchestrator, thread_store=threads)
+    service = OwnerPilotService(
+        butler=butler,
+        store=store,
+        budget=budget,
+        audit=audit,
+        provider_config=config,
+        owner_id=owner_id,
+    )
+    return service, store, backend, budget, audit, threads
+
+
+async def strand_running_turn(tmp_path: Path, owner: OwnerPrincipal):
+    """Leave a RUNNING owner turn with a RUNNING quota row, exactly as a crash would."""
+    _, store, backend, budget, audit, threads = owner_stack(tmp_path, owner.owner_id)
+    await store.initialize()
+    await backend.initialize()
+    _, thread = await store.create_thread(owner, "thread", "Synthetic")
+    row = await store.admit(
+        owner, "turn", operation="turn", payload={"thread_id": thread.id, "message": "hello"}
+    )
+    lease = await budget.reserve_request(owner, row.request_id, row.task_id)
+    await budget.mark_running(lease)
+    assert await budget.reserve_model_call(lease)
+    assert await backend.inspect_reservation("owner-pilot:v1", row.sequence) == "RUNNING"
+    # Process death: never finish the lease, never run recovery.
+    await budget.close()
+    await store.close()
+    threads.close()
+    await audit.close()
+    return row
+
+
+async def test_startup_reconciles_quota_row_of_recovered_turn(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    from agency.admission.models import PilotError
+
+    owner = OwnerPrincipal("owner", "local", "subject")
+    row = await strand_running_turn(tmp_path, owner)
+    service, store, backend, _, _, threads = owner_stack(tmp_path, owner.owner_id)
+    try:
+        await service.start()
+        recovered = await store.get(owner, row.task_id)
+        assert recovered.state == "UNCERTAIN"
+        # Conservative accounting is preserved; only the quota state is terminal.
+        assert recovered.model_attempts == 1
+        assert await backend.inspect_reservation("owner-pilot:v1", row.sequence) == "FAILED"
+        with closing(sqlite3.connect(str(tmp_path / "quota.db"))) as db, db:
+            assert (
+                db.execute(
+                    "SELECT COUNT(*) FROM model_attempts WHERE update_id=?", (row.sequence,)
+                ).fetchone()[0]
+                == 1
+            )
+        # Recovery is not a reset: uncertainty still blocks new work.
+        with pytest.raises(PilotError) as blocked:
+            await service.submit(
+                owner,
+                OwnerTaskRequest(request_id="next", thread_id=row.thread_id, message="again"),
+            )
+        assert blocked.value.code == "uncertainty"
+    finally:
+        await service.stop()
+        threads.close()
+
+
+async def test_restart_after_reconcile_does_not_double_release(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    owner = OwnerPrincipal("owner", "local", "subject")
+    row = await strand_running_turn(tmp_path, owner)
+    quota = str(tmp_path / "quota.db")
+
+    def snapshot():
+        with closing(sqlite3.connect(quota)) as db, db:
+            return (
+                db.execute(
+                    "SELECT bot_id,update_id,user_id,created_at,state FROM requests ORDER BY update_id"
+                ).fetchall(),
+                db.execute(
+                    "SELECT bot_id,update_id,user_id,attempt_index,created_at "
+                    "FROM model_attempts ORDER BY update_id,attempt_index"
+                ).fetchall(),
+            )
+
+    service, _, backend, _, _, threads = owner_stack(tmp_path, owner.owner_id)
+    try:
+        await service.start()
+        assert await backend.inspect_reservation("owner-pilot:v1", row.sequence) == "FAILED"
+        after_first = snapshot()
+    finally:
+        await service.stop()
+        threads.close()
+
+    service2, store2, backend2, _, _, threads2 = owner_stack(tmp_path, owner.owner_id)
+    try:
+        await service2.start()
+        # The replay finds nothing to reconcile: same rows, same counters.
+        assert await backend2.inspect_reservation("owner-pilot:v1", row.sequence) == "FAILED"
+        assert snapshot() == after_first
+        assert (await store2.get(owner, row.task_id)).state == "UNCERTAIN"
+        assert await backend2.abandon_stranded("owner-pilot:v1") == 0
+    finally:
+        await service2.stop()
+        threads2.close()
+
+
 def test_terminal_denied_and_failed_views_carry_plain_english_response():
     """LE-15c: DENIED/FAILED views carry a plain-English reason, no snake_case."""
     from agency.admission.models import AdmissionRecord

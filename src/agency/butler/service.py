@@ -1084,7 +1084,14 @@ class ButlerService:
 
         merged: dict[str, Any] = {**context, "sender": sender}
         merged.pop("beta_principal", None)  # Context is data, never an identity channel.
-        for field in ("board", "board_context", "board_scope", "work_scope", "board_evidence"):
+        for field in (
+            "board",
+            "board_context",
+            "board_scope",
+            "work_scope",
+            "board_evidence",
+            "board_turn",
+        ):
             merged.pop(field, None)
         merged.pop("memory_context", None)  # Recalled memory is never caller-supplied.
         # LE-18: the prior-turn domain is stamped server-side from thread
@@ -1432,7 +1439,9 @@ class ButlerService:
         if memory_enabled and thread_id and (commands_enabled or channel_scope is not None):
             thread = self.thread_store.get_thread(sender, thread_id)
             key = json.dumps(["butler", sender, thread.workspace_id, thread_id]).encode()
-            turn_context.principal = PrincipalScope(sender, "local", hashlib.sha256(key).hexdigest())
+            turn_context.principal = PrincipalScope(
+                sender, "local", hashlib.sha256(key).hexdigest()
+            )
         execution = asyncio.create_task(
             self._execute_result(agent, text, turn_context, **exec_kwargs)
         )
@@ -2317,7 +2326,9 @@ class ButlerService:
             title=f"Butler message from {context.get('sender', 'unknown')}",
             description=augment_description(message, knowledge_block),
             agent_id=agent.id,
-            context=context if isinstance(context, ButlerTaskContext) else ButlerTaskContext(context),
+            context=context
+            if isinstance(context, ButlerTaskContext)
+            else ButlerTaskContext(context),
         )
         if task_holder is not None:
             # Publish the link before waiting so a reply-deadline timeout can

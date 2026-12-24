@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from agency.admission.models import PilotError
 from agency.board_scope import request_fingerprint, verify_thread_work_sync
 from agency.peers.redaction import redact_text
-from agency.prototype.board_store import connect_sqlite, run_sqlite_transaction
+from agency.prototype.board_store import connect_sqlite, run_sqlite_read, run_sqlite_transaction
 
 Id = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -564,14 +564,16 @@ def list_topics_in_tx(
         clauses.append("(t.updated < ? OR (t.updated = ? AND t.id < ?))")
         params.extend([cur_updated, cur_updated, cur_id])
 
+    # Rank in SQL, then authorize in Python: limit+1 rows is exactly enough to
+    # decide has_more, so the scan and its per-row authorization stay bounded.
     sql = (
         f"SELECT t.*, "
         f"(SELECT COUNT(*) FROM board_posts p WHERE p.owner=t.owner AND p.topic=t.id) AS post_count, "
         f"(SELECT MAX(0, COUNT(*) - 1) FROM board_posts p WHERE p.owner=t.owner AND p.topic=t.id) AS reply_count "
         f"FROM board_topics t WHERE {' AND '.join(clauses)} "
-        f"ORDER BY t.updated DESC, t.id DESC"
+        f"ORDER BY t.updated DESC, t.id DESC LIMIT ?"
     )
-    rows = conn.execute(sql, params)
+    rows = conn.execute(sql, [*params, limit + 1])
 
     visible: list[dict[str, Any]] = []
     for row in rows:
@@ -779,7 +781,7 @@ def board_get_topic_sync(
     limit: int = 50,
     mode: BoardMode = "human",
 ) -> dict[str, Any]:
-    return run_sqlite_transaction(
+    return run_sqlite_read(
         db_path,
         lambda conn: get_topic_in_tx(
             conn, owner=owner, topic_id=topic_id, after=after, limit=limit, mode=mode
@@ -799,7 +801,7 @@ def board_list_topics_sync(
     cursor: str | None = None,
     mode: BoardMode = "human",
 ) -> dict[str, Any]:
-    return run_sqlite_transaction(
+    return run_sqlite_read(
         db_path,
         lambda conn: list_topics_in_tx(
             conn,
@@ -823,7 +825,7 @@ def board_search_saved_sync(
     query: str,
     limit: int = 2,
 ) -> list[dict[str, Any]]:
-    return run_sqlite_transaction(
+    return run_sqlite_read(
         db_path,
         lambda conn: search_saved_in_tx(
             conn, owner=owner, thread_id=thread_id, query=query, limit=limit

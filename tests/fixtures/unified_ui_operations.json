@@ -943,5 +943,122 @@
   "exclusion_reason": null,
   "client": "gui/src/api/ide.ts",
   "test": "gui/e2e/ide.spec.ts"
+ },
+ {
+  "method": "GET",
+  "normalized_path": "/api/pilot/board/topics",
+  "access": "owner_bearer",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
+ },
+ {
+  "method": "GET",
+  "normalized_path": "/api/pilot/board/topics/{topic_id}",
+  "access": "owner_bearer",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
+ },
+ {
+  "method": "POST",
+  "normalized_path": "/api/pilot/board/topics",
+  "access": "owner_bearer",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
+ },
+ {
+  "method": "POST",
+  "normalized_path": "/api/pilot/board/topics/{topic_id}/posts",
+  "access": "owner_bearer",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
+ },
+ {
+  "method": "POST",
+  "normalized_path": "/api/pilot/board/topics/{topic_id}/changes",
+  "access": "owner_bearer",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
+ },
+ {
+  "method": "GET",
+  "normalized_path": "/api/workspaces/{workspace_id}/work",
+  "access": "human_workspace",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
+ },
+ {
+  "method": "GET",
+  "normalized_path": "/api/workspaces/{workspace_id}/work/{request_id}",
+  "access": "human_workspace",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
+ },
+ {
+  "method": "POST",
+  "normalized_path": "/api/workspaces/{workspace_id}/work",
+  "access": "human_workspace",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
+ },
+ {
+  "method": "GET",
+  "normalized_path": "/api/workspaces/{workspace_id}/board/topics",
+  "access": "human_workspace",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
+ },
+ {
+  "method": "GET",
+  "normalized_path": "/api/workspaces/{workspace_id}/board/topics/{topic_id}",
+  "access": "human_workspace",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
+ },
+ {
+  "method": "POST",
+  "normalized_path": "/api/workspaces/{workspace_id}/board/topics",
+  "access": "human_workspace",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
+ },
+ {
+  "method": "POST",
+  "normalized_path": "/api/workspaces/{workspace_id}/board/topics/{topic_id}/posts",
+  "access": "human_workspace",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
+ },
+ {
+  "method": "POST",
+  "normalized_path": "/api/workspaces/{workspace_id}/board/topics/{topic_id}/changes",
+  "access": "human_workspace",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": "gui/src/api/board.ts:boardRequest",
+  "test": null
  }
 ]

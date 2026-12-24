@@ -476,6 +476,30 @@ class BetaBudgetStore:
             except sqlite3.Error:
                 pass
 
+    def _abandon_stranded_sync(self, bot_id: str) -> int:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                changed = conn.execute(
+                    "UPDATE requests SET state = 'FAILED' "
+                    "WHERE bot_id = ? AND state IN ('RESERVED', 'RUNNING')",
+                    (bot_id,),
+                ).rowcount
+                conn.execute("COMMIT")
+                return int(changed)
+            except (sqlite3.Error, OSError) as exc:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                raise BudgetUnavailable(_UNAVAILABLE) from exc
+        finally:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+
     def _crash_recovery_sync(self, bot_id: str, update_id: int, user_id: int) -> Reservation:
         conn = self._connect()
         try:
@@ -514,6 +538,19 @@ class BetaBudgetStore:
         if self._closed:
             raise BudgetUnavailable(_UNAVAILABLE)
         return await asyncio.to_thread(self._inspect_reservation_sync, bot_id, update_id)
+
+    async def abandon_stranded(self, bot_id: str) -> int:
+        """Terminalize stranded ``RESERVED``/``RUNNING`` rows for one namespace.
+
+        Startup-only reconciliation for rows left by a previous process that
+        can never execute again. Rows are marked ``FAILED`` (never deleted), so
+        quota and attempt accounting are unchanged, a replay is a no-op, and a
+        crash mid-reconcile simply retries on the next startup.
+        """
+        _validate_bot_id(bot_id)
+        if self._closed:
+            raise BudgetUnavailable(_UNAVAILABLE)
+        return await asyncio.to_thread(self._abandon_stranded_sync, bot_id)
 
     async def crash_recovery(self, bot_id: str, update_id: int, user_id: int) -> Reservation:
         """Crash recovery: return duplicate/unknown for existing reservations

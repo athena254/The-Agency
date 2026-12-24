@@ -39,40 +39,24 @@ Keep SQLite local. For multi-host operation, move leases, authorization, receipt
 
 The GUI built successfully. The four selected browser suites passed 38 checks across desktop and mobile. A focused backend run passed 31 tests. Three initial 300-assignment runs each reached peak 300 across 50 users. The first larger attempt completed 1,975 and failed 25. Following the dispatcher changes, 2,000 synthetic assignments completed at peak 300 across 50 users with 10 retries. Read p50/p95/p99 was 4.54/15.43/31.86 ms and write p50/p95/p99 was 74.17/146.57/213.69 ms. Queue p95 was 484.28 seconds including sequential setup. A separate repeat under contention had 285 successes, 15 timeouts and 8 retries. Repeatability remains an open gate. See [the Flash plan](../plans/2026-12-21-board-flash-handoff.md).
 
-## 2026-12-22 — Batch 4 offline integration
+## Requalification after the handoff (December 22, `board/task2`)
 
-The isolated `integration/batch4` checkout at `D:/agency-b4` combines Forge through `c4ac012` with the December 22 main and board/task2 working copies. Later in-progress edits are outside this snapshot. Main has not been merged or deployed.
+Same script, same machine, run serially with nothing else executing. The final tree is the snapshot worktree `C:/Users/PC/The-Agency-worktrees/board-task2`, not the canonical checkout.
 
-434 backend tests and 10 focused fault checks passed in separate, overlapping runs. The GUI built. Browser results across desktop and mobile were 58 passed and two viewport-specific skips after correcting the test server setup. All 2,900 synthetic assignments completed across four runs with peak 300 across 50 users each time, no retries, duplicate deliveries or foreign markers. The 2,000-item run measured 242.71 s p95 queue wait including sequential setup.
+- **Backend matrix** (the 17 files listed in the handoff): 285 passed in 8m01s. The first run had one intermittent failure in `test_newer_failing_evidence_supersedes_accepted_answer` (`Board status unavailable.`). Root cause: the 250 ms board-read budget was lost to thread/loop scheduling under host load, not the SQLite read - 200 direct reads of the same fixture measured p50 2.0 ms, p95 4.8 ms, max 25.9 ms. The content tests now call `reader.read(...)` and a new deterministic test covers the budget path (slow read reports unavailable and reauthorizes twice). `test_butler_board.py` was 0 failures in 10 consecutive runs afterwards.
+- **GUI**: build OK; `board.spec.ts collaboration.spec.ts workspaces.spec.ts unified-navigation.spec.ts --workers=1` -> 58 passed, 2 skipped (the existing viewport-gated drag cases).
+- **300 agents / 300 slots / 50 users / 3 rounds**: every round 300/300 completed at peak 300, 0 failures, 0 provider throttles, retries 1/2/0 from read timeouts. Round read p50/p95/p99: 6.09/13.84/22.73, 6.45/37.18/58.25, 6.33/26.38/49.19 ms; write: 54.13/137.11/201.84, 48.77/71.92/127.34, 53.59/112.59/181.15 ms; queue: 31.5/56.7/61.1 s, 26.4/43.3/46.6 s, 32.4/55.5/59.2 s.
+- **2,000 items / 2,000 agents / 300 slots / 50 users**: 2000/2000 completed at peak 300, 0 failures, 2 retries, 2 read timeouts, 0 provider throttles, elapsed 415.0 s. Read p50/p95/p99 6.17/26.68/64.77 ms; write 56.4/92.95/155.96 ms; queue 185.6/312.1/343.0 s; first response 127.2/219.2/227.5 s.
+- **Fault run** (`board_load.py --faults`, final tree): 10 users x 3 items, 30 agents / 30 slots -> terminal outcomes **completed 27, blocked 3** (all for the revoked user), uncertain 0, failed 0; **30 retries, 30 provider throttles, 0 read timeouts, 1 mid-run restart**; outbox **30 rows / 30 delivered / 0 stranded**; **0 foreign markers**. The fault plan injects throttling on every call, two slow users, a session revocation after two completions and a dispatcher restart against the same store. The harness has no separate live fault mode; this is the synthetic fault run the plan asked for.
 
-**Live qualification remains blocked.** The inventory CLI verified 0 of the required 300 identities. It lacks live registration, grant, model and health evidence. Keep the Butler incident and Forge X03 gates open.
+These remain synthetic-provider numbers on one host with 300 slots: they prove queue and isolation behavior, never 2,000 simultaneous live calls. No live identity is certified and the board stays disabled by default.
 
-| Round | Completed | Peak | Users | Seconds | Retries | Read p95 ms | Write p95 ms | First response p95 s |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 300 | 300 | 50 | 67.65 | 0 | 6.78 | 52.7 | 41.22 |
-| 2 | 300 | 300 | 50 | 59.73 | 0 | 5.6 | 67.59 | 49.00 |
-| 3 | 300 | 300 | 50 | 60.22 | 0 | 6.07 | 66.89 | 48.57 |
-| 4 | 2000 | 300 | 50 | 314.79 | 0 | 6.31 | 64.7 | 162.66 |
+### Final tree after the hardening wave (December 22)
 
-[Raw synthetic results](batch4-load.json) include per-user waits. All rounds used the two fake-provider commands in the [handoff](../plans/2026-12-21-board-flash-handoff.md). They ran serially after the suites. Each passed the outbox uniqueness, marker, exact reply and foreign search checks with zero read timeouts and provider throttles. Overlap is measured at a synthetic barrier. Requests are submitted before draining starts. These times include setup and do not estimate live Butler latency.
+The hardening wave changed the queue's claim snapshot and budget accounting, so both runs were repeated on the final tree (the same tree passed the 309-test backend matrix and 58 Playwright checks).
 
-The 17 handoff backend files ran with the Butler resolver, ideal spec gate and plan, Forge holdout, service dispatch, candidate and worker command tests. The separate targeted run covered slow users, revocation, restart, throttling and read timeout classification in the board scope, load and queue suites. Faults were tested separately from the load runs.
+- **300 agents / 300 slots / 50 users / 3 rounds** (last run, after the final read-path slice): every round 300/300 at peak 300, **0 failures**, retries 0/0/1 from one read timeout, 0 provider throttles. Round read p50/p95/p99: 4.76/7.55/8.54, 4.96/6.97/8.10, 5.12/7.19/7.97 ms; write: 50.99/71.86/82.05, 33.92/51.85/65.81, 35.26/53.37/62.83 ms; queue: 22.4/39.9/42.6 s, 18.0/30.9/33.1 s, 20.5/34.3/37.0 s.
+- **2,000 items / 2,000 agents / 300 slots / 50 users** (last run): 2000/2000 at peak 300, **0 failures, 0 retries, 0 read timeouts, 0 provider throttles**, elapsed 302.8 s. Read p50/p95/p99 5.13/7.07/8.11 ms; write 34.41/52.06/57.38 ms; queue 142.9/234.8/257.4 s; first response 84.6/144.2/150.0 s.
+- **600 agents / 600 slots / 50 users** (intermediate capacity step, 600 items): 600/600 at peak 600, **0 failures, 0 retries, 0 read timeouts, 0 provider throttles**, 83.7 s. Read p50/p95/p99 4.24/6.06/6.68 ms; write 33.66/47.32/51.56 ms; queue 30.0/50.9/55.4 s; first response 46.3/65.6/67.4 s. This doubles the proven overlap (300 -> 600); the plan's 2,000-slot target still requires a provisioned deployment.
 
-The GUI build warned about chunks over 500 kB. With a single browser worker, 42 checks passed in the four requested suites. The filename filter also matched tasks-board. Its 16 checks initially hit connection refusals because the temporary config omitted the Tasks servers. All 16 passed with those servers running. Two viewport-specific cases skipped as designed.
-
-## Batch 4 live preflight — 2026-12-22
-
-**Hold live traffic.** The offline inventory command below ran against the main checkout's manifest and local catalogs with the integrated readiness code. It exited 1. There were 303 installed IDs, 301 disposable registrations and 269 name matches. Two roles were unclassified, 18 prompts were missing and 14 were unpublished. No identity met all verification requirements.
-
-```powershell
-$root = "$HOME\The-Agency"
-& "$root\.venv\Scripts\python.exe" scripts/board_readiness.py --manifest "$root/data/agents/agents.yaml" --prompts-db "$root/data/prompts.db" --factory-db "$root/data/factory.db" --repo-root $root --minimum 300
-```
-
-The CLI does not supply live registry, model availability, health or grant evidence. Its zero result means that executable capacity has not been established. Repeating this command alone cannot clear the gate.
-
-1. Resolve role and published prompt IDs through the governed catalog. Require an approved prompt binding for each identity. A name match alone is insufficient.
-2. From the trusted registry and policy service, supply current registered IDs, model availability, health and grant expirations to `evaluate_readiness` in `scripts/board_readiness.py`. Reject expired grants and recheck authorization at dispatch. Keep credentials out of reports.
-3. Verify private retrieval, scoped Butler citations and two independently authorized agents exchanging a unique marker. Revoke one and verify denied reads and writes after restart. Confirm a trusted Forge event returns to the same topic and no foreign records appear across 50 users. Clear the separate Butler memory and provider incident gates first.
-4. Record the authorized budget, account references, model quotas, sandbox limits, owner of the stop control and a successful abort rehearsal. Keep admissions disabled until these are recorded.
-5. At 2, 10, 50, 100 and 300 concurrent calls, record UTC start/end, provider request IDs, simultaneous distinct authorized agents and users, latency percentiles, per-user waits, retry counts, billed tokens and cost including Butler. Stop on any foreign marker, duplicate effect, expired permission, quota breach or budget exhaustion. Stop new admissions, drain or cancel pending work and retain receipts. Report only the highest measured passing level.
+The read/write and retry improvements over the pre-hardening run are consistent with the read path moving off the write lock and the durability/retry fixes. The same limits still apply: synthetic provider, one host, 300 slots.

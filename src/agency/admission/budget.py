@@ -223,8 +223,24 @@ class OwnerBudgetAdapter:
                 await self._current(lease, "RUNNING")
                 owned.state = "RUNNING"
             except BaseException:
+                await self._release_quota(lease, owned)
                 self.revoke(lease)
                 raise
+
+    async def _release_quota(self, lease: RequestLease, owned: _Owned) -> None:
+        """Best-effort terminal transition; a dead owner row must not leak a quota slot."""
+        try:
+            await self._wait(
+                self._backend.finish_request(
+                    self._namespace,
+                    lease.sequence,
+                    lease.quota_subject_id,
+                    success=False,
+                    capability=owned.backend_capability,
+                )
+            )
+        except (PilotError, asyncio.CancelledError):
+            pass
 
     async def _active(self, lease: RequestLease) -> bool:
         if not self.owns(lease) or self._owned[lease.sequence].state != "RUNNING":
@@ -238,18 +254,15 @@ class OwnerBudgetAdapter:
         return self.owns(lease)
 
     async def reserve_model_call(self, lease: RequestLease, *, limit: int = 8) -> bool:
+        if type(limit) is not int or not 1 <= limit <= 8:
+            raise PilotError("invalid_request")
         async with self._gate:
             try:
                 if not await self._active(lease):
                     return False
                 owned = self._require(lease)
-                counted = await self._wait(
-                    self._store.reserve_attempt(lease.sequence, kind="model", limit=limit)
-                )
-                if type(counted) is not bool:
-                    raise PilotError("store", uncertain=True)
-                if not counted or not self.owns(lease):
-                    return False
+                # Reserve the durable quota first: a clean denial must not
+                # consume a pilot attempt.
                 reserved = await self._wait(
                     self._backend.reserve_model_call(
                         self._namespace,
@@ -260,8 +273,23 @@ class OwnerBudgetAdapter:
                 )
                 if type(reserved) is not bool:
                     raise PilotError("store", uncertain=True)
-                return reserved and await self._active(lease)
+                if not reserved:
+                    return False
+                counted = await self._wait(
+                    self._store.reserve_attempt(lease.sequence, kind="model", limit=limit)
+                )
+                if type(counted) is not bool:
+                    raise PilotError("store", uncertain=True)
+                return counted and await self._active(lease)
             except BaseException:
+                # An ambiguous or cancelled backend outcome may still have
+                # committed: keep the conservative pilot attempt accounting.
+                try:
+                    await self._wait(
+                        self._store.reserve_attempt(lease.sequence, kind="model", limit=limit)
+                    )
+                except (PilotError, asyncio.CancelledError):
+                    pass
                 self.revoke(lease)
                 raise
 

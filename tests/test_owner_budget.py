@@ -111,9 +111,32 @@ async def test_backend_denial_never_refunds_conservative_pilot_attempt(tmp_path)
         assert await budget.reserve_model_call(lease)
         assert await budget.reserve_model_call(lease)
         assert not await budget.reserve_model_call(lease)
-        assert (await store.get(OWNER, row.task_id)).model_attempts == 3
+        # A clean quota denial consumes neither the pilot attempt nor a backend row.
+        assert (await store.get(OWNER, row.task_id)).model_attempts == 2
         with closing(sqlite3.connect(backend._db_path)) as db, db:
             assert db.execute("SELECT COUNT(*) FROM model_attempts").fetchone()[0] == 2
+    finally:
+        await budget.close()
+        await store.close()
+
+
+async def test_backend_quota_denial_does_not_consume_pilot_attempt(tmp_path):
+    from agency.admission.budget import OwnerBudgetAdapter
+
+    store = OwnerPilotStore(str(tmp_path / "pilot.db"))
+    backend = BetaBudgetStore(
+        str(tmp_path / "budget.db"), limits=BudgetLimits(model_calls_per_request=1)
+    )
+    budget = OwnerBudgetAdapter(backend, store)
+    try:
+        await store.initialize()
+        await backend.initialize()
+        row = await admit(store)
+        lease = await budget.reserve_request(OWNER, row.request_id, row.task_id)
+        await budget.mark_running(lease)
+        assert await budget.reserve_model_call(lease)
+        assert not await budget.reserve_model_call(lease)
+        assert (await store.get(OWNER, row.task_id)).model_attempts == 1
     finally:
         await budget.close()
         await store.close()
@@ -230,6 +253,81 @@ async def test_close_during_backend_await_counts_but_never_authorizes(resources,
     finally:
         release.set()
         await asyncio.gather(reserve, *([closing] if closing else []), return_exceptions=True)
+
+
+@pytest.mark.parametrize("outcome", ["cancelled", "uncertain"])
+async def test_cancel_during_mark_running_does_not_leak_running_quota_row(
+    resources, monkeypatch, outcome
+):
+    store, backend, budget = resources
+    row = await admit(store)
+    lease = await budget.reserve_request(OWNER, row.request_id, row.task_id)
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = store.transition
+
+    async def gated(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(store, "transition", gated)
+    task = asyncio.create_task(budget.mark_running(lease))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        if outcome == "cancelled":
+            await store.request_cancel(OWNER, row.task_id, "cancel")
+        else:
+            await original(row.sequence, expected="ADMITTED", state="UNCERTAIN", phase="uncertain")
+        release.set()
+        with pytest.raises(PilotError):
+            await task
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+    assert not budget.owns(lease)
+    # The quota row must not stay RUNNING forever after the owner row is gone.
+    assert await backend.inspect_reservation("owner-pilot:v1", row.sequence) != "RUNNING"
+
+
+async def test_startup_abandon_terminalizes_stranded_rows_exactly_once(resources):
+    store, backend, budget = resources
+    # Nothing stranded yet: the startup reconcile is a no-op.
+    assert await backend.abandon_stranded("owner-pilot:v1") == 0
+    running = await admit(store, "running")
+    running_lease = await budget.reserve_request(OWNER, running.request_id, running.task_id)
+    await budget.mark_running(running_lease)
+    assert await budget.reserve_model_call(running_lease)
+    capability = budget._owned[running.sequence].backend_capability
+    reserved = await admit(store, "reserved")
+    reserved_lease = await budget.reserve_request(OWNER, reserved.request_id, reserved.task_id)
+    # Simulate a dead previous process: the in-process ownership is gone while
+    # the backend rows are still nonterminal.
+    budget.revoke(running_lease)
+    budget.revoke(reserved_lease)
+    assert await backend.abandon_stranded("owner-pilot:v1") == 2
+    assert await backend.inspect_reservation("owner-pilot:v1", running.sequence) == "FAILED"
+    assert await backend.inspect_reservation("owner-pilot:v1", reserved.sequence) == "FAILED"
+    # Terminal means exactly once: a replay (restart) changes nothing.
+    assert await backend.abandon_stranded("owner-pilot:v1") == 0
+    # Conservative accounting survives: attempts are kept, never refunded,
+    # and the stale backend capability can no longer authorize a model call.
+    assert (await store.get(OWNER, running.task_id)).model_attempts == 1
+    assert (
+        await backend.reserve_model_call(
+            "owner-pilot:v1",
+            running.sequence,
+            running_lease.quota_subject_id,
+            capability=capability,
+        )
+        is False
+    )
+    with closing(sqlite3.connect(backend._db_path)) as db, db:
+        assert (
+            db.execute(
+                "SELECT COUNT(*) FROM model_attempts WHERE update_id=?", (running.sequence,)
+            ).fetchone()[0]
+            == 1
+        )
 
 
 async def test_duplicate_reservation_or_restart_never_mints_new_capability(resources, tmp_path):

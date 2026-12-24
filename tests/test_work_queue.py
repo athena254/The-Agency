@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import concurrent.futures
+import json
+import sqlite3
 import threading
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -19,6 +21,7 @@ from agency.work_coordinator import (
     classify_request,
 )
 from agency.work_queue import (
+    ClaimedAssignment,
     QueueLimits,
     WorkAssignment,
     WorkQueue,
@@ -447,9 +450,7 @@ def test_cancel_while_running_is_fenced(tmp_path: Path) -> None:
     bindings = WorkBindingStore(db)
     bindings.initialize()
     base = WorkScope.base(realm="human", workspace_id="ws-1", human_id="alice")
-    binding, _ = bindings.admit(
-        base, request_id="req-bind", thread_id="thr-alice", message="do it"
-    )
+    binding, _ = bindings.admit(base, request_id="req-bind", thread_id="thr-alice", message="do it")
     assert bindings.link_task(base.partition, "req-bind", "t-bind").task_id == "t-bind"
     q.enqueue(WorkAssignment("t-bind", binding.scope(), "agent-b"))
     bound = q.claim_next(worker_id="w4")
@@ -557,3 +558,238 @@ def test_join_limits_and_deadline(tmp_path):
     assert c.settle_node(q.claim_next(worker_id="x"), status="completed", finding="ok")
     b = q.claim_next(worker_id="y")
     assert (b.provider_pool, b.cost_reservation) == ("restricted", 3)
+
+
+# --- Budget accounting at settlement -----------------------------------------
+
+
+def _spent(db: Path) -> float:
+    with closing(connect_sqlite(db)) as conn:
+        row = conn.execute("SELECT COALESCE(SUM(spent_budget), 0) FROM wq_users").fetchone()
+    return float(row[0])
+
+
+def _running(tmp_path: Path, cost: float = 2.0) -> tuple[WorkQueue, ClaimedAssignment, Path]:
+    db = tmp_path / "queue.db"
+    q = WorkQueue(db)
+    q.initialize()
+    q.enqueue(WorkAssignment("t-1", _scope("alice"), "agent-1", cost_reservation=cost))
+    claimed = q.claim_next(worker_id="w1")
+    assert claimed is not None
+    return q, claimed, db
+
+
+def _settle(q: WorkQueue, claimed: ClaimedAssignment, status: str) -> bool:
+    return q.complete_fenced(
+        task_id=claimed.task_id,
+        lease_owner=claimed.lease_owner,
+        lease_gen=claimed.lease_gen,
+        status=status,
+    )
+
+
+def test_failed_settlement_charges_reservation(tmp_path: Path) -> None:
+    q, claimed, db = _running(tmp_path)
+    assert _settle(q, claimed, "failed") is True
+    assert _spent(db) == pytest.approx(2.0)
+
+
+def test_uncertain_settlement_charges_reservation(tmp_path: Path) -> None:
+    q, claimed, db = _running(tmp_path)
+    assert _settle(q, claimed, "uncertain") is True
+    assert _spent(db) == pytest.approx(2.0)
+
+
+def test_completed_settlement_charges_reservation_once(tmp_path: Path) -> None:
+    q, claimed, db = _running(tmp_path)
+    assert _settle(q, claimed, "completed") is True
+    assert _spent(db) == pytest.approx(2.0)
+
+
+def test_requeue_releases_reservation_without_charge(tmp_path: Path) -> None:
+    q, claimed, db = _running(tmp_path)
+    assert (
+        q.requeue_with_backoff(
+            task_id=claimed.task_id,
+            lease_owner=claimed.lease_owner,
+            lease_gen=claimed.lease_gen,
+            delay_seconds=0,
+        )
+        is True
+    )
+    assert _spent(db) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("running_cost", "pending_cost", "expect_claim"),
+    [
+        pytest.param(6.0, 6.0, False, id="combined-reservations-over-limit"),
+        pytest.param(4.0, 4.0, True, id="combined-reservations-within-limit"),
+    ],
+)
+def test_pending_backoff_reservation_counts_toward_budget(
+    tmp_path: Path, running_cost: float, pending_cost: float, expect_claim: bool
+) -> None:
+    """Every non-terminal reservation counts, not only running ones.
+
+    A retried task sitting in pending/backoff still holds its reservation
+    until it settles, so a partition whose running + pending reservations
+    exceed ``user_budget_limit`` must refuse the next claim even though a
+    running-only snapshot would admit it.
+    """
+    db = tmp_path / "budget.db"
+    generous = QueueLimits(
+        global_slots=4, per_user_slots=4, per_agent_slots=4, user_budget_limit=100.0
+    )
+    setup = WorkQueue(db, limits=generous)
+    setup.initialize()
+    s = _scope("alice", "w-budget")
+
+    setup.enqueue(WorkAssignment("run-1", s, "agent-run", cost_reservation=running_cost))
+    running = setup.claim_next(worker_id="w1")
+    assert running is not None and running.task_id == "run-1"
+
+    setup.enqueue(WorkAssignment("retry-1", s, "agent-retry", cost_reservation=pending_cost))
+    retried = setup.claim_next(worker_id="w2")
+    assert retried is not None and retried.task_id == "retry-1"
+    assert setup.requeue_with_backoff(
+        task_id="retry-1",
+        lease_owner=retried.lease_owner,
+        lease_gen=retried.lease_gen,
+        delay_seconds=60,
+    )
+    setup.enqueue(WorkAssignment("next-1", s, "agent-next"))
+
+    tight = QueueLimits(global_slots=4, per_user_slots=4, per_agent_slots=4, user_budget_limit=10.0)
+    claimed = WorkQueue(db, limits=tight).claim_next(worker_id="w3")
+    if expect_claim:
+        assert claimed is not None and claimed.task_id == "next-1"
+    else:
+        assert claimed is None
+
+
+def test_cancelled_settlement_releases_reservation(tmp_path: Path) -> None:
+    q, claimed, db = _running(tmp_path)
+    assert _settle(q, claimed, "cancelled") is True
+    assert _spent(db) == 0.0
+
+
+def test_replayed_settlement_never_charges_twice(tmp_path: Path) -> None:
+    q, claimed, db = _running(tmp_path)
+    assert _settle(q, claimed, "completed") is True
+    assert _settle(q, claimed, "failed") is False
+    assert _spent(db) == pytest.approx(2.0)
+
+
+def test_fresh_schema_rejects_unknown_status(tmp_path: Path) -> None:
+    db = tmp_path / "queue.db"
+    WorkQueue(db).initialize()
+    with closing(connect_sqlite(db)) as conn, pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO wq_assignments (task_id, partition, realm, workspace_id, human_id, "
+            "thread_id, work_id, agent_id, enqueue_seq, status, created_at, updated_at) "
+            "VALUES ('t-bad','p','human','ws','alice','thr','w','agent-1',1,'bogus',"
+            "'2026-01-01T00:00:00+00:00','2026-01-01T00:00:00+00:00')"
+        )
+
+
+# --- Fail-closed decoding of stored status and outbox state ------------------
+#
+# The CHECK constraint only protects newly created databases. A row inherited
+# from an older database (or written by direct SQL) can still hold a status or
+# outbox state this code does not understand; decoding must fail closed.
+
+_KNOWN_ASSIGNMENT_STATUSES = [
+    "pending",
+    "running",
+    "completed",
+    "failed",
+    "cancelled",
+    "uncertain",
+]
+_KNOWN_OUTBOX_STATES = ["completed", "failed", "cancelled", "uncertain", "blocked"]
+
+
+def _queue_with_status(tmp_path: Path, status: str) -> WorkQueue:
+    db = tmp_path / "queue.db"
+    q = WorkQueue(db)
+    q.initialize()
+    q.enqueue(WorkAssignment("t-1", _scope("alice"), "agent-1"))
+    # Bypass the schema CHECK exactly like a database created before it existed.
+    with closing(connect_sqlite(db)) as conn:
+        conn.execute("PRAGMA ignore_check_constraints=ON")
+        conn.execute("UPDATE wq_assignments SET status=? WHERE task_id='t-1'", (status,))
+    return q
+
+
+@pytest.mark.parametrize("status", _KNOWN_ASSIGNMENT_STATUSES)
+def test_every_known_assignment_status_decodes(tmp_path: Path, status: str) -> None:
+    q = _queue_with_status(tmp_path, status)
+    assert q.counts() == {status: 1}
+
+
+@pytest.mark.parametrize("status", ["", "bogus", "PENDING", "leased"])
+def test_unknown_assignment_status_fails_closed(tmp_path: Path, status: str) -> None:
+    q = _queue_with_status(tmp_path, status)
+    with pytest.raises(PilotError) as exc_info:
+        q.counts()
+    assert exc_info.value.code == "store"
+    # Never claimable...
+    assert q.claim_next(worker_id="w1") is None
+    # ...and never settleable: no terminal decision, no charge, no outbox.
+    with pytest.raises(PilotError) as exc_info:
+        q.complete_fenced(task_id="t-1", lease_owner="w1", lease_gen=1)
+    assert exc_info.value.code == "store"
+    assert _spent(Path(q.db_path)) == 0.0
+
+
+def test_claimed_assignment_decoder_rejects_unknown_status(tmp_path: Path) -> None:
+    from agency.work_queue import _row_to_claimed
+
+    q = _queue_with_status(tmp_path, "pending")
+    with closing(connect_sqlite(q.db_path)) as conn:
+        row = dict(conn.execute("SELECT * FROM wq_assignments WHERE task_id='t-1'").fetchone())
+    row["status"] = "legacy-unknown"
+    with pytest.raises(PilotError) as exc_info:
+        _row_to_claimed(row)
+    assert exc_info.value.code == "store"
+
+
+def _insert_outbox(db: Path, payload_json: str) -> None:
+    with closing(connect_sqlite(db)) as conn:
+        conn.execute(
+            "INSERT INTO wq_outbox(source, partition, work_id, task_id, payload_json, "
+            "delivered_at, created_at) VALUES ('src-1','p','w','t-1',?,NULL,"
+            "'2026-01-01T00:00:00+00:00')",
+            (payload_json,),
+        )
+
+
+@pytest.mark.parametrize("state", _KNOWN_OUTBOX_STATES)
+def test_every_known_outbox_state_decodes(tmp_path: Path, state: str) -> None:
+    db = tmp_path / "queue.db"
+    q = WorkQueue(db)
+    q.initialize()
+    _insert_outbox(db, json.dumps({"state": state, "answer": "ok"}))
+    events = q.pending_outbox()
+    assert len(events) == 1
+    assert events[0]["payload"] == {"state": state, "answer": "ok"}
+
+
+@pytest.mark.parametrize(
+    "payload_json",
+    [
+        '{"state": "legacy-unknown"}',
+        '{"state": null}',
+        "[]",
+        "not-json",
+    ],
+)
+def test_unknown_outbox_state_fails_closed(tmp_path: Path, payload_json: str) -> None:
+    db = tmp_path / "queue.db"
+    q = WorkQueue(db)
+    q.initialize()
+    _insert_outbox(db, payload_json)
+    with pytest.raises(PilotError) as exc_info:
+        q.pending_outbox()
+    assert exc_info.value.code == "store"

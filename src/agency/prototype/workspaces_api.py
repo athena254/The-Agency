@@ -18,7 +18,8 @@ import re
 import secrets
 import sqlite3
 import threading
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -344,34 +345,59 @@ class WorkspaceStore:
                 created_at=row["created_at"],
             )
 
-    def _persist_meta(self) -> None:
+    def _write_tx(self, *steps: Callable[[sqlite3.Connection], None]) -> None:
+        """Run every step in one SQLite transaction.
+
+        Rolls back all steps when any raises, so callers apply their in-memory
+        change only after this returns. No-op for the in-memory store.
+        """
         if self._conn is None:
             return
         with self.lock, self._conn:
-            self._conn.executemany(
-                "INSERT OR REPLACE INTO workspace_meta (key, value) VALUES (?, ?)",
-                [
-                    ("secret", self.secret),
-                    ("resource_seq", str(self._resource_seq)),
-                    ("share_seq", str(self._share_seq)),
-                ],
-            )
+            for step in steps:
+                step(self._conn)
+
+    def _persist(
+        self, write: Callable[[sqlite3.Connection], None], conn: sqlite3.Connection | None = None
+    ) -> None:
+        """Persist one row now (own transaction) or as part of ``conn``'s."""
+        if self._conn is None:
+            return
+        if conn is None:
+            self._write_tx(write)
+        else:
+            write(conn)
+
+    def _persist_meta(
+        self,
+        conn: sqlite3.Connection | None = None,
+        *,
+        resource_seq: int | None = None,
+        share_seq: int | None = None,
+    ) -> None:
+        rows = [
+            ("secret", self.secret),
+            ("resource_seq", str(self._resource_seq if resource_seq is None else resource_seq)),
+            ("share_seq", str(self._share_seq if share_seq is None else share_seq)),
+        ]
+
+        def write(c: sqlite3.Connection) -> None:
+            c.executemany("INSERT OR REPLACE INTO workspace_meta (key, value) VALUES (?, ?)", rows)
+
+        self._persist(write, conn)
 
     def _persist_human(self, account: HumanAccount) -> None:
-        if self._conn is None:
-            return
-        with self.lock, self._conn:
-            self._conn.execute(
+        self._persist(
+            lambda c: c.execute(
                 "INSERT OR REPLACE INTO workspace_humans"
                 " (human_id, display_name, salt, secret_hash) VALUES (?, ?, ?, ?)",
                 (account.human_id, account.display_name, account.salt, account.secret_hash),
             )
+        )
 
     def _persist_session(self, session: Session) -> None:
-        if self._conn is None:
-            return
-        with self.lock, self._conn:
-            self._conn.execute(
+        self._persist(
+            lambda c: c.execute(
                 "INSERT OR REPLACE INTO workspace_sessions"
                 " (token, public_id, human_id, created_at, expires_at, revoked)"
                 " VALUES (?, ?, ?, ?, ?, ?)",
@@ -384,71 +410,87 @@ class WorkspaceStore:
                     int(session.revoked),
                 ),
             )
+        )
 
     def _persist_workspace(self, workspace: Workspace) -> None:
-        if self._conn is None:
-            return
-        with self.lock, self._conn:
-            self._conn.execute(
+        values = (
+            workspace.id,
+            workspace.name,
+            workspace.owner_human_id,
+            json.dumps(workspace.members),
+            json.dumps(workspace.connectors),
+            json.dumps([list(g) for g in sorted(workspace.grants)]),
+            workspace.seq,
+        )
+
+        def write(c: sqlite3.Connection) -> None:
+            c.execute(
                 "INSERT OR REPLACE INTO workspaces"
                 " (id, name, owner_human_id, members_json, connectors_json, grants_json, seq)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    workspace.id,
-                    workspace.name,
-                    workspace.owner_human_id,
-                    json.dumps(workspace.members),
-                    json.dumps(workspace.connectors),
-                    json.dumps([list(g) for g in sorted(workspace.grants)]),
-                    workspace.seq,
-                ),
+                values,
             )
 
-    def _persist_resource(self, resource: Resource) -> None:
-        if self._conn is None:
-            return
-        with self.lock, self._conn:
-            self._conn.execute(
+        self._persist(write, None)
+
+    def _persist_resource(self, resource: Resource, conn: sqlite3.Connection | None = None) -> None:
+        values = (
+            resource.id,
+            resource.workspace_id,
+            resource.kind,
+            resource.title,
+            resource.visibility,
+            resource.owner_human_id,
+            json.dumps(sorted(resource.shared_with)),
+            resource.seq,
+            resource.created_at,
+            resource.updated_at,
+            json.dumps(resource.payload),
+        )
+
+        def write(c: sqlite3.Connection) -> None:
+            c.execute(
                 "INSERT OR REPLACE INTO workspace_resources"
                 " (id, workspace_id, kind, title, visibility, owner_human_id, shared_with_json,"
                 "  seq, created_at, updated_at, payload_json)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    resource.id,
-                    resource.workspace_id,
-                    resource.kind,
-                    resource.title,
-                    resource.visibility,
-                    resource.owner_human_id,
-                    json.dumps(sorted(resource.shared_with)),
-                    resource.seq,
-                    resource.created_at,
-                    resource.updated_at,
-                    json.dumps(resource.payload),
-                ),
+                values,
             )
 
-    def _persist_share(self, share: ShareRecord) -> None:
-        if self._conn is None:
-            return
-        with self.lock, self._conn:
-            self._conn.execute(
+        self._persist(write, conn)
+
+    def _persist_share(self, share: ShareRecord, conn: sqlite3.Connection | None = None) -> None:
+        values = (
+            share.id,
+            share.workspace_id,
+            share.resource_id,
+            share.kind,
+            share.visibility,
+            json.dumps(list(share.shared_with)),
+            share.reason,
+            share.shared_by,
+            share.created_at,
+        )
+
+        def write(c: sqlite3.Connection) -> None:
+            c.execute(
                 "INSERT OR REPLACE INTO workspace_shares"
                 " (id, workspace_id, resource_id, kind, visibility, shared_with_json,"
                 "  reason, shared_by, created_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    share.id,
-                    share.workspace_id,
-                    share.resource_id,
-                    share.kind,
-                    share.visibility,
-                    json.dumps(list(share.shared_with)),
-                    share.reason,
-                    share.shared_by,
-                    share.created_at,
-                ),
+                values,
             )
+
+        self._persist(write, conn)
+
+    def _commit_workspace(self, workspace: Workspace, updated: Workspace) -> None:
+        """Persist ``updated`` first, then mirror it into the live object."""
+        self._persist_workspace(updated)
+        workspace.name = updated.name
+        workspace.members = updated.members
+        workspace.connectors = updated.connectors
+        workspace.grants = updated.grants
+        workspace.seq = updated.seq
 
     def add_human(self, human_id: str, secret: str, display_name: str | None = None) -> None:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", human_id):
@@ -461,8 +503,8 @@ class WorkspaceStore:
             if human_id in self.humans:
                 raise PilotError("conflict")
             account = HumanAccount(human_id, display_name or human_id, salt, digest)
-            self.humans[human_id] = account
             self._persist_human(account)
+            self.humans[human_id] = account
 
     def verify_human(self, human_id: str, secret: str) -> bool:
         with self.lock:
@@ -483,8 +525,8 @@ class WorkspaceStore:
             expires_at=(now + timedelta(seconds=SESSION_TTL_SECONDS)).isoformat(),
         )
         with self.lock:
-            self.sessions[session.token] = session
             self._persist_session(session)
+            self.sessions[session.token] = session
         return session
 
     def session(self, token: str) -> Session | None:
@@ -501,8 +543,8 @@ class WorkspaceStore:
                     expires_at=session.expires_at,
                     revoked=True,
                 )
-                self.sessions[token] = revoked
                 self._persist_session(revoked)
+                self.sessions[token] = revoked
                 return None
             return session
 
@@ -519,8 +561,8 @@ class WorkspaceStore:
                 expires_at=session.expires_at,
                 revoked=True,
             )
-            self.sessions[token] = revoked
             self._persist_session(revoked)
+            self.sessions[token] = revoked
             return True
 
     def add_workspace(self, workspace_id: str, name: str, owner_human_id: str) -> None:
@@ -540,8 +582,8 @@ class WorkspaceStore:
                 grants=set(),
                 seq=0,
             )
-            self.workspaces[workspace_id] = workspace
             self._persist_workspace(workspace)
+            self.workspaces[workspace_id] = workspace
 
     def add_member(self, workspace_id: str, human_id: str, role: str) -> None:
         if role not in ROLES:
@@ -550,9 +592,14 @@ class WorkspaceStore:
             workspace = self.workspaces.get(workspace_id)
             if workspace is None:
                 raise PilotError("not_found")
-            workspace.members[human_id] = role
-            workspace.seq += 1
-            self._persist_workspace(workspace)
+            self._commit_workspace(
+                workspace,
+                replace(
+                    workspace,
+                    members={**workspace.members, human_id: role},
+                    seq=workspace.seq + 1,
+                ),
+            )
 
     def add_connector(self, workspace_id: str, connector_id: str, **fields: Any) -> None:
         safe = {
@@ -567,8 +614,13 @@ class WorkspaceStore:
                 raise PilotError("not_found")
             if connector_id in workspace.connectors:
                 raise PilotError("conflict")
-            workspace.connectors[connector_id] = {"id": connector_id, **safe}
-            self._persist_workspace(workspace)
+            self._commit_workspace(
+                workspace,
+                replace(
+                    workspace,
+                    connectors={**workspace.connectors, connector_id: {"id": connector_id, **safe}},
+                ),
+            )
 
     def add_resource(
         self,
@@ -589,7 +641,7 @@ class WorkspaceStore:
             workspace = self.workspaces.get(workspace_id)
             if workspace is None:
                 raise PilotError("not_found")
-            self._resource_seq += 1
+            seq = self._resource_seq + 1
             now = now_iso()
             resource = Resource(
                 id=new_id("res"),
@@ -599,16 +651,19 @@ class WorkspaceStore:
                 visibility=visibility,
                 owner_human_id=owner_human_id,
                 shared_with=frozenset(shared_with),
-                seq=self._resource_seq,
+                seq=seq,
                 created_at=now,
                 updated_at=now,
                 payload=copy.deepcopy(payload or {}),
             )
             if self._conn is not None:
                 json.dumps(resource.payload)  # durable payloads must be JSON-shaped
+            self._write_tx(
+                lambda c: self._persist_resource(resource, c),
+                lambda c: self._persist_meta(c, resource_seq=seq),
+            )
+            self._resource_seq = seq
             self.resources[resource.id] = resource
-            self._persist_resource(resource)
-            self._persist_meta()
             return resource
 
     def grant(self, human_id: str, workspace_id: str, action: str, resource_id: str = "*") -> None:
@@ -616,8 +671,13 @@ class WorkspaceStore:
             workspace = self.workspaces.get(workspace_id)
             if workspace is None:
                 raise PilotError("not_found")
-            workspace.grants.add((human_id, workspace_id, action, resource_id))
-            self._persist_workspace(workspace)
+            self._commit_workspace(
+                workspace,
+                replace(
+                    workspace,
+                    grants=workspace.grants | {(human_id, workspace_id, action, resource_id)},
+                ),
+            )
 
     def role(self, workspace_id: str, human_id: str) -> str | None:
         with self.lock:
@@ -1224,9 +1284,14 @@ async def add_member(request: Request, workspace_id: str) -> JSONResponse:
             raise PilotError("invalid_request")
         if payload.human_id == workspace.owner_human_id and payload.role != "Administrator":
             raise PilotError("conflict")
-        workspace.members[payload.human_id] = payload.role
-        workspace.seq += 1
-        store._persist_workspace(workspace)
+        store._commit_workspace(
+            workspace,
+            replace(
+                workspace,
+                members={**workspace.members, payload.human_id: payload.role},
+                seq=workspace.seq + 1,
+            ),
+        )
         view = _workspace_view(store, workspace, principal)
     return JSONResponse(status_code=201, content=view)
 
@@ -1244,9 +1309,18 @@ async def remove_member(request: Request, workspace_id: str) -> JSONResponse:
             raise PilotError("conflict")
         if payload.human_id not in workspace.members:
             raise PilotError("not_found")
-        del workspace.members[payload.human_id]
-        workspace.seq += 1
-        store._persist_workspace(workspace)
+        store._commit_workspace(
+            workspace,
+            replace(
+                workspace,
+                members={
+                    human_id: role
+                    for human_id, role in workspace.members.items()
+                    if human_id != payload.human_id
+                },
+                seq=workspace.seq + 1,
+            ),
+        )
     return JSONResponse(content={"removed": True, "human_id": payload.human_id})
 
 
@@ -1298,10 +1372,7 @@ async def create_share(request: Request, workspace_id: str) -> JSONResponse:
             updated_at=now_iso(),
             payload=copy.deepcopy(resource.payload),
         )
-        store.resources[resource.id] = replacement
-        store._persist_resource(replacement)
-        store._share_seq += 1
-        store._persist_meta()
+        share_seq = store._share_seq + 1
         share = ShareRecord(
             id=new_id("shr"),
             workspace_id=workspace_id,
@@ -1313,8 +1384,14 @@ async def create_share(request: Request, workspace_id: str) -> JSONResponse:
             shared_by=principal.human_id,
             created_at=now_iso(),
         )
+        store._write_tx(
+            lambda c: store._persist_resource(replacement, c),
+            lambda c: store._persist_meta(c, share_seq=share_seq),
+            lambda c: store._persist_share(share, c),
+        )
+        store.resources[replacement.id] = replacement
+        store._share_seq = share_seq
         store.shares[share.id] = share
-        store._persist_share(share)
         result = _share_view(share)
     assert viewed is not None
     return JSONResponse(status_code=201, content=result)
