@@ -56,3 +56,24 @@ archive ref before deletion.
 
 Out of scope (untouched): `C:\Users\PC\sentinel` is a separate repository with 21 worktrees,
 13 of which have uncommitted/untracked files. Those need their own archive-first pass.
+
+## Python 3.13 Docker base qualification (no Docker on host)
+
+Docker CLI/daemon is unavailable on this host, so the Dockerfile path was qualified with the
+installed CPython 3.13.16 in an isolated venv outside the repository
+(`C:\Users\PC\AppData\Local\Temp\opencode\agency-py313-qualify`):
+
+- `uv sync --frozen --no-dev` with `UV_PYTHON` set to 3.13.16 and
+  `UV_PROJECT_ENVIRONMENT` set to the temp venv (mirrors `Dockerfile` line 33): pass,
+  exact locked versions installed.
+- `uv export --frozen --no-dev --no-emit-project` + `uv pip install --dry-run
+  --python-platform linux --python-version 3.13`: 95 pinned runtime requirements
+  resolved with 0 warnings/errors, confirming Linux 3.13 wheel/sdist availability in
+  `uv.lock`.
+- `uvicorn agency.api.server:app --host 127.0.0.1 --port 18765` with the Dockerfile's
+  `data/` layout: startup complete; `GET /v1/health` returned `200` with
+  `status=ok` and all six components `true`; `GET /v1/agents` returned `503` by design.
+
+Conclusion: keep `FROM python:3.13-slim`. Remaining gap: an actual Linux `docker build`
+and a CI Python 3.13 matrix leg (`ci.yml` currently tests 3.11/3.12) are still needed
+before calling the container image production-qualified.
