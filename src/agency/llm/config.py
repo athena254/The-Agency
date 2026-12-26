@@ -308,19 +308,30 @@ def load_config(
             or _DEFAULT_MODELS[kind]
         )
     elif kind is ProviderKind.GOOGLE:
-        api_key = api_key or _get(
+        # Provider-native binding (mirrors the Butler resolver): the generic
+        # LLM_*/AGENCY_LLM_* key and base describe the primary
+        # OpenAI-compatible provider and must never be inherited by Google
+        # requests. A Google-specific key wins when present; the generic
+        # base is dropped so the adapter uses the native endpoint unless a
+        # Google-specific base is explicitly configured.
+        google_key = _get(
             env,
             "GOOGLE_API_KEY",
             "GEMINI_API_KEY",
             _prefixed("GOOGLE_API_KEY"),
             _prefixed("GEMINI_API_KEY"),
         )
-        base_url = base_url or _get(
-            env,
-            "GOOGLE_BASE_URL",
-            "GEMINI_BASE_URL",
-            _prefixed("GOOGLE_BASE_URL"),
-            _prefixed("GEMINI_BASE_URL"),
+        if google_key:
+            api_key = google_key
+        base_url = (
+            _get(
+                env,
+                "GOOGLE_BASE_URL",
+                "GEMINI_BASE_URL",
+                _prefixed("GOOGLE_BASE_URL"),
+                _prefixed("GEMINI_BASE_URL"),
+            )
+            or None
         )
         resolved_model = (
             resolved_model

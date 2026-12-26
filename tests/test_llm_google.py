@@ -134,6 +134,35 @@ def test_google_key_format_accepts_both_prefixes(prefix: str) -> None:
         assert ok, reason
 
 
+def test_generic_primary_credentials_do_not_leak_into_google(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Generic primary-provider env must not bind Google requests to its host/key."""
+    monkeypatch.setenv("AGENCY_LLM_API_KEY", "primary-openai-key")
+    monkeypatch.setenv("AGENCY_LLM_BASE_URL", "https://api.tokenrouter.com/v1")
+    monkeypatch.setenv("GOOGLE_API_KEY", "google-key")
+    for key in ("LLM_PROVIDER", "AGENCY_LLM_PROVIDER", "AGENCY_LLM_MODEL", "GOOGLE_BASE_URL"):
+        monkeypatch.delenv(key, raising=False)
+    config = load_config(provider="google", load_dotenv=False)
+    assert config.api_key is not None
+    assert config.api_key.get_secret_value() == "google-key"
+    assert config.base_url is None  # adapter falls back to the native Google endpoint
+
+
+def test_legacy_adapter_google_ignores_generic_primary_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Legacy LLMAdapter env path binds Google to its own key/endpoint."""
+    monkeypatch.setenv("AGENCY_LLM_API_KEY", "primary-openai-key")
+    monkeypatch.setenv("AGENCY_LLM_BASE_URL", "https://api.tokenrouter.com/v1")
+    monkeypatch.setenv("GOOGLE_API_KEY", "google-key")
+    for key in ("GOOGLE_BASE_URL", "GEMINI_BASE_URL"):
+        monkeypatch.delenv(key, raising=False)
+    adapter = LLMAdapter(provider="google", model="gemini-3.5-flash-lite")
+    assert adapter._api_key == "google-key"
+    assert adapter._base_url == ""  # native Google default applies at generate time
+
+
 def test_executor_env_path_google_default(monkeypatch: pytest.MonkeyPatch) -> None:
     """The adapter's env-path default for google is the google default model.
 

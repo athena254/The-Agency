@@ -386,6 +386,30 @@ class LLMAdapter:
             if not self._model:
                 self._model = self._default_model()
 
+            # Provider-native binding for Google (mirrors load_config and the
+            # Butler resolver): the generic env key/base above describe the
+            # primary OpenAI-compatible provider and must not be inherited by
+            # Google requests. Explicit constructor args still win.
+            if self._provider in ("google", "gemini"):
+                if not api_key:
+                    google_key = (
+                        os.environ.get("GOOGLE_API_KEY")
+                        or os.environ.get("GEMINI_API_KEY")
+                        or os.environ.get("AGENCY_GOOGLE_API_KEY")
+                        or os.environ.get("AGENCY_GEMINI_API_KEY")
+                        or ""
+                    )
+                    if google_key:
+                        self._api_key = google_key
+                if not base_url:
+                    self._base_url = (
+                        os.environ.get("GOOGLE_BASE_URL")
+                        or os.environ.get("GEMINI_BASE_URL")
+                        or os.environ.get("AGENCY_GOOGLE_BASE_URL")
+                        or os.environ.get("AGENCY_GEMINI_BASE_URL")
+                        or ""
+                    )
+
         # Echo is an offline test provider: it must never inherit endpoint
         # credentials from explicit args or the environment (.env is loaded
         # at import). The dispatch snapshot rejects echo adapters carrying
