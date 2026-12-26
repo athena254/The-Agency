@@ -107,8 +107,10 @@ def main() -> None:
         return
     yolo, argv = _strip_yolo(argv)
     if argv and argv[0] in _DELEGATED_COMMANDS:
+        from agency.cli.main import _prefer_plain_output_when_piped
         from agency.cli.main import app as agency_app
 
+        _prefer_plain_output_when_piped()
         agency_app(args=["forge", *argv])
         return
     if argv and argv[0] in ("--help", "-h", "help"):

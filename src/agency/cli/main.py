@@ -2963,6 +2963,19 @@ def _unified_switch() -> bool:
         raise SystemExit(2) from None
 
 
+def _prefer_plain_output_when_piped() -> None:
+    """Piped output stays machine-clean even on FORCE_COLOR CI runners."""
+    isatty = getattr(sys.stdout, "isatty", None)
+    try:
+        piped = not isatty() if callable(isatty) else True
+    except Exception:  # noqa: BLE001 - a broken stream check must not break the CLI
+        piped = True
+    if piped:
+        os.environ["NO_COLOR"] = "1"
+        for var in ("FORCE_COLOR", "CLICOLOR_FORCE"):
+            os.environ.pop(var, None)
+
+
 def main() -> None:
     """Console-script entry point (``agency = agency.cli:main``)."""
     argv = sys.argv[1:]
@@ -2989,6 +3002,7 @@ def main() -> None:
 
         run_agency_tui(yolo=yolo)
         return
+    _prefer_plain_output_when_piped()
     app(args=rest if rest != argv else None)
 
 
