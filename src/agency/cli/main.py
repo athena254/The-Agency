@@ -2972,8 +2972,13 @@ def _prefer_plain_output_when_piped() -> None:
         piped = True
     if piped:
         os.environ["NO_COLOR"] = "1"
-        for var in ("FORCE_COLOR", "CLICOLOR_FORCE"):
+        for var in ("FORCE_COLOR", "CLICOLOR_FORCE", "PY_COLORS"):
             os.environ.pop(var, None)
+        # Typer snapshots FORCE_TERMINAL at import (GITHUB_ACTIONS forces it
+        # on); env changes above cannot undo that, so flip it directly.
+        from typer import rich_utils
+
+        rich_utils.FORCE_TERMINAL = False
 
 
 def main() -> None:
