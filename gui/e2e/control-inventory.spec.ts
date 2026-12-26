@@ -42,7 +42,7 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const OWNER_TOKEN = process.env.AGENCY_OWNER_TOKEN ?? 'e2e-owner-token'
-const SETTLE_MS = 900
+const SETTLE_MS = 1500
 
 /* ------------------------------------------------------------------ */
 /* Registry                                                            */

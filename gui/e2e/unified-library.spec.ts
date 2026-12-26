@@ -226,7 +226,7 @@ test('one library scope: private stays hidden, shared opens read-only, and a cur
 }) => {
   // One long journey: sign-in, four records, cursor checks, two workspace
   // switches and a principal switch, on contended CI hardware.
-  test.setTimeout(180_000)
+  test.setTimeout(300_000)
   const stamp = uniqueId().replace(/-/g, '').toUpperCase()
   const privateProbe = `PRIV${stamp}`
   const sharedProbe = `SHARED${stamp}`

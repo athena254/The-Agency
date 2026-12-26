@@ -13,15 +13,15 @@ product cannot perform it), `unverified` (no proof yet - reason in the entry and
 
 | Disposition | Controls | Data surfaces |
 |---|---|---|
-| exercised | 91 | 94 |
+| exercised | 93 | 95 |
 | disabled-by-design | 0 | 0 |
 | unsupported | 0 | 0 |
-| unverified | 34 | 7 |
-| **declared** | **125** | **101** |
-| reached in this run | 118 | 45 |
+| unverified | 39 | 7 |
+| **declared** | **132** | **102** |
+| reached in this run | 126 | 46 |
 
-Rendered control observations: 1152; mapped: 1089; unmapped/ambiguous: 63.
-Observed API requests: 177; mapped: 176; unmapped/ambiguous: 1.
+Rendered control observations: 1153; mapped: 1153; unmapped/ambiguous: 0.
+Observed API requests: 177; mapped: 177; unmapped/ambiguous: 0.
 
 ## Per route and scene
 
@@ -34,7 +34,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -61,7 +61,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -108,7 +108,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -133,7 +133,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -149,12 +149,12 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| button | Ask question | enabled | main | - | - |  |  | no inventory entry matches this control |
-| textbox | Search discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
-| textbox | Filter by work ID | enabled | main | - | - |  |  | no inventory entry matches this control |
-| button | Open | enabled | main | - | - |  |  | no inventory entry matches this control |
-| button | Resolved | enabled | main | - | - |  |  | no inventory entry matches this control |
-| button | Saved | enabled | main | - | - |  |  | no inventory entry matches this control |
+| button | Ask question | enabled | main | board-ask-question | exercised | board.spec.ts |  |  |
+| textbox | Search discussions | enabled | main | board-search-discussions | exercised | board.spec.ts |  |  |
+| textbox | Filter by work ID | enabled | main | board-filter-work-id | unverified | board.spec.ts | no spec types into the work-ID filter; board.spec.ts drives search and ask-question on this page |  |
+| button | Open | enabled | main | board-state-filter | unverified | board.spec.ts | no spec clicks the Open/Resolved/Saved filter chips; board.spec.ts reads the default open list |  |
+| button | Resolved | enabled | main | board-state-filter | unverified | board.spec.ts | no spec clicks the Open/Resolved/Saved filter chips; board.spec.ts reads the default open list |  |
+| button | Saved | enabled | main | board-state-filter | unverified | board.spec.ts | no spec clicks the Open/Resolved/Saved filter chips; board.spec.ts reads the default open list |  |
 
 Data surfaces:
 
@@ -167,7 +167,7 @@ Data surfaces:
 | GET | /api/pilot/channels/threads | - | data-channel-directory | exercised | unified-workspace.spec.ts |  |  |
 | GET | /api/pilot/tool-status | - | data-tool-status | exercised | supporting-screens.spec.ts |  |  |
 | GET | /api/pilot/observe/runtime | - | data-runtime | exercised | supporting-screens.spec.ts |  |  |
-| GET | /api/pilot/board/topics | q, state | - | - |  |  | no data-surface entry matches this request |
+| GET | /api/pilot/board/topics | q, state | data-board-topics | exercised | board.spec.ts |  |  |
 
 ### threads · locked
 
@@ -178,7 +178,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -187,7 +187,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings ×2 | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
-| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| link | Discussions | enabled | main | threads-discussions-link | unverified | board.spec.ts | no spec follows the Discussions link from Threads; board.spec.ts drives /board directly |  |
 | button | Refresh threads | enabled | main / region "Thread directory" | threads-refresh | unverified | threads.spec.ts | no spec clicks the directory refresh; the same read is proven on mount by threads.spec.ts |  |
 | button | New conversation | enabled | main / region "Thread directory" | threads-new-conversation | exercised | butler.spec.ts |  |  |
 
@@ -206,7 +206,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -222,7 +222,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| link | Discussions | enabled | main | threads-discussions-link | unverified | board.spec.ts | no spec follows the Discussions link from Threads; board.spec.ts drives /board directly |  |
 | button | Refresh threads | enabled | main / region "Thread directory" | threads-refresh | unverified | threads.spec.ts | no spec clicks the directory refresh; the same read is proven on mount by threads.spec.ts |  |
 | button | New conversation | enabled | main / region "Thread directory" | threads-new-conversation | exercised | butler.spec.ts |  |  |
 | searchbox | Search threads | enabled | main / region "Thread directory" | threads-search | exercised | threads.spec.ts, unified-pilot.spec.ts |  |  |
@@ -253,7 +253,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -269,12 +269,13 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| link | Discussions | enabled | main | threads-discussions-link | unverified | board.spec.ts | no spec follows the Discussions link from Threads; board.spec.ts drives /board directly |  |
 | button | Refresh threads | enabled | main / region "Thread directory" | threads-refresh | unverified | threads.spec.ts | no spec clicks the directory refresh; the same read is proven on mount by threads.spec.ts |  |
 | button | New conversation | enabled | main / region "Thread directory" | threads-new-conversation | exercised | butler.spec.ts |  |  |
 | searchbox | Search threads | enabled | main / region "Thread directory" | threads-search | exercised | threads.spec.ts, unified-pilot.spec.ts |  |  |
 | button | Back to threads | enabled | main | threads-back | exercised | threads.spec.ts |  |  |
 | button | Thread actions for Thread inventory-unknown-thread | enabled | main / region "Conversation Thread inventory-unknown-thread" | threads-actions | exercised | threads.spec.ts |  |  |
+| button | Retry | enabled | main / region "Conversation Thread inventory-unknown-thread" | threads-conversation-retry | unverified | threads.spec.ts | the conversation error Retry is not driven by a spec |  |
 | disclosure | Filters | enabled |  | threads-filters | exercised | threads.spec.ts |  |  |
 | disclosure | Channel diagnostics | enabled |  | threads-channel-diagnostics | exercised | channels.spec.ts |  |  |
 
@@ -293,7 +294,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -323,7 +324,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -344,9 +345,9 @@ Controls:
 | combobox | Runtime freshness filter | enabled | main | agents-freshness | exercised | unified-agents.spec.ts |  |  |
 | combobox | Message eligibility filter | enabled | main | agents-eligibility | exercised | unified-agents.spec.ts |  |  |
 | button | Refresh agents | enabled | main | agents-refresh | unverified | unified-agents.spec.ts | no spec clicks Refresh agents; the 30 s refetch shares the read path that unified-agents.spec.ts proves |  |
-| button | Research research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
 | button | Coding engineering | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
 | button | Ops operations | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
+| button | Research research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
 | button | Coding Agent coding | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
 | button | blacksmith forge | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
 | button | academic department academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
@@ -395,7 +396,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -416,9 +417,9 @@ Controls:
 | combobox | Runtime freshness filter | enabled | main | agents-freshness | exercised | unified-agents.spec.ts |  |  |
 | combobox | Message eligibility filter | enabled | main | agents-eligibility | exercised | unified-agents.spec.ts |  |  |
 | button | Refresh agents | enabled | main | agents-refresh | unverified | unified-agents.spec.ts | no spec clicks Refresh agents; the 30 s refetch shares the read path that unified-agents.spec.ts proves |  |
-| button | Research research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
 | button | Coding engineering | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
 | button | Ops operations | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
+| button | Research research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
 | button | Coding Agent coding | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
 | button | blacksmith forge | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
 | button | academic department academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
@@ -452,7 +453,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -461,7 +462,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings ×2 | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
-| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| link | Discussions | enabled | main | tasks-discussions-link | unverified | board.spec.ts | no spec follows the Discussions link from Tasks; board.spec.ts drives /board directly |  |
 | button | New task | enabled | main | tasks-new | exercised | unified-work.spec.ts |  |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -488,7 +489,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -504,7 +505,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| link | Discussions | enabled | main | tasks-discussions-link | unverified | board.spec.ts | no spec follows the Discussions link from Tasks; board.spec.ts drives /board directly |  |
 | button | New task | enabled | main | tasks-new | exercised | unified-work.spec.ts |  |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -541,7 +542,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -557,7 +558,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| link | Discussions | enabled | main | tasks-discussions-link | unverified | board.spec.ts | no spec follows the Discussions link from Tasks; board.spec.ts drives /board directly |  |
 | button | New task | enabled | main | tasks-new | exercised | unified-work.spec.ts |  |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -585,7 +586,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -601,7 +602,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| link | Discussions | enabled | main | tasks-discussions-link | unverified | board.spec.ts | no spec follows the Discussions link from Tasks; board.spec.ts drives /board directly |  |
 | button | New task | enabled | main | tasks-new | exercised | unified-work.spec.ts |  |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -622,7 +623,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -638,7 +639,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| link | Discussions | enabled | main | tasks-discussions-link | unverified | board.spec.ts | no spec follows the Discussions link from Tasks; board.spec.ts drives /board directly |  |
 | button | Execution | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Planning | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
 | button | Incoming | enabled | main | tasks-scope | exercised | tasks-board.spec.ts |  |  |
@@ -656,7 +657,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -691,7 +692,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -740,7 +741,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -768,7 +769,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -810,7 +811,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -819,7 +820,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Unlock in Settings | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
-| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| link | Discussions | enabled | main | forge-discussions-link | unverified | board.spec.ts | no spec follows the Discussions link from Forge; board.spec.ts drives /board directly |  |
 | button | New work order | enabled | main | forge-new-work-order | exercised | operate.spec.ts |  |  |
 | button | Dispatch next queue-wide | disabled | main | forge-dispatch | exercised | factory-flow.spec.ts |  |  |
 | button | Refresh Forge status | enabled | main | forge-refresh | exercised | factory-flow.spec.ts, ux-a11y.spec.ts |  |  |
@@ -853,7 +854,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -869,7 +870,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| link | Discussions | enabled | main | forge-discussions-link | unverified | board.spec.ts | no spec follows the Discussions link from Forge; board.spec.ts drives /board directly |  |
 | button | New work order | enabled | main | forge-new-work-order | exercised | operate.spec.ts |  |  |
 | button | Dispatch next queue-wide | disabled | main | forge-dispatch | exercised | factory-flow.spec.ts |  |  |
 | button | Refresh Forge status | enabled | main | forge-refresh | exercised | factory-flow.spec.ts, ux-a11y.spec.ts |  |  |
@@ -913,7 +914,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -929,7 +930,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| link | Discussions | enabled | main | forge-discussions-link | unverified | board.spec.ts | no spec follows the Discussions link from Forge; board.spec.ts drives /board directly |  |
 | button | New work order | enabled | main | forge-new-work-order | exercised | operate.spec.ts |  |  |
 | button | Dispatch next queue-wide | disabled | main | forge-dispatch | exercised | factory-flow.spec.ts |  |  |
 | button | Refresh Forge status | enabled | main | forge-refresh | exercised | factory-flow.spec.ts, ux-a11y.spec.ts |  |  |
@@ -968,7 +969,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -984,7 +985,7 @@ Controls:
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Discussions | enabled | main | - | - |  |  | no inventory entry matches this control |
+| link | Discussions | enabled | main | forge-discussions-link | unverified | board.spec.ts | no spec follows the Discussions link from Forge; board.spec.ts drives /board directly |  |
 | button | Close work order | enabled | main | forge-close-work-order | exercised | factory-flow.spec.ts |  |  |
 | button | Dispatch next queue-wide | disabled | main | forge-dispatch | exercised | factory-flow.spec.ts |  |  |
 | button | Refresh Forge status | enabled | main | forge-refresh | exercised | factory-flow.spec.ts, ux-a11y.spec.ts |  |  |
@@ -1023,7 +1024,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1048,7 +1049,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1093,7 +1094,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1130,7 +1131,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1160,7 +1161,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1205,7 +1206,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1231,7 +1232,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1271,7 +1272,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1301,7 +1302,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1348,7 +1349,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1373,7 +1374,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1428,7 +1429,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1477,7 +1478,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1504,7 +1505,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1546,7 +1547,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1575,7 +1576,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1604,7 +1605,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1645,7 +1646,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1675,7 +1676,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1701,7 +1702,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1748,7 +1749,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1802,7 +1803,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
-| link | Board | enabled | complementary / navigation "Primary" | - | - |  |  | no inventory entry matches this control |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1868,7 +1869,6 @@ Data surfaces:
 
 | Entry | Route | Disposition | Reason |
 |---|---|---|---|
-| threads-conversation-retry | threads | unverified | the conversation error Retry is not driven by a spec |
 | calculator-thread | calculator | exercised | renders only when the fixture already has a conversation; the inventory pair starts empty, and the calculator spec reaches it after starting one |
 | calculator-threads-retry | calculator | unverified | renders only while the conversation read has failed; the inventory fixture answers it |
 | ide-breadcrumb-root | ide | unverified | the breadcrumb root link is not driven by a spec |

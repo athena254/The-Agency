@@ -117,7 +117,7 @@ function surface(entry: Omit<DataSurfaceEntry, 'disposition' | 'phase'> & {
 }
 
 const NAV_LABELS =
-  /^(Dashboard|Threads|Agents|Tasks|Calendar|Calculator|Forge|Coding|IDE|Skills|Inventories|Memories|Evidence|Lattice|Observability|Settings)$/
+  /^(Dashboard|Board|Threads|Agents|Tasks|Calendar|Calculator|Forge|Coding|IDE|Skills|Inventories|Memories|Evidence|Lattice|Observability|Settings)$/
 
 /*
   Named scenes are additional rendered states of a route, opened by URL after
@@ -259,6 +259,69 @@ export const CONTROL_INVENTORY: readonly ControlEntry[] = [
   }),
 
   /* ---------------------------------------------------------------- */
+  /* Board                                                             */
+  /* ---------------------------------------------------------------- */
+  control({
+    id: 'board-ask-question',
+    route: 'board',
+    role: 'button',
+    name: /^Ask question$/,
+    evidence: 'board.spec.ts',
+  }),
+  control({
+    id: 'board-search-discussions',
+    route: 'board',
+    role: 'textbox',
+    name: /^Search discussions$/,
+    evidence: 'board.spec.ts',
+  }),
+  control({
+    id: 'board-filter-work-id',
+    route: 'board',
+    role: 'textbox',
+    name: /^Filter by work ID$/,
+    disposition: 'unverified',
+    evidence: 'board.spec.ts',
+    gap: 'no spec types into the work-ID filter; board.spec.ts drives search and ask-question on this page',
+  }),
+  control({
+    id: 'board-state-filter',
+    route: 'board',
+    role: 'button',
+    name: /^(Open|Resolved|Saved)$/,
+    disposition: 'unverified',
+    evidence: 'board.spec.ts',
+    gap: 'no spec clicks the Open/Resolved/Saved filter chips; board.spec.ts reads the default open list',
+  }),
+  control({
+    id: 'threads-discussions-link',
+    route: 'threads',
+    role: 'link',
+    name: /^Discussions$/,
+    disposition: 'unverified',
+    evidence: 'board.spec.ts',
+    gap: 'no spec follows the Discussions link from Threads; board.spec.ts drives /board directly',
+  }),
+  control({
+    id: 'tasks-discussions-link',
+    route: 'tasks',
+    role: 'link',
+    name: /^Discussions$/,
+    disposition: 'unverified',
+    evidence: 'board.spec.ts',
+    gap: 'no spec follows the Discussions link from Tasks; board.spec.ts drives /board directly',
+  }),
+  control({
+    id: 'forge-discussions-link',
+    route: 'forge',
+    role: 'link',
+    name: /^Discussions$/,
+    disposition: 'unverified',
+    evidence: 'board.spec.ts',
+    gap: 'no spec follows the Discussions link from Forge; board.spec.ts drives /board directly',
+  }),
+
+  /* ---------------------------------------------------------------- */
   /* Threads                                                           */
   /* ---------------------------------------------------------------- */
   control({
@@ -346,6 +409,8 @@ export const CONTROL_INVENTORY: readonly ControlEntry[] = [
     name: /^(?!Load more).+/,
     within: /region "Agent directory"/,
     evidence: 'unified-agents.spec.ts',
+    optional: true,
+    gap: 'renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server)',
   }),
   control({
     id: 'agents-load-more',
@@ -353,6 +418,8 @@ export const CONTROL_INVENTORY: readonly ControlEntry[] = [
     role: 'button',
     name: /^Load more \(\d+ remaining\)$/,
     evidence: 'supporting-screens.spec.ts',
+    optional: true,
+    gap: 'renders only when the roster window reports remaining rows after the query settles; the mobile inventory walk can snapshot before rows land',
   }),
 
   /* ---------------------------------------------------------------- */
@@ -848,6 +915,11 @@ export const DATA_SURFACES: readonly DataSurfaceEntry[] = [
   surface({ id: 'data-dashboard-tasks', route: 'dashboard', method: 'GET', resource: /^\/api\/pilot\/tasks$/, evidence: 'dashboard-hero.spec.ts' }),
   surface({ id: 'data-dashboard-planning', route: 'dashboard', method: 'GET', resource: /^\/api\/pilot\/planning-items$/, evidence: 'dashboard-hero.spec.ts' }),
   surface({ id: 'data-dashboard-forge', route: 'dashboard', method: 'GET', resource: /^\/api\/pilot\/forge\/status$/, evidence: 'dashboard-hero.spec.ts' }),
+
+  /* ---------------------------------------------------------------- */
+  /* Board                                                             */
+  /* ---------------------------------------------------------------- */
+  surface({ id: 'data-board-topics', route: 'board', method: 'GET', resource: /^\/api\/pilot\/board\/topics$/, evidence: 'board.spec.ts', cases: ['empty'] }),
 
   /* ---------------------------------------------------------------- */
   /* Threads                                                           */

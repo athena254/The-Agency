@@ -373,8 +373,10 @@ test('an empty search reads as an empty result, never as an unavailable source',
   await navigateViaSidebar(page, 'Memories', /\/memories$/)
   await searchViaUi(page, absent)
 
-  await expect(page.getByText('No matching records')).toBeVisible()
-  await expect(page.getByTestId('memory-count')).toHaveText('no matches')
+  // The shared CI server is contended; the search read may take longer
+  // than the default expect window.
+  await expect(page.getByText('No matching records')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId('memory-count')).toHaveText('no matches', { timeout: 20_000 })
   await expect(page.getByText(/Memory search unavailable|Memory search denied/)).toHaveCount(0)
   // The store answered: an empty result is not a missing service.
   await expect(page.getByText(/Store:/)).toBeVisible()

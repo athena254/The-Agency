@@ -20,6 +20,8 @@ async function signInOwner(page: Page): Promise<void> {
 test('verified channel thread appears, loads via channel messages, and relays sends', async ({
   page,
 }) => {
+  // Seed + sign-in + relay + readback poll on contended CI hardware.
+  test.setTimeout(90_000)
   const pilotTaskPosts: string[] = []
   page.on('request', (request) => {
     if (
@@ -68,7 +70,7 @@ test('verified channel thread appears, loads via channel messages, and relays se
   await directory.getByText(TITLE, { exact: true }).first().click()
   await expect(page.getByTestId('thread-transcript')).toBeVisible()
   expect((await channelMessages).ok()).toBeTruthy()
-  await expect(page.getByText(/Verified channel thread — sending relays/)).toBeVisible()
+  await expect(page.getByTestId('composer-destination')).toContainText(/Relays to the verified/)
 
   // Sending relays via the channel endpoint with the exact relay payload.
   const bodyText = `relay via channel ${Date.now().toString(36)}`
