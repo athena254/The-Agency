@@ -69,7 +69,10 @@ def tokenize(text: str) -> list[str]:
         parts = _split_camel(token) or [token]
         for part in parts:
             low = part.lower()
-            if low and low not in _STOPWORDS and len(low) >= 2:
+            # Digit chunks of an alphanumeric run (the "31" in an ID-like
+            # token) prefix-match unrelated records; exact-ID search is
+            # handled before the lexical supplement.
+            if low and low not in _STOPWORDS and len(low) >= 2 and not low.isdigit():
                 out.append(low)
     # de-duplicate preserving order
     seen: set[str] = set()

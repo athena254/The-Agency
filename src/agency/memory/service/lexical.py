@@ -47,7 +47,10 @@ def tokenize(text: str) -> list[str]:
         parts = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?=[A-Z]|$)|\d+", raw) or [raw]
         for part in parts:
             low = part.lower()
-            if low and low not in _STOPWORDS and len(low) >= 2:
+            # Digit chunks of an alphanumeric run (the "31" in an ID-like
+            # token) prefix-match unrelated records; exact-ID search is
+            # handled before the lexical supplement.
+            if low and low not in _STOPWORDS and len(low) >= 2 and not low.isdigit():
                 out.append(low)
     seen: set[str] = set()
     unique: list[str] = []
