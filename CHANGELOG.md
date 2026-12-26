@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.8 — 2026-12-26
+
+Release cut from consolidated `main` (worktree consolidation recorded in
+`docs/plans/2026-12-24-worktree-consolidation.md`; next-release plan in
+`docs/plans/2026-12-24-next-release-plan.md`). Full CI green on the release
+revision (23/23 jobs: Ruff, strict mypy, security scan, Node UI tests,
+Python shards 1–4 on 3.11/3.12 × Windows/Ubuntu, Mission Control browser
+suite on desktop and mobile).
+
+- Consolidation: batch4, board/task2, forge qualification/improvement/audit
+  and kiss-yagni branches merged with post-merge reconciliation (strict mypy
+  cleared across the consolidated tree); `honcho-ai` pinned at 2.11.0 with
+  `uv.lock` synced; Python 3.13 slim base qualified without Docker.
+- CI correctness: piped CLI output stays plain under `FORCE_COLOR`/
+  `GITHUB_ACTIONS` (Typer snapshots `FORCE_TERMINAL` at import); CI and CD
+  shard-1 legs install Playwright so the C06 browser journey runs instead of
+  failing on a missing checkout; discussion-board transient-lock retry test
+  aligned with the bounded retry window.
+- Mission Control: mobile Threads conversation fits above the Butler pill
+  (transcript floor, single-row composer controls, compact destination
+  caption, page caption hidden while a thread is open on mobile); control
+  inventory now covers the Board surface (nav entry, Discussions links,
+  board controls and `GET /api/pilot/board/topics`).
+- Memory search: lexical tokenization no longer prefix-matches digit chunks
+  of alphanumeric runs (an ID-like query token could match an unrelated
+  record containing the same digit chunk); exact-ID search unchanged.
+- Known remaining (owner-gated, unchanged by this release): cross-owner
+  memory isolation and provider credential rotation (P0s in `gaps.md`),
+  live identity qualification (0/300 verified executable), Forge X03 and
+  board 06–08 live pieces, plus the 0.3.7 owner-gated list (peer PKI and
+  21e enablement, FM-2 baseline population, FGA-6 rollout, R-6 enforcement,
+  A3 rung, B-6 adapters).
+
 ## 0.3.7 — 2026-12-15
 
 Release cut from `main` after the finishing lanes for every remaining

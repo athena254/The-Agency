@@ -4247,7 +4247,7 @@ wheels = [
 
 [[package]]
 name = "theagency"
-version = "0.3.7"
+version = "0.3.8"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
