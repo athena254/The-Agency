@@ -77,3 +77,22 @@ installed CPython 3.13.16 in an isolated venv outside the repository
 Conclusion: keep `FROM python:3.13-slim`. Remaining gap: an actual Linux `docker build`
 and a CI Python 3.13 matrix leg (`ci.yml` currently tests 3.11/3.12) are still needed
 before calling the container image production-qualified.
+
+## Full verification on `4562074d` (2026-12-26)
+
+`scripts/verify.sh --full` with default `C:` temp and `VERIFY_LOG_DIR` on `D:`
+(`D:\agency-verify-2026-12-25\logs-final`): **RESULT: PASS**.
+
+- `ruff-check`: pass; `ruff-format`: pass (1,115 files); `mypy`: pass (501 files).
+- full `pytest`: **8,899 passed, 101 skipped, 8 warnings** (0 failed).
+- `node-ui-tests`: 85 passed; `gui-build`: pass; `gui-e2e-config`: 307 tests / 39 files.
+- `gui-e2e`: SKIP by design (`AGENCY_E2E` unset); `packaging-wheel`: pass
+  (`dist\theagency-0.3.7-py3-none-any.whl`).
+
+Environment notes: `C:` had reached 0 MB free during earlier runs, causing 10 disk-related
+pytest failures; safe caches were cleared (4.23 GB free at rerun start) and those failures
+disappeared. Redirecting `TMP`/`TEMP`/`TMPDIR` to `D:` also caused
+`tests/test_forge_tui_build.py::test_valid_spec_invokes_fake_agent_and_surfaces_verdict` to
+fail (drive-dependent `tmp_path`); with default `C:` temp its file passes 20/20. Full
+Playwright e2e and the Windows packaging installer remain opt-in host gates, not release
+evidence.
