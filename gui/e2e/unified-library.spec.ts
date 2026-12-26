@@ -69,7 +69,7 @@ async function signInOwner(page: Page): Promise<void> {
 }
 
 async function signInHuman(page: Page, humanId: string, secret: string): Promise<void> {
-  await page.getByLabel('Human ID').fill(humanId)
+  await page.getByLabel('Human ID', { exact: true }).fill(humanId)
   await page.getByLabel('Secret', { exact: true }).fill(secret)
   await page.getByRole('button', { name: 'Sign in to workspaces' }).click()
   await expect(page.getByRole('button', { name: 'Sign out of workspaces' })).toBeVisible()
@@ -81,9 +81,13 @@ async function switchHuman(page: Page, humanId: string, secret: string): Promise
   // bearer and lock every library surface.
   await navigateViaSidebar(page, 'Settings', /\/settings$/)
   const signOut = page.getByRole('button', { name: 'Sign out of workspaces' })
+  const signIn = page.getByRole('button', { name: 'Sign in to workspaces' })
+  // The workspace-session read decides which control renders; wait for
+  // either one instead of sampling visibility once under load.
+  await expect(signOut.or(signIn).first()).toBeVisible()
   if (await signOut.isVisible()) {
     await signOut.click()
-    await expect(page.getByRole('button', { name: 'Sign in to workspaces' })).toBeVisible()
+    await expect(signIn).toBeVisible()
   }
   await signInHuman(page, humanId, secret)
 }
