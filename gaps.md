@@ -97,6 +97,34 @@ Completed audit artifacts (findings open): `plan-inventory-2026-12-17/audit.md`,
    tracks itself verifiably) or explicitly supersede the Nov-27 ECC pair,
    FORGE_TO_IDEAL_FACTORY and FORGE_FACTORY_PLAN overlap set.
 
+## 2026-12-26 — Live `.env` probe: legacy LLM resolution leaked primary credentials into Google requests
+
+Live probes against the local `.env` (one tiny completion per surface, free
+models, no key material printed) on the 0.3.8 tree:
+
+| Surface | Result |
+|---|---|
+| Agency/Butler primary (TokenRouter, `deepseek-v4.1-flash-1214-free`) | OK — reply received in 43.9s (free-tier latency) |
+| Butler startup-check POST (same surface, 1 token) | HTTP 429 twice — rate limited, not auth failure; startup check warns only, by design |
+| Google direct (`gemini-3.5-flash-lite`) | **Failed pre-fix**: legacy resolution inherited the generic `AGENCY_LLM_*` base/key, so Google requests went to `api.tokenrouter.com` and 403'd. Post-fix: OK in 4.4s to the native endpoint |
+| Jina embedder | OK in 1.0s, 1024 dims |
+
+Root cause: `agency.llm.config.load_config` and the legacy `LLMAdapter`
+env constructor both took the generic primary-provider key/base before the
+provider branch ran, so an explicit `provider="google"` still inherited the
+OpenAI-compatible endpoint and key. The Butler resolver already binds
+provider-native endpoints correctly (mismatch refused); the legacy paths
+now mirror it: a Google-specific key wins when present and the generic base
+is dropped for Google unless a Google-specific base is configured.
+Regression tests: `test_generic_primary_credentials_do_not_leak_into_google`,
+`test_legacy_adapter_google_ignores_generic_primary_env`. No Google key was
+transmitted to the wrong host during the probe (generic-key precedence meant
+the TokenRouter key was the one sent, to TokenRouter itself); the credential
+rotation item below stays open regardless, per the P0 in this file.
+Residual: TokenRouter free-model latency (44s for one token) and 429
+throttling are provider-side; Butler timeouts in `.env` are 300–600s, so
+turns complete but slowly.
+
 ## 2026-12-22 — Batch 4 offline integration
 
 The isolated `integration/batch4` checkout at `D:/agency-b4` combines Forge through `c4ac012` with the December 22 main and board/task2 working copies. Later in-progress edits are outside this snapshot. Main has not been merged or deployed.
