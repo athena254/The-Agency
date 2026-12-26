@@ -672,9 +672,10 @@ def test_transient_write_lock_is_retried(tmp_path: Path) -> None:
     thread = threading.Thread(target=attempt)
     thread.start()
     assert started.wait(5)
-    # Hold the write lock well past one short busy timeout, then release it:
+    # Hold the write lock past one short busy timeout (20ms) but inside the
+    # bounded retry window (4 attempts x (20ms busy + 50ms pause) ~= 230ms):
     # a single attempt gives up first, the bounded retry must still succeed.
-    time.sleep(0.3)
+    time.sleep(0.1)
     holder.execute("ROLLBACK")
     holder.close()
     thread.join(10)
