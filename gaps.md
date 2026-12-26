@@ -3,6 +3,100 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
+## 2026-12-26 — Plan completion audit: every plan in the repo
+
+Method: read all 44 plan/audit files under `docs/plans/` plus the nine
+`docs/*PLAN*.md` files; classified each from its own stated status, checklist,
+and cited evidence (commit hashes, test files, reports), cross-checked against
+`BOARD_PROGRESS.md`, this file, `docs/CURRENT_STATE.md`, and git history.
+Objective counts: only two plans use markdown checklists at all —
+`BOARD_PROGRESS.md` (22 done / 5 open) and
+`2026-11-29-unified-agency-capability-layer.md` (0/16); every other plan is
+prose phases, which is why most stayed self-declared "open" long after code
+landed. Baseline for comparison: the 2026-12-17 inventory
+(`docs/plans/plan-inventory-2026-12-17/audit.md`) then counted
+1 DONE / 13 PARTIAL / 2 OPEN / 2 SUPERSEDED across 18 plans.
+
+Aggregate today: **4 DONE (own scope), 3 completed audit artifacts whose
+subjects remain open, 14 PARTIAL, 21 OPEN, 1 SUPERSEDED, 1 UNCLEAR.**
+
+### Done (own scope)
+
+| Plan | Evidence |
+|---|---|
+| `docs/PLAN_PROMPT_HARDENING.md` | Stated EXECUTED; commits `f51248d..579d15f` mapped to Phases 1–5 (remainder belongs to the Blacksmith plan) |
+| `docs/PLAN_TOOL_PROVISIONING.md` | Stated IMPLEMENTED phases 1–5 (`9b3eaec..HEAD`); deferred corners named (persistent MCP, OAuth, HTTP/SSE) |
+| `docs/plans/2026-12-24-worktree-consolidation.md` | Merge ledger with hashes; ruff/mypy/Node/focused/full-pytest results recorded; archive refs + bundle SHA-256 |
+| `docs/plans/2026-12-25-merge-and-cleanup.md` | Complete locally and on origin; later addendum records `verify.sh --full` PASS on `4562074d` (8,899 passed, 2026-12-26) |
+
+Completed audit artifacts (findings open): `plan-inventory-2026-12-17/audit.md`,
+`mission-control-audit-2026-12-16/audit.md` + `api.md` (97 endpoints inventoried).
+
+### Partial
+
+| Plan | Done so far | Still open |
+|---|---|---|
+| `docs/plans/BOARD_PROGRESS.md` | 22/27 checked: board Tasks 1–4 + hardening wave, phases 00–05, 09, 10a–10c (offline/synthetic evidence, counts in file) | 06 Butler channel delivery, 07 two live executors, 08 Forge grant/attested author, 10d 2,000-slot provisioned run, 11 live release (verified identities + grants + budget) |
+| `docs/plans/2026-12-24-next-release-plan.md` | Phase 0 freeze, Phase 5 verification and Phase 6 cut completed 2026-12-26 by owner decision (CI 23/23 green, `v0.3.8` tagged and released) | Phase 1 P0s (cross-owner memory isolation; Google key rotation + probe boundary), Phase 2 (0/300 verified executable), Phase 3 (Forge X03, Board 06/07/08 live), Phase 4 (provisioned capacity) |
+| `docs/plans/2026-12-16-forge-agency-integration.md` | F01 verified (`16fb805`); F02 partial in tree | F02–F09 (recovery, config, admission, Butler E2E, delivery, evidence, journey, tenants) |
+| `docs/plans/2026-12-16-unified-mission-control.md` | U01–U03 landed; unified shell shipped behind the opt-in switch (`src/agency/ui/launcher.py`, default off) | Finish U04, U05, U06–U13, U14 cutover (in-doc status predates shipped shell) |
+| `docs/plans/2026-12-16-production-readiness.md` + `docs/PRODUCTION_READINESS_PLAN.md` | Baselines and isolated repairs recorded (R-02 `bf9d89d`, R-03 `8a9a48f`) | Explicitly NOT PRODUCTION READY: P0–P6 gates, peer authority is the core blocker |
+| `docs/PLAN_FORGE_IMPROVEMENTS.md` | Landed 2026-11-22 (`d71a151..f1df67b`), forge suites green per step | Reviewer-gate calibration (≥20 hand-labelled), shadow reviewer, 7-item deferred backlog |
+| `docs/PLAN_FACTORY_MANAGED_DEFAULT_AGENTS.md` | Slices 1–3 landed (`cb3ffe1d`, `093d3415`, `adfd9098`; in-doc DRAFT status is stale) | Slices 4–6 (refinement loop, Blacksmith prompt record, capability projection) |
+| `docs/plans/2026-12-17-unified-agency-forge-tui.md` | T00 only (entrypoint freeze, 55 cases) | T01–T13; unified TUI modules exist in code behind the same opt-in switch |
+| `docs/plans/2026-12-21-board-flash-handoff.md` | Checkpoint evidence: focused suites + GUI 58 passed, synthetic 300/2,000 runs | Tasks 1–4 requalification on the integrated tree; later 300-repeat regressed (285/300) |
+| `docs/plans/channel-acceptance-runbook.md` | Offline complete: 316 channel tests passed 2026-12-20 | Every live owner check NOT RUN (TG/SL/DC/WA/X series); no non-Telegram launcher in repo |
+| `docs/plans/flash-agent-finish-a2/tool-execution-matrix.md` | Edge cells PROVEN; 1,612-test run exit 0 recorded | Suite-level-only cells (Pilot/Forge/beta), dispatched-worker E2E, live-provider evidence |
+| `docs/plans/flash-agent-finish-a3/roster-reconciliation.md` | Read-only reconciliation reproduced (13,432 nodes, 5,131 dupes); LT-13 unit-green | LT-13 live recheck NOT RUN; LT-48 cleanup proposal unexecuted (owner approval) |
+| `docs/plans/mission-control-revamp-baseline/results.md`, `mission-control-revamp-r00/README.md` | Baselines executed at `16fb805` (178 passed / 10 failed / 4 skipped, triaged) | R01+ sign-off items (Calendar a11y, owner-switch, locator failures, skips seeding) |
+
+### Open (no completion evidence in-doc, or explicitly NO-GO)
+
+- Nov 27 ECC pair (`2026-11-27-ecc-wave2.md`, `2026-11-27-forge-ecc-hardening.md`):
+  future slices only; Forge later evolved under the Forge-improvements and
+  factory plans, but no doc records these two as superseded — mark them so or
+  execute them, they currently read as live instructions.
+- `2026-11-29-agent-hierarchy-and-skill-loading.md` (baseline 135 tests; 4 work items open),
+  `2026-11-29-agentic-development-environment.md` (Tasks 1–6),
+  `2026-11-29-forge-repository-map.md` (graphifyy qualification §2 never recorded),
+  `2026-11-29-single-host-daily-driver.md` (§§1–9),
+  `2026-11-29-unified-agency-capability-layer.md` (0/16 boxes; Tasks 1–4 + §5 open),
+  `2026-11-29-mission-control-ux.md` (audit only; no supersede statement).
+- `2026-12-16-flash-production.md` (Tasks 01–08; Task 08 keeps NO-GO),
+  `2026-12-16-mission-control-revamp.md` (R00–R18; unified shell meanwhile shipped via the Dec-16 unified plan),
+  `2026-12-16-one-butler-many-channels.md` (Tasks 01–15; channel keys absent at review).
+- `2026-12-17-flash-agent-finish.md` (A0–A5 open; NO-GO header),
+  `2026-12-21-agency-forge-discussion-board.md` (plan only; execution tracked in BOARD_PROGRESS),
+  `2026-12-21-forge-agency-factory-extension.md` (X01–X24), `2026-12-21-forge-level-4-flash.md`
+  (44 cards, no phase exit claimed), `docs/plans/FORGE_TO_IDEAL_FACTORY.md` (Phases 0–6, overlaps FORGE_FACTORY_PLAN).
+- `docs/plans/flash-agent-finish-a5/release-gates.md`: all 6 gates NOT STARTED
+  (2 technical subitems closed). Note: 0.3.8 was cut 2026-12-26 by explicit
+  owner decision ahead of these gates — the gates remain the bar for the next
+  release, not retroactively met.
+- `docs/FORGE_FACTORY_PLAN.md` (Phases 1–6 future), `docs/PLAN_APPRENTICE_CAPABILITY.md`
+  (DRAFT, owner decisions §7 open), `docs/TELEGRAM_BUTLER_PLAN.md` (research only,
+  G-1–G-28 open).
+
+### Superseded / unclear
+
+- `2026-11-29-mission-control-ux-repair.md` — SUPERSEDED for the unified UI by
+  `2026-12-16-unified-mission-control.md` (its own line 15).
+- `docs/PLAN_FORGE_EFFICIENCY.md` — UNCLEAR: asserts tests/gates exist, cites no
+  hashes, files, or results; verify or retire.
+
+### What this audit changes
+
+1. Nothing in `BOARD_PROGRESS.md` 06/07/08/10d/11, next-release Phases 1–4, or
+   the A5 gates moved during the 0.3.8 fix-and-release work; they remain the
+   release blockers for anything beyond 0.3.8.
+2. Stale in-doc statuses to refresh when next touched: PLAN_FACTORY_MANAGED_DEFAULT_AGENTS
+   (DRAFT → slices 1–3 landed), unified-mission-control and unified-forge-tui
+   (implemented behind opt-in switch, default off), next-release-plan
+   (Phases 0/5/6 done).
+3. Plan hygiene: adopt the BOARD_PROGRESS checkbox pattern (the only plan that
+   tracks itself verifiably) or explicitly supersede the Nov-27 ECC pair,
+   FORGE_TO_IDEAL_FACTORY and FORGE_FACTORY_PLAN overlap set.
+
 ## 2026-12-22 — Batch 4 offline integration
 
 The isolated `integration/batch4` checkout at `D:/agency-b4` combines Forge through `c4ac012` with the December 22 main and board/task2 working copies. Later in-progress edits are outside this snapshot. Main has not been merged or deployed.
