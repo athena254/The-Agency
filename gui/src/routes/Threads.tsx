@@ -58,7 +58,7 @@ export function ThreadsPage() {
         <div className="min-w-0">
           <h2 className="mc-section-title">Owner threads</h2>
           <Link className="mc-link" to={threadId?"/board?thread="+encodeURIComponent(threadId):"/board"}>Discussions</Link>
-          <p className="mc-caption mt-0.5">
+          <p className={`mc-caption mt-0.5 ${thread ? 'max-md:hidden' : ''}`}>
             Search, filter and continue the conversations Butler and your agents share.
           </p>
         </div>

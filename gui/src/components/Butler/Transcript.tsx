@@ -326,7 +326,7 @@ export function Transcript({
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col" data-testid={testId}>
+    <div className="relative flex min-h-32 flex-1 flex-col" data-testid={testId}>
       <RunStrip
         threadId={threadId}
         poll={participants.length >= 2}

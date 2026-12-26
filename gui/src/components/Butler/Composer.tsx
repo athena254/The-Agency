@@ -458,13 +458,7 @@ export function Composer({
         </div>
       ) : null}
 
-      {channelBound ? (
-        <p className="mc-caption mb-2" role="status">
-          Verified channel thread — sending relays this message to the bound channel thread.
-        </p>
-      ) : null}
-
-      <div className="mb-2 flex flex-wrap items-center gap-2">
+      <div className="mb-2 flex flex-nowrap items-center gap-2">
         <div className="flex items-center gap-1" role="group" aria-label="Composer mode">
           <button
             type="button"
@@ -490,7 +484,7 @@ export function Composer({
         </label>
         <select
           id={`to-${testId}`}
-          className="mc-select w-auto min-w-28 flex-1"
+          className="mc-select w-auto min-w-0 flex-1"
           value={recipient?.id ?? ''}
           onChange={(event) => {
             const next = options.find((option) => option.id === event.target.value)
@@ -509,7 +503,7 @@ export function Composer({
 
       {/* Recipient, privacy and destination are restated next to the input:
           a send must never be a surprise about who receives it or where. */}
-      <p className="mc-caption mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5" data-testid="composer-destination">
+      <p className="mc-caption mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 max-sm:text-[11px]" data-testid="composer-destination">
         <span>
           To <span className="font-medium text-text-1">{mode === 'calculation' ? 'Butler' : (recipient?.name ?? 'no recipient')}</span>
         </span>
@@ -542,7 +536,7 @@ export function Composer({
             <textarea
               id={`message-${testId}`}
               data-testid={testId}
-              className="mc-textarea min-h-16 w-full pr-2"
+              className="mc-textarea min-h-12 w-full pr-2"
               rows={2}
               value={text}
               placeholder={
