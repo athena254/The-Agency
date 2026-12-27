@@ -787,6 +787,42 @@ def _numstat_changes(root: Path, base_commit: str) -> list[FileChange]:
     return changes
 
 
+def _striker_milestone_logger(
+    start_time: float,
+    timeout_s: int,
+    worktree_path: str,
+    model: str,
+    task: str,
+    logger: Any,
+    interval_s: float = 30.0,
+) -> None:
+    """Emit periodic milestone events during striker execution.
+
+    Logs ``forge.striker_milestone`` at regular intervals (default 30 seconds)
+    so the parent log can distinguish ``"working"`` from ``"hung"`` during
+    long-running jobs (minutes to hours) instead of only seeing start and end
+    events. Each milestone includes the elapsed duration, keeping the parent
+    UI/operator informed of progress.
+    """
+    import time as _time
+
+    next_milestone = interval_s
+    while True:
+        elapsed = _time.time() - start_time
+        if elapsed >= next_milestone:
+            logger.info(
+                "forge.striker_milestone",
+                task=task,
+                elapsed_s=round(elapsed, 1),
+                worktree=str(worktree_path),
+                model=model,
+            )
+            next_milestone += interval_s
+        if elapsed >= timeout_s:
+            break
+        _time.sleep(0.25)
+
+
 def run_external_agent(
     repo_root: str | Path,
     command: str | list[str],
@@ -1024,41 +1060,6 @@ def run_external_agent(
             daemon=True,
         )
         _milestone_thread.start()
-
-
-def _striker_milestone_logger(
-    start_time: float,
-    timeout_s: int,
-    worktree_path: str,
-    model: str,
-    task: str,
-    logger: Any,
-    interval_s: float = 30.0,
-) -> None:
-    """Emit periodic milestone events during striker execution.
-
-    Logs ``forge.striker_milestone`` at regular intervals (default 30 seconds)
-    so the parent log can distinguish ``"working"`` from ``"hung"`` during
-    long-running jobs (minutes to hours) instead of only seeing start and end
-    events. Each milestone includes the elapsed duration, keeping the parent
-    UI/operator informed of progress.
-    """
-    import time as _time
-    next_milestone = interval_s
-    while True:
-        elapsed = _time.time() - start_time
-        if elapsed >= next_milestone:
-            logger.info(
-                "forge.striker_milestone",
-                task=task,
-                elapsed_s=round(elapsed, 1),
-                worktree=str(worktree_path),
-                model=model,
-            )
-            next_milestone += interval_s
-        if elapsed >= timeout_s:
-            break
-        _time.sleep(0.25)
 
         # Meter the full captured stream; the report keeps only a bounded copy.
         token_usage = parse_token_usage(stdout) or parse_token_usage(stderr)
