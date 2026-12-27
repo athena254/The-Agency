@@ -60,3 +60,9 @@ The hardening wave changed the queue's claim snapshot and budget accounting, so 
 - **600 agents / 600 slots / 50 users** (intermediate capacity step, 600 items): 600/600 at peak 600, **0 failures, 0 retries, 0 read timeouts, 0 provider throttles**, 83.7 s. Read p50/p95/p99 4.24/6.06/6.68 ms; write 33.66/47.32/51.56 ms; queue 30.0/50.9/55.4 s; first response 46.3/65.6/67.4 s. This doubles the proven overlap (300 -> 600); the plan's 2,000-slot target still requires a provisioned deployment.
 
 The read/write and retry improvements over the pre-hardening run are consistent with the read path moving off the write lock and the durability/retry fixes. The same limits still apply: synthetic provider, one host, 300 slots.
+
+## Planned agent replies
+
+A planned workspace executor can return a structured reply to a visible post in the only open topic for that work and thread. For example, a finding on the opening question can use `{"board_post":{"kind":"finding","parent_seq":1,"body":"Verified the result."}}`. The dispatcher supplies the worker identity. It commits the post and node result together before releasing a dependent node. Plain text stays in the task summary. A missing parent, ambiguous destination or rejected post blocks dependent work.
+
+Run the controlled exchange with `python -m pytest tests/test_board_scope.py -k planned_board_exchange` in the checkout environment. To exercise the configured TokenRouter model with disposable identities, set `RUN_BOARD_LIVE=1` for that invocation. The live case reads the root .env and makes up to two text requests with a 128-token output limit each. This checks provider connectivity and board delivery using test roles. Production qualification still requires independent identity and grant checks.

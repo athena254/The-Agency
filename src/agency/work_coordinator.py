@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -281,6 +281,7 @@ class WorkCoordinator:
         *,
         status: Literal["completed", "failed"],
         finding: str,
+        publish: Callable[[sqlite3.Connection], None] | None = None,
     ) -> bool:
         """Complete a node under its lease and wake ready downstream join nodes once."""
         dag_id = str(claimed.payload.get("dag_id", ""))
@@ -316,6 +317,9 @@ class WorkCoordinator:
                     self._cancel_in_tx(conn, part, dag_id)
                 return False
 
+            # Publish under the same lease and transaction as the dependency.
+            if status == "completed" and publish is not None:
+                publish(conn)
             conn.execute(
                 "UPDATE wc_nodes SET state=?, finding=?, updated_at=? "
                 "WHERE partition=? AND dag_id=? AND node_id=?",

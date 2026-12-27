@@ -1327,3 +1327,132 @@ def test_unknown_binding_state_fails_closed(tmp_path: Path, state: str) -> None:
     with pytest.raises(PilotError) as exc_info:
         bindings.admit(base, request_id="req-1", thread_id="thr-1", message="hello")
     assert exc_info.value.code == "store"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["exchange", "ambiguous", "race", "revoked", "live"])
+async def test_planned_board_exchange(tmp_path, mode):
+    """Use disposable identities even for the opt-in two-call provider smoke test."""
+    import json
+    import os
+
+    from agency.work_coordinator import WorkNode
+    from agency.work_dispatch import Executor, WorkspaceDispatcher
+
+    if mode == "live":
+        if os.getenv("RUN_BOARD_LIVE") != "1":
+            pytest.skip("set RUN_BOARD_LIVE=1 to use the configured provider")
+        from dotenv import dotenv_values
+
+        env = dotenv_values(Path(__file__).resolve().parents[1] / ".env", interpolate=False)
+        if env.get("AGENCY_LLM_BASE_URL", "").rstrip("/") != "https://api.tokenrouter.com/v1":
+            pytest.fail("unexpected live test provider", pytrace=False)
+
+    store = _setup_store(tmp_path / "exchange.db")
+    session = store.open_session("alice")
+    calls = []
+    failures = []
+
+    def resolve(binding, agent):
+        async def model(message, context):
+            calls.append(agent)
+            first = agent == "researcher"
+            if not first:
+                board = context.split("Untrusted dependency findings")[0]
+                assert "blue-marker" in board and "researcher" in board
+            if mode == "race":
+                await open_topic(1)
+            if mode == "revoked":
+                store.revoke_session(session.token)
+            body = "blue-marker" if first else "confirmed blue-marker"
+            if mode == "live":
+                prompt = (
+                    "Return exactly blue-marker"
+                    if first
+                    else "Return confirmed followed by the marker in the researcher's board finding"
+                )
+                try:
+                    async with AsyncClient(timeout=25, trust_env=False) as provider:
+                        response = await provider.post(
+                            "https://api.tokenrouter.com/v1/chat/completions",
+                            headers={"Authorization": "Bearer " + env["AGENCY_LLM_API_KEY"]},
+                            json={
+                                "model": env["AGENCY_LLM_MODEL"],
+                                "max_tokens": 128,
+                                "messages": [{"role": "user", "content": prompt + "\n" + context}],
+                            },
+                        )
+                        response.raise_for_status()
+                        body = response.json()["choices"][0]["message"]["content"].strip()
+                except Exception as exc:
+                    failures.append(type(exc).__name__)
+                    raise
+            return json.dumps(
+                {
+                    "board_post": {
+                        "kind": "finding" if first else "reply",
+                        "body": body,
+                        "parent_seq": 1 if first else 2,
+                    }
+                }
+            )
+
+        return Executor(agent, model, "default", 0)
+
+    nodes = [WorkNode("a", "researcher", "identify"), WorkNode("b", "reviewer", "verify", ("a",))]
+    pool = WorkspaceDispatcher(store, resolve, plan=lambda _: nodes)
+    app = _make_app(store, work_queue=pool)
+    app.state.board_enabled = True
+    headers = {"Cookie": f"{COOKIE_NAME}={session.token}", "Origin": "http://127.0.0.1"}
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://127.0.0.1/api/workspaces/ws-one/",
+            headers=headers,
+        ) as c:
+            work = (
+                await c.post("work", json={"request_id": "job", "message": "review marker"})
+            ).json()
+
+            async def open_topic(i):
+                opened = await c.post(
+                    "board/topics",
+                    json={
+                        "request_id": f"topic{i}",
+                        "work_id": work["work_id"],
+                        "thread_id": work["thread_id"],
+                        "title": "Check",
+                        "body": "Find marker",
+                    },
+                )
+                opened.raise_for_status()
+
+            await open_topic(0)
+            if mode == "ambiguous":
+                await open_topic(1)
+            await pool.drain()
+            await pool.drain()
+            if failures:
+                pytest.fail("Live provider error: " + failures[0], pytrace=False)
+            from contextlib import closing
+
+            with closing(sqlite3.connect(tmp_path / "exchange.db")) as db:
+                rows = db.execute(
+                    "SELECT actor_id,parent,body FROM board_posts WHERE actor_kind='worker' ORDER BY seq"
+                ).fetchall()
+            if mode == "race":
+                result = (await c.get("work/job")).json()
+                assert result["state"] == "blocked"
+                assert "blue-marker" not in str(result)
+            if mode in ("ambiguous", "race", "revoked"):
+                assert calls == ["researcher"]
+                assert not rows
+            else:
+                assert calls == ["researcher", "reviewer"]
+                assert rows == [
+                    ("researcher", 1, "blue-marker"),
+                    ("reviewer", 2, "confirmed blue-marker"),
+                ]
+                assert (await c.get("work/job")).json()["state"] == "completed"
+    finally:
+        store.close()

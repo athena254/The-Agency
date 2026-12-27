@@ -168,6 +168,7 @@ class WorkspaceDispatcher:
         dag = item.payload["dag_id"]
         state = "failed"
         finding = "No verified result."
+        publish = None
         try:
             if not self.coordinator.is_active(scope.partition, dag):
                 # The deadline expired (or the DAG was retired) after the claim:
@@ -192,6 +193,9 @@ class WorkspaceDispatcher:
 
             reader = BoardReader(self._db_path, verify)
             evidence = await reader.context(scope, binding.message, purpose="status")
+            if evidence == "Board status unavailable.":
+                raise ReadTimeout
+            records = json.loads(evidence.split("\n", 1)[1]) if evidence else []
             evidence += (
                 "\nUntrusted dependency findings\n"
                 + json.dumps(item.payload["dependency_findings"], ensure_ascii=False)[:8000]
@@ -201,7 +205,46 @@ class WorkspaceDispatcher:
             verify(scope)
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError
-            finding = redact_text(answer)[:2000]
+            post = structured_post(answer)
+            if post is not None:
+                # A parent sequence is local to one topic. Never guess a destination.
+                parents = {
+                    r["topic_id"]
+                    for r in records
+                    if r["topic_state"] == "open" and r["seq"] == post.parent_seq
+                }
+                if len(parents) != 1:
+                    raise PilotError("invalid_request")
+                target = parents.pop()
+                cmd = Reply(
+                    request_id=hashlib.sha256(item.task_id.encode()).hexdigest(),
+                    **post.model_dump(),
+                )
+                finding = redact_text(post.body)[:2000]
+
+                def publish_reply(conn: sqlite3.Connection) -> None:
+                    verify(scope)
+                    topics = conn.execute(
+                        "SELECT id FROM board_topics WHERE owner=? AND thread=? AND work=? "
+                        "AND answer IS NULL LIMIT 2",
+                        (scope.partition, scope.thread_id, scope.work_id),
+                    ).fetchall()
+                    if len(topics) != 1 or topics[0]["id"] != target:
+                        raise PilotError("conflict")
+                    reply_in_tx(
+                        conn,
+                        owner=scope.partition,
+                        topic_id=target,
+                        cmd=cmd,
+                        actor_kind="worker",
+                        actor_id=item.agent_id,
+                        source=item.task_id,
+                        allow_internal=True,
+                    )
+
+                publish = publish_reply
+            else:
+                finding = redact_text(answer)[:2000]
             state = "completed"
         except Exception as exc:  # noqa: BLE001 - one assignment must not strand its siblings
             if isinstance(exc, (Throttled, ReadTimeout)):
@@ -215,7 +258,24 @@ class WorkspaceDispatcher:
                         delay_seconds=2**item.attempts,
                     )
                     return
-        await self.write(self.coordinator.settle_node, claimed=item, status=state, finding=finding)
+        try:
+            await self.write(
+                self.coordinator.settle_node,
+                claimed=item,
+                status=state,
+                finding=finding,
+                publish=publish,
+            )
+        except PilotError as exc:
+            if exc.code == "store" or publish is None:
+                raise
+            # The failed publication rolled back completion. Block dependent work.
+            await self.write(
+                self.coordinator.settle_node,
+                claimed=item,
+                status="failed",
+                finding="Board post rejected.",
+            )
 
     async def execute(self, item: ClaimedAssignment) -> None:
         if "dag_id" in item.payload:
