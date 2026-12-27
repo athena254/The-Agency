@@ -547,7 +547,8 @@ class ButlerGateway:
         event = self._store.append_event(
             request_id,
             kind=kind,
-            text=turn.text,
+            text=turn.text if turn.text.strip() else "No worker output.",
+            assessment_notice=getattr(turn, "assessment_notice", None),
             published=published,
             task_id=turn.task_id,
         )

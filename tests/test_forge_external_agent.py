@@ -1394,3 +1394,18 @@ def test_required_holdout_that_runs_and_passes_is_allowed(tmp_path):
 
     assert report.holdout_gate == "PASS"
     assert report.gate == "PASS"
+
+
+def test_manifest_rejects_deleted_deliverable(tmp_path):
+    repo = _git_repo(tmp_path)
+    agent = _write_agent(tmp_path, 'from pathlib import Path\nPath("README.md").unlink()')
+    report = run_external_agent(
+        repo,
+        [sys.executable, str(agent)],
+        "change readme",
+        expected_files=["README.md"],
+        run_review_flag=False,
+        cleanup=True,
+    )
+    assert report.gate == "FAIL"
+    assert "expected_files_missing" in report.caveats

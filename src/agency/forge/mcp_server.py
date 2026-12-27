@@ -316,6 +316,10 @@ TOOL_DEFS: tuple[ToolDef, ...] = (
                 "spec": _text_field(),
                 "model": {"type": "string"},
                 "run_tests": {"type": "boolean"},
+                "expected_files": {
+                    **_paths_prop(),
+                    "description": "Required changed files relative to the repo. Changes outside their top-level paths fail the build.",
+                },
                 "agent_timeout_s": {
                     "type": "integer",
                     "minimum": 1,
@@ -758,12 +762,28 @@ class ForgeMcpServer:
                 -32602,
                 f"forge_build.agent_timeout_s must be an integer in [1, {MAX_AGENT_TIMEOUT_S}]",
             )
+        paths = args.get("expected_files", [])
+        if (
+            not isinstance(paths, list)
+            or len(paths) > MAX_PATHS
+            or any(
+                not isinstance(path, str)
+                or len(path) > 512
+                or not path.strip()
+                or ":" in path
+                or "\x00" in path
+                or any(part in ("", ".", "..") for part in path.replace("\\", "/").split("/"))
+                for path in paths
+            )
+        ):
+            raise _err(-32602, "expected_files must contain repository-relative file paths")
         result = build_from_spec(
             repo,
             spec,
             model=str(args.get("model", "")) or "opencode/muse-ember-1.1-free",
             run_tests_flag=bool(args.get("run_tests", True)),
             agent_timeout_s=agent_timeout_s,
+            expected_files=tuple(paths),
         )
         return {
             "ok": result.gate == "PASS",

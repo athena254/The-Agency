@@ -205,6 +205,7 @@ def render_work_order(order: WorkOrder, *, map_context: str = "") -> str:
         ),
         "",
         "DELIVERABLE:",
+        "- Split large writes into small edits. Verify each resulting file before finishing.",
         "- Leave the changed files in the worktree; list every path you touched.",
         "- Run the tests and report the real result.",
         "",

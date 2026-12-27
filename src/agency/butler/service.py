@@ -9,9 +9,7 @@
    the task. A turn with no worker is reported queued, never executed
    inline.
 4. Return the assigned agent's output verbatim — Butler does protocol
-   work only and never re-voices the reply through the persona (the
-   runtime-assessment notice suffix from ``_execute_result`` is status
-   metadata, not agent content, and stays attached).
+   work only. Typed turns carry the assessment notice separately.
 5. Audit-log every step and persist the turn in memory.
 """
 
@@ -35,7 +33,7 @@ import structlog
 
 from agency.agents.assessment import (
     ExecutionAssessment,
-    assessed_output,
+    assessment_notice,
     bound_assessment,
     render_output,
 )
@@ -301,6 +299,7 @@ class ButlerTurn:
     # (source/domain/chosen agent/eligible+excluded counts); ``None`` for
     # non-routed turns (commands/forge). Additive only.
     routing_reason: dict[str, Any] | None = None
+    assessment_notice: str | None = None
 
 
 class ButlerExecutionError(RuntimeError):
@@ -1066,6 +1065,9 @@ class ButlerService:
             beta_principal=beta_principal,
             commands_enabled=commands_enabled,
         )
+        # Text-only consumers (including Telegram) still need runtime warnings.
+        if turn.assessment_notice:
+            return turn.text + "\n\n" + turn.assessment_notice
         return turn.text
 
     async def handle_message_turn(
@@ -1465,6 +1467,7 @@ class ButlerService:
         receipt_state = "failed"
         error_class: str | None = None
         error_status: int | None = None
+        notice: str | None = None
         exec_kwargs: dict[str, Any] = {"task_holder": task_holder}
         if channel_scope is not None:
             # Only a channel turn gets the scope: legacy doubles and embedders
@@ -1497,6 +1500,8 @@ class ButlerService:
                 asyncio.shield(execution), timeout=_remaining_until(turn_deadline)
             )
             response, task_id, *exec_tail = exec_result
+            if len(exec_tail) > 3 and isinstance(exec_tail[3], str):
+                notice = exec_tail[3]
             task_id = task_id or task_holder.get("task_id") or None
             exec_status = exec_tail[0] if exec_tail else "completed"
             if exec_status == "completed":
@@ -1554,13 +1559,7 @@ class ButlerService:
             result = "failed"
             self._log.warning("butler.execute_failed", error_type=type(exc).__name__)
 
-        # §1A.3: Butler does protocol work only. The assigned agent's
-        # output is delivered verbatim — no persona re-voicing in the turn
-        # path (the ``_execute_result`` runtime-assessment notice suffix
-        # remains: it is status metadata appended by the execution layer,
-        # not a rewrite of the agent's words). ``framing`` stays in the
-        # audit evidence for shape compatibility and now always reads
-        # "disabled": the turn path never frames.
+        # Preserve the worker body verbatim in the turn, thread and memory.
         framing = "disabled"
 
         await self._audit_append(
@@ -1599,6 +1598,7 @@ class ButlerService:
             error_class=error_class,
             error_status=error_status,
             routing_reason=routing_reason,
+            assessment_notice=notice,
         )
 
     async def cancel_task(self, task_id: str, *, principal: str) -> bool:
@@ -2353,6 +2353,9 @@ class ButlerService:
                 else "ButlerExecutionError",
                 error_status=raw_error_status if type(raw_error_status) is int else None,
             )
+        # The legacy string API has no separate metadata channel.
+        if len(exec_tail) > 3 and isinstance(exec_tail[3], str):
+            return output + "\n\n" + exec_tail[3]
         return output
 
     async def _execute_result(
@@ -2364,11 +2367,11 @@ class ButlerService:
         *,
         task_holder: dict[str, str] | None = None,
         channel_scope: ChannelTurnScope | None = None,
-    ) -> tuple[str, str | None, str, str | None, int | None]:
+    ) -> tuple[str, str | None, str, str | None, int | None, str | None]:
         """Run a turn and return output, durable task ID and execution status.
 
         LE-13b (fix-2): the returned tuple is ``(output, task_id, status,
-        error_class, error_status)``. A non-completed execution no longer
+        error_class, error_status, notice)``. A non-completed execution no longer
         raises here merely for having a body — callers decide: the typed
         turn path preserves the partial body under a ``failed`` receipt,
         while the string ``execute()`` API re-raises as
@@ -2443,11 +2446,14 @@ class ButlerService:
             output_text = str(
                 final.output.get("summary", "") or final.output.get("partial_answer", "") or ""
             )
-            output = assessed_output(
-                output_text,
-                assessment=assessment,
-                task_id=task.task_id,
-                execution_status=final.status.value,
+            output = render_output(output_text)
+            notice: str | None = assessment_notice(
+                bound_assessment(
+                    assessment,
+                    task_id=task.task_id,
+                    execution_status=final.status.value,
+                    output=output_text,
+                )
             )
             status_value = final.status.value
             error_class: str | None = None
@@ -2487,6 +2493,7 @@ class ButlerService:
                 # than the failure status the cancelled runner left behind.
                 status_value = "cancelled"
                 output = "Cancelled."
+                notice = None
                 error_class = None
                 error_status = None
         else:
@@ -2494,6 +2501,7 @@ class ButlerService:
             # but this gateway turn never executes it (plan §1B row 2). Keep
             # the submission and report the durable queue link explicitly.
             status_value = "queued"
+            notice = None
             output = (
                 f"Worker unavailable: your request was queued as task {task.task_id} "
                 "and has not been executed. It will run when a worker is available."
@@ -2511,7 +2519,7 @@ class ButlerService:
         self._log.info(
             "butler.executed", agent_id=agent.id, task_id=task.task_id, status=status_value
         )
-        return output, task.task_id, status_value, error_class, error_status
+        return output, task.task_id, status_value, error_class, error_status, notice
 
     async def _await_channel_task(
         self, task_id: str, turn_deadline: float | None, channel_scope: ChannelTurnScope

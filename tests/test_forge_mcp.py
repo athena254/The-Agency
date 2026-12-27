@@ -585,3 +585,21 @@ def test_stdio_handshake_over_a_real_subprocess(tmp_path: Path) -> None:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def test_build_manifest_reaches_shared_build(tmp_path, monkeypatch):
+    calls = []
+    _capture_build(monkeypatch, calls)
+    args = {"repo": str(tmp_path), "spec": "build", "expected_files": ["site/index.html"]}
+    assert _structured(_call(ForgeMcpServer(), "forge_build", args))["ok"]
+    assert calls[0]["expected_files"] == ("site/index.html",)
+
+
+@pytest.mark.parametrize("bad", [["../x"], ["/x"], ["C:/x"], [""], ["."], "x", [None]])
+def test_manifest_rejects_invalid_paths_before_dispatch(tmp_path, monkeypatch, bad):
+    calls = []
+    _capture_build(monkeypatch, calls)
+    result = ForgeMcpServer()._run_tool(
+        "forge_build", {"repo": str(tmp_path), "spec": "s", "expected_files": bad}
+    )
+    assert result["ok"] is False and not calls

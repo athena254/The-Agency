@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS gateway_events (
     published     INTEGER NOT NULL,
     task_id       TEXT,
     evidence_ids  TEXT NOT NULL,
+    assessment_notice TEXT,
     created_at    TEXT NOT NULL,
     PRIMARY KEY (request_id, sequence)
 );
@@ -356,6 +357,7 @@ class ProgressEvent:
     task_id: str | None
     evidence_ids: tuple[str, ...]
     created_at: str
+    assessment_notice: str | None = None
 
 
 def status_link(request_id: str) -> str:
@@ -394,6 +396,11 @@ class GatewayStore:
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA busy_timeout = 5000")
         self._conn.executescript(_SCHEMA)
+        event_columns = {
+            row["name"] for row in self._conn.execute("PRAGMA table_info(gateway_events)")
+        }
+        if "assessment_notice" not in event_columns:
+            self._conn.execute("ALTER TABLE gateway_events ADD COLUMN assessment_notice TEXT")
         # Forward-only migration: a store created before project_id existed
         # stays readable instead of failing on SELECT *.
         columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(gateway_requests)")}
@@ -1152,6 +1159,7 @@ class GatewayStore:
         published: bool = False,
         task_id: str | None = None,
         evidence_ids: tuple[str, ...] = (),
+        assessment_notice: str | None = None,
     ) -> ProgressEvent:
         """Append one event. ``published`` is an explicit approval decision."""
         request = _require_id(request_id, "request_id")
@@ -1165,6 +1173,9 @@ class GatewayStore:
         if len(evidence) > _MAX_EVIDENCE_IDS:
             raise ValueError("too many evidence IDs")
         body = _require_text(text, "text", _MAX_EVENT_TEXT)
+        if assessment_notice is not None:
+            assessment_notice = _require_text(assessment_notice, "assessment_notice", 512)
+            body = text[:_MAX_EVENT_TEXT]
         conn = self._connection()
         with conn:
             if (
@@ -1182,6 +1193,7 @@ class GatewayStore:
                 published=published,
                 task_id=task_id,
                 evidence_ids=evidence,
+                assessment_notice=assessment_notice,
             )
 
     def _insert_event(
@@ -1194,6 +1206,7 @@ class GatewayStore:
         published: bool,
         task_id: str | None,
         evidence_ids: tuple[str, ...],
+        assessment_notice: str | None = None,
     ) -> ProgressEvent:
         """Insert one sequenced event on the caller's transaction."""
         now = _now()
@@ -1202,11 +1215,11 @@ class GatewayStore:
             (request,),
         ).fetchone()
         sequence = int(row[0])
-        body = text.strip()[:_MAX_EVENT_TEXT]
+        body = (text if assessment_notice else text.strip())[:_MAX_EVENT_TEXT]
         conn.execute(
             "INSERT INTO gateway_events"
-            " (request_id, sequence, kind, text, published, task_id, evidence_ids, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " (request_id, sequence, kind, text, published, task_id, evidence_ids, created_at, assessment_notice)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 request,
                 sequence,
@@ -1216,9 +1229,12 @@ class GatewayStore:
                 task_id,
                 json.dumps(evidence_ids),
                 now,
+                assessment_notice,
             ),
         )
-        return ProgressEvent(request, sequence, kind, body, published, task_id, evidence_ids, now)
+        return ProgressEvent(
+            request, sequence, kind, body, published, task_id, evidence_ids, now, assessment_notice
+        )
 
     def events_since(
         self, request_id: str, after_sequence: int = 0, *, shared: bool = False
@@ -1251,6 +1267,7 @@ class GatewayStore:
                     published=bool(row["published"]),
                     task_id=row["task_id"],
                     evidence_ids=tuple(json.loads(row["evidence_ids"])),
+                    assessment_notice=row["assessment_notice"],
                     created_at=row["created_at"],
                 )
             )

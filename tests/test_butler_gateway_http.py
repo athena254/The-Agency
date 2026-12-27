@@ -616,3 +616,22 @@ def test_private_board_http_context(wired_env: tuple) -> None:
     assert (
         db.execute("SELECT count(*) FROM board_posts WHERE actor_kind='worker'").fetchone()[0] == 2
     )
+
+
+def test_clean_response_and_notice_survive_replay(wired_env, monkeypatch):
+    from agency.butler.service import ButlerTurn
+
+    client, _, service, _ = wired_env
+    body = '  {"price":42}  '
+    notice = "Runtime assessment: unavailable. No independent verification or authorization."
+
+    async def respond(*args, **kwargs):
+        return ButlerTurn(
+            text=body, status="completed", task_id="task-clean", assessment_notice=notice
+        )
+
+    monkeypatch.setattr(service, "handle_message_turn", respond)
+    for _ in range(2):
+        result = _post(client, "Return JSON", "req-clean").json()
+        assert result["response"] == body
+        assert result["assessment_notice"] == notice

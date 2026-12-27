@@ -63,13 +63,23 @@ async def test_worker_unavailable_returns_explicit_queued_turn(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "worker_output",
+    [
+        '  {"answer":42}  ',
+        "print(42)\n",
+        "Delivery today at 4pm.",
+        "42",
+        "Actual text\n\nRuntime assessment: part of the body",
+    ],
+)
 async def test_successful_turn_delivers_worker_output_verbatim(
     monkeypatch: pytest.MonkeyPatch,
+    worker_output: str,
 ) -> None:
     """The dispatcher path returns exactly the stored worker output."""
     service = _service()
     await service.start()
-    worker_output = "  Worker answer: 42.\nSecond line kept as-is.  "
 
     async def fake_submit(**_kwargs: Any) -> SimpleNamespace:
         return SimpleNamespace(task_id="task-verbatim")
@@ -100,9 +110,8 @@ async def test_successful_turn_delivers_worker_output_verbatim(
     assert turn.status == "completed"
     assert turn.receipt_state == "completed"
     assert turn.task_id == "task-verbatim"
-    # The agent body is byte-identical; only the runtime-assessment notice
-    # (status metadata, not agent content) may follow it.
-    assert turn.text.split("\n\nRuntime assessment:", 1)[0] == worker_output
+    assert turn.text == worker_output
+    assert turn.assessment_notice and "unavailable" in turn.assessment_notice
 
 
 @pytest.mark.asyncio

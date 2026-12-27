@@ -191,3 +191,9 @@ def test_secrets_and_private_answers_never_render():
     assert "sk-zzzzzzzzzzzzzzzzzzzz" not in text
     assert "test_add_hidden" not in text
     assert "the hidden test expects 42" not in text
+
+
+def test_render_includes_edit_guidance():
+    text = render_work_order(_order())
+    assert "Split large writes into small edits" in text
+    assert "Verify each resulting file" in text

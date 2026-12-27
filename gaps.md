@@ -16,12 +16,25 @@ resolved records; their full pre-2026-12-27 text remains in git history
 |---|---|
 | Lattice/workboard readiness (latest) | [2026-12-27 Lattice entry](#2026-12-27--lattice-workboard-and-non-coding-readiness) below |
 | Forge job pressure points (concurrency, observability, acceptance gates) | [2026-12-27 Forge pressure points](#2026-12-27--forge-pressure-points-observed-live-website-job-forge-code) below |
-| P0 cross-owner memory isolation; provider credential rotation | [2026-12-21 Butler pressure tests](#2026-12-21---live-butler-gateway-pressure-tests---open) and [2026-12-22 blockers](#2026-12-22--blockers-ranked-by-estimated-effort-easiest-first) |
+| Provider credential rotation and deployment verification | [2026-12-21 Butler pressure tests](#2026-12-21---live-butler-gateway-pressure-tests---open) and [2026-12-22 blockers](#2026-12-22--blockers-ranked-by-estimated-effort-easiest-first) |
 | #18 external HTTP intake (partial: real PKI, external-result reconciliation) | [Gap 18](#18-external-http-intake--route-swap-live-on-the-authed-intake-routes--partially-closed-8604f8a-11854fa-37095b9-f981282-fada9cb-2566588) |
 | #21e `POST /v1/agents` enablement (owner decision + peer certs) | [Gap 21](#21-task-lifecycle-audit-items-2026-11-20-audit-disposition-2026-11-21) |
 | Board live qualification 06/07/08/10d/11; 0/300 verified identities | [Plan audit](#2026-12-26--plan-completion-audit-every-plan-in-the-repo) and [Discussion board qualification](#2026-12-21-discussion-board-qualification) |
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
+
+## 2026-12-27 — Forge dispatch and Butler response follow-up
+
+- Forge worker execution and progress logging were repaired in `4328e33e`.
+  Milestones track the running process. Per-tool timing remains open.
+- Forge MCP builds accept optional `expected_files`. Required files must
+  change and still exist. Out-of-scope top-level changes or missing files
+  stop review. This does not enforce an exact file allowlist within a directory.
+- Work orders now ask workers to split large writes and verify the files.
+  Forge review stops retrying HTTP 400, 401 and 403 from the same provider.
+- Butler HTTP responses carry the runtime notice in `assessment_notice`.
+  Text-only service calls still include warnings. Gateway event replay
+  remains bounded to 2,000 characters. Full format validation is still open.
 
 ## 2026-12-27 — Cross-owner memory isolation P0: verified + residual seams closed
 

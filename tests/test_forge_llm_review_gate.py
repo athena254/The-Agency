@@ -373,3 +373,24 @@ def test_no_shadow_llm_means_absent_shadow_fields(tmp_path: Path, monkeypatch) -
     report = run_review(repo, ["base.py"], use_llm=True)
     assert report.shadow_gate == ""
     assert report.shadow_score is None
+
+
+@pytest.mark.parametrize(("status", "attempts"), [(400, 1), (401, 1), (403, 1), (503, 3)])
+def test_review_retries_only_transient_errors(tmp_path, monkeypatch, status, attempts):
+    import httpx
+
+    _configure_provider(monkeypatch)
+    monkeypatch.setattr("agency.forge.reviewer.REVIEW_RETRY_DELAY_S", 0)
+    calls = []
+
+    class Rejected:
+        async def generate(self, prompt, context=None):
+            calls.append(status)
+            request = httpx.Request("POST", "https://example.invalid")
+            httpx.Response(status, request=request).raise_for_status()
+
+    _patch_generate(monkeypatch, Rejected())
+    (tmp_path / "ok.py").write_text("x = 1\\n", encoding="utf-8")
+    report = run_pipeline(tmp_path, ["ok.py"])
+    assert report.gate == "FAIL"
+    assert calls == [status] * attempts

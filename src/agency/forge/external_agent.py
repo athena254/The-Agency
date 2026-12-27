@@ -1062,7 +1062,11 @@ def run_external_agent(
             )
         )
         changed_set = set(changed)
-        missing_expected = tuple(p for p in expected_normalized if p not in changed_set)
+        missing_expected = tuple(
+            p
+            for p in expected_normalized
+            if p not in changed_set or not (worktree_path / p).is_file()
+        )
         if expected_normalized:
             allowed_roots = {p.split("/")[0] for p in expected_normalized}
             outside_expected = tuple(p for p in changed if p.split("/")[0] not in allowed_roots)

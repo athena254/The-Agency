@@ -35,6 +35,7 @@ class FakeAgentReport:
     worktree_path: str = ""
     isolation_violations: tuple[str, ...] = ()
     main_repo_changes: tuple[str, ...] = ()
+    caveats: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -524,3 +525,34 @@ def test_a11_overlapping_runs_serialize_without_cross_contamination(tmp_path: Pa
     assert len(worktrees) == 2
     assert results[0].gate == "PASS" and results[1].gate == "PASS"
     assert results[0].candidate_id != results[1].candidate_id
+
+
+def test_manifest_reaches_worker(tmp_path):
+    calls = []
+    build_from_spec(
+        _git_repo(tmp_path),
+        VALID_SPEC,
+        expected_files=("site/index.html",),
+        agent_runner=_fake_agent(calls, FakeAgentReport(worktree_path=str(tmp_path))),
+        pipeline_runner=_fake_pipeline([], FakePipelineReport()),
+        worktree_remover=lambda *_: None,
+    )
+    assert calls[0]["expected_files"] == ("site/index.html",)
+
+
+@pytest.mark.parametrize("reason", ["expected_files_missing", "files_outside_expected_scope"])
+def test_manifest_failure_skips_review_and_cleans_worktree(tmp_path, reason):
+    calls = []
+    removed = []
+    report = FakeAgentReport(gate="FAIL", worktree_path=str(tmp_path / "wt"), caveats=(reason,))
+    result = build_from_spec(
+        _git_repo(tmp_path),
+        VALID_SPEC,
+        expected_files=("site/index.html",),
+        agent_runner=_fake_agent([], report),
+        pipeline_runner=_fake_pipeline(calls, FakePipelineReport()),
+        worktree_remover=lambda repo, tree: removed.append(tree),
+    )
+    assert result.gate == "FAIL" and result.manifest_errors == (reason,)
+    assert not calls and not result.candidate_id
+    assert removed == [report.worktree_path]

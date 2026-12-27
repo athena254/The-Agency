@@ -89,6 +89,7 @@ class BuildResult(BaseModel):
     isolation_violations: tuple[str, ...] = ()
     worktree_path: str = ""
     # Durable candidate artifact identity; empty when nothing was preserved.
+    manifest_errors: tuple[str, ...] = ()
     candidate_id: str = ""
     candidate_base: str = ""
     candidate_sha256: str = ""
@@ -166,6 +167,7 @@ def build_from_spec(
     model: str = DEFAULT_BUILD_MODEL,
     run_tests_flag: bool = True,
     agent_timeout_s: int = DEFAULT_TIMEOUT_S,
+    expected_files: tuple[str, ...] = (),
     candidate_exporter: Any = _export_worktree_candidate,
     candidate_dir: str | Path | None = None,
 ) -> BuildResult:
@@ -218,6 +220,7 @@ def build_from_spec(
         cleanup=False,
         protected_paths=FORGE_BUILD_PROTECTED_PATHS,
         timeout_s=agent_timeout_s,
+        expected_files=expected_files,
     )
     changed = tuple(agent_report.changed_paths)
     worktree_root = agent_report.worktree_path
@@ -226,6 +229,25 @@ def build_from_spec(
 
     candidate_id = candidate_base = candidate_sha256 = candidate_path = ""
     try:
+        manifest_errors = tuple(
+            rule
+            for rule in getattr(agent_report, "caveats", ())
+            if rule in ("expected_files_missing", "files_outside_expected_scope")
+        )
+        if manifest_errors:
+            return BuildResult(
+                gate="FAIL",
+                agent_gate=_gate_of(agent_report),
+                pipeline_gate="SKIPPED",
+                inspection_gate=_gate_of(getattr(agent_report, "inspection", None)),
+                security_gate=_gate_of(getattr(agent_report, "security", None)),
+                tests_gate=None,
+                changed_paths=changed,
+                protected_paths=protected_hits,
+                isolation_violations=isolation,
+                worktree_path=worktree_root,
+                manifest_errors=manifest_errors,
+            )
         pipeline_report: _PipelineReport = pipeline_runner(
             worktree_root,
             list(changed),

@@ -694,7 +694,10 @@ def _llm_review_one_round(
         raise
     except Exception as exc:  # noqa: BLE001
         logger.warning("forge.review_llm_call_failed", error_class=type(exc).__name__)
-        raise _LLMReviewError(f"provider error: {type(exc).__name__}", retryable=True) from None
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        raise _LLMReviewError(
+            f"provider error: {type(exc).__name__}", retryable=status not in (400, 401, 403)
+        ) from None
 
     text = response.strip() if isinstance(response, str) else ""
     lowered = text.lower()

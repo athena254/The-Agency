@@ -220,6 +220,7 @@ class MessageResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     response: str
+    assessment_notice: str | None = None
     # Agent fields are null on deterministic command turns (no agent ran).
     agent_id: str | None = None
     agent_name: str | None = None
@@ -505,8 +506,11 @@ async def _admit_gateway_turn(
         project_id = service.thread_store.get_thread(sender, response_thread_id).workspace_id
     except KeyError:
         project_id = None
+    event = receipt.events[-1] if receipt.events else None
+    notice = event.assessment_notice if event else None
     return MessageResponse(
-        response=receipt.reply_text,
+        response=event.text if receipt.replayed and event and notice else receipt.reply_text,
+        assessment_notice=notice,
         agent_id=agent.id if agent is not None else receipt.agent_id,
         agent_name=agent.name if agent is not None else None,
         domain=agent.domain if agent is not None else None,
@@ -1040,6 +1044,7 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             )
         return MessageResponse(
             response=turn.text,
+            assessment_notice=getattr(turn, "assessment_notice", None),
             agent_id=turn.agent.id if turn.agent is not None else None,
             agent_name=turn.agent.name if turn.agent is not None else None,
             domain=turn.agent.domain if turn.agent is not None else None,
