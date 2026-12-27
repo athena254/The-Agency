@@ -631,3 +631,34 @@ async def test_followup_reads_new_finding(env):
     assert len(butler.evidence) == 2
     assert newer not in _evidence_seqs(butler.evidence[0])
     assert {older, newer} <= set(_evidence_seqs(butler.evidence[1]))
+
+
+@pytest.mark.asyncio
+async def test_opt_in_private_board_delivery(env):
+    gateway, store, _, thread, _ = env
+    gateway.enable_board(explicit_only=True)
+    gateway._butler = agent = EvidenceButler()
+    binding = gateway.resolve("local", "owner-1", "local")
+    args = _admit_kwargs(thread.id)
+    await gateway.admit_turn(binding=binding, record_on_board=True, **args)
+    replay = await gateway.admit_turn(binding=binding, record_on_board=True, **args)
+    assert replay.replayed
+    rows = store.connection.execute(
+        "SELECT actor_kind,actor_id,body FROM board_posts ORDER BY seq"
+    ).fetchall()
+    assert len(rows) == 2
+    assert tuple(rows[1]) == ("worker", "worker-1", "echo:scan the firewall")
+    await gateway.admit_turn(binding=binding, **_admit_kwargs(thread.id, "plain"))
+    assert agent.evidence[-1] is None
+    await gateway.admit_turn(
+        binding=binding, parent_request_id="req-1", **_admit_kwargs(thread.id, "follow")
+    )
+    assert "echo:scan the firewall" in agent.evidence[-1]
+    store.allow_destination("owner-1", thread.id, "local", "second")
+    other = _admit_kwargs(thread.id, "cross")
+    other["destination_id"] = "second"
+    with pytest.raises(AuthorizationError):
+        await gateway.admit_turn(binding=binding, parent_request_id="req-1", **other)
+    with pytest.raises(AuthorizationError):
+        await gateway.admit_turn(binding=binding, audience="shared", record_on_board=True, **other)
+    assert len(agent.calls) == 3

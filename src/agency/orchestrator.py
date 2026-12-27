@@ -784,6 +784,31 @@ class AgencyOrchestrator:
             await self._audit_log.initialize()
             self._lattice_lease = await acquire_lattice()
             self._lattice = self._lattice_lease.lattice
+            from agency.lattice.backends.sqlite import SQLiteLattice
+
+            backend = getattr(self._lattice, "backend", None)
+            if isinstance(backend, SQLiteLattice):
+
+                async def project(task: Task) -> None:
+                    status = task.status.value
+                    if task.status == TaskStatus.FAILED and (task.error or "").startswith(
+                        "cancelled"
+                    ):
+                        status = (
+                            "cancelled_uncertain"
+                            if (task.error or "").startswith("cancelled_uncertain")
+                            else "cancelled"
+                        )
+                    await backend.project_task(
+                        task.task_id,
+                        task.created_by,
+                        status,
+                        task.lease_gen,
+                        task.parent_id,
+                        task.updated_at.isoformat(timespec="microseconds"),
+                    )
+
+                self._task_manager.on_committed = project
             self._build_tool_layer()
             self._started = True
             self._log.info("orchestrator_started", max_concurrent_tasks=self._max_concurrent_tasks)
@@ -1379,6 +1404,11 @@ class AgencyOrchestrator:
             closers: list[Callable[[], Coroutine[Any, Any, None]]] = []
             if dispatcher is not None:
                 closers.append(dispatcher.stop)
+
+            async def detach_projection() -> None:
+                self._task_manager.on_committed = None
+
+            closers.append(detach_projection)
             if self._owns_forge:
 
                 async def close_forge() -> None:
@@ -1672,8 +1702,12 @@ class AgencyOrchestrator:
             input=task_input,
         )
 
-        # Create task in Lattice if available
-        if self._lattice is not None and agent_id is not None:
+        # Other backends retain the original submission-only mirror.
+        if (
+            self._lattice is not None
+            and agent_id is not None
+            and self._task_manager.on_committed is None
+        ):
             try:
                 await self._lattice.create_task(
                     agent_id=agent_id,

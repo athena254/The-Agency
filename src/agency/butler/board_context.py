@@ -185,3 +185,61 @@ class ChannelBoardTurn:
 
     async def context(self, message: str, remaining: float) -> str:
         return await self.reader.context(self.scope, message, purpose="status", remaining=remaining)
+
+
+def record_worker_result(
+    turn: ChannelBoardTurn, request_id: str, message: str, agent_id: str, task_id: str, answer: str
+) -> None:
+    """Append a settled private result to its work topic, with verified attribution."""
+    from hashlib import sha256
+
+    from agency.prototype.board import OpenTopic, Reply, open_topic_in_tx, reply_in_tx
+    from agency.prototype.board_store import run_sqlite_transaction
+
+    scope = turn.scope
+    turn.reader.authorize(scope)
+    root = "channel-work:" + scope.work_id
+    source = "channel-result:" + sha256(request_id.encode()).hexdigest()
+
+    def write(conn: sqlite3.Connection) -> None:
+        row = conn.execute(
+            "SELECT p.topic FROM board_posts p JOIN board_topics t "
+            "ON t.owner=p.owner AND t.id=p.topic WHERE p.owner=? AND t.work=? "
+            "AND t.thread=? AND p.source=?",
+            (scope.partition, scope.work_id, scope.thread_id, root),
+        ).fetchone()
+        topic = (
+            row["topic"]
+            if row
+            else open_topic_in_tx(
+                conn,
+                owner=scope.partition,
+                actor_kind="human",
+                actor_id=scope.human_id,
+                source=root,
+                cmd=OpenTopic(
+                    request_id=root,
+                    work_id=scope.work_id,
+                    thread_id=scope.thread_id,
+                    title="Private work discussion",
+                    body=message[:2000],
+                ),
+            )["topic_id"]
+        )
+        reply_in_tx(
+            conn,
+            owner=scope.partition,
+            topic_id=topic,
+            actor_kind="worker",
+            actor_id=agent_id,
+            source=source,
+            allow_internal=True,
+            cmd=Reply(request_id=source, parent_seq=1, kind="reply", body=answer[:2000]),
+        )
+        conn.execute(
+            "UPDATE work_bindings SET task_id=?,state='completed',updated_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now') "
+            "WHERE partition=? AND request_id=? AND operation='admit' AND work_id=?",
+            (task_id, scope.partition, request_id, scope.work_id),
+        )
+
+    run_sqlite_transaction(turn.reader.db_path, write)

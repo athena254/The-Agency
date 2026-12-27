@@ -565,7 +565,7 @@ def recheck_gateway_scope(
     )
     if request_id is not None:
         record = gateway.scoped_request(current, request_id)
-        if record.thread_id != thread_id:
+        if record.thread_id != thread_id or record.destination != destination_id:
             raise PilotError("not_found")
     return WorkScope(
         realm="channel",

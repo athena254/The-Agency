@@ -428,6 +428,87 @@ class SQLiteLattice:
 
     # -- 4.1 node operations ------------------------------------------ #
 
+    async def project_task(
+        self,
+        task_id: str,
+        creator: str,
+        status: str,
+        generation: int,
+        parent_id: str | None,
+        changed_at: str,
+    ) -> None:
+        """Project committed queue metadata, never private prompts or answers.
+
+        The submitter and worker can run in different processes. Serialize the
+        read, graph changes and audit events in one SQLite write transaction.
+        """
+        node = "runtime-task:" + task_id
+        now = _now_iso()
+        props = {
+            "task_type": "delegated" if parent_id else "user_request",
+            "payload": {"task_id": task_id},
+            "created_by": creator,
+            "status": status,
+            "lease_gen": generation,
+            "runtime_updated_at": changed_at,
+        }
+        async with self._lock:
+            db = self._require_db()
+            try:
+                await db.execute("BEGIN IMMEDIATE")
+                row = await (
+                    await db.execute("SELECT properties FROM nodes WHERE id=?", (node,))
+                ).fetchone()
+                if row is None:
+                    await db.execute(
+                        "INSERT INTO nodes(id,node_type,properties,created_at,updated_at) VALUES(?,?,?,?,?)",
+                        (node, "task", json.dumps(props), now, now),
+                    )
+                    await self._append_event(
+                        "node_created", creator, node, {"node_type": "task", "properties": props}
+                    )
+                else:
+                    old = json.loads(row["properties"])
+                    # A delayed submit or claim cannot undo a terminal result.
+                    if (
+                        old["status"] in ("pending", "running", "blocked")
+                        and (generation, changed_at)
+                        >= (old["lease_gen"], old["runtime_updated_at"])
+                        and props != old
+                    ):
+                        await db.execute(
+                            "UPDATE nodes SET properties=?, updated_at=? WHERE id=?",
+                            (json.dumps(props), now, node),
+                        )
+                        await self._append_event(
+                            "node_updated", creator, node, {"properties": props}, old
+                        )
+                if parent_id:
+                    parent = "runtime-task:" + parent_id
+                    edge = "runtime-parent:" + task_id
+                    result = await db.execute(
+                        "INSERT INTO edges(id,source_id,target_id,edge_type,properties,created_at) "
+                        "SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM nodes WHERE id=?) "
+                        "ON CONFLICT(id) DO NOTHING",
+                        (edge, parent, node, "depends_on", "{}", now, parent),
+                    )
+                    if result.rowcount:
+                        await self._append_event(
+                            "edge_added",
+                            creator,
+                            edge,
+                            {
+                                "source_id": parent,
+                                "target_id": node,
+                                "edge_type": "depends_on",
+                                "properties": {},
+                            },
+                        )
+                await db.commit()
+            except BaseException:
+                await db.rollback()
+                raise
+
     async def create_node(
         self,
         node_type: NodeType,

@@ -123,6 +123,8 @@ def _wire_forge_gateway(
 
         store = GatewayStore(str(gateway_db))
         gateway = ButlerGateway(store, service, service.thread_store)
+        if os.getenv("AGENCY_BOARD_ENABLED") == "1":
+            gateway.enable_board(explicit_only=True)
         forge = ForgeGateway(forge_db, forge_repo)
     except Exception as exc:
         if forge is not None:
@@ -406,7 +408,15 @@ async def _admit_gateway_turn(
     context_workspace = (
         raw_workspace if isinstance(raw_workspace, str) and raw_workspace.strip() else None
     )
+    parent = context.get("parent_request_id")
+    record_on_board = context.get("record_on_board", False)
+    if not isinstance(record_on_board, bool) or (
+        parent is not None and (not isinstance(parent, str) or not _CALLER_ID_RE.fullmatch(parent))
+    ):
+        raise HTTPException(status_code=400, detail="Invalid board request.")
     raw_thread = context.get("thread_id")
+    if parent and (not isinstance(raw_thread, str) or not raw_thread.strip()):
+        raise HTTPException(status_code=400, detail="A board continuation requires a thread.")
     thread_id = raw_thread if isinstance(raw_thread, str) and raw_thread.strip() else None
     if thread_id is not None:
         # Owner-scoped check before any binding/admission work: unknown and
@@ -443,6 +453,8 @@ async def _admit_gateway_turn(
         conversation_id=sender,
         fingerprint=fingerprint,
         commands_enabled=True,
+        parent_request_id=parent,
+        record_on_board=record_on_board,
     )
     log.info(
         "butler.api.message",
@@ -966,6 +978,8 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
                     ),
                     detail="Gateway admission denied.",
                 ) from None
+        if payload.context.get("record_on_board") or payload.context.get("parent_request_id"):
+            raise HTTPException(status_code=503, detail="Board gateway unavailable.")
         # One real turn produces the reply and the identity of the agent that
         # actually ran. No second route() call for response metadata: a
         # classifier may be nondeterministic, and the reported agent must be

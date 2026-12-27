@@ -576,3 +576,43 @@ def test_unverified_callers_get_no_forge_draft_control(
     assert rejected.status_code == 200, rejected.text
     assert rejected.json()["state"] == "rejected"
     assert rejected.json()["job_id"] is None
+
+
+@pytest.fixture
+def enabled_board(monkeypatch):
+    monkeypatch.setenv("AGENCY_BOARD_ENABLED", "1")
+
+
+@pytest.mark.usefixtures("enabled_board")
+def test_private_board_http_context(wired_env: tuple) -> None:
+    client, app, service, _threads = wired_env
+    client.portal.call(service.orchestrator.start_dispatcher)
+
+    def send(**context):
+        return client.post(
+            "/v1/message",
+            json={"message": "What is 6 + 4?", "context": context},
+            headers={"Authorization": f"Bearer {OWNER_TOKEN}"},
+        )
+
+    first = send(request_id="private-root", record_on_board=True)
+    assert first.status_code == 200
+    assert first.json()["state"] == "completed"
+    tid = first.json()["thread_id"]
+    db = app.state.butler_gateway_store.connection
+    assert (
+        db.execute("SELECT count(*) FROM board_posts WHERE actor_kind='worker'").fetchone()[0] == 1
+    )
+    assert send(parent_request_id="private-root").status_code == 400
+    assert send(request_id="unlinked", thread_id=tid).status_code == 200
+    assert (
+        send(request_id="invalid", thread_id=tid, parent_request_id="unlinked").status_code == 403
+    )
+    result = send(
+        request_id="linked", thread_id=tid, parent_request_id="private-root", record_on_board=True
+    )
+    assert result.status_code == 200
+    assert db.execute("SELECT count(*) FROM board_topics").fetchone()[0] == 1
+    assert (
+        db.execute("SELECT count(*) FROM board_posts WHERE actor_kind='worker'").fetchone()[0] == 2
+    )

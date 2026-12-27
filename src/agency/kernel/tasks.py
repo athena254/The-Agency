@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from datetime import datetime
@@ -164,6 +165,7 @@ class TaskManager:
 
     def __init__(self, store: TaskStore | None = None) -> None:
         self._store = store
+        self.on_committed: Callable[[Task], Awaitable[None]] | None = None
         self._tasks: dict[str, Task] = {}
         self._pending: list[_PendingEntry] = []
         self._sequence = 0
@@ -181,6 +183,16 @@ class TaskManager:
     # ------------------------------------------------------------------ #
     # Lifecycle
     # ------------------------------------------------------------------ #
+
+    async def _publish(self, task: Task) -> None:
+        """Notify outside the queue lock. A projection failure cannot undo a commit."""
+        if self.on_committed is not None:
+            try:
+                await self.on_committed(task)
+            except Exception as exc:  # noqa: BLE001 - the queue remains authoritative
+                self._log.warning(
+                    "task.projection_failed", task_id=task.task_id, error_type=type(exc).__name__
+                )
 
     async def create_task(
         self,
@@ -230,6 +242,7 @@ class TaskManager:
         self._log.info(
             "task.created", task_id=task.task_id, created_by=created_by, priority=priority
         )
+        await self._publish(task)
         return task
 
     async def get_task(self, task_id: str) -> Task | None:
@@ -456,7 +469,10 @@ class TaskManager:
             self._log.info("task.status", task_id=task_id, status=status.value)
             if status in _TERMINAL_STATUSES:
                 await self._notify_parent_of_result(task_id, status)
-        return await self.get_task(task_id) or current
+        committed = await self.get_task(task_id) or current
+        if applied:
+            await self._publish(committed)
+        return committed
 
     async def heartbeat_many(self, task_ids: list[str]) -> int:
         """Renew store leases for tasks this process still holds RUNNING.
@@ -555,6 +571,7 @@ class TaskManager:
                 async with self._lock:
                     self._tasks[task.task_id] = task
                 self._log.info("task.taken", task_id=task.task_id, priority=task.priority)
+                await self._publish(task)
             return task
         async with self._lock:
             if not self._pending:
@@ -563,6 +580,7 @@ class TaskManager:
             self._tasks[entry.task.task_id].status = TaskStatus.RUNNING
             self._tasks[entry.task.task_id].updated_at = utcnow()
         self._log.info("task.taken", task_id=entry.task.task_id, priority=entry.priority)
+        await self._publish(entry.task)
         return entry.task
 
     async def claim_task(self, task_id: str) -> Task | None:
@@ -581,6 +599,7 @@ class TaskManager:
                 async with self._lock:
                     self._tasks[task.task_id] = task
                 self._log.info("task.claimed", task_id=task.task_id)
+                await self._publish(task)
             return task
         async with self._lock:
             task = self._tasks.get(task_id)
@@ -592,6 +611,7 @@ class TaskManager:
             task.lease_gen += 1
             task.updated_at = utcnow()
         self._log.info("task.claimed", task_id=task.task_id)
+        await self._publish(task)
         return task
 
     # ------------------------------------------------------------------ #

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import time
 import uuid
@@ -180,10 +181,11 @@ class ButlerGateway:
         # draft surface; without it a receipt simply stays at its last fact.
         self._forge_jobs: Any = None
 
-    def enable_board(self) -> None:
+    def enable_board(self, *, explicit_only: bool = False) -> None:
         from agency.board_scope import WorkBindingStore
         from agency.prototype.board import ensure_board_schema
 
+        self._explicit_board = explicit_only
         self._board = WorkBindingStore(self._store.db_path)
         self._board.initialize()
         ensure_board_schema(self._store.db_path)
@@ -364,6 +366,7 @@ class ButlerGateway:
         audience: str = "private",
         commands_enabled: bool = False,
         parent_request_id: str | None = None,
+        record_on_board: bool = False,
     ) -> TurnReceipt:
         """Admit and run one turn; a replay never creates a second job.
 
@@ -373,14 +376,25 @@ class ButlerGateway:
         """
         if not isinstance(thread_id, str) or not thread_id.strip():
             raise AuthorizationError("thread_not_allowed")
-        if parent_request_id:
+        if parent_request_id or record_on_board:
             if audience != "private" or not hasattr(self, "_board"):
                 raise AuthorizationError("not_found")
-            import hashlib
+            if parent_request_id:
+                from agency.board_scope import recheck_gateway_scope
 
-            fingerprint = hashlib.sha256(
-                repr((fingerprint, parent_request_id)).encode()
-            ).hexdigest()
+                parent = self.scoped_request(binding, parent_request_id)
+                if parent.thread_id != thread_id or parent.destination != destination_id:
+                    raise AuthorizationError("not_found")
+                scope = recheck_gateway_scope(
+                    self, binding, thread_id=thread_id, destination_id=destination_id, write=True
+                )
+                if self._board.get(scope.partition, parent_request_id) is None:
+                    raise AuthorizationError("not_found")
+                fingerprint = hashlib.sha256(
+                    repr((fingerprint, parent_request_id)).encode()
+                ).hexdigest()
+            if record_on_board:
+                fingerprint = hashlib.sha256(("board:" + fingerprint).encode()).hexdigest()
         started = time.monotonic()
         record, replayed = self._authorize_and_admit(
             binding,
@@ -446,7 +460,11 @@ class ButlerGateway:
         # Exactly one route and one execute. Authorization already happened.
         try:
             options: dict[str, Any] = {}
-            if audience == "private" and hasattr(self, "_board"):
+            if (
+                audience == "private"
+                and hasattr(self, "_board")
+                and (not self._explicit_board or parent_request_id or record_on_board)
+            ):
                 options["board_turn"] = self._board_turn(
                     binding, thread_id, destination_id, request_id, message, parent_request_id
                 )
@@ -533,6 +551,37 @@ class ButlerGateway:
             published=published,
             task_id=turn.task_id,
         )
+        if (
+            record_on_board
+            and state == "completed"
+            and turn.task_id
+            and turn.agent
+            and turn.status == "completed"
+        ):
+            from agency.butler.board_context import record_worker_result
+
+            try:
+                record_worker_result(
+                    options["board_turn"],
+                    request_id,
+                    message,
+                    turn.agent.id,
+                    turn.task_id,
+                    turn.text,
+                )
+            except Exception as exc:  # noqa: BLE001 - never repeat a settled turn on a board outage
+                logging.getLogger(__name__).warning(
+                    "Board projection failed for %s (%s)", request_id, type(exc).__name__
+                )
+        elif options:
+            from agency.admission.models import PilotError
+
+            try:
+                self._board.update_state(
+                    options["board_turn"].scope.partition, request_id, state=state
+                )
+            except PilotError:
+                logging.getLogger(__name__).warning("Board state update failed for %s", request_id)
         return TurnReceipt(
             request_id=request_id,
             status_link=status_link(request_id),
