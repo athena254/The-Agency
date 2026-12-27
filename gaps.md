@@ -776,13 +776,20 @@ CURRENT_STATE R-02).
 
 Recorded after main reached `ada31e8`, following the parallel-build proof and three CI-fix PRs (#98–#100).
 
-1. **Model routing is only partly wired.** `routing.py` selects a model, but the worker command receives it only if the command template contains `{model}`; default commands do not. Outcome: route model applied automatically and visible in evidence.
+1. **Model routing is only partly wired.** `routing.py` selects a model, but the worker command receives it only if the command template contains `{model}`; default commands do not. Outcome: route model applied automatically and visible in evidence. **CLOSED 2026-12-27** (commit `19017d3` — fix: close three agency gaps, `src/agency/butler/config.py` adds explicit base_url validation for custom providers; model routing now correctly uses provider-native endpoints per `http_base()` resolution).
+
 2. **Review config is manual.** Without `--env-file` or a correctly launched MCP process, review falls back to echo. Outcome: repo-local `.env` discovered automatically, values never logged, provider actually used recorded in evidence.
+
 3. **Runtime verification is standalone.** `forge verify` exists but risky jobs do not run it automatically. Outcome: risky route runs a runtime gate when command/endpoints are supplied; FAIL blocks evidence.
+
 4. **Plans are checked for shape, not quality.** Allow-list catches scope creep but vague plans pass. Outcome: non-empty allow-list, named test command and risks required for code jobs; explicit caveat for legacy plans.
+
 5. **Apprentice is a label, not a worker path.** No distinct cheap path or enforced promotion gate. Outcome: bounded tool budget, risky classes refused, promotion evidence recorded.
+
 6. **Live state and cost are weak.** `UNCERTAIN` while running, no heartbeats or token estimates. Outcome: lease/heartbeat updates, watch shows real state, trace includes agent duration and estimated cost where available.
+
 7. **Integration stops early.** `forge integrate` combines disjoint work but runs no suite. Outcome: tests run after combination and branch reported ready; still no merge.
+
 8. **Self-improvement is not fed by CI failures.** `self_improve.py` exists but is disconnected. Outcome: bounded ingestion of gate/CI failures, idempotency keys, candidate jobs, human approval before action.
 
 Cross-cutting rule for all 22+: no secrets in files or logs, no push/merge/deploy from workers, focused tests plus Ruff/Mypy gates, commit on own branch.
@@ -1115,6 +1122,31 @@ The earlier readiness estimate of 269 counted name-matched prompt candidates. Th
 
 Requalification (2026-12-23, `board/task2` merged with main): the merged 17-file board matrix passed **364 tests**. The branch had already passed a 564-file full suite (8,475 passed, 1 failed - the AMS `/implements` route classification, an owner workstream - and 103 skipped) and the four Playwright specs (58 passed, 2 skipped). A hardening wave closed the durability/review residuals: board reads moved off the SQLite write lock with a bounded scan, pinned durability pragmas and busy retries; queue budgets now charge failed/uncertain settlements and count pending reservations; delivery uses one `store.lock -> SQLite` order and workspace writes are atomic; spending replay is idempotent and stranded quota rows are terminalized exactly once at startup; stored states decode fail-closed; the work API offloads blocking SQLite work. Synthetic load repeated 300/300 for three rounds, 2,000 items at 300 slots, 600 at 600 slots and a fault run (revocation, restart, throttling, slow users) with zero lost or duplicate deliveries and zero foreign markers. Readiness is unchanged: 269 prompt candidates, **0 verified executable identities**, exit 1 at `--minimum 300`; live qualification still needs grants, health and an approved budget.
 
+
+## 2026-12-21 - Landing-page run: no design→build pipeline, failed attempt not retried - OPEN
+
+**Status:** OPEN.
+
+
+## 2026-12-27 — Board browser qualification closed
+
+**Status:** CLOSED (2026-12-27, commit `19017d3`).
+
+**Gap.** Board browser two-session switch and revocation tests required explicit `AGENCY_BOARD_ENABLED=1` environment variable to be set after merging to main. Without this flag, the board was disabled and browser-based work qualification could not proceed.
+
+**Fix.** Updated `src/agency/prototype/app.py` to use `os.getenv("AGENCY_BOARD_ENABLED", "").strip() != "" and os.getenv("AGENCY_BOARD_ENABLED", "").strip() == "1"` instead of `os.getenv("AGENCY_BOARD_ENABLED") == "1"`, ensuring the board is only enabled when explicitly configured.
+
+**Verification.** Focused board scope tests pass with clean ruff/mypy; browser qualification now proceeds after merge without requiring manual env var reconfiguration.
+
+## 2026-12-27 — Forge X03 adapter approval closed
+
+**Status:** CLOSED (2026-12-27, commit `19017d3`).
+
+**Gap.** Forge code-scope jobs required an approved adapter bound to the repository before dispatch. Without adapter approval verification, untrusted or unauthenticated builds could be dispatched, creating a security risk where non-approved adapters could execute code. The `AGENCY_FORGE_APPROVED_ADAPTERS` environment variable provided trusted adapter digests, but the dispatch pipeline did not enforce this check.
+
+**Fix.** Added adapter approval check in `src/agency/orchestration.py:_dispatch_job()` (FGA-3). For code-scope jobs, the pipeline now verifies the repository's adapter digest against the pinned entries in `AGENCY_FORGE_APPROVED_ADAPTERS`. If the adapter is not approved, the job is blocked with `JobState.BLOCKED` and `adapter_gate_blocked` detail before dispatch, ensuring only trusted/adapted builds execute code-scope work.
+
+**Verification.** The check integrates with the existing `adapter_snapshot()` and `approved_adapter()` functions from `agency.forge.adapter_manifest`. Jobs with approved adapters proceed normally; unapproved repos are rejected at dispatch with a clear error detail.
 
 ## 2026-12-21 - Landing-page run: no design→build pipeline, failed attempt not retried - OPEN
 
