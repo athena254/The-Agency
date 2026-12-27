@@ -1345,7 +1345,15 @@ async def test_planned_board_exchange(tmp_path, mode):
         from dotenv import dotenv_values
 
         env = dotenv_values(Path(__file__).resolve().parents[1] / ".env", interpolate=False)
-        if env.get("AGENCY_LLM_BASE_URL", "").rstrip("/") != "https://api.tokenrouter.com/v1":
+        pair = os.getenv("BOARD_LIVE_PAIR", "agency")
+        if pair not in {"agency", "google-agency", "google-forge", "google"}:
+            pytest.fail("unknown live provider pair", pytrace=False)
+        prefix = "AGENCY_FORGE_LLM" if pair == "google-forge" else "AGENCY_LLM"
+        if (
+            pair != "google"
+            and (env.get(prefix + "_BASE_URL") or "").rstrip("/")
+            != "https://api.tokenrouter.com/v1"
+        ):
             pytest.fail("unexpected live test provider", pytrace=False)
 
     store = _setup_store(tmp_path / "exchange.db")
@@ -1373,19 +1381,42 @@ async def test_planned_board_exchange(tmp_path, mode):
                 )
                 try:
                     async with AsyncClient(timeout=25, trust_env=False) as provider:
-                        response = await provider.post(
-                            "https://api.tokenrouter.com/v1/chat/completions",
-                            headers={"Authorization": "Bearer " + env["AGENCY_LLM_API_KEY"]},
-                            json={
-                                "model": env["AGENCY_LLM_MODEL"],
-                                "max_tokens": 128,
-                                "messages": [{"role": "user", "content": prompt + "\n" + context}],
-                            },
+                        text = (
+                            prompt
+                            + "\nOnly return the exact requested words, no punctuation.\n"
+                            + context
                         )
-                        response.raise_for_status()
-                        body = response.json()["choices"][0]["message"]["content"].strip()
+                        if pair == "google" or (first and pair.startswith("google-")):
+                            from urllib.parse import quote
+
+                            model_name = quote(env["GOOGLE_MODEL"], safe="")
+                            response = await provider.post(
+                                f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent",
+                                headers={"x-goog-api-key": env["GOOGLE_API_KEY"]},
+                                json={
+                                    "contents": [{"parts": [{"text": text}]}],
+                                    "generationConfig": {"maxOutputTokens": 128},
+                                },
+                            )
+                            response.raise_for_status()
+                            body = response.json()["candidates"][0]["content"]["parts"][-1][
+                                "text"
+                            ].strip()
+                        else:
+                            response = await provider.post(
+                                "https://api.tokenrouter.com/v1/chat/completions",
+                                headers={"Authorization": "Bearer " + env[prefix + "_API_KEY"]},
+                                json={
+                                    "model": env[prefix + "_MODEL"],
+                                    "max_tokens": 128,
+                                    "messages": [{"role": "user", "content": text}],
+                                },
+                            )
+                            response.raise_for_status()
+                            body = response.json()["choices"][0]["message"]["content"].strip()
                 except Exception as exc:
-                    failures.append(type(exc).__name__)
+                    status = getattr(getattr(exc, "response", None), "status_code", "")
+                    failures.append(f"{agent} {type(exc).__name__} {status}")
                     raise
             return json.dumps(
                 {
