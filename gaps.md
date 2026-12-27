@@ -3,6 +3,75 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
+## 2026-12-27 — Lattice, workboard and non-coding readiness
+
+[Live evidence](docs/operations/2026-12-27-live-workboard.md) predates
+`3fa469a0`. That commit adds SQLite task lifecycle records and dependency
+edges, opt-in private gateway board recording and scoped follow-ups. The
+regression run finished with 186 passes, one skip and one warning. Live
+rollout and qualification of this change remain open.
+
+### Remaining work
+
+1. **P0 — Lattice coordination.** Admit work through each owning Domain Agent.
+   Use Lattice to track dependencies, handoffs, decisions and evidence. Let
+   the scheduler run ready work. Keep Butler responsible for intake, routing
+   and reporting. Prove one request produces six authorized specialists across
+   three domains and a verified synthesis without six manual submissions.
+2. **P0 — Lifecycle consistency.** Reconcile missed updates, restart recovery,
+   missing parent edges and historical open nodes against the task ledger.
+   Recheck the nine previous trial tasks. Distinguish delivery success from
+   blocked, partial and completed outcomes.
+3. **P0 — Board and delivery.** Connect standalone gateway and pilot work
+   records through verified links. Include delayed worker results. Private
+   follow-ups currently need an explicit parent and thread. Verify revocation,
+   replay, conflicting evidence, restart and delivery to each authorized
+   destination without leaking private work across threads or channels.
+4. **P1 — Memory and reliability.** Deduplicate writes within turns and across
+   provider retries. Preserve successful tool results. Distinguish facts,
+   decisions and procedures from retention tiers. Verify owner isolation,
+   bounded backoff, provider fallback and cancellation under load.
+5. **P1 — Forge and attribution.** Carry reviewed board findings into drafts
+   and return execution evidence to Lattice. Preserve approval controls.
+   Separate worker identity from Butler's voice. Verify independent live
+   identities, grants and capacity before the outstanding 2,000-slot trial.
+6. **P1 — Non-coding evaluation.** Run the 30 standard and 12 hard scorecard
+   cases. No matching prompts were found in the local task ledger. Add
+   representative deliverables per domain, independently grade correctness,
+   sourcing and rework, and measure cost and latency separately.
+
+### Non-coding readiness estimate
+
+December 27 snapshot of data/tasks.db, matching input agent ID or, when
+absent, creator to the current roster. Counts are completed attempts / total
+attempts, including retries. December 8 includes simple instruction probes.
+Later work is also ungraded. These are operational counts, not accuracy.
+Exclude coding, engineering, game development, Forge and unmatched records.
+Mixed domains can include technical work.
+
+December 9–27 totals were 58/76 completed attempts.
+
+| Domain | Dec 8 | Dec 9–27 | Provisional use |
+|---|---:|---:|---|
+| academic | 9/9 | 4/5 | Reviewed summaries, scholarship unverified |
+| business | - | 8/9 | Preliminary analysis, check evidence |
+| design | 11/11 | 1/1 | Concept briefs, visual outcomes ungraded |
+| finance | 6/6 | 0/1 | Insufficient evidence for operational use |
+| gis | 15/15 | - | Basic checks only |
+| healthcare | 4/4 | 0/1 | Insufficient evidence for operational use |
+| marketing | 41/42 | 3/4 | Draft copy, campaign performance unknown |
+| paid-media | 7/7 | - | Basic checks only |
+| personal | - | 2/2 | Very limited evidence |
+| product | 7/7 | 2/2 | Reviewed acceptance criteria and priorities |
+| project-management | 8/8 | 2/2 | Planning assistance, cross-domain delegation blocked |
+| research | 1/1 | 27/35 | Preliminary research, check sources |
+| sales | 9/9 | - | Basic checks only |
+| security-operations | 14/14 | 0/1 | Insufficient evidence for operational use |
+| spatial-computing | 7/7 | - | Basic checks only |
+| specialized | 64/64 | 0/2 | Mixed roles, assess individually |
+| support | 6/6 | - | Basic checks only |
+| testing | 9/9 | 9/11 | Test planning and boundary cases, execution unverified |
+
 ## 2026-12-27 — Forge pressure points observed live (website job, `forge code`)
 
 Observed by watching a governed coding job end-to-end (work order: build the
