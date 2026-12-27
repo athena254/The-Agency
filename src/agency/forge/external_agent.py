@@ -1013,6 +1013,18 @@ def run_external_agent(
         )
         striker_elapsed = _time.time() - striker_start
 
+        # Start periodic milestone logging so the parent log can distinguish
+        # "working" from "hung" during long-running striker jobs. Emits
+        # forge.striker_milestone at regular intervals with elapsed time.
+        import threading
+        _milestone_start = _time.time()
+        _milestone_thread = threading.Thread(
+            target=_striker_milestone_logger,
+            args=(_milestone_start, timeout_s, str(worktree_path), effective_route.model, task, logger),
+            daemon=True,
+        )
+        _milestone_thread.start()
+
         # Meter the full captured stream; the report keeps only a bounded copy.
         token_usage = parse_token_usage(stdout) or parse_token_usage(stderr)
         violations = isolation_violations(real_repo, before_snapshot)
