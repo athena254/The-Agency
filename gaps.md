@@ -23,6 +23,21 @@ resolved records; their full pre-2026-12-27 text remains in git history
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
 
+## 2026-12-28 — Forge analysis, cancellation and Lattice recovery
+
+- Forge reuses syntax results and security findings for identical paths and
+  bytes within a build. Each gate still checks the filesystem and evaluates
+  its own baseline. Gate logs can repeat. Separate processes and parallel
+  threads can still repeat analysis.
+- Channel turns check cancellation immediately before submission. The
+  orchestrator checks durable task state and lease ownership between model
+  calls, at tool dispatch, before classic subtasks and before summary memory
+  writes. This cannot undo actions already in flight. Atomic gateway-to-task
+  linkage across processes remains open.
+- SQLite Lattice remembers missing parent links and creates each edge once
+  when the parent arrives, including after restart. Historical rows missing
+  this metadata still require ledger reconciliation.
+
 ## 2026-12-28 — Forge worker step timing
 
 Forge requests JSON events from the default OpenCode worker. The completion
