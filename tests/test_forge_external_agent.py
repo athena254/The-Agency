@@ -190,6 +190,30 @@ def test_cmd_shim_fallback_when_direct_launch_fails(tmp_path, monkeypatch):
     assert calls[1][3] == calls[0][0]
 
 
+def test_run_agent_returns_subprocess_output(tmp_path):
+    cmd = [sys.executable, "-c", "print('TEST_MARKER')"]
+    code, stdout, stderr = ea._run_agent(cmd, cwd=str(tmp_path), timeout_s=10)
+    assert (code, stdout.strip(), stderr) == (0, "TEST_MARKER", "")
+
+
+def test_run_agent_reports_progress_only_while_waiting(monkeypatch, tmp_path):
+    events = []
+
+    class Process:
+        returncode = 0
+
+        def wait(self, timeout):
+            events.append(timeout)
+            if len(events) == 1:
+                raise subprocess.TimeoutExpired("fixture", timeout)
+
+    monkeypatch.setattr(ea, "_spawn", lambda *a, **kw: Process())
+    monkeypatch.setattr(ea.logger, "info", lambda event, **kw: events.append(event))
+    monkeypatch.setattr(ea, "monotonic", iter([0, 30, 30]).__next__)
+    assert ea._run_agent(["fixture"], str(tmp_path), 45) == (0, "", "")
+    assert events == [30, "forge.striker_milestone", 15]
+
+
 def test_timeout_reap_is_bounded_and_retains_partial_output(monkeypatch, tmp_path):
     class StuckProcess:
         returncode = None

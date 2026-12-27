@@ -40,6 +40,7 @@ import tempfile
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic
 from typing import IO, Any, Literal, Self, TextIO
 from uuid import uuid4
 
@@ -63,7 +64,6 @@ from agency.forge.human_gates import required_human_gates
 from agency.forge.inspection import InspectionReport, inspect_changes
 from agency.forge.observability import PhaseTiming
 from agency.forge.parallel_gates import ParallelGateReport, run_parallel_gates
-import time as _time
 from agency.forge.pipeline import CAVEATS as _PIPELINE_CAVEATS
 from agency.forge.planning import check_plan, path_allowed
 from agency.forge.quorum import CriticLike
@@ -609,7 +609,25 @@ def _run_agent(
         try:
             assigned = job.assign(proc)
             try:
-                proc.wait(timeout=timeout_s)
+                # Keep progress tied to the live child and one absolute deadline.
+                started = monotonic()
+                remaining = float(timeout_s)
+                while True:
+                    try:
+                        proc.wait(timeout=min(30.0, remaining))
+                        break
+                    except subprocess.TimeoutExpired:
+                        elapsed = monotonic() - started
+                        if remaining <= 30.0 or elapsed >= timeout_s:
+                            raise
+                        logger.info(
+                            "forge.striker_milestone",
+                            elapsed_s=round(elapsed, 1),
+                            worktree=cwd,
+                        )
+                        remaining = timeout_s - (monotonic() - started)
+                        if remaining <= 0:
+                            raise
             except subprocess.TimeoutExpired:
                 timed_out = True
                 if assigned:
@@ -633,25 +651,6 @@ def _run_agent(
     if timed_out:
         stderr = (stderr + "\n[timeout]").strip()
     return (124 if timed_out else proc.returncode), stdout, stderr
-
-
-
-    """Yield heartbeat events at regular intervals during agent execution.
-    
-    Emits (elapsed_s, phase) tuples at HEARTBEAT_INTERVAL_S intervals
-    so the parent log can show progress instead of an 8-minute blackout.
-    """
-    import time as _time
-    interval = HEARTBEAT_INTERVAL_S
-    next_heartbeat = interval
-    while True:
-        elapsed = _time.time() - start_time
-        if elapsed >= next_heartbeat:
-            yield elapsed, phase
-            next_heartbeat += interval
-        if elapsed >= timeout_s:
-            break
-        _time.sleep(0.1)
 
 
 def _changed_paths(worktree: Path, base_commit: str = "") -> list[str]:
@@ -785,42 +784,6 @@ def _numstat_changes(root: Path, base_commit: str) -> list[FileChange]:
         except ValueError:
             continue
     return changes
-
-
-def _striker_milestone_logger(
-    start_time: float,
-    timeout_s: int,
-    worktree_path: str,
-    model: str,
-    task: str,
-    logger: Any,
-    interval_s: float = 30.0,
-) -> None:
-    """Emit periodic milestone events during striker execution.
-
-    Logs ``forge.striker_milestone`` at regular intervals (default 30 seconds)
-    so the parent log can distinguish ``"working"`` from ``"hung"`` during
-    long-running jobs (minutes to hours) instead of only seeing start and end
-    events. Each milestone includes the elapsed duration, keeping the parent
-    UI/operator informed of progress.
-    """
-    import time as _time
-
-    next_milestone = interval_s
-    while True:
-        elapsed = _time.time() - start_time
-        if elapsed >= next_milestone:
-            logger.info(
-                "forge.striker_milestone",
-                task=task,
-                elapsed_s=round(elapsed, 1),
-                worktree=str(worktree_path),
-                model=model,
-            )
-            next_milestone += interval_s
-        if elapsed >= timeout_s:
-            break
-        _time.sleep(0.25)
 
 
 def run_external_agent(
@@ -1035,31 +998,19 @@ def run_external_agent(
             raise ValueError(f"cannot snapshot repository state: {exc}") from exc
         pre_repo_state = _tracked_changes(real_repo)
 
-        striker_start = _time.time()
+        striker_start = monotonic()
         logger.info(
             "forge.striker_started",
             task=task,
             timeout_s=timeout_s,
             worktree=str(worktree_path),
-            model=effective_route.model,
+            model=model_applied,
         )
 
         exit_code, stdout, stderr = _run_agent(
             cmd_list, str(worktree_path), timeout_s, env=child_env
         )
-        striker_elapsed = _time.time() - striker_start
-
-        # Start periodic milestone logging so the parent log can distinguish
-        # "working" from "hung" during long-running striker jobs. Emits
-        # forge.striker_milestone at regular intervals with elapsed time.
-        import threading
-        _milestone_start = _time.time()
-        _milestone_thread = threading.Thread(
-            target=_striker_milestone_logger,
-            args=(_milestone_start, timeout_s, str(worktree_path), effective_route.model, task, logger),
-            daemon=True,
-        )
-        _milestone_thread.start()
+        striker_elapsed = monotonic() - striker_start
 
         # Meter the full captured stream; the report keeps only a bounded copy.
         token_usage = parse_token_usage(stdout) or parse_token_usage(stderr)
@@ -1073,7 +1024,7 @@ def run_external_agent(
             exit_code=exit_code,
             changed_paths=len(changed),
             worktree=str(worktree_path),
-            model=effective_route.model,
+            model=model_applied,
         )
         plan_report = (
             check_plan(worktree_path, plan_path, job_class=effective_route.job_class)

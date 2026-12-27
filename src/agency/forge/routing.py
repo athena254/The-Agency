@@ -241,7 +241,7 @@ def apply_route_model(command: list[str], model: str) -> tuple[list[str], str]:
          ``--model <model>`` appended (mechanism ``"flag"``), unless the
          command already pins a model (``"already-set"``).
       3. Any other command is left untouched (``"unsupported"``), and an empty
-         model produces ``"none"`` except on Codex, which defaults to Luna.
+         model preserves an existing pin. Unpinned Codex defaults to Luna.
 
     The input list is never mutated. The mechanism label is safe to record as
     evidence — it describes *how* the model was applied, never a credential.
@@ -254,7 +254,7 @@ def apply_route_model(command: list[str], model: str) -> tuple[list[str], str]:
 
         model = DEFAULT_CODEX_MODEL
     if not model:
-        return out, "none"
+        return out, "already-set" if pinned_model(out) else "none"
     if any("{model}" in part for part in out):
         return [part.replace("{model}", model) for part in out], "placeholder"
     # Never clobber an explicit model already in the command (e.g. the

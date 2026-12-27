@@ -80,6 +80,9 @@ def test_apply_route_model_precedence() -> None:
     cmd, how = apply_route_model(["python", "agent.py"], "")
     assert (how, cmd) == ("none", ["python", "agent.py"])
 
+    pinned = ["opencode", "run", "--auto", "--model", "explicit"]
+    assert apply_route_model(pinned, "") == (pinned, "already-set")
+
     # An explicit model in the template is never clobbered or duplicated.
     cmd, how = apply_route_model(["opencode", "run", "--model", "explicit"], "m1")
     assert (how, cmd) == ("already-set", ["opencode", "run", "--model", "explicit"])
@@ -186,7 +189,7 @@ def test_repo_env_discovered_and_provider_recorded(
     monkeypatch.delenv("FORGE_WIRING_KEY", raising=False)
     monkeypatch.delenv("AGENCY_FORGE_REVIEW_PROVIDER", raising=False)
     captured = _fake_agent(monkeypatch)
-    monkeypatch.setattr(ea, "build_review_llm", lambda: _FakeAdapter())
+    monkeypatch.setattr(ea, "build_review_llm", lambda *, timeout_s: _FakeAdapter())
     monkeypatch.setattr(ea, "run_review", lambda *a, **k: _pass_review())
 
     report = run_external_agent(str(repo), ["python", "agent"], "change readme", cleanup=True)
