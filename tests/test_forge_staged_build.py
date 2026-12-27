@@ -1,0 +1,122 @@
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from agency.forge import external_agent
+from agency.tui.forge_app import build_from_spec
+
+
+@pytest.fixture
+def staged_repo(tmp_path, monkeypatch):
+    repo = tmp_path / "project"
+    repo.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+    git("init")
+    (repo / "page.py").write_text("title = 'old'\n")
+    git("add", "page.py")
+    git("-c", "user.name=Tester", "-c", "user.email=test@example.org", "commit", "-m", "base")
+    calls = []
+
+    def run(cmd, cwd, timeout_s, **kwargs):
+        if "--agent" in cmd:
+            calls.append("design")
+            plan = json.dumps(
+                {"design": "Landing page website: Use a blue heading", "acceptance": "Check title"}
+            )
+            return 0, json.dumps({"type": "text", "part": {"text": plan}}), ""
+        assert "Use a blue heading" in cmd[-1]
+        calls.append("build")
+        (Path(cwd) / "page.py").write_text("title = 'blue'\n")
+        return 0, "", ""
+
+    monkeypatch.setattr(external_agent, "_run_agent", run)
+    return repo, calls
+
+
+def verify(wt, paths, **kwargs):
+    assert kwargs["run_tests_flag"]
+    assert (Path(wt) / "page.py").read_text() == "title = 'blue'\n"
+    ok = SimpleNamespace(gate="PASS")
+    return SimpleNamespace(gate="PASS", tests=ok, security=ok, inspection=ok, review=ok)
+
+
+def test_resumes_exact_patch(staged_repo):
+    repo, calls = staged_repo
+
+    def stop(*args, **kwargs):
+        raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        build_from_spec(repo, "Build a landing page", pipeline_runner=stop)
+    result = build_from_spec(repo, "Build a landing page", pipeline_runner=verify)
+    assert result.stages == ("design", "build", "test", "review")
+    assert result.attempts == 2
+    assert result.gate == "PASS"
+    assert build_from_spec(repo, "Build a landing page", pipeline_runner=stop) == result
+    assert calls == ["design", "build"]
+    assert (repo / "page.py").read_text() == "title = 'old'\n"
+
+
+def test_missing_review_blocks_export(staged_repo):
+    repo, calls = staged_repo
+
+    def reject(*args, **kwargs):
+        report = verify(*args, **kwargs)
+        report.review = None
+        return report
+
+    result = build_from_spec(repo, "Build a website", pipeline_runner=reject)
+    assert result.gate == "FAIL" and result.tests_gate == "PASS"
+    assert not result.candidate_path
+    assert calls == ["design", "build"]
+
+
+def test_wrong_design_cannot_start_builder(staged_repo, monkeypatch):
+    repo, calls = staged_repo
+
+    def wrong(cmd, *args, **kwargs):
+        assert "--agent" in cmd
+        calls.append("design")
+        text = json.dumps({"design": "health endpoint", "acceptance": "check HTTP 200"})
+        return 0, json.dumps({"type": "text", "part": {"text": text}}), ""
+
+    monkeypatch.setattr(external_agent, "_run_agent", wrong)
+    monkeypatch.setattr("agency.forge.staged_build.time.sleep", lambda _: None)
+    for _ in range(2):
+        result = build_from_spec(repo, "Build a landing page", expected_files=("page.py",))
+        assert result.gate == "FAIL" and not result.stages
+    assert calls == ["design"] * 3
+
+
+def test_timed_out_verification_reuses_patch(staged_repo):
+    repo, calls = staged_repo
+
+    def retry(*args, **kwargs):
+        calls.append("verify")
+        if calls.count("verify") == 1:
+            raise TimeoutError
+        return verify(*args, **kwargs)
+
+    result = build_from_spec(repo, "Build a website", pipeline_runner=retry)
+    assert result.gate == "PASS" and result.attempts == 2
+    assert calls == ["design", "build", "verify", "verify"]
+    Path(result.candidate_path).write_text("modified")
+    assert build_from_spec(repo, "Build a website", pipeline_runner=retry).gate == "FAIL"
+
+
+def test_native_opencode_preserves_multiline_arguments(tmp_path, monkeypatch):
+    shim = tmp_path / "opencode.cmd"
+    native = tmp_path / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
+    monkeypatch.setattr(external_agent.shutil, "which", lambda _: str(shim))
+    monkeypatch.setattr(external_agent, "_is_windows", lambda: True)
+    assert external_agent._resolve_executable("opencode") == str(shim)
+    native.parent.mkdir(parents=True)
+    native.touch()
+    assert external_agent._resolve_executable("opencode") == str(native)

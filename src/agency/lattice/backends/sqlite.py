@@ -434,6 +434,116 @@ class SQLiteLattice:
 
     # -- 4.1 node operations ------------------------------------------ #
 
+    async def project_team(self, prefix: str, stages: list[dict[str, Any]]) -> None:
+        """Mirror a scoped DAG snapshot, keeping the evidence itself in its private queue."""
+        async with self._lock:
+            db = self._require_db()
+            try:
+                await db.execute("BEGIN IMMEDIATE")
+                for stage in stages:
+                    node = prefix + stage["node"]
+                    props = json.dumps(stage, sort_keys=True)
+                    row = await (
+                        await db.execute("SELECT properties FROM nodes WHERE id=?", (node,))
+                    ).fetchone()
+                    if row and json.loads(row["properties"])["updated"] >= stage["updated"]:
+                        continue
+                    now = _now_iso()
+                    await db.execute(
+                        "INSERT INTO nodes(id,node_type,properties,created_at,updated_at) "
+                        "VALUES(?,'task',?,?,?) ON CONFLICT(id) DO UPDATE SET properties=excluded.properties,"
+                        "updated_at=excluded.updated_at",
+                        (node, props, now, now),
+                    )
+                    await self._append_event(
+                        "node_updated" if row else "node_created",
+                        "scheduler",
+                        node,
+                        {"node_type": "task", "properties": stage},
+                    )
+                for stage in stages:
+                    source = prefix + stage["node"]
+                    for dep in stage["depends_on"]:
+                        target = prefix + dep
+                        edge = json.dumps([source, target])
+                        result = await db.execute(
+                            "INSERT OR IGNORE INTO edges(id,source_id,target_id,edge_type,properties,created_at) "
+                            "VALUES(?,?,?,'depends_on','{}',?)",
+                            (edge, source, target, _now_iso()),
+                        )
+                        if result.rowcount:
+                            await self._append_event(
+                                "edge_added",
+                                "scheduler",
+                                edge,
+                                {
+                                    "source_id": source,
+                                    "target_id": target,
+                                    "edge_type": "depends_on",
+                                    "properties": {},
+                                },
+                            )
+                await db.commit()
+            except BaseException:
+                await db.rollback()
+                raise
+
+    async def reconcile_tasks(self, ledger: aiosqlite.Connection) -> dict[str, int]:
+        """Replay committed metadata only. Never resubmit work or infer delivery from execution."""
+        totals = {"tasks": 0, "legacy_closed": 0, "missing_parent": 0}
+        query = """
+            SELECT t.task_id, t.created_by,
+              CASE WHEN t.status='failed' AND substr(t.error,1,19)='cancelled_uncertain'
+                   THEN 'cancelled_uncertain'
+                   WHEN t.status='failed' AND substr(t.error,1,9)='cancelled'
+                   THEN 'cancelled' ELSE t.status END,
+              t.lease_gen,t.parent_id,t.updated_at,
+              t.parent_id IS NOT NULL AND p.task_id IS NULL
+            FROM tasks t LEFT JOIN tasks p ON p.task_id=t.parent_id ORDER BY t.rowid
+        """
+        async with ledger.execute(query) as cursor:
+            async for key, creator, status, gen, parent, stamp, orphan in cursor:
+                await self.project_task(key, creator, status, gen, parent, stamp)
+                totals["tasks"] += 1
+                totals["missing_parent"] += int(orphan)
+        # A legacy submission-only mirror has an unrelated generated node id.
+        # Match exact task identifiers only and never duplicate its private payload in events.
+        async with self._lock:
+            db = self._require_db()
+            try:
+                await db.execute("BEGIN IMMEDIATE")
+                rows = await (
+                    await db.execute("""
+                    SELECT old.id, current.id AS canonical,
+                           json_extract(current.properties,'$.status') AS status
+                    FROM nodes old JOIN nodes current ON current.id =
+                      'runtime-task:' || json_extract(old.properties,'$.payload.task_id')
+                    WHERE old.node_type='task' AND current.node_type='task'
+                      AND old.id != current.id AND json_extract(old.properties,'$.status')='open'
+                      AND json_extract(current.properties,'$.status') IN
+                          ('completed','failed','cancelled','cancelled_uncertain')
+                """)
+                ).fetchall()
+                for row in rows:
+                    await db.execute(
+                        "UPDATE nodes SET properties=json_set(properties,'$.status',?,"
+                        "'$.runtime_node',?),updated_at=? WHERE id=?",
+                        (row["status"], row["canonical"], _now_iso(), row["id"]),
+                    )
+                    await self._append_event(
+                        "node_updated",
+                        "ledger-reconciliation",
+                        row["id"],
+                        {"status": row["status"], "runtime_node": row["canonical"]},
+                        {"status": "open"},
+                    )
+                    totals["legacy_closed"] += 1
+                await db.commit()
+            except BaseException:
+                await db.rollback()
+                raise
+        return totals
+
     async def project_task(
         self,
         task_id: str,

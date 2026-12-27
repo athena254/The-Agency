@@ -316,6 +316,10 @@ TOOL_DEFS: tuple[ToolDef, ...] = (
                 "spec": _text_field(),
                 "model": {"type": "string"},
                 "run_tests": {"type": "boolean"},
+                "staged": {
+                    "type": "boolean",
+                    "description": "Run resumable design, build, tests and review. Automatic for websites and landing pages.",
+                },
                 "expected_files": {
                     **_paths_prop(),
                     "description": "Required changed files relative to the repo. Changes outside their top-level paths fail the build.",
@@ -777,13 +781,16 @@ class ForgeMcpServer:
             )
         ):
             raise _err(-32602, "expected_files must contain repository-relative file paths")
+        if "staged" in args and type(args["staged"]) is not bool:
+            raise _err(-32602, "staged must be boolean")
         result = build_from_spec(
             repo,
             spec,
-            model=str(args.get("model", "")) or "opencode/muse-ember-1.1-free",
+            model=str(args.get("model", "")) or None,
             run_tests_flag=bool(args.get("run_tests", True)),
             agent_timeout_s=agent_timeout_s,
             expected_files=tuple(paths),
+            **({"staged": args["staged"]} if "staged" in args else {}),
         )
         return {
             "ok": result.gate == "PASS",

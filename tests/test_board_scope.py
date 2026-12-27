@@ -1487,3 +1487,79 @@ async def test_planned_board_exchange(tmp_path, mode):
                 assert (await c.get("work/job")).json()["state"] == "completed"
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approve", [True, False])
+async def test_domain_team_one_request_restart_and_verdict(tmp_path, approve):
+    from agency.work_dispatch import DomainTeam, Executor, Throttled, WorkspaceDispatcher
+
+    store = _setup_store(tmp_path / "team.db")
+    calls = []
+    roster = DomainTeam(
+        {
+            "product": ("p", ("p1", "p2")),
+            "engineering": ("e", ("e1", "e2")),
+            "testing": ("t", ("t1", "t2")),
+        },
+        "writer",
+        "reviewer",
+    )
+
+    def resolve(binding, agent):
+        async def model(message, context):
+            calls.append(agent)
+            if agent in ("p", "e", "t"):
+                return "ADMIT"
+            if agent == "p1" and calls.count(agent) == 1:
+                raise Throttled
+            if agent in ("writer", "reviewer"):
+                assert all(
+                    "proof-" + key in context for key in ["p1", "p2", "e1", "e2", "t1", "t2"]
+                )
+                if agent == "reviewer":
+                    assert "merged answer" in context
+                    return "APPROVE" if approve else "REJECT"
+                return "merged answer"
+            return "proof-" + agent
+
+        return Executor(agent, model, "fake", 0)
+
+    def pool():
+        return WorkspaceDispatcher(store, resolve, team=roster, authorize=lambda executor: None)
+
+    dispatcher = pool()
+    app = _make_app(store, work_queue=dispatcher)
+    app.state.board_enabled = True
+    session = store.open_session("alice")
+    headers = {"Cookie": f"{COOKIE_NAME}={session.token}", "Origin": "http://127.0.0.1"}
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://127.0.0.1/api/workspaces/ws-one/",
+        headers=headers,
+    ) as c:
+        data = {"request_id": "team1", "message": "Review with product, engineering and testing"}
+        assert (await c.post("work", json=data)).status_code == 202
+        await dispatcher.drain()
+        import sqlite3
+
+        with sqlite3.connect(store.db_path) as db:
+            db.execute("UPDATE wq_assignments SET backoff_until=NULL WHERE status='pending'")
+        restarted = pool()
+        await restarted.drain()
+        result = (await c.get("work/team1")).json()
+        assert result["state"] == ("completed" if approve else "blocked")
+        if approve:
+            assert result["answer"] == "merged answer"
+        else:
+            assert "merged answer" not in (result.get("answer") or "")
+        assert calls.count("p1") == 2 and len(calls) == 12
+        assert (await c.post("work", json=data)).status_code in (200, 202)
+        await restarted.drain()
+        assert len(calls) == 12
+        with sqlite3.connect(str(store.db_path) + ".lattice.db") as graph:
+            assert graph.execute("SELECT COUNT(*) FROM edges").fetchone()[0] == 19
+            nodes = graph.execute("SELECT properties FROM nodes").fetchall()
+            assert len(nodes) == 11 and "proof-" not in str(nodes)
+            assert "merged answer" not in str(nodes)
+    store.close()

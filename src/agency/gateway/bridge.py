@@ -189,6 +189,12 @@ class ButlerGateway:
         self._board = WorkBindingStore(self._store.db_path)
         self._board.initialize()
         ensure_board_schema(self._store.db_path)
+        with self._store.transaction() as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS board_pending("
+                "request_id TEXT PRIMARY KEY, partition TEXT NOT NULL, task TEXT UNIQUE NOT NULL, "
+                "agent TEXT NOT NULL)"
+            )
 
     def _board_turn(
         self,
@@ -574,6 +580,25 @@ class ButlerGateway:
                 logging.getLogger(__name__).warning(
                     "Board projection failed for %s (%s)", request_id, type(exc).__name__
                 )
+        elif record_on_board and turn.task_id and turn.agent and state in ("queued", "uncertain"):
+            scope = options["board_turn"].scope
+            with self._store.transaction() as conn:
+                conn.execute(
+                    "INSERT INTO board_pending VALUES(?,?,?,?)",
+                    (request_id, scope.partition, turn.task_id, turn.agent.id),
+                )
+                conn.execute(
+                    "UPDATE work_bindings SET task_id=?,state=? WHERE partition=? "
+                    "AND request_id=? AND operation='admit' AND thread_id=? AND work_id=?",
+                    (
+                        turn.task_id,
+                        state,
+                        scope.partition,
+                        request_id,
+                        scope.thread_id,
+                        scope.work_id,
+                    ),
+                )
         elif options:
             from agency.admission.models import PilotError
 
@@ -698,15 +723,168 @@ class ButlerGateway:
             self._store.update_request(request_id, state=target)
         return projected
 
+    async def refresh_board(self, binding: PrincipalBinding, request_id: str) -> None:
+        """Reconcile a delayed private turn from the linked worker ledger on authorized reads."""
+        if not hasattr(self, "_board"):
+            return
+        record = self.scoped_request(binding, request_id)
+        if (
+            record.state not in ("queued", "uncertain")
+            or not record.task_id
+            or record.cancel_requested
+        ):
+            return
+        pending = self._store.connection.execute(
+            "SELECT partition,agent FROM board_pending WHERE request_id=? AND task=?",
+            (request_id, record.task_id),
+        ).fetchone()
+        if not pending:
+            return
+        partition, agent = pending
+        work = self._board.get(partition, request_id)
+        if not work or work.task_id != record.task_id or work.thread_id != record.thread_id:
+            return
+        if (
+            self.authorize_thread(
+                binding, thread_id=record.thread_id, destination_id=record.destination, write=True
+            )
+            != "private"
+        ):
+            raise AuthorizationError("not_found")
+        manager = getattr(getattr(self._butler, "_orchestrator", None), "_task_manager", None)
+        if manager is None:
+            return
+        task = await manager.get_task(record.task_id)
+        if not task or task.task_id != record.task_id or task.created_by != agent or task.parent_id:
+            return
+        context = task.input.get("context")
+        expected = {
+            "sender": binding.owner_id,
+            "request_id": request_id,
+            "thread_id": record.thread_id,
+            "destination_id": record.destination,
+            "platform": binding.platform,
+        }
+        if not isinstance(context, dict) or any(context.get(k) != v for k, v in expected.items()):
+            return
+        from agency.agents.assessment import render_output
+        from agency.butler.board_context import record_worker_result
+
+        state = task.status.value
+        if state not in ("completed", "failed", "blocked", "cancelled"):
+            return
+        summary = (
+            task.output.get("summary")
+            if state == "completed"
+            else task.output.get("partial_answer")
+        )
+        answer = render_output(summary) if isinstance(summary, str) and summary.strip() else ""
+        if state == "completed" and not answer:
+            state = "blocked"
+        kind = (
+            EventKind.RESULT
+            if state == "completed"
+            else EventKind.PARTIAL
+            if answer
+            else EventKind.BLOCKED
+        )
+        turn = self._board_turn(
+            binding,
+            record.thread_id,
+            record.destination,
+            request_id,
+            work.message,
+            work.parent_request_id,
+        )
+        if turn.scope != work.scope():
+            raise AuthorizationError("not_found")
+        with self._store.transaction() as conn:
+            if (
+                self.authorize_thread(
+                    binding,
+                    thread_id=record.thread_id,
+                    destination_id=record.destination,
+                    write=True,
+                )
+                != "private"
+            ):
+                raise AuthorizationError("not_found")
+            if not conn.execute(
+                "UPDATE gateway_requests SET state=?,updated_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now') "
+                "WHERE request_id=? AND task_id=? AND state IN ('queued','uncertain') AND cancel_requested=0 "
+                "AND NOT EXISTS (SELECT 1 FROM gateway_events WHERE request_id=? AND kind IN ('result','partial')) "
+                "AND EXISTS (SELECT 1 FROM work_bindings WHERE partition=? AND request_id=? AND task_id=? "
+                "AND state IN ('queued','uncertain') AND operation='admit')",
+                (
+                    state,
+                    request_id,
+                    record.task_id,
+                    request_id,
+                    partition,
+                    request_id,
+                    record.task_id,
+                ),
+            ).rowcount:
+                return
+            if state == "completed":
+                record_worker_result(
+                    turn, request_id, work.message, agent, record.task_id, answer, transaction=conn
+                )
+            else:
+                conn.execute(
+                    "UPDATE work_bindings SET state=? WHERE partition=? AND request_id=? AND operation='admit'",
+                    (state, partition, request_id),
+                )
+            conn.execute(
+                "UPDATE channel_inbox SET state=?,updated_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now') "
+                "WHERE request_id=?",
+                (state, request_id),
+            )
+            self._store._insert_event(
+                conn,
+                request_id,
+                kind=kind,
+                text=answer or "No verified result.",
+                published=False,
+                task_id=record.task_id,
+                evidence_ids=("private-board-result",),
+            )
+            conn.execute("DELETE FROM board_pending WHERE request_id=?", (request_id,))
+
     def status(self, binding: PrincipalBinding, request_id: str) -> dict[str, Any]:
         record = self._scoped_record(binding, request_id)
         # Recheck thread/destination authorization now, not only at
         # admission: a revoked grant must stop retrieval immediately.
-        self.authorize_thread(
+        audience = self.authorize_thread(
             binding, thread_id=record.thread_id, destination_id=record.destination
         )
         projected = self._reconcile_forge(request_id)
         status = self._store.status(request_id)
+        if audience == "private" and not record.cancel_requested and record.task_id:
+            private = [
+                event
+                for event in self._store.events_since(request_id)
+                if event.kind in (EventKind.PARTIAL, EventKind.RESULT)
+                and not event.published
+                and event.task_id == record.task_id
+                and event.evidence_ids == ("private-board-result",)
+            ]
+            if len(private) == 1 and hasattr(self, "_board"):
+                from agency.board_scope import recheck_gateway_scope
+
+                scope = recheck_gateway_scope(
+                    self,
+                    binding,
+                    thread_id=record.thread_id,
+                    destination_id=record.destination,
+                    request_id=request_id,
+                )
+                link = self._board.get(scope.partition, request_id)
+                if link and link.task_id == record.task_id and link.thread_id == record.thread_id:
+                    status["private_result"] = {
+                        "kind": private[0].kind.value,
+                        "text": private[0].text,
+                    }
         if projected is not None:
             status["forge"] = projected
         if not status["project_id"]:
@@ -766,7 +944,15 @@ class ButlerGateway:
     def acknowledge_delivery(
         self, binding: PrincipalBinding, request_id: str, destination_id: str, sequence: int
     ) -> None:
-        self._scoped_record(binding, request_id, destination_id)
+        # Recheck the destination grant even for duplicate acknowledgements.
+        # A future or invisible sequence must never suppress a later result.
+        available = self.pending_events(binding, request_id, destination_id)
+        if type(sequence) is not int or sequence < 0:
+            raise ValueError("sequence must be a non-negative int")
+        if sequence <= self._store.last_acknowledged(request_id, destination_id):
+            return
+        if not any(event.sequence == sequence for event in available):
+            raise AuthorizationError("not_found")
         self._store.ack_delivery(request_id, destination_id, sequence)
 
     def continuation_thread(

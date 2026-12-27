@@ -395,9 +395,12 @@ class OwnerPilotService:
             self._butler.thread_store.get_thread(owner, thread_id)
         except KeyError:
             raise PilotError("not_found") from None
-        store.bind_account(owner, "local", owner, owner)
-        store.grant_thread_access(owner, thread_id, owner, write=True)
-        store.allow_destination(owner, thread_id, "local", owner)
+        if store.get_request(values["request_id"]) is None:
+            store.bind_account(owner, "local", owner, owner)
+            store.grant_thread_access(owner, thread_id, owner, write=True)
+            store.allow_destination(owner, thread_id, "local", owner)
+        else:
+            self._require_gateway_access(store, owner, thread_id)
         store.authorize_thread(
             owner_id=owner,
             thread_id=thread_id,
@@ -442,6 +445,119 @@ class OwnerPilotService:
         )
         return claimed, True
 
+    @staticmethod
+    def _require_gateway_access(store: GatewayStore, owner: str, thread: str) -> None:
+        bound = store.resolve_principal("local", owner, owner)
+        if not bound or bound.owner_id != owner:
+            raise PilotError("not_found")
+        try:
+            audience = store.authorize_thread(
+                owner_id=owner,
+                thread_id=thread,
+                principal_id=owner,
+                platform="local",
+                destination_id=owner,
+                write=True,
+            )
+        except AuthorizationError:
+            raise PilotError("not_found") from None
+        if audience != "private":
+            raise PilotError("not_found")
+
+    def _linked_view(self, row: AdmissionRecord) -> OwnerTaskView:
+        """Repair only the exact pilot-to-gateway link created at dispatch."""
+        store = self._gateway_store
+        view = self._view(row)
+        if store is None or row.operation != "turn" or not row.task_id or not row.thread_id:
+            return view
+        record = store.get_request(row.request_id)
+        if not record:
+            return view
+        owner = row.owner_id
+        self._require_gateway_access(store, owner, row.thread_id)
+        values = json.loads(row.input_json)
+        if (
+            record.owner_id != owner
+            or record.sender_id != owner
+            or record.installation_id != owner
+            or record.destination != owner
+            or record.platform != "local"
+            or record.thread_id != row.thread_id
+            or record.task_id != row.task_id
+            or record.fingerprint != turn_fingerprint(owner, row.thread_id, values["message"])
+        ):
+            raise PilotError("conflict")
+        state = _GATEWAY_STATE.get(row.state)
+        if (
+            state in ("completed", "failed")
+            and not record.cancel_requested
+            and not row.cancel_requested
+        ):
+            if (
+                record.state == "running"
+                and record.lease_owner
+                and record.lease_owner.startswith("admission:")
+            ):
+                self._record_gateway_outcome(
+                    row.request_id, task_id=row.task_id, state=state, text=view.response
+                )
+            if (
+                state == "completed"
+                and getattr(self._butler, "board_enabled", False)
+                and view.response
+            ):
+                from agency.board_scope import WorkBindingStore, WorkScope
+                from agency.butler.board_context import (
+                    BoardReader,
+                    ChannelBoardTurn,
+                    record_worker_result,
+                )
+
+                def check(scope: WorkScope) -> None:
+                    self._require_gateway_access(store, owner, scope.thread_id)
+                    current = store.get_request(row.request_id)
+                    if (
+                        not current
+                        or current.state != "completed"
+                        or current.cancel_requested
+                        or current.task_id != row.task_id
+                    ):
+                        raise PilotError("conflict")
+                    outcomes = [
+                        (e.task_id, e.text)
+                        for e in store.events_since(row.request_id)
+                        if e.kind in (EventKind.RESULT, EventKind.PARTIAL)
+                    ]
+                    if outcomes != [(row.task_id, (view.response or "").strip())]:
+                        raise PilotError("conflict")
+
+                base = WorkScope.base(realm="channel", workspace_id=owner, human_id=owner)
+                check(base.with_work(thread_id=row.thread_id, work_id=row.request_id))
+                links = WorkBindingStore(store.db_path)
+                links.initialize()
+                link, _ = links.admit(
+                    base,
+                    request_id=row.request_id,
+                    thread_id=row.thread_id,
+                    message=values["message"],
+                )
+                if link.task_id not in (None, row.task_id):
+                    raise PilotError("conflict")
+                if link.state != "completed":
+                    from agency.prototype.board import ensure_board_schema
+
+                    ensure_board_schema(store.db_path)
+                    turn = ChannelBoardTurn(link.scope(), BoardReader(store.db_path, check))
+                    record_worker_result(
+                        turn,
+                        row.request_id,
+                        link.message,
+                        "owner-pilot",
+                        row.task_id,
+                        view.response,
+                    )
+        return view
+
     def _gateway_view(self, record: RequestRecord) -> OwnerTaskView:
         """A replay receipt for a request admitted by another private entry."""
         store = self._gateway_store
@@ -461,14 +577,12 @@ class OwnerPilotService:
             # report on this surface, and never a second execution.
             raise PilotError("conflict")
         events = store.events_since(record.request_id) if store is not None else []
-        response = next(
-            (
-                event.text
-                for event in reversed(events)
-                if event.kind in (EventKind.RESULT, EventKind.PARTIAL)
-            ),
-            None,
-        )
+        outcomes = [
+            event for event in events if event.kind in (EventKind.RESULT, EventKind.PARTIAL)
+        ]
+        if len(outcomes) > 1 or any(event.task_id != record.task_id for event in outcomes):
+            raise PilotError("conflict")
+        response = outcomes[0].text if outcomes and not record.cancel_requested else None
         return OwnerTaskView(
             request_id=record.request_id,
             task_id=record.task_id,
@@ -503,12 +617,35 @@ class OwnerPilotService:
         if store is None:
             return
         try:
-            kind = _GATEWAY_EVENT.get(state)
-            if kind is not None and text:
-                store.append_event(
-                    request_id, kind=kind, text=text, published=True, task_id=task_id
+            with store.transaction():
+                current = store.get_request(request_id)
+                if (
+                    not current
+                    or current.state != "running"
+                    or current.task_id != task_id
+                    or not current.lease_owner
+                    or not current.lease_owner.startswith("admission:")
+                ):
+                    return
+                if current.cancel_requested and state == "completed":
+                    return
+                if any(
+                    e.kind in (EventKind.RESULT, EventKind.PARTIAL)
+                    for e in store.events_since(request_id)
+                ):
+                    return
+                settled = store.settle_request(
+                    request_id,
+                    state=state,
+                    task_id=task_id,
+                    lease_owner=current.lease_owner,
+                    attempt=current.attempt,
                 )
-            store.update_request(request_id, state=state, task_id=task_id)
+                kind = _GATEWAY_EVENT.get(state)
+                if settled is not None and kind is not None and text:
+                    store.append_event(
+                        request_id, kind=kind, text=text, published=True, task_id=task_id
+                    )
         except (AuthorizationError, ValueError):
             # The record is gone or terminal already: the admission stands.
             return
@@ -782,7 +919,7 @@ class OwnerPilotService:
 
     async def get_task(self, principal: OwnerPrincipal, task_id: str) -> OwnerTaskView:
         await self._scope(principal)
-        return self._view(await self._store.get(principal, task_id))
+        return self._linked_view(await self._store.get(principal, task_id))
 
     async def get_verification(self, principal: OwnerPrincipal, task_id: str) -> dict[str, Any]:
         # Unlike _scope, this path never provisions a workspace or writes rows.
@@ -1059,7 +1196,7 @@ class OwnerPilotService:
                     raise PilotError("conflict")
                 from dataclasses import replace
 
-                return self._view(replace(existing, replayed=True))
+                return self._linked_view(replace(existing, replayed=True))
             if len(self._active_executions()) >= _MAX_INFLIGHT_TURNS:
                 raise PilotError("conflict")
             if await self._admission_uncertain(principal):

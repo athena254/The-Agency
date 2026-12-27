@@ -23,6 +23,43 @@ resolved records; their full pre-2026-12-27 text remains in git history
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
 
+## 2026-12-28 — P0 implementation and remaining live checks
+
+- **Lifecycle.** SQLite startup reconciles the task ledger into Lattice, repairs
+  parent links and closes legacy open mirrors by exact task ID. The local run
+  replayed 462 records, closed 114 stale entries and found zero missing parents.
+  A second pass closed zero. All nine December 27 trial statuses matched the
+  ledger. Seven executions completed and two failed. The team request reported
+  blocked delegation despite its completed execution. Keep delivery and task
+  state separate. See the [trial evidence](docs/operations/2026-12-27-live-workboard.md).
+- **Domain coordination.** Configure the authenticated workspace dispatcher
+  with a trusted DomainTeam roster, a per-agent resolver and an authorization
+  callback. The workspace work route takes one request naming the domains.
+  Each owner admits its contributors. Only an independently approved synthesis
+  is delivered. The queue retains private findings. The adjacent .lattice.db
+  stores dependency edges, state and evidence digests. A restart test with
+  scripted models covered three owners, six specialists, a writer and a
+  reviewer, including throttling, refusal and replay. Real grants and a live
+  multi-domain qualification run remain outstanding.
+- **Board delivery.** The owner Pilot and standalone gateway must share the
+  same gateway ledger and verified local identity. With the board enabled,
+  reading or replaying a completed Pilot task reconciles its exact linked
+  result. A private gateway request opts in with record_on_board. Status
+  reads and parent continuations recheck delayed results against the worker
+  ledger. A verified parent can supply the original thread. Conflicting
+  evidence, foreign destinations and revoked grants cannot authorize a copy.
+  Live transport qualification and separate-store federation remain open.
+- **Forge.** The shared TUI and MCP forge_build path selects staged execution
+  for landing pages, websites and explicit design-and-build requests. Set
+  staged to true for other specs. Tests are mandatory. The default staged
+  model is opencode/nemotron-3.5-lightning-free. Retry the same spec at the
+  same Git revision to resume from the saved design and checked patch under
+  ~/.agency/forge-runs. Planning and build/verification each have a budget
+  of three attempts. Interrupted verification runs again in a fresh worktree.
+  A live Windows smoke test changed one file and passed tests and local
+  heuristic review. The candidate remained unmerged. This does not qualify
+  unrestricted Butler chat, arbitrary CLI invocations or independent LLM review.
+
 ## 2026-12-28 — Forge analysis, cancellation and Lattice recovery
 
 - Forge reuses syntax results and security findings for identical paths and
@@ -35,8 +72,7 @@ resolved records; their full pre-2026-12-27 text remains in git history
   writes. This cannot undo actions already in flight. Atomic gateway-to-task
   linkage across processes remains open.
 - SQLite Lattice remembers missing parent links and creates each edge once
-  when the parent arrives, including after restart. Historical rows missing
-  this metadata still require ledger reconciliation.
+  when the parent arrives, including after restart. Startup now reconciles historical rows from the task ledger.
 
 ## 2026-12-28 — Forge worker step timing
 
@@ -155,7 +191,9 @@ edges, opt-in private gateway board recording and scoped follow-ups. The
 regression run finished with 186 passes, one skip and one warning. Live
 rollout and qualification of this change remain open.
 
-### Remaining work
+### December 27 baseline and remaining live qualification
+
+See the December 28 implementation update above for current coverage.
 
 1. **P0 — Lattice coordination.** Admit work through each owning Domain Agent.
    Use Lattice to track dependencies, handoffs, decisions and evidence. Let
@@ -1185,7 +1223,7 @@ Requalification (2026-12-23, `board/task2` merged with main): the merged 17-file
 
 ## 2026-12-21 - Landing-page run: no design→build pipeline, failed attempt not retried - OPEN
 
-**Status:** OPEN.
+**Status:** Staged Forge path implemented December 28. General Butler routing remains open.
 
 **Gap.** The butler treated the landing-page job as independent one-shot routing attempts instead of a pipeline. The first attempt went to `coding-agent` and failed; the next request went to `design-visual-storyteller` (design agent) and completed; a further request went to `coding-agent` again and completed, and that third output was the file saved. The design agent's output was never passed to the coding agent, and the failed coding-agent run was not retried automatically — a new request was started instead.
 

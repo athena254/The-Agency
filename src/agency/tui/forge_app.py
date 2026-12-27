@@ -80,6 +80,9 @@ class BuildResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     gate: str
+    stages: tuple[str, ...] = ()
+    attempts: int = 1
+    review_gate: str | None = None
     agent_gate: str
     pipeline_gate: str
     inspection_gate: str
@@ -163,10 +166,11 @@ def build_from_spec(
     repo_root: str | Path,
     spec_text: str,
     *,
+    staged: bool | None = None,
     agent_runner: AgentRunner = run_external_agent,
     pipeline_runner: PipelineRunner = run_pipeline,
     worktree_remover: Any = _quiet_remove_worktree,
-    model: str = DEFAULT_BUILD_MODEL,
+    model: str | None = None,
     run_tests_flag: bool = True,
     agent_timeout_s: int = DEFAULT_TIMEOUT_S,
     expected_files: tuple[str, ...] = (),
@@ -208,9 +212,33 @@ def build_from_spec(
             f"agent_timeout_s must be an int in [1, {MAX_AGENT_TIMEOUT_S}], got {agent_timeout_s!r}"
         )
     repo = Path(repo_root)
+    if staged or (
+        staged is None
+        and re.search(
+            r"\b(?:landing[- ]page|website|design\s*(?:and|then|→|->)\s*build)\b",
+            spec_text,
+            re.IGNORECASE,
+        )
+    ):
+        from agency.forge.staged_build import staged_build
+
+        if not run_tests_flag:
+            raise ValueError("Staged builds require tests")
+        return staged_build(
+            repo.resolve(),
+            spec_text,
+            model or "opencode/nemotron-3.5-lightning-free",
+            agent_timeout_s,
+            expected_files,
+            agent_runner,
+            pipeline_runner,
+            worktree_remover,
+            candidate_exporter,
+            candidate_dir,
+        )
     # One supported command for every launch path (A03). The builder returns an
     # immutable tuple; the agent runner boundary expects a list of arguments.
-    command = list(build_worker_command(model=model))
+    command = list(build_worker_command(model=DEFAULT_BUILD_MODEL if model is None else model))
 
     agent_report: _AgentReport = agent_runner(
         repo,
@@ -229,6 +257,16 @@ def build_from_spec(
     protected_hits = tuple(p for p in changed if is_protected(p))
     isolation = tuple(agent_report.isolation_violations) + tuple(agent_report.main_repo_changes)
 
+    if not worktree_root or Path(worktree_root).resolve() == repo.resolve():
+        return BuildResult(
+            gate="FAIL",
+            agent_gate=_gate_of(agent_report),
+            pipeline_gate="SKIPPED",
+            inspection_gate="SKIPPED",
+            security_gate="SKIPPED",
+            tests_gate=None,
+            isolation_violations=isolation,
+        )
     candidate_id = candidate_base = candidate_sha256 = candidate_path = ""
     try:
         manifest_errors = tuple(

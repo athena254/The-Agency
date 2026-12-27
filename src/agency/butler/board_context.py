@@ -188,7 +188,14 @@ class ChannelBoardTurn:
 
 
 def record_worker_result(
-    turn: ChannelBoardTurn, request_id: str, message: str, agent_id: str, task_id: str, answer: str
+    turn: ChannelBoardTurn,
+    request_id: str,
+    message: str,
+    agent_id: str,
+    task_id: str,
+    answer: str,
+    *,
+    transaction: sqlite3.Connection | None = None,
 ) -> None:
     """Append a settled private result to its work topic, with verified attribution."""
     from hashlib import sha256
@@ -242,4 +249,7 @@ def record_worker_result(
             (task_id, scope.partition, request_id, scope.work_id),
         )
 
-    run_sqlite_transaction(turn.reader.db_path, write)
+    if transaction is not None:
+        write(transaction)
+    else:
+        run_sqlite_transaction(turn.reader.db_path, write)

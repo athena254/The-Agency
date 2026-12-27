@@ -50,6 +50,18 @@ CREATE TABLE IF NOT EXISTS wc_nodes (
     updated_at        TEXT NOT NULL,
     PRIMARY KEY (partition, dag_id, node_id)
 );
+CREATE TABLE IF NOT EXISTS wc_projection(partition TEXT,dag_id TEXT,version INTEGER,
+    PRIMARY KEY(partition,dag_id));
+CREATE TRIGGER IF NOT EXISTS wc_team_insert AFTER INSERT ON wc_nodes WHEN NEW.node_id LIKE 'team.%'
+BEGIN
+    INSERT INTO wc_projection VALUES(NEW.partition,NEW.dag_id,1)
+    ON CONFLICT(partition,dag_id) DO UPDATE SET version=version+1;
+END;
+CREATE TRIGGER IF NOT EXISTS wc_team_update AFTER UPDATE ON wc_nodes WHEN NEW.node_id LIKE 'team.%'
+BEGIN
+    INSERT INTO wc_projection VALUES(NEW.partition,NEW.dag_id,1)
+    ON CONFLICT(partition,dag_id) DO UPDATE SET version=version+1;
+END;
 CREATE TABLE IF NOT EXISTS wc_sessions(dag_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS wc_options(task_id TEXT PRIMARY KEY, options TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS wc_join_receipts (
@@ -68,7 +80,7 @@ _STATUS_RE = re.compile(
     re.IGNORECASE,
 )
 _WORK_RE = re.compile(
-    r"\b(investigate|analyze|compare|refactor|implement|build|audit|review|diagnose|debug|fix)\b",
+    r"\b(investigate|analyze|compare|refactor|implement|build|audit|review|diagnose|debug|fix|coordinate|design)\b",
     re.IGNORECASE,
 )
 
@@ -429,6 +441,12 @@ class WorkCoordinator:
                         (part, dag_id),
                     )
                 )[:16000]
+                if "team.verify" in by_id and "team.synthesis" in by_id:
+                    summary = (
+                        "Team verification blocked."
+                        if any_blocked
+                        else str(by_id["team.synthesis"]["finding"])
+                    )
                 conn.execute(
                     "UPDATE work_bindings SET state=?,answer=?,updated_at=? WHERE partition=? AND task_id=?",
                     ("blocked" if any_blocked else "completed", summary, now_iso, part, dag_id),

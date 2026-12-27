@@ -89,3 +89,32 @@ async def test_child_before_parent_recovers_edge_across_restart(tmp_path):
         assert (await second.get_node("runtime-task:child"))["properties"]["status"] == "completed"
     finally:
         await second.close()
+
+
+@pytest.mark.asyncio
+async def test_ledger_repair_preserves_privacy_and_terminal_history(tmp_path):
+    from agency.kernel.task_store import TaskStore
+    from agency.kernel.tasks import TaskManager
+
+    graph = SQLiteLattice(str(tmp_path / "graph.db"))
+    await graph.initialize()
+    try:
+        async with TaskStore(str(tmp_path / "tasks.db")) as store:
+            queue = TaskManager(store=store)
+            parent = await queue.create_task(created_by="manager", title="private")
+            child = await queue.create_task(created_by="worker", parent_id=parent.task_id)
+            legacy = await graph.create_node(
+                "task", {"status": "open", "payload": {"task_id": child.task_id}}
+            )
+            await queue.update_status(
+                child.task_id, TaskStatus.FAILED, error="cancelled before execution"
+            )
+            await graph.reconcile_tasks(store.connection)
+            again = await graph.reconcile_tasks(store.connection)
+            assert again["legacy_closed"] == 0
+            assert (await graph.get_node(legacy))["properties"]["status"] == "cancelled"
+            node = await graph.get_node("runtime-task:" + parent.task_id)
+            assert "private" not in str(node)
+            assert len(await graph.get_edges(node["id"])) == 1
+    finally:
+        await graph.close()

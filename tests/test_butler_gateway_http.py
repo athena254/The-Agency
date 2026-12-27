@@ -603,7 +603,7 @@ def test_private_board_http_context(wired_env: tuple) -> None:
     assert (
         db.execute("SELECT count(*) FROM board_posts WHERE actor_kind='worker'").fetchone()[0] == 1
     )
-    assert send(parent_request_id="private-root").status_code == 400
+    assert send(parent_request_id="private-root").status_code == 200
     assert send(request_id="unlinked", thread_id=tid).status_code == 200
     assert (
         send(request_id="invalid", thread_id=tid, parent_request_id="unlinked").status_code == 403

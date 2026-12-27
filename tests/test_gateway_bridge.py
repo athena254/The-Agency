@@ -662,3 +662,69 @@ async def test_opt_in_private_board_delivery(env):
     with pytest.raises(AuthorizationError):
         await gateway.admit_turn(binding=binding, audience="shared", record_on_board=True, **other)
     assert len(agent.calls) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["valid", "foreign", "revoked", "cancelled", "conflict"])
+async def test_delayed_private_result(env, mode):
+    from types import SimpleNamespace
+
+    from agency.kernel.tasks import Task, TaskStatus
+
+    gateway, store, threads, thread, butler = env
+    gateway.enable_board(explicit_only=True)
+    binding = gateway.resolve("local", "owner-1", "local")
+    butler.status = "queued"
+    await gateway.admit_turn(binding=binding, record_on_board=True, **_admit_kwargs(thread.id))
+    context = dict(butler.calls[-1]["context"])
+    if mode == "foreign":
+        context["thread_id"] = "foreign"
+
+    async def lookup(task_id):
+        return Task(
+            task_id=task_id,
+            created_by="worker-1",
+            status=TaskStatus.COMPLETED,
+            input={"context": context},
+            output={"summary": "late result"},
+        )
+
+    butler._orchestrator = SimpleNamespace(_task_manager=SimpleNamespace(get_task=lookup))
+    restarted = ButlerGateway(store, butler, threads)
+    restarted.enable_board(explicit_only=True)
+    if mode == "revoked":
+        store.revoke_thread_access("owner-1", thread.id, "owner-1")
+        with pytest.raises(AuthorizationError):
+            await restarted.refresh_board(binding, "req-1")
+    else:
+        if mode == "conflict":
+            store.append_event(
+                "req-1",
+                kind=EventKind.PARTIAL,
+                text="earlier evidence",
+                task_id="other-task",
+                published=False,
+            )
+        if mode == "cancelled":
+            restarted.cancel(binding, "req-1")
+        await restarted.refresh_board(binding, "req-1")
+        await restarted.refresh_board(binding, "req-1")
+    results = [e for e in store.events_since("req-1") if e.kind == EventKind.RESULT]
+    assert len(results) == int(mode == "valid")
+    assert store.connection.execute(
+        "SELECT COUNT(*) FROM board_posts WHERE body='late result'"
+    ).fetchone()[0] == len(results)
+    if results:
+        assert not results[0].published
+        assert restarted.status(binding, "req-1")["state"] == "completed"
+        assert restarted.status(binding, "req-1")["private_result"]["text"] == "late result"
+        seq = results[0].sequence
+        with pytest.raises(AuthorizationError):
+            restarted.acknowledge_delivery(binding, "req-1", "local-owner", seq + 1)
+        assert results[0] in restarted.pending_events(binding, "req-1", "local-owner")
+        restarted.acknowledge_delivery(binding, "req-1", "local-owner", seq)
+        restarted.acknowledge_delivery(binding, "req-1", "local-owner", seq)
+        assert not restarted.pending_events(binding, "req-1", "local-owner")
+        store.revoke_thread_access("owner-1", thread.id, "owner-1")
+        with pytest.raises(AuthorizationError):
+            restarted.acknowledge_delivery(binding, "req-1", "local-owner", seq)

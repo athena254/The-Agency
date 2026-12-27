@@ -603,3 +603,31 @@ async def test_three_private_entries_agree_on_receipt_execution_and_scope(
     for key in ("identity_from_auth", "outsider_denied", "replay_no_second_execution"):
         assert observations["pilot"][key] == observations["http"][key], key
         assert observations["http"][key] == observations["telegram"][key], key
+
+
+@pytest.mark.asyncio
+async def test_pilot_board_link_replay_and_revocation(entries, monkeypatch):
+    env = entries
+    monkeypatch.setattr(env["concrete"]["butler"], "board_enabled", True)
+    tid = await _shared_thread(env, "board-link-thread")
+    payload = {"request_id": "board-link", "thread_id": tid, "message": MESSAGE}
+    accepted = await env["pilot"].post("/api/pilot/tasks", json=payload)
+    task = accepted.json()["task_id"]
+    result = await _wait_terminal(env["pilot"], task)
+    assert result["response"] == "5"
+    store = env["gateway_store"]
+    assert (await env["pilot"].post("/api/pilot/tasks", json=payload)).json()["replayed"]
+    assert (
+        store.connection.execute(
+            "SELECT count(*) FROM board_posts WHERE actor_kind='worker'"
+        ).fetchone()[0]
+        == 1
+    )
+    assert (
+        store.connection.execute(
+            "SELECT task_id FROM work_bindings WHERE request_id='board-link'"
+        ).fetchone()[0]
+        == task
+    )
+    store.revoke_thread_access(OWNER, tid, OWNER)
+    assert (await env["pilot"].post("/api/pilot/tasks", json=payload)).status_code in (403, 404)

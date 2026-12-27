@@ -420,8 +420,22 @@ async def _admit_gateway_turn(
     ):
         raise HTTPException(status_code=400, detail="Invalid board request.")
     raw_thread = context.get("thread_id")
-    if parent and (not isinstance(raw_thread, str) or not raw_thread.strip()):
-        raise HTTPException(status_code=400, detail="A board continuation requires a thread.")
+    if parent:
+        verified = _gateway_binding(gateway, sender)
+        original = gateway.scoped_request(verified, parent)
+        if (
+            original.destination != sender
+            or gateway.authorize_thread(
+                verified, thread_id=original.thread_id, destination_id=sender, write=True
+            )
+            != "private"
+        ):
+            raise AuthorizationError("not_found")
+        if raw_thread is None:
+            raw_thread = original.thread_id
+        elif raw_thread != original.thread_id:
+            raise AuthorizationError("not_found")
+        await gateway.refresh_board(verified, parent)
     thread_id = raw_thread if isinstance(raw_thread, str) and raw_thread.strip() else None
     raw_request_id = context.get("request_id")
     supplied_request_id = (
@@ -466,9 +480,15 @@ async def _admit_gateway_turn(
             detail="Gateway thread provisioning unavailable.",
         )
     store = gateway._store
-    binding = store.bind_account(sender, "local", sender, sender)
-    store.grant_thread_access(sender, thread_id, sender, write=True)
-    store.allow_destination(sender, thread_id, "local", sender)
+    if parent:
+        binding = verified
+    elif supplied_request_id and store.get_request(supplied_request_id) is not None:
+        binding = _gateway_binding(gateway, sender)
+        gateway.authorize_thread(binding, thread_id=thread_id, destination_id=sender, write=True)
+    else:
+        binding = store.bind_account(sender, "local", sender, sender)
+        store.grant_thread_access(sender, thread_id, sender, write=True)
+        store.allow_destination(sender, thread_id, "local", sender)
     request_id = supplied_request_id if supplied_request_id is not None else f"local-{uuid4().hex}"
     fingerprint = hashlib.sha256(f"{sender}\n{thread_id}\n{payload.message}".encode()).hexdigest()
     receipt = await gateway.admit_turn(
@@ -1074,6 +1094,7 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.")
         binding = _gateway_binding(gateway, principal.caller_id)
         try:
+            await gateway.refresh_board(binding, request_id)
             payload: dict[str, Any] = gateway.status(binding, request_id)
         except KeyError:
             raise HTTPException(

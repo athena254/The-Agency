@@ -544,7 +544,16 @@ def _resolve_executable(exe: str) -> str:
     """
     if not exe or Path(exe).is_absolute():
         return exe
-    return shutil.which(exe) or exe
+    resolved = shutil.which(exe) or exe
+    # The npm CMD shim reparses multiline specifications through cmd.exe.
+    # Use the bundled native executable when this installation provides it.
+    if exe.casefold() == "opencode" and _is_batch_shim(resolved):
+        native = (
+            Path(resolved).parent / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
+        )
+        if native.is_file():
+            return str(native)
+    return resolved
 
 
 def _is_batch_shim(exe: str) -> bool:

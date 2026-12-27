@@ -809,6 +809,11 @@ class AgencyOrchestrator:
                     )
 
                 self._task_manager.on_committed = project
+                store = self._task_manager.store
+                if store is not None:
+                    await store.initialize()
+                    counts = await backend.reconcile_tasks(store.connection)
+                    self._log.info("lattice.tasks_reconciled", **counts)
             self._build_tool_layer()
             self._started = True
             self._log.info("orchestrator_started", max_concurrent_tasks=self._max_concurrent_tasks)
