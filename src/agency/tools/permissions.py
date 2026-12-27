@@ -6,7 +6,7 @@ from pathlib import Path
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
-WORKSPACE_TOOLS = frozenset({"read_file", "write_file", "shell"})
+WORKSPACE_TOOLS = frozenset({"read_file", "write_file", "edit_file", "shell"})
 DEFAULT_POLICY = Path(__file__).resolve().parents[3] / "config/tool_permissions.toml"
 _log = structlog.get_logger(__name__)
 

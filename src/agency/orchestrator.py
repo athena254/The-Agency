@@ -849,7 +849,9 @@ class AgencyOrchestrator:
 
         register_builtin_tools(registry)
         register_workspace_tools(
-            registry, Path(self._config.get("agent_workspace_root", "workspace/agents")).absolute()
+            registry,
+            Path(self._config.get("agent_workspace_root", "workspace/agents")).absolute(),
+            limit=self._config.get("workspace_file_limit_bytes"),
         )
         if self._config.get("tools_enable_optin_local") is True:
             from agency.tools.builtin import register_opt_in_local_tools

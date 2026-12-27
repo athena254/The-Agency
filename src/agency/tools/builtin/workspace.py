@@ -1,6 +1,7 @@
 """Per-identity text files and restricted shell. Never starts a host process."""
 
 import hashlib
+import os
 import shlex
 import stat
 from pathlib import Path, PureWindowsPath
@@ -9,19 +10,50 @@ from typing import Any
 from agency.tools.base import ToolContext, ToolResult, ToolRisk, ToolSpec
 from agency.tools.registry import ToolRegistry
 
-_LIMIT = 256 * 1024
+DEFAULT_LIMIT = 1024 * 1024
+_MIN_LIMIT = 1024
 _DEFAULT_LINES = 20
-_DESCRIPTIONS = {
-    "read_file": "Read a UTF-8 file in your own workspace (256 KiB maximum).",
-    "write_file": "Create or replace a UTF-8 file in your workspace, creating parent directories (256 KiB maximum).",
-    "shell": (
+
+
+def resolve_workspace_limit(configured: int | None = None) -> int:
+    """Resolve the workspace byte limit from config, env, or default (1024 KiB)."""
+    if isinstance(configured, int) and not isinstance(configured, bool) and configured >= _MIN_LIMIT:
+        return configured
+    raw_env = os.environ.get("AGENCY_WORKSPACE_LIMIT_BYTES", "").strip()
+    if raw_env:
+        try:
+            parsed = int(raw_env)
+            if parsed >= _MIN_LIMIT:
+                return parsed
+        except ValueError:
+            pass
+    return DEFAULT_LIMIT
+
+
+def _describe(name: str, limit: int) -> str:
+    kib = limit // 1024
+    if name == "read_file":
+        return (
+            f"Read a UTF-8 file in your own workspace ({kib} KiB maximum, "
+            f"or pass start_line/end_line to read a slice of a larger file)."
+        )
+    if name == "write_file":
+        return (
+            f"Create or replace a UTF-8 file in your workspace, creating parent directories "
+            f"({kib} KiB maximum)."
+        )
+    if name == "edit_file":
+        return (
+            f"Replace exact text in an existing UTF-8 workspace file ({kib} KiB maximum). "
+            f"Requires target to match once unless replace_all is true."
+        )
+    return (
         "Restricted workspace shell (no host programs or pipes). Commands: "
         "pwd, ls [path], find [path], stat path, cat path, head [-n N] path, "
         "tail [-n N] path, wc path, grep pattern [path], mkdir path, touch path, "
         "cp src dst, mv src dst, rm [-r] path, rmdir path, echo text, "
         "echo text > path, echo text >> path. Use / separators."
-    ),
-}
+    )
 
 
 def _check_entry(path: Path) -> None:
@@ -56,17 +88,17 @@ def _target(root: Path, agent_id: str, name: str) -> Path:
     return path
 
 
-def _read_bounded(path: Path) -> str:
+def _read_bounded(path: Path, limit: int = DEFAULT_LIMIT) -> str:
     with path.open("rb") as stream:
-        data = stream.read(_LIMIT + 1)
-    if len(data) > _LIMIT:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
         raise ValueError
     return data.decode("utf-8")
 
 
-def _write_bounded(root: Path, path: Path, content: str) -> str:
+def _write_bounded(root: Path, path: Path, content: str, limit: int = DEFAULT_LIMIT) -> str:
     data = content.encode("utf-8")
-    if len(data) > _LIMIT or path.parent == root:
+    if len(data) > limit or path.parent == root:
         raise ValueError
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
@@ -112,8 +144,10 @@ def _parse_line_slice(args: list[str]) -> tuple[int, str]:
             raise ValueError
 
 
-def _run_shell(root: Path, agent_id: str, command: str) -> tuple[str | None, str, dict[str, Any]]:
-    if len(command) > _LIMIT or any(c in command for c in "\r\n;|&`$<"):
+def _run_shell(
+    root: Path, agent_id: str, command: str, limit: int = DEFAULT_LIMIT
+) -> tuple[str | None, str, dict[str, Any]]:
+    if len(command) > limit or any(c in command for c in "\r\n;|&`$<"):
         raise ValueError
     words = shlex.split(command)
     ws_root = root / hashlib.sha256(agent_id.encode()).hexdigest()
@@ -125,13 +159,13 @@ def _run_shell(root: Path, agent_id: str, command: str) -> tuple[str | None, str
             folder = _target(root, agent_id, words[1] if len(words) == 2 else ".")
             if not folder.exists() and folder.parent == root:
                 return "", "", {}
-            return "\n".join(sorted(p.name for p in folder.iterdir()))[:_LIMIT], "", {}
+            return "\n".join(sorted(p.name for p in folder.iterdir()))[:limit], "", {}
         case ["find"] | ["find", _]:
             base = _target(root, agent_id, words[1] if len(words) == 2 else ".")
             if not base.exists() and base.parent == root:
                 return "", "", {}
             lines = [p.relative_to(ws_root).as_posix() for p in _walk_entries(base)]
-            return "\n".join(lines)[:_LIMIT], "", {}
+            return "\n".join(lines)[:limit], "", {}
         case ["stat", name]:
             target = _target(root, agent_id, name)
             info = target.lstat()
@@ -151,14 +185,14 @@ def _run_shell(root: Path, agent_id: str, command: str) -> tuple[str | None, str
             return None, "read_file", {"path": name}
         case ["head", *rest]:
             count, name = _parse_line_slice(rest)
-            text = _read_bounded(_target(root, agent_id, name))
+            text = _read_bounded(_target(root, agent_id, name), limit)
             return "\n".join(text.splitlines()[:count]), "", {}
         case ["tail", *rest]:
             count, name = _parse_line_slice(rest)
-            text = _read_bounded(_target(root, agent_id, name))
+            text = _read_bounded(_target(root, agent_id, name), limit)
             return "\n".join(text.splitlines()[-count:]), "", {}
         case ["wc", name]:
-            text = _read_bounded(_target(root, agent_id, name))
+            text = _read_bounded(_target(root, agent_id, name), limit)
             n_lines = len(text.splitlines())
             n_words = len(text.split())
             n_bytes = len(text.encode("utf-8"))
@@ -171,20 +205,20 @@ def _run_shell(root: Path, agent_id: str, command: str) -> tuple[str | None, str
             for entry in _walk_entries(target):
                 if entry.is_file():
                     try:
-                        text = _read_bounded(entry)
+                        text = _read_bounded(entry, limit)
                     except (OSError, ValueError):
                         continue
                     rel = entry.relative_to(ws_root).as_posix()
                     for idx, line in enumerate(text.splitlines(), 1):
                         if pattern in line:
                             hits.append(f"{rel}:{idx}:{line}")
-            return "\n".join(hits)[:_LIMIT], "", {}
+            return "\n".join(hits)[:limit], "", {}
         case ["cp", src_name, dst_name]:
             src = _target(root, agent_id, src_name)
             dst = _target(root, agent_id, dst_name)
             if not src.is_file():
                 raise ValueError
-            return _write_bounded(root, dst, _read_bounded(src)), "", {}
+            return _write_bounded(root, dst, _read_bounded(src, limit), limit), "", {}
         case ["mv", src_name, dst_name]:
             src = _target(root, agent_id, src_name)
             dst = _target(root, agent_id, dst_name)
@@ -216,8 +250,8 @@ def _run_shell(root: Path, agent_id: str, command: str) -> tuple[str | None, str
             return "removed", "", {}
         case ["echo", *text, ">>", name] if ">" not in text and ">>" not in text:
             target = _target(root, agent_id, name)
-            existing = _read_bounded(target) if target.exists() else ""
-            return _write_bounded(root, target, existing + " ".join(text) + "\n"), "", {}
+            existing = _read_bounded(target, limit) if target.exists() else ""
+            return _write_bounded(root, target, existing + " ".join(text) + "\n", limit), "", {}
         case ["echo", *text, ">", name] if ">" not in text and ">>" not in text:
             return None, "write_file", {"path": name, "content": " ".join(text) + "\n"}
         case ["echo", *text] if ">" not in text and ">>" not in text:
@@ -226,27 +260,93 @@ def _run_shell(root: Path, agent_id: str, command: str) -> tuple[str | None, str
             raise ValueError
 
 
-def _execute(root: Path, agent_id: str, tool: str, args: dict[str, Any]) -> str:
+def _read_lines_bounded(
+    path: Path, start_line: int | None, end_line: int | None, limit: int = DEFAULT_LIMIT
+) -> str:
+    if start_line is None and end_line is None:
+        return _read_bounded(path, limit)
+    for val in (start_line, end_line):
+        if val is not None and (isinstance(val, bool) or not isinstance(val, int) or val < 1):
+            raise ValueError
+    start = start_line or 1
+    if end_line is not None and end_line < start:
+        raise ValueError
+    chunks: list[str] = []
+    total_bytes = 0
+    with path.open("r", encoding="utf-8") as stream:
+        for lineno, line in enumerate(stream, 1):
+            if end_line is not None and lineno > end_line:
+                break
+            if lineno >= start:
+                total_bytes += len(line.encode("utf-8"))
+                if total_bytes > limit:
+                    raise ValueError
+                chunks.append(line)
+    return "".join(chunks)
+
+
+def _edit_bounded(
+    root: Path,
+    path: Path,
+    target: str,
+    replacement: str,
+    replace_all: bool = False,
+    limit: int = DEFAULT_LIMIT,
+) -> str:
+    if not target or isinstance(replace_all, bool) is False:
+        raise ValueError
+    existing = _read_bounded(path, limit)
+    count = existing.count(target)
+    if count == 0 or (not replace_all and count != 1):
+        raise ValueError
+    updated = existing.replace(target, replacement) if replace_all else existing.replace(target, replacement, 1)
+    wrote = _write_bounded(root, path, updated, limit)
+    return f"edited {count} occurrence(s); {wrote}"
+
+
+def _execute(
+    root: Path, agent_id: str, tool: str, args: dict[str, Any], limit: int = DEFAULT_LIMIT
+) -> str:
     if tool == "shell":
-        direct, next_tool, next_args = _run_shell(root, agent_id, args["command"])
+        direct, next_tool, next_args = _run_shell(root, agent_id, args["command"], limit)
         if direct is not None:
             return direct
         tool, args = next_tool, next_args
     path = _target(root, agent_id, args["path"])
     if tool == "read_file":
-        return _read_bounded(path)
-    return _write_bounded(root, path, args["content"])
+        return _read_lines_bounded(path, args.get("start_line"), args.get("end_line"), limit)
+    if tool == "edit_file":
+        return _edit_bounded(
+            root,
+            path,
+            args["target"],
+            args["replacement"],
+            args.get("replace_all", False),
+            limit,
+        )
+    return _write_bounded(root, path, args["content"], limit)
 
 
 class WorkspaceTool:
-    def __init__(self, root: Path, name: str, fields: list[str]) -> None:
+    def __init__(
+        self,
+        root: Path,
+        name: str,
+        fields: list[str],
+        limit: int | None = None,
+        optional_properties: dict[str, dict[str, str]] | None = None,
+    ) -> None:
         self.root = root
+        self.limit = resolve_workspace_limit(limit)
+        properties: dict[str, Any] = {k: {"type": "string"} for k in fields}
+        if optional_properties:
+            properties.update(optional_properties)
         self.spec = ToolSpec(
             name=name,
-            description=_DESCRIPTIONS[name],
+            description=_describe(name, self.limit),
             parameters={
                 "type": "object",
-                "properties": {k: {"type": "string"} for k in fields},
+                "properties": properties,
                 "required": fields,
                 "additionalProperties": False,
             },
@@ -255,8 +355,10 @@ class WorkspaceTool:
 
     async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         name = self.spec.name
+        override = ctx.metadata.get("workspace_limit_bytes")
+        limit = resolve_workspace_limit(override) if override is not None else self.limit
         try:
-            output = _execute(self.root, ctx.agent_id, name, args)
+            output = _execute(self.root, ctx.agent_id, name, args, limit)
         except (OSError, ValueError, KeyError, TypeError):
             return ToolResult(
                 tool=name, ok=False, error="Invalid workspace path, command, file or size"
@@ -264,7 +366,30 @@ class WorkspaceTool:
         return ToolResult(tool=name, ok=True, output=output)
 
 
-def register_workspace_tools(registry: ToolRegistry, root: Path) -> None:
-    registry.register(WorkspaceTool(root, "read_file", ["path"]))
-    registry.register(WorkspaceTool(root, "write_file", ["path", "content"]))
-    registry.register(WorkspaceTool(root, "shell", ["command"]))
+def register_workspace_tools(
+    registry: ToolRegistry, root: Path, limit: int | None = None
+) -> None:
+    resolved = resolve_workspace_limit(limit)
+    registry.register(
+        WorkspaceTool(
+            root,
+            "read_file",
+            ["path"],
+            limit=resolved,
+            optional_properties={
+                "start_line": {"type": "integer"},
+                "end_line": {"type": "integer"},
+            },
+        )
+    )
+    registry.register(WorkspaceTool(root, "write_file", ["path", "content"], limit=resolved))
+    registry.register(
+        WorkspaceTool(
+            root,
+            "edit_file",
+            ["path", "target", "replacement"],
+            limit=resolved,
+            optional_properties={"replace_all": {"type": "boolean"}},
+        )
+    )
+    registry.register(WorkspaceTool(root, "shell", ["command"], limit=resolved))

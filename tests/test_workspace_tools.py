@@ -51,11 +51,97 @@ async def test_extended_shell_commands_and_size_limit(registry):
     assert (await reg.call("shell", {"command": "rm -r notes"}, ctx)).ok
     assert (await reg.call("shell", {"command": "ls"}, ctx)).output == ""
 
-    # 256 KiB limit works (>64 KiB allowed, >256 KiB rejected)
-    big_ok = "a" * (128 * 1024)
+    # 1024 KiB default limit works (>256 KiB allowed, >1024 KiB rejected)
+    big_ok = "a" * (512 * 1024)
     assert (await reg.call("write_file", {"path": "big.txt", "content": big_ok}, ctx)).ok
-    too_big = "a" * (257 * 1024)
+    too_big = "a" * (1025 * 1024)
     assert not (await reg.call("write_file", {"path": "too_big.txt", "content": too_big}, ctx)).ok
+
+
+@pytest.mark.asyncio
+async def test_dynamic_workspace_limit(tmp_path: Path, monkeypatch):
+    # 1. Environment variable override
+    monkeypatch.setenv("AGENCY_WORKSPACE_LIMIT_BYTES", "2048")
+    reg_env = ToolRegistry()
+    register_workspace_tools(reg_env, tmp_path / "env_work")
+    ctx = _ctx("alice")
+    assert (await reg_env.call("write_file", {"path": "ok.txt", "content": "x" * 2048}, ctx)).ok
+    assert not (await reg_env.call("write_file", {"path": "no.txt", "content": "x" * 2049}, ctx)).ok
+
+    # 2. Explicit config limit overrides env var
+    reg_cfg = ToolRegistry()
+    register_workspace_tools(reg_cfg, tmp_path / "cfg_work", limit=4096)
+    assert (await reg_cfg.call("write_file", {"path": "ok.txt", "content": "x" * 4096}, ctx)).ok
+    assert not (await reg_cfg.call("write_file", {"path": "no.txt", "content": "x" * 4097}, ctx)).ok
+
+    # 3. Per-context metadata override
+    small_ctx = ToolContext(
+        agent_id="alice",
+        task_id="2",
+        metadata={"allowed_tools": {"write_file"}, "workspace_limit_bytes": 1024},
+    )
+    assert (await reg_cfg.call("write_file", {"path": "ctx_ok.txt", "content": "x" * 1024}, small_ctx)).ok
+    assert not (await reg_cfg.call("write_file", {"path": "ctx_no.txt", "content": "x" * 1025}, small_ctx)).ok
+
+
+@pytest.mark.asyncio
+async def test_line_range_read_and_edit_file(tmp_path: Path):
+    reg = ToolRegistry()
+    register_workspace_tools(reg, tmp_path / "work", limit=2048)
+    ctx = ToolContext(
+        agent_id="alice",
+        task_id="1",
+        metadata={"allowed_tools": {"read_file", "write_file", "edit_file"}},
+    )
+
+    # Create a file larger than 2048 bytes directly in alice's workspace to test chunked reading
+    assert (await reg.call("write_file", {"path": "code.py", "content": "line 1\nline 2\nline 3\nline 2\n"}, ctx)).ok
+    slice_res = await reg.call("read_file", {"path": "code.py", "start_line": 2, "end_line": 3}, ctx)
+    assert slice_res.ok and slice_res.output == "line 2\nline 3\n"
+    assert not (await reg.call("read_file", {"path": "code.py", "start_line": 3, "end_line": 2}, ctx)).ok
+    assert not (await reg.call("read_file", {"path": "code.py", "start_line": 0}, ctx)).ok
+
+    # edit_file rejects ambiguous multi-match when replace_all is False
+    assert not (
+        await reg.call(
+            "edit_file",
+            {"path": "code.py", "target": "line 2", "replacement": "LINE TWO"},
+            ctx,
+        )
+    ).ok
+    # edit_file succeeds on unique match
+    assert (
+        await reg.call(
+            "edit_file",
+            {"path": "code.py", "target": "line 3", "replacement": "LINE THREE"},
+            ctx,
+        )
+    ).ok
+    # edit_file with replace_all=True replaces all occurrences
+    assert (
+        await reg.call(
+            "edit_file",
+            {"path": "code.py", "target": "line 2", "replacement": "LINE TWO", "replace_all": True},
+            ctx,
+        )
+    ).ok
+    assert (await reg.call("read_file", {"path": "code.py"}, ctx)).output == (
+        "line 1\nLINE TWO\nLINE THREE\nLINE TWO\n"
+    )
+    # Missing target or path escape fails
+    assert not (
+        await reg.call("edit_file", {"path": "code.py", "target": "nope", "replacement": "x"}, ctx)
+    ).ok
+    assert not (
+        await reg.call("edit_file", {"path": "../outside.py", "target": "a", "replacement": "b"}, ctx)
+    ).ok
+
+    # Line-range read works even on a file larger than the 2048-byte limit
+    ws_dir = next((tmp_path / "work").iterdir())
+    (ws_dir / "huge.txt").write_text("".join(f"row {i}\n" for i in range(1, 501)), encoding="utf-8")
+    assert not (await reg.call("read_file", {"path": "huge.txt"}, ctx)).ok
+    chunk = await reg.call("read_file", {"path": "huge.txt", "start_line": 10, "end_line": 12}, ctx)
+    assert chunk.ok and chunk.output == "row 10\nrow 11\nrow 12\n"
 
 
 @pytest.mark.asyncio
