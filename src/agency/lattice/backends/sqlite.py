@@ -73,6 +73,12 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS pending_task_edges (
+        child TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+        parent TEXT NOT NULL,
+        creator TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS pending_task_parent ON pending_task_edges(parent)",
     """CREATE TABLE IF NOT EXISTS edges (
         id TEXT PRIMARY KEY,
         source_id TEXT NOT NULL,
@@ -483,27 +489,41 @@ class SQLiteLattice:
                         await self._append_event(
                             "node_updated", creator, node, {"properties": props}, old
                         )
+                # The child may commit before its parent in a different process.
+                # Keep only graph identifiers until both endpoints exist.
                 if parent_id:
-                    parent = "runtime-task:" + parent_id
-                    edge = "runtime-parent:" + task_id
+                    await db.execute(
+                        "INSERT OR IGNORE INTO pending_task_edges(child,parent,creator) VALUES(?,?,?)",
+                        (node, "runtime-task:" + parent_id, creator),
+                    )
+                waiting = await (
+                    await db.execute(
+                        "SELECT p.child, p.parent, p.creator FROM pending_task_edges p "
+                        "JOIN nodes n ON n.id=p.parent WHERE p.parent=? OR p.child=?",
+                        (node, node),
+                    )
+                ).fetchall()
+                for pending in waiting:
+                    parent, child = pending["parent"], pending["child"]
+                    edge = "runtime-parent:" + child.removeprefix("runtime-task:")
                     result = await db.execute(
                         "INSERT INTO edges(id,source_id,target_id,edge_type,properties,created_at) "
-                        "SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM nodes WHERE id=?) "
-                        "ON CONFLICT(id) DO NOTHING",
-                        (edge, parent, node, "depends_on", "{}", now, parent),
+                        "VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+                        (edge, parent, child, "depends_on", "{}", now),
                     )
                     if result.rowcount:
                         await self._append_event(
                             "edge_added",
-                            creator,
+                            pending["creator"],
                             edge,
                             {
                                 "source_id": parent,
-                                "target_id": node,
+                                "target_id": child,
                                 "edge_type": "depends_on",
                                 "properties": {},
                             },
                         )
+                    await db.execute("DELETE FROM pending_task_edges WHERE child=?", (child,))
                 await db.commit()
             except BaseException:
                 await db.rollback()

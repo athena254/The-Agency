@@ -67,3 +67,25 @@ async def test_reordered_cross_connection_replays(tmp_path):
     finally:
         await a.close()
         await b.close()
+
+
+@pytest.mark.asyncio
+async def test_child_before_parent_recovers_edge_across_restart(tmp_path):
+    db = str(tmp_path / "graph.db")
+    first = SQLiteLattice(db)
+    await first.initialize()
+    try:
+        await first.project_task("child", "worker", "completed", 1, "parent", "2")
+    finally:
+        await first.close()
+
+    second = SQLiteLattice(db)
+    await second.initialize()
+    try:
+        for _ in range(2):
+            await second.project_task("parent", "lead", "running", 1, None, "1")
+        edges = await second.get_edges("runtime-task:parent")
+        assert [edge["target_id"] for edge in edges] == ["runtime-task:child"]
+        assert (await second.get_node("runtime-task:child"))["properties"]["status"] == "completed"
+    finally:
+        await second.close()
