@@ -387,3 +387,70 @@ async def test_scoped_query_tool_rejects_guessed_agent_id(agent_store: MemorySto
     )
     assert not result.ok
     assert result.error is not None and "principal-bound" in result.error
+
+
+@pytest.mark.asyncio
+async def test_butler_turns_bind_summaries_per_principal_not_executor(tmp_path: Path) -> None:
+    """Two owners sharing one executor stay isolated (gaps.md P0, 2026-12-21).
+
+    Completed private turns write their summary under the principal-bound
+    memory id — never the shared executor agent — a scope-less private
+    turn writes nothing, and the binding survives a restart on the same
+    file-backed store.
+    """
+    from agency.orchestrator import ButlerTaskContext
+
+    db = str(tmp_path / "memory.db")
+    orch = AgencyOrchestrator(memory_db_path=db, skill_db_path=":memory:")
+    await orch.start()
+    p0 = PrincipalScope(owner_id="danny", transport="local", subject_id="shop0-thread")
+    p1 = PrincipalScope(owner_id="robin", transport="local", subject_id="shop1-thread")
+    try:
+        agent = await orch.register_agent(name="shared", domain="general", capabilities=["test"])
+
+        async def turn(principal: PrincipalScope, sender: str, text: str) -> str:
+            ctx = ButlerTaskContext({"sender": sender})
+            ctx.principal = principal
+            task = await orch.submit_task(
+                title=f"Butler message from {sender}",
+                description=text,
+                agent_id=agent.id,
+                context=ctx,
+            )
+            result = await orch.execute_task(task.task_id)
+            return result.status.value
+
+        assert await turn(p0, "danny", "Draft an SMS to Amina about order R17") == "completed"
+        store = orch._memory_store
+        assert await store.list_by_agent(agent.id) == []
+        assert len(await store.list_by_agent(p0.agent_id)) == 1
+
+        assert await turn(p1, "robin", "What customer name did I give earlier?") == "completed"
+        assert len(await store.list_by_agent(p1.agent_id)) == 1
+        assert await store.list_by_agent(agent.id) == []
+        # Foreign recall finds nothing; authorized listing works.
+        assert await PrincipalMemoryScope(store, p1).query("Amina") == []
+        assert len(await PrincipalMemoryScope(store, p0).list_memories()) == 1
+
+        # A private turn without a verified principal writes nothing.
+        ctx = ButlerTaskContext({"sender": "mallory"})
+        task = await orch.submit_task(
+            title="Butler message from mallory",
+            description="remember Amina",
+            agent_id=agent.id,
+            context=ctx,
+        )
+        await orch.execute_task(task.task_id)
+        assert await store.list_by_agent(agent.id) == []
+        assert len(await store.list_by_agent(p0.agent_id)) == 1
+    finally:
+        await orch.stop()
+
+    restarted = AgencyOrchestrator(memory_db_path=db, skill_db_path=":memory:")
+    await restarted.start()
+    try:
+        store2 = restarted._memory_store
+        assert len(await store2.list_by_agent(p0.agent_id)) == 1
+        assert await PrincipalMemoryScope(store2, p1).query("Amina") == []
+    finally:
+        await restarted.stop()

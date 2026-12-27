@@ -1471,8 +1471,12 @@ class ButlerService:
             # that override _execute_result with the old signature stay valid.
             exec_kwargs["channel_scope"] = channel_scope
         # Resolve the workspace from the authorized thread, never the request body.
+        # Every memory-enabled thread turn is principal-stamped (thread
+        # ownership was authorized above), not only gateway/channel turns:
+        # otherwise the unwired HTTP path silently loses scoped tool memory
+        # and its completed-task summary instead of binding them per owner.
         turn_context = ButlerTaskContext(merged)
-        if memory_enabled and thread_id and (commands_enabled or channel_scope is not None):
+        if memory_enabled and thread_id:
             thread = self.thread_store.get_thread(sender, thread_id)
             key = json.dumps(["butler", sender, thread.workspace_id, thread_id]).encode()
             turn_context.principal = PrincipalScope(

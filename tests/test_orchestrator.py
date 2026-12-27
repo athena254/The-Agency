@@ -106,7 +106,7 @@ async def test_memory_search(orchestrator: AgencyOrchestrator):
     )
     await orchestrator.execute_task(task.task_id)
 
-    results = await orchestrator.search_memory("Memory test")
+    results = await orchestrator.search_memory("Memory test", agent_id=agent.id)
     assert len(results) >= 1
     assert any("Memory test" in r.content for r in results)
 

@@ -3499,7 +3499,16 @@ class AgencyOrchestrator:
         agent_id: str | None = None,
         limit: int = 10,
     ) -> list[MemoryItem]:
-        """Search memory."""
+        """Search memory within one explicit owner/agent scope.
+
+        Fail closed: ``agent_id`` is required. An unscoped search would
+        enumerate every principal's memories on a shared instance, which
+        is exactly the cross-owner disclosure this API must never offer
+        by default. Callers pass the executor id (legacy single-user
+        agents) or a ``PrincipalMemoryScope.agent_id``.
+        """
+        if agent_id is None or not str(agent_id).strip():
+            raise ValueError("search_memory requires an explicit agent_id scope")
         return await self._memory_retrieval.semantic_search(query, agent_id=agent_id, limit=limit)
 
     # ------------------------------------------------------------------ #

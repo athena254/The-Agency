@@ -23,6 +23,41 @@ resolved records; their full pre-2026-12-27 text remains in git history
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
 
+## 2026-12-27 — Cross-owner memory isolation P0: verified + residual seams closed
+
+Reproduced the Dec-21 shape offline (two owners, one shared executor agent,
+same memory store) before changing anything. Findings: the core binding
+landed after Dec 21 — gateway/channel turns stamp a per-(owner, workspace,
+thread) `PrincipalScope`, the orchestrator rebuilds it from the persisted
+`_butler_memory` binding (queued and delegated tasks included), scoped
+memory tools are SQL-bound to that principal, completed-task summaries
+write under the principal id, and a private turn without a verified
+principal writes nothing. Residual seams closed in this batch:
+
+- **Unwired Butler path lost its principal** (`butler/service.py`): the
+  stamp was gated on `commands_enabled or channel_scope`, so direct HTTP
+  turns with a verified sender + authorized thread silently lost scoped
+  tool memory and summary writes. Every memory-enabled thread turn now
+  stamps (thread ownership is authorized earlier in the same function).
+- **`AgencyOrchestrator.search_memory` was unscoped by default**
+  (`agent_id=None` searched every principal's rows). It now fails closed
+  and requires an explicit scope. (`GET /v1/memory/search` stays
+  peer-authority-gated machine-to-machine surface.)
+- **Acceptance test added**
+  (`test_agent_intelligence.py::test_butler_turns_bind_summaries_per_principal_not_executor`):
+  two owners on one executor — summaries land only under their principal
+  ids, foreign scoped recall is empty, authorized listing works, a
+  scope-less private turn writes nothing executor-bound, and the binding
+  survives restart on the same file-backed store.
+
+Verification: ruff/mypy clean; 246 tests passed across memory-scope,
+agent-intelligence, orchestrator, Butler gateway HTTP/boundary, channel
+memory, Telegram handler, grant-fencing, routing, threads, and draft
+suites. Remaining for full closure of the Dec-21 entry: the live
+two-owner retest through deployed Butler HTTP with a real provider
+(owner budget), and Google key rotation (owner). Offline/echo evidence
+above does not substitute for that live leg.
+
 ## 2026-12-27 — Quick-win fixes batch (Forge pressure points 1/3/4, Butler replay/decision/routing, plan hygiene)
 
 Fixed on `main` (owner retains Google key rotation — deliberately not in
