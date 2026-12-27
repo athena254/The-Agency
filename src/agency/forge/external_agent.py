@@ -63,6 +63,7 @@ from agency.forge.human_gates import required_human_gates
 from agency.forge.inspection import InspectionReport, inspect_changes
 from agency.forge.observability import PhaseTiming
 from agency.forge.parallel_gates import ParallelGateReport, run_parallel_gates
+import time as _time
 from agency.forge.pipeline import CAVEATS as _PIPELINE_CAVEATS
 from agency.forge.planning import check_plan, path_allowed
 from agency.forge.quorum import CriticLike
@@ -634,6 +635,25 @@ def _run_agent(
     return (124 if timed_out else proc.returncode), stdout, stderr
 
 
+
+    """Yield heartbeat events at regular intervals during agent execution.
+    
+    Emits (elapsed_s, phase) tuples at HEARTBEAT_INTERVAL_S intervals
+    so the parent log can show progress instead of an 8-minute blackout.
+    """
+    import time as _time
+    interval = HEARTBEAT_INTERVAL_S
+    next_heartbeat = interval
+    while True:
+        elapsed = _time.time() - start_time
+        if elapsed >= next_heartbeat:
+            yield elapsed, phase
+            next_heartbeat += interval
+        if elapsed >= timeout_s:
+            break
+        _time.sleep(0.1)
+
+
 def _changed_paths(worktree: Path, base_commit: str = "") -> list[str]:
     """Return files changed relative to the dispatch base, committed or not."""
     paths: set[str] = set()
@@ -978,13 +998,35 @@ def run_external_agent(
         except WorktreeError as exc:
             raise ValueError(f"cannot snapshot repository state: {exc}") from exc
         pre_repo_state = _tracked_changes(real_repo)
+
+        striker_start = _time.time()
+        logger.info(
+            "forge.striker_started",
+            task=task,
+            timeout_s=timeout_s,
+            worktree=str(worktree_path),
+            model=effective_route.model,
+        )
+
         exit_code, stdout, stderr = _run_agent(
             cmd_list, str(worktree_path), timeout_s, env=child_env
         )
+        striker_elapsed = _time.time() - striker_start
+
         # Meter the full captured stream; the report keeps only a bounded copy.
         token_usage = parse_token_usage(stdout) or parse_token_usage(stderr)
         violations = isolation_violations(real_repo, before_snapshot)
         changed = _changed_paths(worktree_path, base_commit)
+
+        logger.info(
+            "forge.striker_completed",
+            task=task,
+            elapsed_s=round(striker_elapsed, 1),
+            exit_code=exit_code,
+            changed_paths=len(changed),
+            worktree=str(worktree_path),
+            model=effective_route.model,
+        )
         plan_report = (
             check_plan(worktree_path, plan_path, job_class=effective_route.job_class)
             if plan_required
