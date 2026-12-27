@@ -39,8 +39,14 @@ resolved records; their full pre-2026-12-27 text remains in git history
   is delivered. The queue retains private findings. The adjacent .lattice.db
   stores dependency edges, state and evidence digests. A restart test with
   scripted models covered three owners, six specialists, a writer and a
-  reviewer, including throttling, refusal and replay. Real grants and a live
-  multi-domain qualification run remain outstanding.
+  reviewer, including throttling, refusal and replay. A [live run](docs/operations/2026-12-28-live-team.json)
+  on a fictional bakery brief completed all 11 roles using temporary workspace
+  identities. Lattice recorded 11 nodes and 19 dependencies. Replaying the
+  same request made zero extra model calls. The writer and reviewer used
+  separate calls to the same DeepSeek model through TokenRouter. The test
+  used a 4,096-token allowance after an empty response at 900. OpenCode
+  returned HTTP 429 on three free models. The provider switch was manual.
+  Production grants and automatic provider switching remain open.
 - **Board delivery.** The owner Pilot and standalone gateway must share the
   same gateway ledger and verified local identity. With the board enabled,
   reading or replaying a completed Pilot task reconciles its exact linked
@@ -48,7 +54,8 @@ resolved records; their full pre-2026-12-27 text remains in git history
   reads and parent continuations recheck delayed results against the worker
   ledger. A verified parent can supply the original thread. Conflicting
   evidence, foreign destinations and revoked grants cannot authorize a copy.
-  Live transport qualification and separate-store federation remain open.
+  The two-worker live board test passed with the Agency provider. External
+  transport qualification and separate-store federation remain open.
 - **Forge.** The shared TUI and MCP forge_build path selects staged execution
   for landing pages, websites and explicit design-and-build requests. Set
   staged to true for other specs. Tests are mandatory. The default staged

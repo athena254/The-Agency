@@ -1,0 +1,69 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash-1214-free",
+  "calls": [
+    "engineering-owner",
+    "product-owner",
+    "testing-owner",
+    "performance",
+    "layout",
+    "audience",
+    "copy",
+    "mobile",
+    "keyboard",
+    "writer",
+    "reviewer"
+  ],
+  "state": "completed",
+  "nodes": [
+    [
+      "engineering-owner",
+      "completed"
+    ],
+    [
+      "layout",
+      "completed"
+    ],
+    [
+      "performance",
+      "completed"
+    ],
+    [
+      "product-owner",
+      "completed"
+    ],
+    [
+      "audience",
+      "completed"
+    ],
+    [
+      "copy",
+      "completed"
+    ],
+    [
+      "testing-owner",
+      "completed"
+    ],
+    [
+      "keyboard",
+      "completed"
+    ],
+    [
+      "mobile",
+      "completed"
+    ],
+    [
+      "writer",
+      "completed"
+    ],
+    [
+      "reviewer",
+      "completed"
+    ]
+  ],
+  "graph": [
+    11,
+    19
+  ],
+  "replay_calls": 0,
+  "replay_status": 200
+}
