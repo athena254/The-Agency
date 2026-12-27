@@ -545,6 +545,9 @@ class ButlerService:
                 text=f"Draft rejected at revision {sequence}.",
                 published=False,
             )
+        # The durable snapshot stays as history; readers derive the
+        # effective (rejected) decision from the event log, and confirm
+        # refuses this revision. Only the in-memory entry is spent here.
         self._forge_drafts.pop((binding.owner_id, request_id), None)
         return {"request_id": request_id, "rejected": True, "revision": sequence}
 
@@ -607,22 +610,51 @@ class ButlerService:
             "digest": draft.fingerprint(),
             "product": draft.product,
             "decision": draft.decision,
+            "user_goal": draft.user_goal,
+            "assumptions": draft.assumptions,
+            "acceptance": draft.acceptance,
         }
 
     def forge_draft_state(
         self, binding: PrincipalBinding, request_id: str
     ) -> dict[str, Any] | None:
-        """Current revision, digest and summary of the caller's own draft."""
+        """Current revision, digest and summary of the caller's own draft.
+
+        The decision is the *effective* one for this revision: a later
+        rejection (or a published, i.e. approved, decision event) resolves
+        the prompt instead of re-asking for confirmation.
+        """
         entry = self._forge_draft_entry(binding, request_id)
         if entry is None:
             return None
         draft, sequence = entry.draft, entry.sequence
+        decision = draft.decision
+        store = getattr(self._forge_gateway, "_store", None) if self._forge_gateway else None
+        if store is not None:
+            try:
+                events = store.events_since(request_id)
+            except Exception:  # noqa: BLE001 - a read failure keeps the snapshot decision.
+                events = []
+            from agency.gateway.contract import EventKind
+
+            if f"Draft rejected at revision {sequence}." in {e.text for e in events}:
+                decision = "rejected"
+            else:
+                latest = next(
+                    (e for e in reversed(events) if e.kind is EventKind.DECISION_NEEDED),
+                    None,
+                )
+                if latest is not None and latest.published:
+                    decision = "approved"
         return {
             "request_id": request_id,
             "revision": sequence,
             "digest": draft.fingerprint(),
             "product": draft.product,
-            "decision": draft.decision,
+            "decision": decision,
+            "user_goal": draft.user_goal,
+            "assumptions": draft.assumptions,
+            "acceptance": draft.acceptance,
         }
 
     def decide_forge_draft(
@@ -2094,6 +2126,40 @@ class ButlerService:
         routing_deadline = time.monotonic() + routing_slice
         if turn_deadline is not None:
             routing_deadline = min(routing_deadline, turn_deadline)
+        # Explicit leading @handle wins before any model fallback: the
+        # operator named a target, so resolution is a registry lookup
+        # (agent id, canonical "<handle>-agent", name slug, or domain),
+        # never a classifier guess. An unmatched handle is reported and
+        # the ordinary chain decides.
+        stripped = message.lstrip()
+        if stripped.startswith("@"):
+            first_token = stripped.split(maxsplit=1)[0]
+            handle = first_token[1:].strip(",.;:!?").lower()
+            if handle:
+                registered = self._router.list_agents()
+                eligible, _excluded = partition_eligible_agents(registered)
+
+                def _name_slug(agent: Agent) -> str:
+                    return re.sub(r"[^a-z0-9]+", "-", agent.name.lower()).strip("-")
+
+                matched = next(
+                    (
+                        agent
+                        for agent in eligible
+                        if agent.id.strip().lower() in (handle, f"{handle}-agent")
+                        or _name_slug(agent) == handle
+                    ),
+                    None,
+                )
+                if matched is None:
+                    matched = pick_domain_agent(registered, handle, message)
+                if matched is not None:
+                    self._log.info("butler.explicit_handle_routed", handle=handle)
+                    self._stamp_routing_reason(
+                        context, source="explicit-handle", domain=matched.domain, chosen=matched
+                    )
+                    return matched, None
+                self._log.warning("butler.explicit_handle_unresolved", handle=handle)
         if self._config.decision_enabled:
             try:
                 decision = await asyncio.wait_for(

@@ -803,6 +803,9 @@ def run_external_agent(
     holdout_required: bool = False,
     risky_gold_file: str = "",
     risky_results_file: str = "",
+    expected_files: Iterable[str] | None = None,
+    allow_dirty_tree: bool = False,
+    review_timeout_s: float = 120.0,
 ) -> ExternalAgentReport:
     """Run an external coding agent in an isolated worktree, then Forge gates.
 
@@ -831,6 +834,8 @@ def run_external_agent(
         )
     if verify_timeout_s < 1:
         raise ValueError(f"verify_timeout_s must be >= 1, got {verify_timeout_s}")
+    if review_timeout_s <= 0:
+        raise ValueError(f"review_timeout_s must be > 0, got {review_timeout_s}")
 
     if branch is None or not str(branch).strip():
         branch = DEFAULT_BRANCH
@@ -912,6 +917,38 @@ def run_external_agent(
     created_at = datetime.now(UTC)
     branch_preexisted = _branch_exists(real_repo, str(branch))
 
+    # Dirty-tree preflight: the striker works from HEAD in a fresh worktree,
+    # so uncommitted main-checkout changes are invisible to it and any
+    # concurrent writer makes the run's isolation verdict meaningless.
+    # Refuse before spending striker/reviewer time; name the drifted paths.
+    if not allow_dirty_tree:
+        dirty_paths = _tracked_changes(real_repo)
+        if dirty_paths:
+            detail = (
+                "main checkout is dirty at dispatch; refusing to start "
+                f"(another writer may be active): {', '.join(dirty_paths[:20])}"
+                + (" ..." if len(dirty_paths) > 20 else "")
+                + ". Commit/stash those paths or pass allow_dirty_tree=True."
+            )
+            logger.warning("forge.external_agent_dirty_tree_refused", paths=list(dirty_paths))
+            _restore_parent_env()
+            return ExternalAgentReport(
+                report_id=report_id,
+                created_at=created_at,
+                worktree_path=str(real_repo),
+                branch=str(branch),
+                task=task,
+                inspection=inspect_changes(real_repo, []),
+                security=scan_changes(real_repo, []),
+                route=effective_route.job_class,
+                role=role,
+                policy_allowed=policy.allowed,
+                effective_tool_budget=policy.effective_tool_budget,
+                policy_reasons=policy.reasons,
+                failure_detail=detail,
+                gate="FAIL",
+            )
+
     try:
         info: WorktreeInfo = create_worktree(
             real_repo, str(branch), base_ref=base_ref, worktree_root=worktree_root
@@ -971,6 +1008,25 @@ def run_external_agent(
             if plan_report is not None and plan_report.allowed_files
             else ()
         )
+        # Deterministic acceptance manifest: when the work order names the
+        # expected deliverable files, missing files and changes outside
+        # their top-level scope fail here, before any LLM reviewer judgement.
+        expected_normalized = tuple(
+            sorted(
+                {
+                    str(p).replace("\\", "/").strip("/")
+                    for p in (expected_files or ())
+                    if str(p).replace("\\", "/").strip("/")
+                }
+            )
+        )
+        changed_set = set(changed)
+        missing_expected = tuple(p for p in expected_normalized if p not in changed_set)
+        if expected_normalized:
+            allowed_roots = {p.split("/")[0] for p in expected_normalized}
+            outside_expected = tuple(p for p in changed if p.split("/")[0] not in allowed_roots)
+        else:
+            outside_expected = ()
 
         parallel_report: ParallelGateReport | None = None
         state: dict[str, Any] = {
@@ -1001,7 +1057,7 @@ def run_external_agent(
                 return None
 
         def _review_gate() -> object:
-            review_llm = llm if llm is not None else build_review_llm()
+            review_llm = llm if llm is not None else build_review_llm(timeout_s=review_timeout_s)
             state["review_provider"] = (
                 "echo"
                 if review_llm is None
@@ -1063,7 +1119,9 @@ def run_external_agent(
             review_provider = "not-run"
             if run_review_flag:
                 try:
-                    review_llm = llm if llm is not None else build_review_llm()
+                    review_llm = (
+                        llm if llm is not None else build_review_llm(timeout_s=review_timeout_s)
+                    )
                     if review_llm is None:
                         review_provider = "echo"
                     else:
@@ -1194,6 +1252,13 @@ def run_external_agent(
             overall = "FAIL"
         if outside_plan:
             overall = "FAIL"
+        if missing_expected or outside_expected:
+            overall = "FAIL"
+            logger.warning(
+                "forge.external_agent_expected_files_failed",
+                missing=list(missing_expected),
+                outside=list(outside_expected),
+            )
         if not policy.allowed:
             overall = "FAIL"
         if diff_report is not None and diff_report.gate != "PASS":
@@ -1262,6 +1327,10 @@ def run_external_agent(
             caveats.append("plan_gate_failed")
         if outside_plan:
             caveats.append("files_outside_plan")
+        if missing_expected:
+            caveats.append("expected_files_missing")
+        if outside_expected:
+            caveats.append("files_outside_expected_scope")
         caveats.extend(policy.caveats)
         caveats.extend(policy.reasons)
         if diff_report is not None:
@@ -1291,6 +1360,14 @@ def run_external_agent(
         failure_detail = _failure_detail(stdout, stderr) if overall == "FAIL" else ""
         if overall == "FAIL" and runtime is not None and runtime.gate != "PASS":
             failure_detail = (failure_detail + " | " + runtime.note).strip(" |")
+        if missing_expected:
+            failure_detail = (
+                failure_detail + f" | expected files missing: {', '.join(missing_expected)}"
+            ).strip(" |")
+        if outside_expected:
+            failure_detail = (
+                failure_detail + f" | changes outside expected scope: {', '.join(outside_expected)}"
+            ).strip(" |")
 
         report = ExternalAgentReport(
             report_id=report_id,

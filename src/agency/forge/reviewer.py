@@ -119,7 +119,7 @@ def review_provider_mode() -> str:
     return "auto"
 
 
-def build_review_llm() -> Any | None:
+def build_review_llm(timeout_s: float = 120.0) -> Any | None:
     """Build the configured Agency LLM for the review gate.
 
     The serious-work models (:mod:`agency.llm.serious_models`) are Google Gemini
@@ -129,7 +129,8 @@ def build_review_llm() -> Any | None:
     apart. Without Google credentials the gate falls back to the configured
     Agency LLM (``AGENCY_LLM_*`` / ``.env``). The echo/offline fallback is
     treated as "no provider configured" and returns ``None`` so hermetic runs
-    never attempt a network call.
+    never attempt a network call. ``timeout_s`` is the reviewer-only
+    per-request deadline (default 120s), independent of the task LLM timeout.
 
     ``AGENCY_FORGE_REVIEW_PROVIDER=agency`` skips the Google preference entirely
     and judges with the configured Agency LLM. Set it when the Google key is
@@ -150,8 +151,15 @@ def build_review_llm() -> Any | None:
                 candidate = None
             if candidate is not None and candidate.api_key is not None:
                 google_config = candidate
+        # The reviewer runs under its own short deadline, never the task
+        # LLM's (AGENCY_LLM_TIMEOUT can be 600s): a hung review must fail
+        # closed in ~2 minutes, not burn ten.
         if google_config is not None and mode != "agency":
-            return LLMAdapter(config=google_config.model_copy(update={"model": serious_model()}))
+            return LLMAdapter(
+                config=google_config.model_copy(
+                    update={"model": serious_model(), "timeout": float(timeout_s)}
+                )
+            )
         if mode == "google":
             return None
         config = load_forge_config()
@@ -160,7 +168,7 @@ def build_review_llm() -> Any | None:
         if config.provider is ProviderKind.GOOGLE and mode != "agency":
             # Task LLM already on Google: point it at the serious model.
             config = config.model_copy(update={"model": serious_model()})
-        return _apply_review_key_ring(config)
+        return _apply_review_key_ring(config.model_copy(update={"timeout": float(timeout_s)}))
     except Exception:  # noqa: BLE001
         logger.warning("forge.review_llm_unavailable")
         return None

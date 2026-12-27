@@ -1422,10 +1422,25 @@ class GatewayStore:
             ),
             None,
         )
-        decision = next(
-            (event.text for event in reversed(events) if event.kind is EventKind.DECISION_NEEDED),
+        # The effective decision derives from the latest DECISION_NEEDED
+        # event *and* what followed it: a later rejection, or the event
+        # being published by approval, resolves the prompt — it must not
+        # keep asking for confirmation after the owner already decided.
+        decision_event = next(
+            (event for event in reversed(events) if event.kind is EventKind.DECISION_NEEDED),
             None,
         )
+        decision: str | None = None
+        decision_state: str | None = None
+        if decision_event is not None:
+            later = [event for event in events if event.sequence > decision_event.sequence]
+            if any(event.text.startswith("Draft rejected") for event in later):
+                decision_state = "rejected"
+            elif decision_event.published:
+                decision_state = "approved"
+            else:
+                decision = decision_event.text
+                decision_state = "pending"
         failures = [
             event.text[:200]
             for event in reversed(events)
@@ -1474,6 +1489,7 @@ class GatewayStore:
             "last_sequence": events[-1].sequence if events else 0,
             "last_verified_step": verified,
             "decision_needed": decision,
+            "decision_state": decision_state,
             "evidence_ids": evidence,
             "failures": failures,
             "release_receipts": releases,

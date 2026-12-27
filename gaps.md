@@ -23,6 +23,60 @@ resolved records; their full pre-2026-12-27 text remains in git history
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
 
+## 2026-12-27 — Quick-win fixes batch (Forge pressure points 1/3/4, Butler replay/decision/routing, plan hygiene)
+
+Fixed on `main` (owner retains Google key rotation — deliberately not in
+this batch):
+
+- **Forge dirty-tree preflight** (`forge/external_agent.py`): dispatch now
+  refuses a tracked-dirty main checkout before creating the worktree,
+  naming the drifted paths in `failure_detail` (pressure point 1).
+  `allow_dirty_tree=True` / CLI `--allow-dirty-tree` restores the old
+  baseline-isolation behaviour. The former tolerating test now pins both.
+- **Deterministic acceptance manifest** (`expected_files`, CLI
+  `--expect-file`): missing expected files or changes outside their
+  top-level scope FAIL the gate before reviewer judgement, with caveats
+  `expected_files_missing` / `files_outside_expected_scope` (pressure
+  point 3). Verified by a live probe (missing → FAIL, root tamper → FAIL,
+  exact → PASS).
+- **Reviewer timeout** (`forge/reviewer.py`): `build_review_llm(timeout_s=
+  120)` applies a reviewer-only deadline to the copied provider config
+  instead of inheriting the task LLM's 600s (pressure point 4). Probe:
+  adapter `_timeout == 120.0`.
+- **Butler thread replay** (`butler/server.py::_admit_gateway_turn`): a
+  supplied request ID now resolves the recorded resulting thread *before*
+  active-thread defaulting/creation, so an identical `/new` retry after a
+  thread switch replays instead of 403; replayed command responses keep
+  the original resulting thread instead of today's active thread.
+- **Stale Forge decision** (`gateway/contract.py::status`,
+  `butler/service.py::forge_draft_state`): effective decision derives from
+  the latest DECISION_NEEDED *and* later events — `decision_state` is
+  `pending`/`approved`/`rejected`, `decision_needed` clears once resolved;
+  draft state returns `rejected`/`approved` likewise and now exposes the
+  full review scope (`user_goal`, `assumptions`, `acceptance`) beside the
+  120-char product preview.
+- **Exact @handle routing** (`butler/service.py::_route_with_decision`):
+  a leading `@handle` resolves against the eligible registry (agent id,
+  canonical `<handle>-agent`, name slug, then domain) before the decision
+  model / LLM fallbacks; unmatched handles log
+  `butler.explicit_handle_unresolved`.
+- **Plan hygiene**: Nov-27 ECC pair marked SUPERSEDED;
+  `PLAN_FACTORY_MANAGED_DEFAULT_AGENTS` status refreshed (slices 1–3
+  landed); `PLAN_FORGE_EFFICIENCY` marked UNVERIFIED; unified
+  mission-control / forge-tui / next-release-plan in-doc statuses updated
+  to the shipped reality.
+
+Verification: ruff + format + mypy clean on touched files; focused suites
+325 passed (`test_forge_external_agent`, `test_forge_reviewer`,
+`test_forge_llm_review_gate`, `test_gateway_contract`,
+`test_butler_forge_draft`, `test_butler_routing_le18`,
+`test_butler_single_route`, router/gateway-http/boundary/bridge suites).
+
+Still open from the same entries: Forge pressure points 2 (striker
+observability), 5 (duplicate gate runs), 6 (chunked writes/step
+attribution), 7 (host hygiene); P0 cross-owner memory isolation (separate
+effort); Google key rotation (owner).
+
 ## 2026-12-27 — Lattice, workboard and non-coding readiness
 
 [Live evidence](docs/operations/2026-12-27-live-workboard.md) predates

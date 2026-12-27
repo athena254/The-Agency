@@ -1102,6 +1102,18 @@ def forge_code(
     work_order: str = typer.Option(
         "", "--work-order", help="Path to a rendered striker work order; overrides <task>."
     ),
+    expect_file: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--expect-file",
+            help="Required deliverable path (repeatable); missing or out-of-scope changes fail the gate.",
+        ),
+    ] = None,
+    allow_dirty_tree: bool = typer.Option(
+        False,
+        "--allow-dirty-tree",
+        help="Dispatch even when the main checkout has uncommitted tracked changes.",
+    ),
     output_json: bool = typer.Option(False, "--json", help="Emit the full report as JSON."),
 ) -> None:
     """Run a coding agent in an isolated worktree, then Forge gates."""
@@ -1131,6 +1143,8 @@ def forge_code(
         run_tests_flag=run_tests,
         test_paths=test_paths or None,
         cleanup=cleanup,
+        expected_files=expect_file or None,
+        allow_dirty_tree=allow_dirty_tree,
     )
     if output_json:
         _print_json(report.model_dump(mode="json"))

@@ -1,6 +1,11 @@
 # Next release plan — after the 2026-12-24 consolidation
 
 Status: plan only. No push, key rotation, live benchmark, or release cut is authorized by this document.
+
+**Status update 2026-12-27** - Phase 0 freeze, Phase 5 verification and Phase 6
+cut completed 2026-12-26 by explicit owner decision (CI 23/23 green, `v0.3.8`
+tagged and released). Phases 1–4 remain open; they are the bar for the next
+release, not retroactively met. See `gaps.md` (2026-12-26 plan audit).
 Base: consolidated local `main` at `54ded912` (`fix: clear strict mypy errors across consolidated tree`),
 ahead of `origin/main` by 56 commits. Consolidation ledger:
 `docs/plans/2026-12-24-worktree-consolidation.md`.

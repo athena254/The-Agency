@@ -362,12 +362,28 @@ Path({str(repo / "README.md")!r}).write_text("main repo touched" + chr(10))
 
 
 def test_preexisting_main_repo_dirt_is_not_flagged(tmp_path):
+    # Dirty-tree preflight (gaps.md 2026-12-27 Forge pressure point 1):
+    # dispatch refuses a dirty main checkout by default, naming the paths;
+    # allow_dirty_tree=True restores the baseline-isolation behaviour where
+    # pre-existing dirt alone is not flagged.
     repo = _git_repo(tmp_path)
     (repo / "README.md").write_text("dirty before run" + chr(10))
     agent = _readme_agent(tmp_path)
 
-    report = run_external_agent(
+    refused = run_external_agent(
         str(repo), [sys.executable, str(agent)], "change readme", cleanup=True
+    )
+
+    assert refused.gate == "FAIL"
+    assert "dirty at dispatch" in refused.failure_detail
+    assert "README.md" in refused.failure_detail
+
+    report = run_external_agent(
+        str(repo),
+        [sys.executable, str(agent)],
+        "change readme",
+        cleanup=True,
+        allow_dirty_tree=True,
     )
 
     assert report.gate == "PASS"

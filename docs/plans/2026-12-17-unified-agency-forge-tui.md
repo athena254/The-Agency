@@ -1,5 +1,10 @@
 # One Agency TUI with a Forge workspace
 
+> **Status update 2026-12-27** - T00 only per this plan's own record; the unified
+> TUI modules meanwhile exist in code behind the same opt-in switch
+> (`agency.ui.launcher` / `agency.tui.shell`) as the unified Mission Control shell.
+> T01–T13 remain open. See the plan audit in `gaps.md` (2026-12-26).
+
 **Implementation plan for Flash · 17 December 2026 · Proposed, no runtime changes**
 
 ## Decision and first milestone

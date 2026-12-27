@@ -6,7 +6,9 @@
 
 **Stack** — React, TypeScript, React Router, TanStack Query, Zustand, existing Tailwind tokens, FastAPI, SQLite, pytest, Node tests and Playwright with axe. No new state framework or second chat backend.
 
-**Status** — In progress on 16 December 2026. The [browser audit](mission-control-audit-2026-12-16/audit.md) and [backend operation map](mission-control-audit-2026-12-16/api.md) describe the original baseline at `7cb971a`. See [gaps.md](../../gaps.md) for the work committed in `fc88037` and `16fb805`. U04 is partial. Do U05 next, then finish U04. Keep both entries until parity and cutover are verified.
+**Status update 2026-12-27** - The unified shell has since shipped behind the opt-in switch (`src/agency/ui/launcher.py`, default off); U01–U03 landed, U04 partial, U05–U14 open. This line predates that landing — see the plan audit in `gaps.md` (2026-12-26).
+
+**Status** - In progress on 16 December 2026. The [browser audit](mission-control-audit-2026-12-16/audit.md) and [backend operation map](mission-control-audit-2026-12-16/api.md) describe the original baseline at `7cb971a`. See [gaps.md](../../gaps.md) for the work committed in `fc88037` and `16fb805`. U04 is partial. Do U05 next, then finish U04. Keep both entries until parity and cutover are verified.
 
 ## Product decision
 

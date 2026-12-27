@@ -263,6 +263,10 @@ class ForgeDraftStateResponse(BaseModel):
     digest: str
     product: str
     decision: str
+    # Full review scope, separate from the 120-char product preview.
+    user_goal: str = ""
+    assumptions: tuple[str, ...] = ()
+    acceptance: tuple[str, ...] = ()
 
 
 class ForgeDraftCreateRequest(BaseModel):
@@ -418,10 +422,37 @@ async def _admit_gateway_turn(
     if parent and (not isinstance(raw_thread, str) or not raw_thread.strip()):
         raise HTTPException(status_code=400, detail="A board continuation requires a thread.")
     thread_id = raw_thread if isinstance(raw_thread, str) and raw_thread.strip() else None
+    raw_request_id = context.get("request_id")
+    supplied_request_id = (
+        raw_request_id
+        if isinstance(raw_request_id, str) and _CALLER_ID_RE.fullmatch(raw_request_id)
+        else None
+    )
     if thread_id is not None:
         # Owner-scoped check before any binding/admission work: unknown and
         # foreign ids raise the same KeyError the unwired path maps to 404.
         service.thread_store.get_thread(sender, thread_id)
+    elif supplied_request_id is not None:
+        # Replay first: an identical retry after a thread switch (e.g. the
+        # /new that created a new active thread) must resolve to the
+        # *resulting* thread recorded on the original request, not the
+        # sender's current active thread — otherwise the dedup scope
+        # check fails and a legitimate retry looks unauthorized.
+        existing = None
+        try:
+            existing = gateway._store.get_request(supplied_request_id)
+        except Exception:  # noqa: BLE001 - lookup miss falls through to normal resolution.
+            existing = None
+        if (
+            existing is not None
+            and existing.owner_id == sender
+            and existing.sender_id == sender
+            and existing.thread_id
+        ):
+            thread_id = existing.thread_id
+        else:
+            active = service.thread_store.get_active_thread(sender, context_workspace)
+            thread_id = active.id if active is not None else None
     else:
         active = service.thread_store.get_active_thread(sender, context_workspace)
         thread_id = active.id if active is not None else None
@@ -437,12 +468,7 @@ async def _admit_gateway_turn(
     binding = store.bind_account(sender, "local", sender, sender)
     store.grant_thread_access(sender, thread_id, sender, write=True)
     store.allow_destination(sender, thread_id, "local", sender)
-    raw_request_id = context.get("request_id")
-    request_id = (
-        raw_request_id
-        if isinstance(raw_request_id, str) and _CALLER_ID_RE.fullmatch(raw_request_id)
-        else f"local-{uuid4().hex}"
-    )
+    request_id = supplied_request_id if supplied_request_id is not None else f"local-{uuid4().hex}"
     fingerprint = hashlib.sha256(f"{sender}\n{thread_id}\n{payload.message}".encode()).hexdigest()
     receipt = await gateway.admit_turn(
         binding=binding,
@@ -465,7 +491,9 @@ async def _admit_gateway_turn(
         gateway_replayed=receipt.replayed,
     )
     response_thread_id = thread_id
-    if ThreadCommands.parse(payload.message) is not None:
+    if ThreadCommands.parse(payload.message) is not None and not receipt.replayed:
+        # A replay returns the original response verbatim: the resulting
+        # thread recorded at admission, never today's active thread.
         active_after = service.thread_store.get_active_thread(sender, context_workspace)
         if active_after is not None:
             response_thread_id = active_after.id

@@ -833,6 +833,9 @@ async def test_bare_yes_without_a_verified_channel_gets_no_draft_control(
             "digest": state["digest"],
             "product": state["product"],
             "decision": state["decision"],
+            "user_goal": state.get("user_goal", ""),
+            "assumptions": state.get("assumptions", ()),
+            "acceptance": state.get("acceptance", ()),
         }
     finally:
         await svc.stop()

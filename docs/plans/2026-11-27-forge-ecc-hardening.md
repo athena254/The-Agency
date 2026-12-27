@@ -1,4 +1,10 @@
-# Forge ECC hardening — implementation plan
+# Forge ECC hardening - implementation plan
+
+> **Status update 2026-12-27 — SUPERSEDED.** Forge evolved under
+> `docs/PLAN_FORGE_IMPROVEMENTS.md`, `docs/plans/2026-12-16-forge-agency-integration.md`
+> and `docs/plans/2026-12-21-forge-agency-factory-extension.md`; this document is
+> retained as history and must not be executed as a live instruction set. See the
+> plan audit in `gaps.md` (2026-12-26).
 
 Goal: close the ten remaining lessons from the software-factory notes with deep modules behind small interfaces, then wire them into the governed Forge loop without weakening its human gates.
 

@@ -1,5 +1,10 @@
 # Plan: faster, more efficient Forge across varied jobs
 
+> **Status update 2026-12-27 — UNVERIFIED.** This plan asserts that
+> `tests/gates` exist and cites no commit hashes, files, or results (see the
+> plan audit in `gaps.md`, 2026-12-26). Do not treat it as a live instruction
+> set until each claim is verified against the tree or the plan is retired.
+
 Eight gaps from the parallel run, each with a concrete implementation:
 
 1. Route by job class. `forge/routing.py` maps a job to apprentice/striker, cheap/strong model, tool budget and quorum need. CLI `--class` and Blacksmith work orders carry the route. Biggest time win.

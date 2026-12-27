@@ -1,6 +1,9 @@
 # Plan: Factory-managed default agents
 
-Status: DRAFT for owner review. Builds on `SPEC_AGENT_FACTORY_V1.md`, `SPEC_PROMPT_LIBRARY_V1.md`, and `SPEC_CAPABILITY_CONTRACT_V1.md`.
+Status: slices 1–3 landed (`cb3ffe1d`, `093d3415`, `adfd9098`); slices 4–6
+(refinement loop, Blacksmith prompt record, capability projection) remain open.
+Updated 2026-12-27 per the plan audit in `gaps.md` (the earlier DRAFT status
+predated those landings). Builds on `SPEC_AGENT_FACTORY_V1.md`, `SPEC_PROMPT_LIBRARY_V1.md`, and `SPEC_CAPABILITY_CONTRACT_V1.md`.
 
 ## Goal
 Convert the default domain agents (personal, work, business, security, research, general, blacksmith) from hand-written static `*_SYSTEM_PROMPT` constants into governed, factory-issued identities whose system prompts are versioned prompt records composed at activation. This makes their prompts auditable, versioned, attestation-gated, and improvable via the self-improvement loop, consistent with how requested agents already work.
