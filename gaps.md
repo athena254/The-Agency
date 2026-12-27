@@ -3,6 +3,62 @@
 Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
 Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
 
+## 2026-12-27 — Forge pressure points observed live (website job, `forge code`)
+
+Observed by watching a governed coding job end-to-end (work order: build the
+6-page public website in `website/`; striker = opencode in an isolated
+worktree; total 13m36s: striker 8m23s, reviewer 5m12s). Verdict: **FAIL** —
+inspection PASS, security PASS, reviewer PASS (score 4), overall FAIL on
+isolation only. Candidate preserved in
+`The-Agency-worktrees/forge-external-agent-61cc938f`; nothing merged.
+
+1. **Concurrent-writer contention is fatal and unguarded.** A second agent
+   session edited the main checkout mid-run (`work_coordinator.py`,
+   `work_dispatch.py`, `board-capacity.md`, `test_board_scope.py`); Forge
+   correctly detected main-repo drift and failed safely, but dispatch has no
+   dirty-tree preflight, no per-repo lock, and no warning that another session
+   is active. Fix: refuse/warn at dispatch when the main checkout is dirty or
+   another writer is present; clear operator message naming the drifted paths
+   (the warning exists, but only after the work is done).
+2. **Eight minutes of observability blackout.** The parent log emitted one
+   line (`forge.worktree_created`) during the entire striker phase; progress
+   was only visible by watching worktree file timestamps externally. Fix:
+   stream striker tool/step events into the Forge log, plus a heartbeat
+   (files changed, elapsed) so "working" vs "hung" is distinguishable.
+3. **Deliverable adherence is reviewer-only.** The striker shipped a
+   single-page site instead of the six required pages, edited root
+   `README.md`, and added `.github/workflows/pages.yml` — all outside the
+   work order — yet inspection (protected paths/secrets) PASSed, security
+   PASSed, and the reviewer still scored PASS. The `forge code` path has no
+   deterministic acceptance gate (expected-files manifest, no out-of-scope
+   edits); the submit-queue path has `--acceptance`/`--test-paths` concepts
+   the code path does not enforce. Fix: work-order file manifest checked
+   deterministically before the LLM reviewer runs.
+4. **Reviewer latency dominates and inherits a huge timeout.** One Gemini
+   review call took 5m12s (38% of job wall time) under the 600s
+   `AGENCY_LLM_TIMEOUT` from `.env`; a hung reviewer burns ten minutes before
+   failing. Fix: reviewer-specific timeout (~120s), deterministic checks
+   first so the LLM judges only what machines cannot.
+5. **Duplicate gate runs.** `forge.inspected`/`forge.scanned` logged twice in
+   the same second (pipeline composed under both the coding agent and the
+   pipeline runner). Cheap for static files, wasteful pattern in general.
+6. **Striker throughput and silent self-repair.** Sequential LLM round-trips
+   (one 21KB single write — the truncation-prone shape that needed a repair
+   loop in the historical landing attempt, `c071356d`); `styles.css` was
+   rewritten mid-run with no operator-visible reason. Fix: chunked-write
+   guidance in rendered work orders; report striker step count and per-step
+   time so latency is attributable.
+7. **Host hygiene.** The machine carries dozens of stale processes from
+   Dec 20–25 sessions (agency servers, old opencode/codex sessions) competing
+   for CPU during governed runs. Fix: Forge preflight load/orphan warning,
+   plus a safe runbook for reaping stale agency processes.
+
+What worked as designed: isolation detection caught concurrent main-tree
+edits and failed closed; the candidate was preserved unmerged for human
+decision; inspection/security gates were fast (<1s) and clean. Retry
+condition: main tree clean/stable (no concurrent session), v2 work order
+with explicit required-path manifest and no-outside-edits acceptance item.
+
 ## 2026-12-26 — Plan completion audit: every plan in the repo
 
 Method: read all 44 plan/audit files under `docs/plans/` plus the nine
