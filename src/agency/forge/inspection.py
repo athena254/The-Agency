@@ -25,6 +25,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency.core.sqlite_store import open_store
+from agency.forge.analysis_scope import reuse_analysis
 
 logger = structlog.get_logger(__name__)
 
@@ -247,9 +248,15 @@ def _inspect_one(real_root: Path, raw: str) -> tuple[FileRecord | None, Rejected
         return None, RejectedRecord(path=raw, reason=f"file_too_large:{len(data)}")
     payload = bytes(data)
 
+    return _inspect_payload("/".join(parts), payload)
+
+
+@reuse_analysis
+def _inspect_payload(
+    display: str, payload: bytes
+) -> tuple[FileRecord | None, RejectedRecord | None]:
     digest = hashlib.sha256(payload).hexdigest()
-    display = "/".join(parts)
-    is_python = candidate.suffix.lower() == ".py"
+    is_python = Path(display).suffix.lower() == ".py"
     if not is_python:
         return FileRecord(
             path=display,
@@ -264,7 +271,7 @@ def _inspect_one(real_root: Path, raw: str) -> tuple[FileRecord | None, Rejected
     try:
         text = payload.decode("utf-8")
     except UnicodeDecodeError as exc:
-        return None, RejectedRecord(path=raw, reason=f"bad_utf8_python_source:{exc.reason}")
+        return None, RejectedRecord(path=display, reason=f"bad_utf8_python_source:{exc.reason}")
     try:
         ast.parse(text, filename=display)
     except SyntaxError as exc:

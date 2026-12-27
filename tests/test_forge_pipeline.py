@@ -317,3 +317,51 @@ def test_pipeline_persistence(tmp_path: Path):
         reopened.close()
     assert loaded is not None
     assert loaded.gate == report.gate
+
+
+def test_pipeline_analyzes_unchanged_content_once_per_build(tmp_path, monkeypatch):
+    from agency.forge import reviewer, security_scan
+
+    monkeypatch.setattr(reviewer, "build_review_llm", lambda: None)
+    original = security_scan._scan_python
+    seen = []
+
+    def count(path, text):
+        seen.append(path)
+        return original(path, text)
+
+    monkeypatch.setattr(security_scan, "_scan_python", count)
+    path = _write(tmp_path, "app.py", "x = 1\n")
+    for build in (1, 2):
+        report = run_pipeline(tmp_path, [path])
+        assert report.gate == "PASS" and report.review is not None
+        assert seen == [path] * build
+
+
+def test_pipeline_rescans_same_size_edit_after_tests(tmp_path, monkeypatch):
+    from agency.forge import pipeline, reviewer
+
+    monkeypatch.setattr(reviewer, "build_review_llm", lambda: None)
+    path = _write(tmp_path, "app.py", "x = 1\n")
+
+    def mutate(*args, **kwargs):
+        (tmp_path / path).write_text("x = )\n", encoding="utf-8")
+        return _test_report("PASS", returncode=0)
+
+    monkeypatch.setattr(pipeline, "run_tests", mutate)
+    result = run_pipeline(tmp_path, [path], run_tests_flag=True)
+    assert result.inspection.gate == "PASS"
+    assert result.gate == "FAIL"
+    assert any(f.rule_id == "SYNTAX" for f in result.review.findings)
+
+
+def test_analysis_scope_refreshes_content_and_baseline(tmp_path):
+    from agency.forge.analysis_scope import analysis_scope
+    from agency.forge.security_scan import scan_changes
+
+    path = _write(tmp_path, "app.py", "repr(1)\n")
+    with analysis_scope():
+        assert scan_changes(tmp_path, [path]).gate == "PASS"
+        assert scan_changes(tmp_path, [path], baseline_path=tmp_path / "absent").gate == "FAIL"
+        _write(tmp_path, path, "eval(1)\n")
+        assert scan_changes(tmp_path, [path]).gate == "FAIL"

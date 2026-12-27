@@ -57,6 +57,7 @@ from uuid import uuid4
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
+from agency.forge.analysis_scope import reuse_analysis
 from agency.forge.inspection import (
     MAX_FILE_BYTES,
     MAX_FILES,
@@ -411,6 +412,46 @@ def _scan_python(path: str, source: str) -> list[SecurityFinding]:
     return findings
 
 
+@reuse_analysis
+def _scan_payload(display: str, data: bytes) -> tuple[SecurityFinding, ...]:
+    findings: list[SecurityFinding] = []
+    if Path(display).suffix.lower() == ".py":
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            findings.append(
+                SecurityFinding(
+                    path=display,
+                    line=1,
+                    rule_id="SEC030",
+                    severity="medium",
+                    message="SEC030 non-UTF8 python source (cannot scan)",
+                )
+            )
+            return tuple(findings)
+        findings.extend(_scan_python(display, text))
+    else:
+        # secret patterns only for non-python text-ish files (best effort)
+        try:
+            text = data.decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            text = ""
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            for pat, msg in _SECRET_PATTERNS:
+                if pat.search(line):
+                    findings.append(
+                        SecurityFinding(
+                            path=display,
+                            line=lineno,
+                            rule_id=msg.split()[0],
+                            severity="high",
+                            message=msg,
+                            content_sha=_content_sha(line),
+                        )
+                    )
+    return tuple(findings)
+
+
 def scan_changes(
     root: str | Path,
     changed_paths: list[str],
@@ -524,40 +565,7 @@ def scan_changes(
 
         result.scanned += 1
         display = "/".join(parts)
-        if candidate.suffix.lower() == ".py":
-            try:
-                text = data.decode("utf-8")
-            except UnicodeDecodeError:
-                result.findings.append(
-                    SecurityFinding(
-                        path=display,
-                        line=1,
-                        rule_id="SEC030",
-                        severity="medium",
-                        message="SEC030 non-UTF8 python source (cannot scan)",
-                    )
-                )
-                continue
-            result.findings.extend(_scan_python(display, text))
-        else:
-            # secret patterns only for non-python text-ish files (best effort)
-            try:
-                text = data.decode("utf-8", errors="replace")
-            except Exception:  # noqa: BLE001
-                text = ""
-            for lineno, line in enumerate(text.splitlines(), start=1):
-                for pat, msg in _SECRET_PATTERNS:
-                    if pat.search(line):
-                        result.findings.append(
-                            SecurityFinding(
-                                path=display,
-                                line=lineno,
-                                rule_id=msg.split()[0],
-                                severity="high",
-                                message=msg,
-                                content_sha=_content_sha(line),
-                            )
-                        )
+        result.findings.extend(_scan_payload(display, data))
 
     blocking: list[SecurityFinding] = []
     baselined: list[SecurityFinding] = []

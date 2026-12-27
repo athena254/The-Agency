@@ -27,6 +27,7 @@ from uuid import uuid4
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from agency.forge.analysis_scope import analysis_scope
 from agency.forge.diff import build_diff_bundle, delta_paths, head_sha
 from agency.forge.inspection import (
     MAX_FILE_BYTES,
@@ -807,6 +808,7 @@ def _scope_findings(
     return findings
 
 
+@analysis_scope()
 def run_review(
     root: str | Path,
     changed_paths: list[str] | None = None,

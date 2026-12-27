@@ -49,6 +49,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agency.core.sqlite_store import open_store
 from agency.core.windows_job import WindowsJob
+from agency.forge.analysis_scope import analysis_scope
 from agency.forge.apprentice_policy import APPRENTICE_ROLE, enforce_apprentice_policy
 from agency.forge.critic_providers import CriticUnavailableError, build_live_critics
 from agency.forge.diff_budget import DiffBudgetReport, FileChange, check_diff_budget
@@ -819,6 +820,7 @@ def _numstat_changes(root: Path, base_commit: str) -> list[FileChange]:
     return changes
 
 
+@analysis_scope()
 def run_external_agent(
     repo_root: str | Path,
     command: str | list[str],

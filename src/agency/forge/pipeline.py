@@ -16,6 +16,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency.core.sqlite_store import open_store
+from agency.forge.analysis_scope import analysis_scope
 from agency.forge.inspection import InspectionReport, inspect_changes
 from agency.forge.reviewer import ReviewReport, run_review
 from agency.forge.security_scan import SecurityReport, scan_changes
@@ -264,6 +265,7 @@ class ForgePipelineStore:
         self.close()
 
 
+@analysis_scope()
 def run_pipeline(
     root: str | Path,
     changed_paths: list[str],

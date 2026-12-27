@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
+from agency.forge.analysis_scope import analysis_scope
 from agency.forge.candidate import CandidateArtifact, CandidateRefused, export_candidate
 from agency.forge.external_agent import (
     DEFAULT_TIMEOUT_S,
@@ -157,6 +158,7 @@ def _serialized_build(fn: Callable[P, BuildResult]) -> Callable[P, BuildResult]:
 
 
 @_serialized_build
+@analysis_scope()
 def build_from_spec(
     repo_root: str | Path,
     spec_text: str,
