@@ -142,6 +142,37 @@ async def test_line_range_read_and_edit_file(tmp_path: Path):
     assert not (await reg.call("read_file", {"path": "huge.txt"}, ctx)).ok
     chunk = await reg.call("read_file", {"path": "huge.txt", "start_line": 10, "end_line": 12}, ctx)
     assert chunk.ok and chunk.output == "row 10\nrow 11\nrow 12\n"
+    numbered = await reg.call(
+        "read_file",
+        {"path": "huge.txt", "start_line": 10, "end_line": 11, "line_numbers": True},
+        ctx,
+    )
+    assert numbered.ok and numbered.output == "10: row 10\n11: row 11\n"
+
+
+@pytest.mark.asyncio
+async def test_workspace_quota_and_case_insensitive_grep(tmp_path: Path):
+    reg = ToolRegistry()
+    register_workspace_tools(reg, tmp_path / "work", limit=2048, quota=3072)
+    ctx = ToolContext(
+        agent_id="alice",
+        task_id="1",
+        metadata={"allowed_tools": {"read_file", "write_file", "edit_file", "shell"}},
+    )
+
+    # Case-insensitive grep
+    assert (await reg.call("write_file", {"path": "log.txt", "content": "Error: boom\nok\n"}, ctx)).ok
+    assert (await reg.call("shell", {"command": "grep error log.txt"}, ctx)).output == ""
+    assert (
+        await reg.call("shell", {"command": "grep -i error log.txt"}, ctx)
+    ).output == "log.txt:1:Error: boom"
+
+    # Total workspace quota (3072 bytes) enforced across files, but overwriting fits
+    assert (await reg.call("write_file", {"path": "f1.txt", "content": "a" * 1800}, ctx)).ok
+    assert not (await reg.call("write_file", {"path": "f2.txt", "content": "b" * 1500}, ctx)).ok
+    # Replacing f1.txt with 1800 bytes still fits under 3072 quota
+    assert (await reg.call("write_file", {"path": "f1.txt", "content": "c" * 1800}, ctx)).ok
+    assert (await reg.call("write_file", {"path": "f2.txt", "content": "d" * 1000}, ctx)).ok
 
 
 @pytest.mark.asyncio

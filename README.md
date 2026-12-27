@@ -108,7 +108,7 @@ calls in a running task. Calls already underway can finish. An invalid or
 missing policy file blocks tool calls until the file is restored.
 
 Every registered, non-revoked agent using the orchestrator tool loop gets
-`read_file`, `write_file` and `shell`. These three are fixed. For other
+`read_file`, `write_file`, `edit_file` and `shell`. These four are fixed. For other
 tools the defaults and active blueprint requirements apply, plus global
 and per-agent grants. Any matching revoke takes precedence. A grant only
 works if the service registers the tool. Treat `sandbox_exec` separately.
@@ -124,11 +124,16 @@ revoke = ["web_fetch"]
 ```
 
 Workspace files persist under `workspace/agents/<SHA-256 of runtime ID>/`.
-Use relative paths and UTF-8 text up to 64 KiB per file. The restricted
-shell handles one command per call (`pwd`, `ls`, `cat`, `mkdir`, `echo`,
-and `echo text > file`). It cannot run host programs. Use a trusted
-workspace parent directory. The pilot, beta channels, fast direct replies
-and dedicated Forge builds keep their own execution limits.
+Use relative paths and UTF-8 text up to 1024 KiB per file by default (configurable
+via `AGENCY_WORKSPACE_LIMIT_BYTES`, `workspace_file_limit_bytes`, or
+`read_file` line ranges) with a 32 MiB per-agent workspace quota (configurable
+via `AGENCY_WORKSPACE_QUOTA_BYTES` or `workspace_quota_bytes`). The restricted
+shell handles one pure-Python command per call (`pwd`, `ls`, `find`, `stat`,
+`cat`, `head`, `tail`, `wc`, `grep [-i]`, `mkdir`, `touch`, `cp`, `mv`, `rm [-r]`,
+`rmdir`, `echo`, `echo text > file`, and `echo text >> file`). It cannot run
+host programs. Use a trusted workspace parent directory. The pilot, beta
+channels, fast direct replies and dedicated Forge builds keep their own
+execution limits.
 
 ## Repository layout
 

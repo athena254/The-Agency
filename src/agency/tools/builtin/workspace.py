@@ -11,15 +11,15 @@ from agency.tools.base import ToolContext, ToolResult, ToolRisk, ToolSpec
 from agency.tools.registry import ToolRegistry
 
 DEFAULT_LIMIT = 1024 * 1024
+DEFAULT_QUOTA = 32 * 1024 * 1024
 _MIN_LIMIT = 1024
 _DEFAULT_LINES = 20
 
 
-def resolve_workspace_limit(configured: int | None = None) -> int:
-    """Resolve the workspace byte limit from config, env, or default (1024 KiB)."""
+def _resolve_positive_bytes(configured: int | None, env_var: str, default: int) -> int:
     if isinstance(configured, int) and not isinstance(configured, bool) and configured >= _MIN_LIMIT:
         return configured
-    raw_env = os.environ.get("AGENCY_WORKSPACE_LIMIT_BYTES", "").strip()
+    raw_env = os.environ.get(env_var, "").strip()
     if raw_env:
         try:
             parsed = int(raw_env)
@@ -27,7 +27,17 @@ def resolve_workspace_limit(configured: int | None = None) -> int:
                 return parsed
         except ValueError:
             pass
-    return DEFAULT_LIMIT
+    return default
+
+
+def resolve_workspace_limit(configured: int | None = None) -> int:
+    """Resolve the per-file byte limit from config, env, or default (1024 KiB)."""
+    return _resolve_positive_bytes(configured, "AGENCY_WORKSPACE_LIMIT_BYTES", DEFAULT_LIMIT)
+
+
+def resolve_workspace_quota(configured: int | None = None) -> int:
+    """Resolve the total per-agent workspace quota from config, env, or default (32 MiB)."""
+    return _resolve_positive_bytes(configured, "AGENCY_WORKSPACE_QUOTA_BYTES", DEFAULT_QUOTA)
 
 
 def _describe(name: str, limit: int) -> str:
@@ -35,7 +45,7 @@ def _describe(name: str, limit: int) -> str:
     if name == "read_file":
         return (
             f"Read a UTF-8 file in your own workspace ({kib} KiB maximum, "
-            f"or pass start_line/end_line to read a slice of a larger file)."
+            f"or pass start_line/end_line to read a slice; optional line_numbers=true)."
         )
     if name == "write_file":
         return (
@@ -50,7 +60,7 @@ def _describe(name: str, limit: int) -> str:
     return (
         "Restricted workspace shell (no host programs or pipes). Commands: "
         "pwd, ls [path], find [path], stat path, cat path, head [-n N] path, "
-        "tail [-n N] path, wc path, grep pattern [path], mkdir path, touch path, "
+        "tail [-n N] path, wc path, grep [-i] pattern [path], mkdir path, touch path, "
         "cp src dst, mv src dst, rm [-r] path, rmdir path, echo text, "
         "echo text > path, echo text >> path. Use / separators."
     )
@@ -96,10 +106,31 @@ def _read_bounded(path: Path, limit: int = DEFAULT_LIMIT) -> str:
     return data.decode("utf-8")
 
 
-def _write_bounded(root: Path, path: Path, content: str, limit: int = DEFAULT_LIMIT) -> str:
+def _workspace_bytes(ws_root: Path) -> int:
+    if not ws_root.exists():
+        return 0
+    total = 0
+    for entry in _walk_entries(ws_root):
+        if entry.is_file():
+            total += entry.lstat().st_size
+    return total
+
+
+def _write_bounded(
+    root: Path,
+    path: Path,
+    content: str,
+    limit: int = DEFAULT_LIMIT,
+    quota: int = DEFAULT_QUOTA,
+    ws_root: Path | None = None,
+) -> str:
     data = content.encode("utf-8")
     if len(data) > limit or path.parent == root:
         raise ValueError
+    if ws_root is not None:
+        current_file = path.lstat().st_size if path.exists() else 0
+        if _workspace_bytes(ws_root) - current_file + len(data) > quota:
+            raise ValueError
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return f"wrote {len(data)} bytes"
@@ -145,7 +176,11 @@ def _parse_line_slice(args: list[str]) -> tuple[int, str]:
 
 
 def _run_shell(
-    root: Path, agent_id: str, command: str, limit: int = DEFAULT_LIMIT
+    root: Path,
+    agent_id: str,
+    command: str,
+    limit: int = DEFAULT_LIMIT,
+    quota: int = DEFAULT_QUOTA,
 ) -> tuple[str | None, str, dict[str, Any]]:
     if len(command) > limit or any(c in command for c in "\r\n;|&`$<"):
         raise ValueError
@@ -197,10 +232,16 @@ def _run_shell(
             n_words = len(text.split())
             n_bytes = len(text.encode("utf-8"))
             return f"{n_lines} {n_words} {n_bytes} {name}", "", {}
-        case ["grep", pattern] | ["grep", pattern, _]:
-            target = _target(root, agent_id, words[2] if len(words) == 3 else ".")
+        case ["grep", *rest] if rest:
+            ignore_case = rest[0] == "-i"
+            grep_args = rest[1:] if ignore_case else rest
+            if len(grep_args) not in (1, 2):
+                raise ValueError
+            pattern = grep_args[0]
+            target = _target(root, agent_id, grep_args[1] if len(grep_args) == 2 else ".")
             if not target.exists() and target.parent == root:
                 return "", "", {}
+            needle = pattern.lower() if ignore_case else pattern
             hits: list[str] = []
             for entry in _walk_entries(target):
                 if entry.is_file():
@@ -210,7 +251,8 @@ def _run_shell(
                         continue
                     rel = entry.relative_to(ws_root).as_posix()
                     for idx, line in enumerate(text.splitlines(), 1):
-                        if pattern in line:
+                        haystack = line.lower() if ignore_case else line
+                        if needle in haystack:
                             hits.append(f"{rel}:{idx}:{line}")
             return "\n".join(hits)[:limit], "", {}
         case ["cp", src_name, dst_name]:
@@ -218,7 +260,7 @@ def _run_shell(
             dst = _target(root, agent_id, dst_name)
             if not src.is_file():
                 raise ValueError
-            return _write_bounded(root, dst, _read_bounded(src, limit), limit), "", {}
+            return _write_bounded(root, dst, _read_bounded(src, limit), limit, quota, ws_root), "", {}
         case ["mv", src_name, dst_name]:
             src = _target(root, agent_id, src_name)
             dst = _target(root, agent_id, dst_name)
@@ -251,7 +293,11 @@ def _run_shell(
         case ["echo", *text, ">>", name] if ">" not in text and ">>" not in text:
             target = _target(root, agent_id, name)
             existing = _read_bounded(target, limit) if target.exists() else ""
-            return _write_bounded(root, target, existing + " ".join(text) + "\n", limit), "", {}
+            return (
+                _write_bounded(root, target, existing + " ".join(text) + "\n", limit, quota, ws_root),
+                "",
+                {},
+            )
         case ["echo", *text, ">", name] if ">" not in text and ">>" not in text:
             return None, "write_file", {"path": name, "content": " ".join(text) + "\n"}
         case ["echo", *text] if ">" not in text and ">>" not in text:
@@ -261,9 +307,15 @@ def _run_shell(
 
 
 def _read_lines_bounded(
-    path: Path, start_line: int | None, end_line: int | None, limit: int = DEFAULT_LIMIT
+    path: Path,
+    start_line: int | None,
+    end_line: int | None,
+    limit: int = DEFAULT_LIMIT,
+    line_numbers: bool = False,
 ) -> str:
-    if start_line is None and end_line is None:
+    if not isinstance(line_numbers, bool):
+        raise TypeError
+    if start_line is None and end_line is None and not line_numbers:
         return _read_bounded(path, limit)
     for val in (start_line, end_line):
         if val is not None and (isinstance(val, bool) or not isinstance(val, int) or val < 1):
@@ -278,10 +330,11 @@ def _read_lines_bounded(
             if end_line is not None and lineno > end_line:
                 break
             if lineno >= start:
-                total_bytes += len(line.encode("utf-8"))
+                out_line = f"{lineno}: {line}" if line_numbers else line
+                total_bytes += len(out_line.encode("utf-8"))
                 if total_bytes > limit:
                     raise ValueError
-                chunks.append(line)
+                chunks.append(out_line)
     return "".join(chunks)
 
 
@@ -292,6 +345,8 @@ def _edit_bounded(
     replacement: str,
     replace_all: bool = False,
     limit: int = DEFAULT_LIMIT,
+    quota: int = DEFAULT_QUOTA,
+    ws_root: Path | None = None,
 ) -> str:
     if not target or isinstance(replace_all, bool) is False:
         raise ValueError
@@ -300,21 +355,33 @@ def _edit_bounded(
     if count == 0 or (not replace_all and count != 1):
         raise ValueError
     updated = existing.replace(target, replacement) if replace_all else existing.replace(target, replacement, 1)
-    wrote = _write_bounded(root, path, updated, limit)
+    wrote = _write_bounded(root, path, updated, limit, quota, ws_root)
     return f"edited {count} occurrence(s); {wrote}"
 
 
 def _execute(
-    root: Path, agent_id: str, tool: str, args: dict[str, Any], limit: int = DEFAULT_LIMIT
+    root: Path,
+    agent_id: str,
+    tool: str,
+    args: dict[str, Any],
+    limit: int = DEFAULT_LIMIT,
+    quota: int = DEFAULT_QUOTA,
 ) -> str:
     if tool == "shell":
-        direct, next_tool, next_args = _run_shell(root, agent_id, args["command"], limit)
+        direct, next_tool, next_args = _run_shell(root, agent_id, args["command"], limit, quota)
         if direct is not None:
             return direct
         tool, args = next_tool, next_args
+    ws_root = root / hashlib.sha256(agent_id.encode()).hexdigest()
     path = _target(root, agent_id, args["path"])
     if tool == "read_file":
-        return _read_lines_bounded(path, args.get("start_line"), args.get("end_line"), limit)
+        return _read_lines_bounded(
+            path,
+            args.get("start_line"),
+            args.get("end_line"),
+            limit,
+            args.get("line_numbers", False),
+        )
     if tool == "edit_file":
         return _edit_bounded(
             root,
@@ -323,8 +390,10 @@ def _execute(
             args["replacement"],
             args.get("replace_all", False),
             limit,
+            quota,
+            ws_root,
         )
-    return _write_bounded(root, path, args["content"], limit)
+    return _write_bounded(root, path, args["content"], limit, quota, ws_root)
 
 
 class WorkspaceTool:
@@ -335,9 +404,11 @@ class WorkspaceTool:
         fields: list[str],
         limit: int | None = None,
         optional_properties: dict[str, dict[str, str]] | None = None,
+        quota: int | None = None,
     ) -> None:
         self.root = root
         self.limit = resolve_workspace_limit(limit)
+        self.quota = resolve_workspace_quota(quota)
         properties: dict[str, Any] = {k: {"type": "string"} for k in fields}
         if optional_properties:
             properties.update(optional_properties)
@@ -357,8 +428,10 @@ class WorkspaceTool:
         name = self.spec.name
         override = ctx.metadata.get("workspace_limit_bytes")
         limit = resolve_workspace_limit(override) if override is not None else self.limit
+        quota_override = ctx.metadata.get("workspace_quota_bytes")
+        quota = resolve_workspace_quota(quota_override) if quota_override is not None else self.quota
         try:
-            output = _execute(self.root, ctx.agent_id, name, args, limit)
+            output = _execute(self.root, ctx.agent_id, name, args, limit, quota)
         except (OSError, ValueError, KeyError, TypeError):
             return ToolResult(
                 tool=name, ok=False, error="Invalid workspace path, command, file or size"
@@ -367,9 +440,13 @@ class WorkspaceTool:
 
 
 def register_workspace_tools(
-    registry: ToolRegistry, root: Path, limit: int | None = None
+    registry: ToolRegistry,
+    root: Path,
+    limit: int | None = None,
+    quota: int | None = None,
 ) -> None:
     resolved = resolve_workspace_limit(limit)
+    resolved_quota = resolve_workspace_quota(quota)
     registry.register(
         WorkspaceTool(
             root,
@@ -379,10 +456,14 @@ def register_workspace_tools(
             optional_properties={
                 "start_line": {"type": "integer"},
                 "end_line": {"type": "integer"},
+                "line_numbers": {"type": "boolean"},
             },
+            quota=resolved_quota,
         )
     )
-    registry.register(WorkspaceTool(root, "write_file", ["path", "content"], limit=resolved))
+    registry.register(
+        WorkspaceTool(root, "write_file", ["path", "content"], limit=resolved, quota=resolved_quota)
+    )
     registry.register(
         WorkspaceTool(
             root,
@@ -390,6 +471,7 @@ def register_workspace_tools(
             ["path", "target", "replacement"],
             limit=resolved,
             optional_properties={"replace_all": {"type": "boolean"}},
+            quota=resolved_quota,
         )
     )
-    registry.register(WorkspaceTool(root, "shell", ["command"], limit=resolved))
+    registry.register(WorkspaceTool(root, "shell", ["command"], limit=resolved, quota=resolved_quota))
