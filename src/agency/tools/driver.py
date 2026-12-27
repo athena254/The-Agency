@@ -334,6 +334,8 @@ class ToolDriver:
             self._log.warning("driver.list_specs_failed", error=str(exc))
 
         while True:
+            if ctx.check_active is not None:
+                await ctx.check_active()
             prompt = self._build_prompt(task, system_prompt, specs, history)
             if owner:
                 llm_context: dict[str, Any] = {
@@ -354,6 +356,8 @@ class ToolDriver:
                 if owner_binding is not None:
                     await self._check_owner(ctx, owner_binding)
                 raw = await self._generate(prompt, llm_context)
+                if ctx.check_active is not None:
+                    await ctx.check_active()
                 if owner_binding is not None:
                     await self._check_owner(ctx, owner_binding)
             except (MeteredDenied, MeteredError, PilotError):

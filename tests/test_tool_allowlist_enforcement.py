@@ -232,7 +232,9 @@ _BUILTIN_ALWAYS_ON = {
 # design.
 _ORCHESTRATOR_SEAMS = {"agency_skill", "list_agents", "delegate_task"}
 _ALWAYS_ON = (
-    _BUILTIN_ALWAYS_ON | _ORCHESTRATOR_SEAMS | {"read_file", "write_file", "shell", "sandbox_exec"}
+    _BUILTIN_ALWAYS_ON
+    | _ORCHESTRATOR_SEAMS
+    | {"read_file", "write_file", "edit_file", "shell", "sandbox_exec"}
 )
 
 
@@ -413,3 +415,17 @@ def test_default_requirements_cover_builtin_always_on_set() -> None:
     required = set(default_requirements())
     assert required >= _BUILTIN_ALWAYS_ON
     assert "sandbox_exec" in required
+
+
+async def test_cancelled_task_cannot_enter_tool_after_authorization() -> None:
+    import asyncio
+
+    import pytest
+
+    async def stopped() -> None:
+        raise asyncio.CancelledError
+
+    tool = _SpyTool("probe")
+    with pytest.raises(asyncio.CancelledError):
+        await _registry(tool).call("probe", {}, _ctx(check_active=stopped))
+    assert tool.calls == 0

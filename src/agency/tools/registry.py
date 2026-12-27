@@ -525,6 +525,8 @@ class ToolRegistry:
                     assert policy is not None
                     if policy(tool.spec, args, ctx).allowed is not True:
                         raise PilotError("forbidden")
+                if ctx.check_active is not None:
+                    await ctx.check_active()
                 return await tool.run(args, ctx)
 
             raw = await asyncio.wait_for(dispatch(), timeout=timeout)

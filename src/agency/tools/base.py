@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Protocol
@@ -93,6 +93,7 @@ class ToolContext:
     metadata: dict[str, Any] = field(default_factory=dict)
     beta_principal: BetaPrincipal | None = None
     owner_grant: OwnerExecutionGrant | None = None
+    check_active: Callable[[], Awaitable[None]] | None = field(default=None, repr=False)
 
 
 def refresh_allowed_tools(ctx: ToolContext) -> None:

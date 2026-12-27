@@ -1183,3 +1183,16 @@ async def test_turn_failure_is_failed_without_a_task_and_uncertain_with_one(
     second = env.store.get_request(second_id)
     assert first is not None and first.state == "failed"
     assert second is not None and second.state == "uncertain"
+
+
+@pytest.mark.asyncio
+async def test_channel_cancellation_before_submission_creates_no_task():
+    service = _service()
+    await service.start()
+    try:
+        scope = ChannelTurnScope(allowed_domains=frozenset({"research"}), cancel_check=lambda: True)
+        result = await service._execute_result(AGENT, "research", {}, channel_scope=scope)
+        assert result[1:3] == (None, "cancelled")
+        assert await service.orchestrator.list_tasks() == []
+    finally:
+        await service.stop()

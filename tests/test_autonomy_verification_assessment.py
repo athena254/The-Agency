@@ -540,3 +540,43 @@ async def test_cancellation_during_actual_model_call_marks_task_failed(runtime, 
             running.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await running
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response", ['{"action":{"name":"utc_time","args":{}}}', '{"final":"late result"}']
+)
+async def test_durable_cancellation_blocks_late_tools_and_memory(runtime, monkeypatch, response):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from agency.kernel.tasks import TaskStatus
+
+    orch, model = runtime
+    agent = await orch.register_agent("fixture", "general", ["respond"])
+    task = await orch.submit_task("Fixture", "Summarize fixture.", agent.id)
+    calls = []
+
+    async def cancelled_during_generation(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            await orch._task_manager.update_status(
+                task.task_id,
+                TaskStatus.FAILED,
+                error="cancelled during execution",
+                expected_lease_owner=task.lease_owner,
+                expected_lease_gen=task.lease_gen,
+            )
+        return response
+
+    memory = AsyncMock()
+    tools = AsyncMock()
+    monkeypatch.setattr(model, "generate", cancelled_during_generation)
+    monkeypatch.setattr(orch._memory_store, "store", memory)
+    monkeypatch.setattr(orch._tool_driver._registry, "call", tools)
+    with pytest.raises(asyncio.CancelledError):
+        await orch.execute_task(task.task_id)
+    assert len(calls) == 1
+    tools.assert_not_awaited()
+    memory.assert_not_awaited()
+    assert task.error == "cancelled during execution"

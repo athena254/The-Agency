@@ -2587,6 +2587,19 @@ class AgencyOrchestrator:
         """Legacy execution only; reports confer neither acceptance nor authority."""
         task_id = task.task_id
 
+        async def check_active() -> None:
+            # A worker may resume after cancellation or a lease handoff in another process.
+            current = await self._task_manager.get_task(task_id)
+            if (
+                current is None
+                or current.status is not TaskStatus.RUNNING
+                or (expected_lease_gen is not None and current.lease_gen != expected_lease_gen)
+                or (
+                    expected_lease_owner is not None and current.lease_owner != expected_lease_owner
+                )
+            ):
+                raise asyncio.CancelledError("task is no longer active on this worker")
+
         description = task.input.get("description", task.title)
 
         # Ground the LLM in real system state — the actual registered
@@ -2757,6 +2770,7 @@ class AgencyOrchestrator:
                 task_id,
                 assignment=assignment if isinstance(assignment, Mapping) else None,
             )
+            tool_ctx.check_active = check_active
             if private_turn:
                 tool_ctx.memory_store = None
                 tool_ctx.memory_scope = memory_scope
@@ -2836,6 +2850,7 @@ class AgencyOrchestrator:
             )
         total_subtasks = len(classic_subtasks)
         for position, subtask in enumerate(classic_subtasks, start=1):
+            await check_active()
             # R-02 specialist routing: prefer the planner's capability-based
             # assignment when it resolves to a live, non-revoked identity;
             # otherwise keep the task-level execution agent.
@@ -3159,6 +3174,7 @@ class AgencyOrchestrator:
         # Valid result first, required persistence next, terminal status last.
         # These stores are not one transaction; A2 adds no recovery protocol.
         if all_completed and (not private_turn or memory_scope is not None):
+            await check_active()
             await self._memory_store.store(
                 MemoryItem(
                     agent_id=memory_scope.agent_id if memory_scope else execution_agent_id,

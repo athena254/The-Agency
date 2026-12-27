@@ -2403,6 +2403,15 @@ class ButlerService:
         # the description is the only channel into the agent's prompt. The
         # block is labelled context-only and bounded (see butler.knowledge).
         knowledge_block = select_knowledge(message)
+        if channel_scope and channel_scope.cancel_check and channel_scope.cancel_check():
+            await self._audit_append(
+                agent=agent.id,
+                action="butler.execute",
+                result="cancelled",
+                target=agent.id,
+                evidence={"phase": "before_submission"},
+            )
+            return "Cancelled.", None, "cancelled", None, None, None
         task = await self._orchestrator.submit_task(
             title=f"Butler message from {context.get('sender', 'unknown')}",
             description=augment_description(message, knowledge_block),

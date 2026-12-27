@@ -396,13 +396,17 @@ class ChannelJobConsumer:
             )
             return
         if turn.status == "cancelled":
-            # The worker confirmed it stopped: only now is "cancelled" reported.
+            # Cancellation was confirmed either before submission or by the worker.
             self._finalize(
                 request_id,
                 request_state="cancelled",
                 inbox_state="cancelled",
                 kind=EventKind.PROGRESS,
-                text="Cancellation confirmed by the worker.",
+                text=(
+                    "Cancellation confirmed by the worker."
+                    if turn.task_id
+                    else "Cancelled before task submission."
+                ),
                 task_id=turn.task_id,
             )
             return
