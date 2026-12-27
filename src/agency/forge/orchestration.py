@@ -1691,6 +1691,28 @@ class BlacksmithOps:
                     "spec_holdout_blocked",
                     detail,
                 )
+        # FGA-3: verify adapter is approved before dispatch
+        # (gaps.md #22.1 — managed-build identification from trusted queue state).
+        if job.scope == "code":
+            root = Path(job.repo).resolve()
+            policy = json.loads(
+                os.environ.get("AGENCY_FORGE_APPROVED_ADAPTERS", "{}")
+            )
+            pins: dict[Any, str] = {
+                Path(key): value for key, value in policy.items()
+            }
+            digest, manifest = adapter_snapshot(root)
+            if digest and pins.get(root) != digest:
+                detail = (
+                    f"code-scope job requires an approved adapter; "
+                    f"repo {root} is not a trusted/adapted build"
+                )
+                return self._transition(
+                    job.model_copy(update={"failure_detail": detail}),
+                    JobState.BLOCKED,
+                    "adapter_gate_blocked",
+                    detail,
+                )
         claimed = self._claim_job(job)
         if claimed is None:
             return None

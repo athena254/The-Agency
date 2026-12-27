@@ -249,8 +249,12 @@ class ButlerLLMResolved:
         if self.provider in native:
             if base != default:
                 raise ValueError("Unexpected provider endpoint")
-        elif self.provider not in ("openai", "custom"):
-            raise ValueError("Unsupported provider endpoint")
+        elif self.provider == "custom":
+            # Custom providers must always supply an explicit base_url;
+            # the validation above already ensures it is a valid chat endpoint.
+            pass
+        elif self.provider not in ("openai",):
+            raise ValueError("Unsupported provider endpoint; custom providers must set BUTLER_LLM_BASE_URL")
         else:
             parts = urlsplit(base)
             if (
