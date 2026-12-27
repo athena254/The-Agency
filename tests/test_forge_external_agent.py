@@ -1409,3 +1409,57 @@ def test_manifest_rejects_deleted_deliverable(tmp_path):
     )
     assert report.gate == "FAIL"
     assert "expected_files_missing" in report.caveats
+
+
+def test_opencode_step_timing_and_safe_output():
+    def event(kind, at, msg="a"):
+        return json.dumps({"type": kind, "timestamp": at, "part": {"messageID": msg}})
+
+    stream = "\n".join(
+        [
+            "not json",
+            "[]",
+            '{"type":"step_start","part":null}',
+            event("step_finish", 0),
+            event("step_start", 10),
+            event("step_start", 20, "b"),
+            event("step_finish", 45),
+            event("step_finish", 65, "b"),
+            event("step_start", 80),
+            event("step_finish", 70),
+            event("step_start", 90),
+            event("step_finish", 100),
+            event("step_start", 110),
+            '{"type":"tool_use","part":{"text":"PRIVATE TOOL RESULT"}}',
+            '{"type":"text","part":{"text":"done"}}',
+        ]
+    )
+    assert ea._opencode_output(stream) == ("done", (35, 45, 10))
+
+
+def test_opencode_report_keeps_step_times_without_tool_payloads(tmp_path, monkeypatch):
+    from agency.forge.worker_command import build_worker_command
+
+    def fake_run(cmd, cwd, timeout_s, *, env=None):
+        Path(cwd, "README.md").write_text("updated\n")
+        lines = [
+            '{"type":"step_start","timestamp":20,"part":{"messageID":"x"}}',
+            '{"type":"step_finish","timestamp":10,"part":{"messageID":"x"}}',
+            '{"type":"tool_use","part":{"text":"PRIVATE_RESULT"}}',
+            '{"type":"text","part":{"text":"finished"}}',
+            '{"type":"step_finish","timestamp":75,"part":{"messageID":"x"}}',
+        ]
+        return 0, "\n".join(lines), ""
+
+    monkeypatch.setattr(ea, "_run_agent", fake_run)
+    report = run_external_agent(
+        _git_repo(tmp_path),
+        list(build_worker_command()),
+        "edit readme",
+        run_review_flag=False,
+        cleanup=True,
+    )
+    assert report.gate == "PASS"
+    assert report.step_durations_ms == (55,)
+    assert report.stdout == "finished"
+    assert "PRIVATE_RESULT" not in report.model_dump_json()

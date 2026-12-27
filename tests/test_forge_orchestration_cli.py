@@ -185,7 +185,7 @@ def test_forge_code_passes_the_shared_supported_argv(tmp_path: Path, monkeypatch
     command = calls[0]["command"]
     assert isinstance(command, list)
     # Same A04 shape for the same model: no --dir, model as one argument.
-    assert command == ["opencode", "run", "--auto", "--model", "fixture/model"]
+    assert command == ["opencode", "run", "--auto", "--format", "json", "--model", "fixture/model"]
     assert calls[0]["repo_root"] == tmp_path.resolve()
     assert calls[0]["task"] == "sort lines"
 
@@ -213,4 +213,12 @@ def test_forge_code_work_order_overrides_task_and_keeps_argv(tmp_path: Path, mon
     assert len(calls) == 1
     assert calls[0]["task"] == contents
     assert calls[0]["task"] != "ignored positional task"
-    assert calls[0]["command"] == ["opencode", "run", "--auto", "--model", "fixture/model"]
+    assert calls[0]["command"] == [
+        "opencode",
+        "run",
+        "--auto",
+        "--format",
+        "json",
+        "--model",
+        "fixture/model",
+    ]

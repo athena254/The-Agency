@@ -25,6 +25,8 @@ def test_a03_exact_argv_for_qualified_cwd_mode() -> None:
         "opencode",
         "run",
         "--auto",
+        "--format",
+        "json",
         "--model",
         "opencode/subq-savant-1.4-free",
     )
@@ -39,7 +41,7 @@ def test_a03_exact_argv_for_qualified_cwd_mode() -> None:
 
 def test_a03_model_omitted_when_not_selected() -> None:
     assert build_worker_command() == OPENCODE_PRESET
-    assert build_worker_command(model="") == ("opencode", "run", "--auto")
+    assert build_worker_command(model="") == ("opencode", "run", "--auto", "--format", "json")
     assert DEFAULT_MODE in SUPPORTED_MODES
 
 
@@ -52,7 +54,7 @@ def test_a03_model_with_spaces_stays_one_argument() -> None:
     argv = build_worker_command(model="provider/model with spaces#variant")
     assert argv[-2] == "--model"
     assert argv[-1] == "provider/model with spaces#variant"
-    assert len(argv) == 5
+    assert len(argv) == 7
 
 
 def test_a03_unknown_mode_rejected_before_spawn() -> None:

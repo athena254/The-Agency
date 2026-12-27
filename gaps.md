@@ -23,6 +23,13 @@ resolved records; their full pre-2026-12-27 text remains in git history
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
 
+## 2026-12-28 — Forge worker step timing
+
+Forge requests JSON events from the default OpenCode worker. The completion
+log records the number and duration of matched steps. Reports retain the
+durations in milliseconds and assistant text, excluding raw tool events.
+This covers completed model steps. Live per-tool timing remains open.
+
 ## 2026-12-27 — Forge dispatch and Butler response follow-up
 
 - Forge worker execution and progress logging were repaired in `4328e33e`.

@@ -18,7 +18,7 @@ DEFAULT_MODE = "cwd"
 
 #: The allowed OpenCode preset: one-shot run with automatic permissions.
 #: ``--auto`` stays confined to the isolated ``cwd`` mode below.
-OPENCODE_PRESET: tuple[str, ...] = ("opencode", "run", "--auto")
+OPENCODE_PRESET: tuple[str, ...] = ("opencode", "run", "--auto", "--format", "json")
 
 
 class UnsupportedWorkerMode(ValueError):

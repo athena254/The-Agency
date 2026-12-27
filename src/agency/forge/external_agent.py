@@ -164,6 +164,7 @@ class ExternalAgentReport(BaseModel):
     stderr: str = ""
     failure_detail: str = ""
     token_usage: TokenUsage | None = None
+    step_durations_ms: tuple[int, ...] = ()
     inspection: InspectionReport
     security: SecurityReport
     tests: TestReport | None = None
@@ -455,6 +456,38 @@ def _usage_record(obj: dict[str, Any]) -> tuple[int, int, float | None] | None:
     return None
 
 
+def _opencode_output(text: str) -> tuple[str, tuple[int, ...]]:
+    """Keep assistant replies and completed step timings, excluding tool payloads."""
+    starts: dict[str, int] = {}
+    durations: list[int] = []
+    replies: list[str] = []
+    for line in text.splitlines():
+        if len(line) > _MAX_USAGE_LINE_CHARS:
+            continue
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(event, dict) or not isinstance(event.get("part"), dict):
+            continue
+        part = event["part"]
+        kind = event.get("type")
+        if kind == "text" and isinstance(part.get("text"), str):
+            replies.append(part["text"])
+        key = part.get("messageID")
+        at = event.get("timestamp")
+        if not isinstance(key, str) or not key or type(at) is not int or at < 0:
+            continue
+        if kind == "step_start":
+            starts[key] = at
+        elif kind == "step_finish":
+            start = starts.get(key)
+            if start is not None and at >= start:
+                durations.append(at - start)
+                del starts[key]
+    return "\n".join(replies), tuple(durations)
+
+
 def parse_token_usage(text: str) -> TokenUsage | None:
     """Sum the token usage a CLI actually reported in its JSON output.
 
@@ -475,7 +508,7 @@ def parse_token_usage(text: str) -> TokenUsage | None:
             continue
         try:
             obj = json.loads(stripped)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(obj, dict):
             continue
@@ -1014,6 +1047,14 @@ def run_external_agent(
 
         # Meter the full captured stream; the report keeps only a bounded copy.
         token_usage = parse_token_usage(stdout) or parse_token_usage(stderr)
+        step_durations_ms: tuple[int, ...] = ()
+        if Path(base_cmd[0]).stem.lower() == "opencode" and base_cmd[1:5] == [
+            "run",
+            "--auto",
+            "--format",
+            "json",
+        ]:
+            stdout, step_durations_ms = _opencode_output(stdout)
         violations = isolation_violations(real_repo, before_snapshot)
         changed = _changed_paths(worktree_path, base_commit)
 
@@ -1023,6 +1064,8 @@ def run_external_agent(
             elapsed_s=round(striker_elapsed, 1),
             exit_code=exit_code,
             changed_paths=len(changed),
+            step_count=len(step_durations_ms),
+            step_durations_ms=step_durations_ms,
             worktree=str(worktree_path),
             model=model_applied,
         )
@@ -1431,6 +1474,7 @@ def run_external_agent(
             stderr=_truncate(stderr),
             failure_detail=failure_detail,
             token_usage=token_usage,
+            step_durations_ms=step_durations_ms,
             inspection=inspection,
             security=security,
             tests=tests,
