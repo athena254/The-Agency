@@ -161,11 +161,13 @@ def test_configured_provider_drives_pipeline_llm_review(
     assert "UNIQUE_SOURCE_MARKER" not in dumped
 
 
+@pytest.mark.parametrize("parallel", [False, True])
 def test_configured_provider_drives_external_agent_llm_review(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parallel: bool
 ) -> None:
     _configure_provider(monkeypatch)
-    stub = _StubLLM(_CLEAN_JSON)
+    stub = _CapturingLLM(_CLEAN_JSON)
+    shadow = _CapturingLLM(_SHADOW_FAIL_JSON)
     _patch_generate(monkeypatch, stub)
     repo = _git_repo(tmp_path)
     agent = tmp_path / "agent.py"
@@ -175,7 +177,12 @@ def test_configured_provider_drives_external_agent_llm_review(
     )
 
     report = run_external_agent(
-        str(repo), [sys.executable, str(agent)], "change readme", cleanup=True
+        str(repo),
+        [sys.executable, str(agent)],
+        "change readme",
+        cleanup=True,
+        parallel_gates_flag=parallel,
+        shadow_llm=shadow,
     )
 
     assert stub.calls == 1
@@ -185,6 +192,20 @@ def test_configured_provider_drives_external_agent_llm_review(
     assert "heuristic_review" not in report.review.caveats
     assert "review_not_run" not in report.caveats
     assert "SENSITIVE_RESPONSE_MARKER" not in report.model_dump_json()
+    assert "change readme" in stub.prompts[0]
+    assert shadow.prompts == stub.prompts
+    assert report.review.shadow_gate == "FAIL"
+
+
+def test_pipeline_review_bounds_and_redacts_task(tmp_path: Path) -> None:
+    (tmp_path / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    stub = _CapturingLLM(_CLEAN_JSON)
+    task = "Calculate totals\npassword=hidden123 " + "x" * 9000 + "END_MARKER"
+    run_pipeline(tmp_path, ["ok.py"], llm=stub, task=task)
+    prompt = stub.prompts[0]
+    assert "Calculate totals" in prompt and "hidden123" not in prompt
+    assert "task truncated" in prompt and "END_MARKER" not in prompt
+    assert "CHANGE SET:" in prompt
 
 
 # --------------------------------------------------------------------------- #

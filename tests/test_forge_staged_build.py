@@ -51,6 +51,7 @@ def test_resumes_exact_patch(staged_repo):
     repo, calls = staged_repo
 
     def stop(*args, **kwargs):
+        assert kwargs["task"] == "Build a landing page"
         raise InterruptedError
 
     with pytest.raises(InterruptedError):

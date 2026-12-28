@@ -276,6 +276,7 @@ def run_pipeline(
     run_review_flag: bool = True,
     llm: Any = None,
     shadow_llm: Any = None,
+    task: str = "",
     store: ForgePipelineStore | None = None,
     security_baseline_path: str | Path | None = None,
 ) -> ForgePipelineReport:
@@ -299,6 +300,7 @@ def run_pipeline(
             llm=llm,
             tests_report=tests,
             shadow_llm=shadow_llm,
+            task=task,
         )
 
     overall: PipelineGate = "PASS"

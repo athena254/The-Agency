@@ -292,6 +292,7 @@ def build_from_spec(
             worktree_root,
             list(changed),
             run_tests_flag=run_tests_flag,
+            task=spec_text,
         )
 
         inspection = getattr(pipeline_report, "inspection", None)

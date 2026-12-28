@@ -1177,6 +1177,8 @@ def run_external_agent(
                     use_llm=True,
                     llm=review_llm,
                     tests_report=state["tests"],
+                    task=task,
+                    shadow_llm=shadow_llm,
                 )
             except Exception:  # noqa: BLE001
                 state["review_error"] = True
@@ -1240,6 +1242,8 @@ def run_external_agent(
                         use_llm=True,
                         llm=review_llm,
                         tests_report=tests,
+                        task=task,
+                        shadow_llm=shadow_llm,
                     )
                 except Exception:  # noqa: BLE001
                     review_error = True

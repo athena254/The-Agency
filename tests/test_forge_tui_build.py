@@ -179,6 +179,7 @@ def test_pipeline_runs_with_tests_enabled_on_worktree(tmp_path):
     assert isinstance(result, BuildResult)
     assert len(pipeline_calls) == 1
     assert pipeline_calls[0]["run_tests_flag"] is True
+    assert pipeline_calls[0]["task"] == VALID_SPEC
     assert pipeline_calls[0]["root"] == str(worktree)
     assert pipeline_calls[0]["changed"] == ["new_feature.py"]
     assert result.tests_gate == "PASS"

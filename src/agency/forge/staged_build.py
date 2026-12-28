@@ -247,7 +247,9 @@ def staged_build(
                             return fail("Candidate scope mismatch", attempt)
                         save("build", patch.model_dump_json(), attempt)
                     try:
-                        gates = pipeline(wt, list(patch.changed_paths), run_tests_flag=True)
+                        gates = pipeline(
+                            wt, list(patch.changed_paths), run_tests_flag=True, task=spec
+                        )
                     except (TimeoutError, subprocess.TimeoutExpired):
                         if attempt == 3:
                             return fail("Verification timeout", attempt)
