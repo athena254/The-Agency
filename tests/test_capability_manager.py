@@ -126,3 +126,64 @@ def test_subagent_parent_and_lease(manager):
             manager.apply(child, evolve=True)
     finally:
         factory.close()
+
+
+def test_attest_published_capability_enables_evaluation(tmp_path, monkeypatch):
+    from agency.capability.attestation import AttestationError
+    from agency.skills.registry import SkillStatus
+
+    for var in (
+        "AGENCY_ATTESTATION_DB",
+        "AGENCY_SKILL_DB_PATH",
+        "AGENCY_WORKFLOWS_DB",
+        "AGENCY_PROMPTS_DB",
+        "AGENCY_FACTORY_DB",
+    ):
+        monkeypatch.setenv(var, str(tmp_path / (var + ".db")))
+
+    with local_manager() as unauthed:
+        unauthed.apply(
+            Change(
+                kind="skill",
+                id="brief",
+                version="1.0.0",
+                spec={
+                    "name": "Brief",
+                    "description": "Short summary",
+                    "implementation": "documentation-only",
+                    "provenance": "local",
+                },
+            ),
+            evolve=False,
+        )
+        # DRAFT cannot be attested
+        with pytest.raises(ValueError, match="PUBLISHED"):
+            unauthed.attest(
+                "skill", "brief", "1.0.0", approver="owner", decision_ref="d1", evidence_ref="e1"
+            )
+        unauthed.skills.transition("brief", "1.0.0", SkillStatus.TESTING)
+        unauthed.skills.transition(
+            "brief", "1.0.0", SkillStatus.APPROVED, evidence="tested", approver="reviewer"
+        )
+        unauthed.skills.transition("brief", "1.0.0", SkillStatus.PUBLISHED, evidence="published")
+        # Missing authorizer fails closed
+        with pytest.raises(AttestationError, match="authorizer"):
+            unauthed.attest(
+                "skill", "brief", "1.0.0", approver="owner", decision_ref="d1", evidence_ref="e1"
+            )
+        assert unauthed.evaluate("skill", "brief", "1.0.0")["status"] == "FAILED"
+
+    with local_manager(attestation_authorizer=lambda _a, p: p == "capability.publish") as authed:
+        res = authed.attest(
+            "skill", "brief", "1.0.0", approver="owner", decision_ref="d1", evidence_ref="e1"
+        )
+        assert res["already_attested"] is False
+        # Idempotent re-attest
+        res2 = authed.attest(
+            "skill", "brief", "1.0.0", approver="owner", decision_ref="d1", evidence_ref="e1"
+        )
+        assert res2["already_attested"] is True
+        # Now discoverable without include_unverified=True and passes evaluation
+        hits = authed.index().search(CapabilityQuery(text="brief", include_unverified=False))
+        assert [h.contract.ref.capability_id for h in hits] == ["brief"]
+        assert authed.evaluate("skill", "brief", "1.0.0")["status"] == "PASSED"

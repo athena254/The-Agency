@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -12,7 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from agency.capability.attestation import AttestationStore
-from agency.capability.contract import CapabilityRef, CapabilityType
+from agency.capability.contract import CapabilityNotFoundError, CapabilityRef, CapabilityType
 from agency.capability.evaluation import EvaluationRunner, EvaluationSuite
 from agency.capability.index import CapabilityIndex, build_capability_index
 from agency.factory.prompts import PromptRegistry
@@ -77,6 +77,59 @@ class CapabilityManager:
         return runner.run(
             ref, EvaluationSuite("native-checks", "1.0.0"), actor="local-owner"
         ).to_dict()
+
+    def attest(
+        self,
+        kind: str,
+        key: str,
+        version: str,
+        *,
+        approver: str,
+        decision_ref: str,
+        evidence_ref: str,
+        decided_at: str = "",
+    ) -> dict[str, Any]:
+        """Issue a governed PublicationAttestation for a PUBLISHED capability."""
+        if self.attestations is None:
+            raise ValueError("AttestationStore is not configured")
+        mapping = {"subagent": "agent", "tool": "tool_adapter"}
+        ref = CapabilityRef(CapabilityType.from_value(mapping.get(kind, kind)), key, version)
+        contract = self.index().get(ref)
+        if contract is None:
+            raise CapabilityNotFoundError(f"capability not found: {ref}")
+        if contract.native_state != "PUBLISHED":
+            raise ValueError(
+                f"Cannot attest {kind}:{key}@{version} in state {contract.native_state!r}; "
+                "must be PUBLISHED"
+            )
+        existing = self.attestations.get(ref, contract.content_digest)
+        if existing is not None:
+            return {
+                "kind": kind,
+                "id": key,
+                "version": version,
+                "content_digest": contract.content_digest,
+                "approver": existing.approver,
+                "decision_ref": existing.decision_ref,
+                "already_attested": True,
+            }
+        att = self.attestations.issue(
+            ref,
+            contract.content_digest,
+            approver,
+            decision_ref,
+            evidence_ref,
+            decided_at=decided_at,
+        )
+        return {
+            "kind": kind,
+            "id": key,
+            "version": version,
+            "content_digest": contract.content_digest,
+            "approver": att.approver,
+            "decision_ref": att.decision_ref,
+            "already_attested": False,
+        }
 
     def apply(self, change: Change, *, evolve: bool, approve: bool = False) -> dict[str, Any]:
         kind, key, version = change.kind, change.id, change.version
@@ -148,7 +201,10 @@ class CapabilityManager:
 
 
 @contextmanager
-def local_manager() -> Iterator[CapabilityManager]:
+def local_manager(
+    *,
+    attestation_authorizer: Callable[[str, str], bool] | None = None,
+) -> Iterator[CapabilityManager]:
     """Use the same paths as the serving stack without starting a dispatcher."""
     with ExitStack() as stack:
         skills = SkillRegistry(os.getenv("AGENCY_SKILL_DB_PATH", "data/skills.db"))
@@ -162,7 +218,8 @@ def local_manager() -> Iterator[CapabilityManager]:
         )
         stack.callback(factory.close)
         attestations = AttestationStore(
-            db_path=os.getenv("AGENCY_ATTESTATION_DB", "data/attestations.db")
+            authorizer=attestation_authorizer,
+            db_path=os.getenv("AGENCY_ATTESTATION_DB", "data/attestations.db"),
         )
         stack.callback(attestations.close)
         tools = ToolRegistry()

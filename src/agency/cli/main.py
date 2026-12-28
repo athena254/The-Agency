@@ -2575,6 +2575,37 @@ def capability_evolve(path: Path, approve: bool = typer.Option(False, "--approve
     _apply_capability(path, True, approve)
 
 
+@capability_app.command("attest")
+def capability_attest(
+    kind: str,
+    key: str,
+    version: str,
+    approver: str = typer.Option("local-owner", "--approver"),
+    decision_ref: str = typer.Option("local-cli-attestation", "--decision-ref"),
+    evidence_ref: str = typer.Option("local-cli-review", "--evidence-ref"),
+    approve: bool = typer.Option(False, "--approve"),
+) -> None:
+    """Issue a governed PublicationAttestation for a PUBLISHED capability."""
+    from agency.capability.attestation import AttestationError
+    from agency.capability.contract import CapabilityError
+    from agency.capability.manager import local_manager
+
+    auth = (lambda _actor, perm: perm == "capability.publish") if approve else None
+    try:
+        with redirect_stdout(sys.stderr), local_manager(attestation_authorizer=auth) as manager:
+            result = manager.attest(
+                kind,
+                key,
+                version,
+                approver=approver,
+                decision_ref=decision_ref,
+                evidence_ref=evidence_ref,
+            )
+    except (AttestationError, CapabilityError, ValueError, TypeError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps(result, indent=2))
+
+
 @forge_app.command("build-tool")
 def forge_build_tool(
     name: str, source: Path, tests: Path, approve: bool = typer.Option(False, "--approve")
