@@ -588,6 +588,16 @@ class ButlerGateway:
                     if local:
                         parent_request_id = None
                         record_on_board = defer = False
+            pair = None
+            if defer and hasattr(self._butler, "router"):
+                from agency.butler.router import requested_pair
+
+                try:
+                    pair = requested_pair(message, self._butler.router.list_agents())
+                except ValueError:
+                    local = "Which two agents should collaborate? Please use their exact names."
+                    parent_request_id = None
+                    record_on_board = defer = False
             options: dict[str, Any] = {}
             if (
                 audience == "private"
@@ -616,6 +626,7 @@ class ButlerGateway:
                 if defer:
                     options["board_turn"].defer_result = True
                     options["board_turn"].replacement_agent = replacement
+                    options["board_turn"].pair = pair
                 turn = await self._butler.handle_message_turn(
                     message,
                     binding.owner_id,

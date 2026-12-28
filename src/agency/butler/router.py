@@ -300,6 +300,38 @@ class NoEligibleAgentError(ValueError):
         self.reason = reason
 
 
+def requested_pair(message: str, agents: list[Agent]) -> tuple[Agent, Agent] | None:
+    """Resolve two explicitly requested peers. Never infer a team from a topic."""
+    match = re.match(
+        r"(?i)^(?:please )?(?:(?:have|ask|get) )?(?:an? |the )?(@?[\w -]{2,70}?) (?:and|&) (?:an? |the )?(@?[\w -]{2,70}?) (?:to )?(?:collaborate|work together|team up)\b",
+        message.strip(),
+    )
+    if not match:
+        return None
+    aliases = {
+        "qa": "testing-reality-checker",
+        "qa specialist": "testing-reality-checker",
+        "qa engineer": "testing-reality-checker",
+        "product manager": "product-manager",
+    }
+    eligible, _ = partition_eligible_agents(agents)
+    pair = []
+    for name in match.groups():
+        key = name.casefold().lstrip("@")
+        key = aliases.get(key, key)
+        choices = [
+            a
+            for a in eligible
+            if key in {a.id.casefold(), a.name.casefold()}
+            and a.domain not in {"forge", "coding"}
+            and a.role.value != "subagent"
+        ]
+        if len(choices) != 1 or choices[0] in pair:
+            raise ValueError("Unknown or ambiguous collaboration pair")
+        pair.append(choices[0])
+    return pair[0], pair[1]
+
+
 def agent_exclusion_reason(agent: Agent) -> str | None:
     """Return why ``agent`` is ineligible, or ``None`` when it may serve.
 

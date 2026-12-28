@@ -688,3 +688,33 @@ async def test_classic_planning_does_not_block_event_loop(
         assert result.status.value == "completed"
     finally:
         await orch.stop()
+
+
+@pytest.mark.asyncio
+async def test_user_requested_peers_share_real_contribution(monkeypatch):
+    from agency.orchestrator import ButlerTaskContext
+
+    orch = _orchestrator()
+    await orch.start()
+    try:
+        lead = await orch.register_agent("lead", "test", [])
+        peer = await orch.register_agent("reviewer", "test", [])
+        llm = _RecordingLLM(["Specific peer note", "Final draft"])
+        monkeypatch.setattr(orch._executor, "_llm", llm)
+        await orch.start_dispatcher()
+        context = ButlerTaskContext({"_fast_direct": True, "request_id": "team-1"})
+        context.peer = peer.id
+        submitted = await orch.submit_task(
+            title="Butler message from owner",
+            description="Draft a plan",
+            agent_id=lead.id,
+            context=context,
+        )
+        final = await orch.wait_task_result(submitted.task_id, timeout=10)
+        assert final.status.value == "completed"
+        assert final.created_by == lead.id
+        contribution = await orch._task_manager.get_task(final.input["_peer_task"])
+        assert contribution.created_by == peer.id
+        assert len(llm.calls) == 2 and "Specific peer note" in llm.calls[1][0]
+    finally:
+        await orch.stop()

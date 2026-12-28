@@ -184,6 +184,7 @@ class ChannelBoardTurn:
         self.reader = reader
         self.defer_result = False
         self.replacement_agent: Any = None
+        self.pair: tuple[Any, Any] | None = None
 
     async def context(self, message: str, remaining: float) -> str:
         return await self.reader.context(self.scope, message, purpose="status", remaining=remaining)

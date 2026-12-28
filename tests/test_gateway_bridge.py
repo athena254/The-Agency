@@ -917,3 +917,17 @@ async def test_active_revision_stops_previous_worker(env, change):
             "Draft a launch plan" in butler.calls[-1]["message"]
             and change in butler.calls[-1]["message"]
         )
+
+
+def test_pair_only_for_explicit_eligible_collaboration():
+    from agency.butler.router import requested_pair
+
+    agents = [
+        Agent(id="product-manager", name="Product Manager", domain="product"),
+        Agent(id="testing-reality-checker", name="Reality Checker", domain="testing"),
+    ]
+    message = "Have a product manager and a QA specialist collaborate. Draft a plan."
+    assert requested_pair(message, agents) == tuple(agents)
+    assert requested_pair("Tell me about product manager and QA", agents) is None
+    with pytest.raises(ValueError):
+        requested_pair(message, agents[:1])

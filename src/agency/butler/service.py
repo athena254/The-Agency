@@ -1356,6 +1356,9 @@ class ButlerService:
             replacement = (
                 board_turn.replacement_agent if board_turn and board_turn.defer_result else None
             )
+            pair = board_turn.pair if board_turn and board_turn.defer_result else None
+            if pair:
+                replacement = pair[0]
             fast_agent, fast_reason = (
                 (None, None) if replacement else await self._fast_direct_agent(text)
             )
@@ -1487,6 +1490,8 @@ class ButlerService:
         # otherwise the unwired HTTP path silently loses scoped tool memory
         # and its completed-task summary instead of binding them per owner.
         turn_context = ButlerTaskContext(merged)
+        if pair:
+            turn_context.peer = pair[1].id
         if memory_enabled and thread_id:
             thread = self.thread_store.get_thread(sender, thread_id)
             key = json.dumps(["butler", sender, thread.workspace_id, thread_id]).encode()
@@ -2455,7 +2460,11 @@ class ButlerService:
                     evidence={"task_id": task.task_id},
                 )
                 return (
-                    f"Submitted to {agent.name}. Ask for an update here anytime.",
+                    (
+                        f"Submitted to {agent.name} with {context.peer}."
+                        if isinstance(context, ButlerTaskContext) and context.peer
+                        else f"Submitted to {agent.name}. Ask for an update here anytime."
+                    ),
                     task.task_id,
                     "queued",
                     None,
