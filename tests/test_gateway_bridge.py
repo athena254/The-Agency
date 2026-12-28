@@ -815,3 +815,53 @@ async def test_private_followups_share_work_and_ask_on_ambiguity(env):
     assert agent.calls[-1]["message"] == "shorten it"
     assert "Research tea" in agent.evidence[-1] and "coffee" not in agent.evidence[-1]
     assert store.connection.execute("SELECT COUNT(*) FROM board_topics").fetchone()[0] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["local", "remote", "foreign", "late"])
+async def test_private_cancel_checks_worker_and_settles(env, mode):
+    from types import SimpleNamespace
+
+    from agency.kernel.tasks import Task, TaskStatus
+
+    gateway, _store, _threads, thread, butler = env
+    gateway.enable_board(explicit_only=True)
+    binding = gateway.resolve("local", "owner-1", "local")
+    butler.status = "queued"
+    receipt = await gateway.admit_turn(
+        binding=binding, bridge_chat=True, **_admit_kwargs(thread.id)
+    )
+    context = dict(butler.calls[-1]["context"])
+    if mode == "foreign":
+        context["sender"] = "other"
+    calls = []
+
+    async def lookup(task_id):
+        stopped = bool(calls) and mode == "local"
+        return Task(
+            task_id=task_id,
+            created_by="worker-1",
+            input={"context": context},
+            status=TaskStatus.FAILED
+            if stopped
+            else TaskStatus.COMPLETED
+            if mode == "late" and calls
+            else TaskStatus.RUNNING,
+            error="cancelled during execution" if stopped else None,
+            output={"summary": "late output"},
+        )
+
+    async def cancel(task_id):
+        calls.append(task_id)
+        return mode == "local"
+
+    butler._orchestrator = SimpleNamespace(
+        _task_manager=SimpleNamespace(get_task=lookup), cancel_task=cancel
+    )
+    result = await gateway.cancel_work(binding, "req-1")
+    assert calls == ([] if mode == "foreign" else [receipt.task_id])
+    assert result["state"] == {"local": "cancelled", "late": "completed"}.get(mode, "queued")
+    assert "private_result" not in gateway.status(binding, "req-1")
+    if mode == "local":
+        assert await gateway.cancel_work(binding, "req-1") == result
+        assert len(calls) == 1

@@ -857,10 +857,12 @@ class ButlerGateway:
                 binding = self.resolve("local", sender, installation)
                 await self.refresh_board(binding, key)
                 record = self._scoped_record(binding, key, sender)
-                if record.cancel_requested or record.state == "cancelled":
-                    if record.state != "cancelled":
-                        continue
+                if record.state == "cancelled":
                     text = "Cancelled."
+                elif record.cancel_requested:
+                    if record.state not in {"completed", "failed", "blocked"}:
+                        continue
+                    text = f"Cancellation was too late. Work {record.state}."
                 elif record.state in {"blocked", "failed", "completed"}:
                     result = self.status(binding, key).get("private_result")
                     if record.state == "completed":
@@ -951,7 +953,11 @@ class ButlerGateway:
                 continue
             state = link.state
             if record.cancel_requested:
-                state = "cancelled" if record.state == "cancelled" else "cancellation requested"
+                state = (
+                    "cancellation requested"
+                    if record.state in ("queued", "uncertain")
+                    else record.state
+                )
             elif state == "running" and record.state in ("queued", "uncertain"):
                 state = "running"
             elif state != record.state:
@@ -967,11 +973,7 @@ class ButlerGateway:
         if not hasattr(self, "_board"):
             return
         record = self.scoped_request(binding, request_id)
-        if (
-            record.state not in ("queued", "uncertain")
-            or not record.task_id
-            or record.cancel_requested
-        ):
+        if record.state not in ("queued", "uncertain") or not record.task_id:
             return
         pending = self._store.connection.execute(
             "SELECT partition,agent FROM board_pending WHERE request_id=? AND task=?",
@@ -1009,7 +1011,33 @@ class ButlerGateway:
         from agency.agents.assessment import render_output
         from agency.butler.board_context import record_worker_result
 
+        # Only a verified private board binding can stop its exact worker.
+        # Retry durable intent after restart. A remote lease may still be active.
+        if record.cancel_requested and task.status.value in {"pending", "running"}:
+            cancel = getattr(self._butler._orchestrator, "cancel_task", None)
+            if callable(cancel):
+                self.authorize_thread(
+                    binding,
+                    thread_id=record.thread_id,
+                    destination_id=record.destination,
+                    write=True,
+                )
+                await cancel(record.task_id)
+                task = await manager.get_task(record.task_id)
+                if (
+                    not task
+                    or task.task_id != record.task_id
+                    or task.created_by != agent
+                    or task.parent_id
+                    or task.input.get("context") != context
+                ):
+                    return
         state = task.status.value
+        if state == "failed" and task.error in {
+            "cancelled before execution",
+            "cancelled during execution",
+        }:
+            state = "cancelled"
         if state == "running" and work.state in ("queued", "uncertain"):
             # The gateway receipt remains queued until terminal settlement. Only
             # project the worker's observed progress onto this exact board task.
@@ -1029,10 +1057,14 @@ class ButlerGateway:
             else task.output.get("partial_answer")
         )
         answer = render_output(summary) if isinstance(summary, str) and summary.strip() else ""
-        if state == "completed" and not answer:
+        if record.cancel_requested or state == "cancelled":
+            answer = ""
+        elif state == "completed" and not answer:
             state = "blocked"
         kind = (
-            EventKind.RESULT
+            EventKind.PROGRESS
+            if record.cancel_requested or state == "cancelled"
+            else EventKind.RESULT
             if state == "completed"
             else EventKind.PARTIAL
             if answer
@@ -1061,7 +1093,7 @@ class ButlerGateway:
                 raise AuthorizationError("not_found")
             if not conn.execute(
                 "UPDATE gateway_requests SET state=?,updated_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now') "
-                "WHERE request_id=? AND task_id=? AND state IN ('queued','uncertain') AND cancel_requested=0 "
+                "WHERE request_id=? AND task_id=? AND state IN ('queued','uncertain') AND cancel_requested=? "
                 "AND NOT EXISTS (SELECT 1 FROM gateway_events WHERE request_id=? AND kind IN ('result','partial')) "
                 "AND EXISTS (SELECT 1 FROM work_bindings WHERE partition=? AND request_id=? AND task_id=? "
                 "AND state IN ('queued','uncertain','running') AND operation='admit')",
@@ -1069,6 +1101,7 @@ class ButlerGateway:
                     state,
                     request_id,
                     record.task_id,
+                    record.cancel_requested,
                     request_id,
                     partition,
                     request_id,
@@ -1076,7 +1109,7 @@ class ButlerGateway:
                 ),
             ).rowcount:
                 return
-            if state == "completed":
+            if state == "completed" and not record.cancel_requested:
                 record_worker_result(
                     turn, request_id, work.message, agent, record.task_id, answer, transaction=conn
                 )
@@ -1094,7 +1127,12 @@ class ButlerGateway:
                 conn,
                 request_id,
                 kind=kind,
-                text=answer or "No verified result.",
+                text=answer
+                or (
+                    f"Worker state: {state}."
+                    if kind == EventKind.PROGRESS
+                    else "No verified result."
+                ),
                 published=False,
                 task_id=record.task_id,
                 evidence_ids=("private-board-result",),
@@ -1146,6 +1184,15 @@ class ButlerGateway:
             except KeyError:
                 pass
         return status
+
+    async def cancel_work(self, binding: PrincipalBinding, request_id: str) -> dict[str, Any]:
+        """Reconcile first so completed work keeps its result, then forward intent."""
+        await self.refresh_board(binding, request_id)
+        receipt = self.cancel(binding, request_id)
+        if receipt["cancel_requested"] and receipt["state"] in ("queued", "uncertain"):
+            await self.refresh_board(binding, request_id)
+            receipt["state"] = self.scoped_request(binding, request_id).state
+        return receipt
 
     def cancel(self, binding: PrincipalBinding, request_id: str) -> dict[str, Any]:
         """Record cancellation intent for one caller-scoped request.

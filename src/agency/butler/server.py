@@ -1255,7 +1255,7 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.")
         binding = _gateway_binding(gateway, principal.caller_id)
         try:
-            result = gateway.cancel(binding, request_id)
+            result = await gateway.cancel_work(binding, request_id)
         except KeyError:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Request not found."

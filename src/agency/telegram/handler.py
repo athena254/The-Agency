@@ -773,8 +773,6 @@ class TelegramHandler:
                 "cancelled",
             ):
                 continue
-            if result.get("cancel_requested") and result["state"] != "cancelled":
-                continue
             text = self._render_task("/status", ref, result)
             if self._profiles.claim_reply(self._bot_id, uid, ref):
                 await self._deliver(uid, text)
@@ -860,6 +858,8 @@ class TelegramHandler:
         """Bounded, structured rendering of one gateway task receipt."""
         request_id = str(result.get("request_id") or reference)
         state = str(result.get("state") or "unknown")
+        if state == "cancelled":
+            return f"Task `{request_id}` was cancelled."
         if command == "/cancel":
             if result.get("cancel_requested") is True:
                 return f"Cancellation requested for `{request_id}`. Current state: **{state}**."
