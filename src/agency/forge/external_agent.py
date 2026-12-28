@@ -1132,8 +1132,8 @@ def run_external_agent(
             if p not in changed_set or not (worktree_path / p).is_file()
         )
         if expected_normalized:
-            allowed_roots = {p.split("/")[0] for p in expected_normalized}
-            outside_expected = tuple(p for p in changed if p.split("/")[0] not in allowed_roots)
+            expected_set = set(expected_normalized)
+            outside_expected = tuple(p for p in changed if p not in expected_set)
         else:
             outside_expected = ()
 
@@ -1184,12 +1184,13 @@ def run_external_agent(
                 state["review_error"] = True
                 return None
 
+        expected_failed = bool(missing_expected or outside_expected)
         if parallel_gates_flag:
             cheap: dict[str, Any] = {"inspection": _inspect_gate, "security": _security_gate}
             if run_tests_flag:
                 cheap["tests"] = _tests_gate
             parallel_report = run_parallel_gates(
-                cheap, review=_review_gate if run_review_flag else None
+                cheap, review=_review_gate if (run_review_flag and not expected_failed) else None
             )
             inspection = parallel_report.outcomes.get("inspection") or inspect_changes(
                 worktree_path, []
@@ -1226,7 +1227,7 @@ def run_external_agent(
             review = None
             review_error = False
             review_provider = "not-run"
-            if run_review_flag:
+            if run_review_flag and not expected_failed:
                 try:
                     review_llm = (
                         llm if llm is not None else build_review_llm(timeout_s=review_timeout_s)

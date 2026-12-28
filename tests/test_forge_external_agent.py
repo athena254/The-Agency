@@ -1411,6 +1411,32 @@ def test_manifest_rejects_deleted_deliverable(tmp_path):
     assert "expected_files_missing" in report.caveats
 
 
+def test_manifest_rejects_extra_file_inside_expected_directory(tmp_path, monkeypatch):
+    repo = _git_repo(tmp_path)
+    agent = _write_agent(
+        tmp_path,
+        'from pathlib import Path\n'
+        'Path("site").mkdir(exist_ok=True)\n'
+        'Path("site/index.html").write_text("<h1>ok</h1>\\n")\n'
+        'Path("site/extra.html").write_text("<h1>unrequested</h1>\\n")\n',
+    )
+    review_calls = []
+    monkeypatch.setattr(
+        "agency.forge.external_agent.run_review", lambda *a, **kw: review_calls.append(1)
+    )
+    report = run_external_agent(
+        repo,
+        [sys.executable, str(agent)],
+        "build site",
+        expected_files=["site/index.html"],
+        run_review_flag=True,
+        cleanup=True,
+    )
+    assert report.gate == "FAIL"
+    assert "files_outside_expected_scope" in report.caveats
+    assert not review_calls
+
+
 def test_opencode_step_timing_and_safe_output():
     def event(kind, at, msg="a"):
         return json.dumps({"type": kind, "timestamp": at, "part": {"messageID": msg}})
