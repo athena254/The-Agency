@@ -73,6 +73,9 @@ CREATE INDEX IF NOT EXISTS idx_tasks_queue
     ON tasks (status, priority DESC, seq ASC);
 CREATE INDEX IF NOT EXISTS idx_tasks_created_by
     ON tasks (created_by);
+CREATE TABLE IF NOT EXISTS task_stop_requests (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(task_id)
+);
 CREATE TABLE IF NOT EXISTS task_messages (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id    TEXT NOT NULL REFERENCES tasks(task_id),
@@ -582,6 +585,24 @@ class TaskStore:
         task.updated_at = now
         task.messages = await self.list_messages(task.task_id)
         return task
+
+    async def request_stop(self, task_id: str) -> None:
+        """Leave durable intent for the owning dispatcher. Never take over its lease."""
+        await self.initialize()
+        await self.connection.execute(
+            "INSERT OR IGNORE INTO task_stop_requests SELECT task_id FROM tasks "
+            "WHERE task_id=? AND status IN ('pending','running')",
+            (task_id,),
+        )
+
+    async def requested_stops(self) -> list[str]:
+        await self.initialize()
+        rows = await self.connection.execute_fetchall(
+            "SELECT s.task_id FROM task_stop_requests s JOIN tasks t ON s.task_id=t.task_id "
+            "WHERE t.status='running' AND t.lease_owner=?",
+            (self._owner_id,),
+        )
+        return [row[0] for row in rows]
 
     async def heartbeat(self, task_ids: Sequence[str]) -> int:
         """Renew the lease on ``task_ids`` claimed by this store's owner.

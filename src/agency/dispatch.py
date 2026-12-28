@@ -172,9 +172,16 @@ class TaskDispatcher:
 
         loop = asyncio.get_running_loop()
         store = self._task_manager.store if os.getenv("AGENCY_TASKS_RECOVER") == "1" else None
-        next_recovery = 0.0
+        next_recovery = next_stop_check = 0.0
         while self._running:
             try:
+                if self._in_flight and loop.time() >= next_stop_check:
+                    next_stop_check = loop.time() + 0.5
+                    shared = self._task_manager.store
+                    if shared is not None:
+                        for key in await shared.requested_stops():
+                            if key in self._in_flight:
+                                await self.cancel(key)
                 if store is not None and loop.time() >= next_recovery:
                     # A restart can precede lease expiry. Revisit abandoned
                     # claims even when no further service restart occurs.

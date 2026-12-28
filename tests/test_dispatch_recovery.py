@@ -113,3 +113,36 @@ async def test_cancel_leaves_remote_worker_untouched(tmp_path):
         dispatcher = TaskDispatcher(manager, never_called)
         assert not await dispatcher.cancel(task.task_id)
         assert (await manager.get_task(task.task_id)).status is TaskStatus.RUNNING
+
+
+@pytest.mark.asyncio
+async def test_remote_stop_reaches_only_owning_worker(tmp_path):
+    db = str(tmp_path / "tasks.db")
+    async with (
+        TaskStore(db, owner_id="gateway") as source,
+        TaskStore(db, owner_id="worker") as worker,
+    ):
+        manager = TaskManager(worker)
+        task = await manager.create_task(title="job", created_by="agent")
+        started = asyncio.Event()
+        stopped = asyncio.Event()
+
+        async def run(_task):
+            started.set()
+            try:
+                await asyncio.sleep(6)
+            finally:
+                stopped.set()
+
+        dispatcher = TaskDispatcher(manager, run, poll_interval=0.02)
+        dispatcher.start()
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            await source.request_stop(task.task_id)
+            assert not await source.requested_stops()
+            await asyncio.wait_for(stopped.wait(), 3)
+            final = await source.get_task(task.task_id)
+            assert final.error == "cancelled during execution"
+            assert not await worker.requested_stops()
+        finally:
+            await dispatcher.stop()

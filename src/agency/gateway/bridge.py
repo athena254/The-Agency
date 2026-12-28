@@ -8,6 +8,7 @@ no execution authority of its own and never dispatches or releases work.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -1022,7 +1023,16 @@ class ButlerGateway:
                     destination_id=record.destination,
                     write=True,
                 )
-                await cancel(record.task_id)
+                stopped = await cancel(record.task_id)
+                shared = getattr(manager, "store", None)
+                if not stopped and shared is not None:
+                    await shared.request_stop(record.task_id)
+                    # Give the owning process a bounded chance to acknowledge.
+                    for _ in range(10):
+                        await asyncio.sleep(0.1)
+                        observed = await manager.get_task(record.task_id)
+                        if not observed or observed.status.value not in {"pending", "running"}:
+                            break
                 task = await manager.get_task(record.task_id)
                 if (
                     not task
