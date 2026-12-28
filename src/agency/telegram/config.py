@@ -137,7 +137,9 @@ class TelegramConfig:
                 )
         self.max_message_length: int = int(kwargs.get("max_message_length", 4096))
         self.timeout: float = float(kwargs.get("timeout", 30.0))
-        self.parse_mode: str = kwargs.get("parse_mode", "Markdown")
+        self.parse_mode: str = kwargs.get(
+            "parse_mode", os.environ.get("TELEGRAM_PARSE_MODE", "Markdown")
+        )
 
     @property
     def is_configured(self) -> bool:

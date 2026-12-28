@@ -799,31 +799,33 @@ class TelegramHandler:
 
     @staticmethod
     def _render_task(command: str, reference: str, result: dict[str, Any]) -> str:
-        """Bounded, plain-text rendering of one gateway task receipt."""
+        """Bounded, structured rendering of one gateway task receipt."""
         request_id = str(result.get("request_id") or reference)
         state = str(result.get("state") or "unknown")
         if command == "/cancel":
             if result.get("cancel_requested") is True:
-                return f"Cancellation requested for {request_id}. Current state: {state}."
-            return f"Task {request_id} is already {state}; nothing to cancel."
-        lines = [f"📋 Task {request_id}", f"State: {state}"]
+                return f"Cancellation requested for `{request_id}`. Current state: **{state}**."
+            return f"Task `{request_id}` is already **{state}**; nothing to cancel."
+        lines = [f"📋 **Task** `{request_id}`", f"• **State:** {state}"]
         task_id = result.get("task_id")
         if isinstance(task_id, str) and task_id:
-            lines.append(f"Worker task: {task_id}")
+            lines.append(f"• **Worker task:** `{task_id}`")
         if result.get("cancel_requested") is True:
-            lines.append("Cancellation: requested")
+            lines.append("• **Cancellation:** requested")
         step = result.get("last_verified_step")
         if isinstance(step, str) and step:
-            lines.append(f"Last step: {step[:300]}")
+            lines.append(f"• **Last step:** {step[:300]}")
         decision = result.get("decision_needed")
         if isinstance(decision, str) and decision:
-            lines.append(f"Decision needed: {decision[:300]}")
+            lines.append(f"• **Decision needed:** {decision[:300]}")
         failures = result.get("failures")
         if isinstance(failures, list) and failures:
-            lines.append(f"Failures: {'; '.join(str(f)[:200] for f in failures[:3])}")
+            lines.append("• **Failures:**")
+            for f in failures[:3]:
+                lines.append(f"  - {str(f)[:200]}")
         link = result.get("status_link")
         if isinstance(link, str) and link:
-            lines.append(f"Link: {link}")
+            lines.append(f"• **Link:** {link}")
         return "\n".join(lines)
 
     def _name_command(self, user_id: int, value: str, private: bool) -> tuple[str, bool]:
@@ -863,7 +865,7 @@ class TelegramHandler:
                 return GATEWAY_UNAVAILABLE_NOTICE
             if not isinstance(agents, (list, tuple)):
                 agents = []
-            lines = []
+            grouped: dict[str, list[str]] = {}
             for agent in agents:
                 if isinstance(agent, dict):
                     name = str(agent.get("name", "?"))
@@ -871,8 +873,13 @@ class TelegramHandler:
                 else:
                     name = str(getattr(agent, "name", "?"))
                     domain = str(getattr(agent, "domain", "?"))
-                lines.append(f"• {name} — domain: {domain}")
-            return "🤖 *Registered agents (live from the registry)*\n\n" + "\n".join(lines)
+                grouped.setdefault(domain, []).append(name)
+            lines = [
+                f"• **{domain}** ({len(names)}): {', '.join(names)}"
+                for domain, names in grouped.items()
+            ]
+            header = f"🤖 **Registered agents ({len(agents)} live from the registry)**"
+            return f"{header}\n\n" + "\n".join(lines)
         if command == "/status":
             if self._butler is None:
                 return GATEWAY_UNAVAILABLE_NOTICE

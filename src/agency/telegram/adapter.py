@@ -9,6 +9,7 @@ import httpx
 import structlog
 
 from agency.telegram.config import TelegramConfig
+from agency.telegram.formatting import markdown_to_telegram_html, split_html_for_delivery
 
 logger = structlog.get_logger(__name__)
 
@@ -132,16 +133,25 @@ class TelegramAdapter:
         the poller offset forever. Other failures propagate unchanged.
         """
         effective_parse_mode = parse_mode or self._config.parse_mode
-        # Split long messages
-        chunks = self._split_message(text, self._config.max_message_length)
+        # Format & split long messages
+        if effective_parse_mode == "HTML":
+            formatted = markdown_to_telegram_html(text)
+            chunks = split_html_for_delivery(formatted, self._config.max_message_length)
+            plain_chunks = self._split_message(text, self._config.max_message_length)
+        else:
+            chunks = self._split_message(text, self._config.max_message_length)
+            plain_chunks = chunks
         results = []
-        for chunk in chunks:
+        for idx, chunk in enumerate(chunks):
             client = await self._get_client()
             plain_retry = False
             while True:
+                current_text = (
+                    plain_chunks[idx] if plain_retry and idx < len(plain_chunks) else chunk
+                )
                 payload: dict[str, Any] = {
                     "chat_id": str(chat_id),
-                    "text": chunk,
+                    "text": current_text,
                     "disable_web_page_preview": disable_web_page_preview,
                 }
                 if effective_parse_mode and not plain_retry:

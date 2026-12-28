@@ -37,8 +37,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # 2026-12-28 ZenLLM update (138 targeted tests passed), following Butler
 # identity isolation. See docs/operations/agency-local.md for scope and re-pinning.
-VERIFIED_SRC_TREE = "253bf2f1ad82a0af0df3dc1a2e6500698c6f1672"
-VERIFIED_TESTS_TREE = "355c112899fd7be8ff22829d571f4b8cb15f485b"
+VERIFIED_SRC_TREE = "0b449fbe3662992b2fc066010c2230569eea9c66"
+VERIFIED_TESTS_TREE = "acaa03b6e32fcd288d8a498a2c00a3ac075e7e74"
 
 
 def git(*args: str) -> str:
@@ -138,6 +138,7 @@ def main() -> None:
 
     os.environ["AGENCY_BETA_MODE"] = "0"
     os.environ.pop("TELEGRAM_WEBHOOK_URL", None)
+    os.environ.setdefault("TELEGRAM_PARSE_MODE", "HTML")
     # P0-2: durable poll offset by default on the canonical path; an explicit
     # TELEGRAM_POLL_DB_PATH in the environment still wins.
     os.environ.setdefault("TELEGRAM_POLL_DB_PATH", str(ROOT / "data" / "telegram_poll.db"))
