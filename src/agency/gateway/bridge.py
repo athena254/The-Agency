@@ -533,6 +533,7 @@ class ButlerGateway:
         try:
             # Resolve after claiming the request. Replays must keep their original
             # parent even when the thread has moved on to a different project.
+            replacement = None
             if defer:
                 explicit = re.fullmatch(
                     r"(?is)for ([a-z0-9][a-z0-9._:-]{0,127}),\s*(.+)", message.strip()
@@ -541,15 +542,41 @@ class ButlerGateway:
                     r"(?i)^(?:(?:please|also|can you|could you)\s+)*(?:(?:make|change|update|revise|expand|shorten|simplify|rewrite|continue|improve|redo)\s+(?:it|that|this|the same)\b|add .+ (?:too|to it|to that)$|continue$|keep going$|how about .+)",
                     message.strip().rstrip("!?."),
                 )
-                if explicit or followup:
+                stop = re.fullmatch(
+                    r"(?i)(?:please )?(?:stop|cancel)(?: (?:it|that|the task|the job|this task))?[.!]?",
+                    message.strip(),
+                )
+                if explicit or followup or stop:
                     recent = self._recent_work(binding, thread_id, destination_id)
                     if explicit:
                         recent = [item for item in recent if item[0] == explicit[1]]
                     if len(recent) == 1:
-                        parent_request_id = recent[0][0]
+                        parent_request_id, previous_agent = recent[0]
                         await self.refresh_board(binding, parent_request_id)
                         if explicit:
                             message = explicit[2]
+                        if stop or message.casefold().strip(".! ") in {
+                            "stop",
+                            "cancel",
+                            "cancel it",
+                            "stop it",
+                        }:
+                            outcome = await self.cancel_work(binding, parent_request_id)
+                            state = outcome["state"]
+                            if state in {"queued", "uncertain"}:
+                                state = "cancellation requested"
+                            local = f"{parent_request_id} — {state}"
+                        elif (
+                            previous_agent
+                            and self.scoped_request(binding, parent_request_id).state == "queued"
+                        ):
+                            if re.match(r"(?i)^(?:continue|keep going|how about)\b", message):
+                                local = await self._progress(binding, thread_id, destination_id)
+                            else:
+                                replacement, message, local = await self._replace_active(
+                                    binding, parent_request_id, previous_agent, message
+                                )
+
                     elif recent:
                         local = (
                             "Which request should I update? "
@@ -559,6 +586,7 @@ class ButlerGateway:
                     else:
                         local = "Which task do you mean? I couldn't find a matching Workboard item here."
                     if local:
+                        parent_request_id = None
                         record_on_board = defer = False
             options: dict[str, Any] = {}
             if (
@@ -587,6 +615,7 @@ class ButlerGateway:
             else:
                 if defer:
                     options["board_turn"].defer_result = True
+                    options["board_turn"].replacement_agent = replacement
                 turn = await self._butler.handle_message_turn(
                     message,
                     binding.owner_id,
@@ -844,6 +873,41 @@ class ButlerGateway:
             )
             self._store.update_request(request_id, state=target)
         return projected
+
+    async def _replace_active(
+        self, binding: PrincipalBinding, key: str, agent_id: str, change: str
+    ) -> tuple[Any, str, str | None]:
+        """Restart an active brief only after its verified worker has stopped."""
+        from agency.butler.router import agent_exclusion_reason
+
+        record = self.scoped_request(binding, key)
+        row = self._store.connection.execute(
+            "SELECT w.message FROM board_pending p JOIN work_bindings w ON w.partition=p.partition "
+            "AND w.request_id=p.request_id AND w.task_id=p.task WHERE p.request_id=? AND p.task=? "
+            "AND p.agent=? AND w.operation='admit' AND w.thread_id=?",
+            (key, record.task_id, agent_id, record.thread_id),
+        ).fetchone()
+        if not row:
+            return None, change, "The task changed. Please check its status before revising it."
+        agent = next(
+            (
+                a
+                for a in self._butler.router.list_agents()
+                if a.id == agent_id and not agent_exclusion_reason(a)
+            ),
+            None,
+        )
+        if not agent:
+            return None, change, "The original agent is unavailable. No revision submitted."
+        revised = f"{row[0]}\n\nLatest user revision (takes precedence):\n{change}"
+        if len(revised) > self._butler.config.max_message_length:
+            return None, change, "The revised request is too long. Please send a shorter brief."
+        if record.cancel_requested:
+            return None, change, "Cancellation is pending. No revision submitted."
+        outcome = await self.cancel_work(binding, key)
+        if outcome["state"] not in {"cancelled", "completed"}:
+            return None, change, f"Stop unconfirmed for {key}. No revision submitted."
+        return agent, revised, None
 
     async def notify_pending(self, after: int = 0) -> int:
         """Resume local private notifications after restart. Never submit or rerun a task."""

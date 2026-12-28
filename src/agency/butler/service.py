@@ -1353,7 +1353,12 @@ class ButlerService:
         # routing seam below, unchanged.
         merged.pop("_fast_direct", None)
         try:
-            fast_agent, fast_reason = await self._fast_direct_agent(text)
+            replacement = (
+                board_turn.replacement_agent if board_turn and board_turn.defer_result else None
+            )
+            fast_agent, fast_reason = (
+                (None, None) if replacement else await self._fast_direct_agent(text)
+            )
             fast_direct = fast_agent is not None
             if fast_direct:
                 merged["_fast_direct"] = True
@@ -1361,7 +1366,7 @@ class ButlerService:
             # Public routing seam: embedders and tests may monkeypatch route().
             # Decision-model metadata is audited by the decision path itself as a
             # dedicated ``butler.decision`` entry (metadata only — spec §21).
-            agent = fast_agent if fast_agent is not None else await self.route(text, merged)
+            agent = replacement or fast_agent or await self.route(text, merged)
         except NoEligibleAgentError as exc:
             # Plan 1B: no eligible worker -- explicit no-agent outcome on the
             # existing failed-turn path, never a fallback to an ineligible agent.

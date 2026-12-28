@@ -865,3 +865,55 @@ async def test_private_cancel_checks_worker_and_settles(env, mode):
     if mode == "local":
         assert await gateway.cancel_work(binding, "req-1") == result
         assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["Make it shorter", "Cancel it"])
+async def test_active_revision_stops_previous_worker(env, change):
+    from types import SimpleNamespace
+
+    from agency.kernel.tasks import Task, TaskStatus
+
+    gateway, store, _threads, thread, butler = env
+    gateway.enable_board(explicit_only=True)
+    binding = gateway.resolve("local", "owner-1", "local")
+    butler.status = "queued"
+    butler.router = SimpleNamespace(list_agents=lambda: [butler.agent])
+    butler.config = SimpleNamespace(max_message_length=4000)
+
+    async def send(key, msg):
+        return await gateway.admit_turn(
+            binding=binding, bridge_chat=True, **dict(_admit_kwargs(thread.id, key), message=msg)
+        )
+
+    await send("one", "Draft a launch plan")
+    context = butler.calls[-1]["context"]
+    stopped = False
+
+    async def cancel(_task_id):
+        nonlocal stopped
+        stopped = True
+        return True
+
+    async def lookup(task_id):
+        return Task(
+            task_id=task_id,
+            created_by="worker-1",
+            status=TaskStatus.FAILED if stopped else TaskStatus.RUNNING,
+            error="cancelled during execution" if stopped else None,
+            input={"context": context},
+        )
+
+    butler._orchestrator = SimpleNamespace(
+        _task_manager=SimpleNamespace(get_task=lookup), cancel_task=cancel
+    )
+    response = await send("two", change)
+    assert stopped and store.get_request("one").state == "cancelled"
+    if change == "Cancel it":
+        assert "cancelled" in response.reply_text and len(butler.calls) == 1
+    else:
+        assert butler.calls[-1]["board_turn"].replacement_agent == butler.agent
+        assert (
+            "Draft a launch plan" in butler.calls[-1]["message"]
+            and change in butler.calls[-1]["message"]
+        )
