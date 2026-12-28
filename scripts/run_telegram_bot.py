@@ -35,10 +35,10 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# 2026-12-28 ZenLLM update (138 targeted tests passed), following Butler
-# identity isolation. See docs/operations/agency-local.md for scope and re-pinning.
-VERIFIED_SRC_TREE = "0006adae39082c49a18cca7fcc3e3cb0479fdf09"
-VERIFIED_TESTS_TREE = "d7d3a91a3722574d873338e045d35b9321631e29"
+# Workboard bridge and Telegram notifications, tested at aad76cf.
+# See docs/operations/agency-local.md for scope and re-pinning.
+VERIFIED_SRC_TREE = "ea2fe1011a9abccf4cf471f551383cd38cde3b04"
+VERIFIED_TESTS_TREE = "853b2da276f6f6aa56378061bad90bc3d406ac3b"
 
 
 def git(*args: str) -> str:

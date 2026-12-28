@@ -22,6 +22,10 @@ The service checks pending work every two seconds in batches of 32. It posts the
 
 Simple factual questions can still use synchronous agent replies. Explicit board requests, linked continuations, workspace dispatch, Forge approvals and external channel adapters retain their existing flows. Progress questions cover private gateway work only.
 
+For changes like “Make it shorter”, Butler links a new agent request to the single matching work item. With multiple recent items, select one with `For <reference>, <change>`. The original task continues unless explicitly cancelled.
+
+The standard private Telegram poller uses each allowed sender's own Butler identity. Queued requests survive poller restarts in the profile database. Only the original bot and allowed user can receive the notification. A send with an uncertain outcome is never automatically repeated. Use `/status <reference>` to retrieve the result again. Bare `/status` still reports service health.
+
 ## Worker memory
 
 Butler binds worker memory to the authenticated owner, stored workspace and thread. Use the same thread to recall earlier work. Unbound Butler jobs cannot read or publish shared worker memories. Earlier executor-only rows are not imported because the worker ID cannot prove ownership.
@@ -157,6 +161,8 @@ uncommitted edits there. To update the pins, verify the proposed trees first,
 record test coverage and then copy `git rev-parse HEAD:src` and
 `git rev-parse HEAD:tests` from the tested commit into the launcher. Repeat
 the preflight on a clean checkout. Do not derive the pins at launch.
+
+At `aad76cf`, all 285 Telegram tests passed with simulated outbound delivery. The private gateway and HTTP suites passed 45 tests at `934627b`, including work selection, restart recovery and access revocation.
 
 December 28 verification covered all test files matching `test*telegram*.py`
 and the Butler context, HTTP auth, gateway HTTP, board scope, work queue,
