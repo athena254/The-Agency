@@ -18,11 +18,15 @@ With `-OwnerBoard` or `AGENCY_BOARD_ENABLED=1`, the Butler HTTP service opens a 
 
 In a private conversation on `POST /v1/message`, try “Hello”, “Research green energy” and “Any updates?” in that order. Butler answers the greeting, submits the research to an agent, then checks the three most recent tracked requests in the same thread. Save the returned request ID for retries. Use the same ID and message to retry a submission and a fresh ID for each new progress check.
 
-The service checks pending work every two seconds in batches of 32. It posts the agent's response or a failure notice in the originating thread after rechecking access. An agent response alone does not verify delivery. The authenticated status endpoint is `GET /v1/requests/{request_id}`.
+The service checks pending work every two seconds in batches of 32. After rechecking access, it posts observed changes in the originating thread. These include work starting, a peer contribution arriving and the final outcome. A fast task can finish between polls. An agent response alone does not verify delivery. The authenticated status endpoint is `GET /v1/requests/{request_id}`.
 
 Simple factual questions can still use synchronous agent replies. Explicit board requests, linked continuations, workspace dispatch, Forge approvals and external channel adapters retain their existing flows. Progress questions cover private gateway work only.
 
-For changes like “Make it shorter”, Butler links a new agent request to the single matching work item. With multiple recent items, select one with `For <reference>, <change>`. The original task continues unless explicitly cancelled.
+For changes like “Make it shorter”, Butler links a new agent request to the single matching work item. With multiple recent items, select one with `For <reference>, <change>`. For an active task, Butler requests a stop first. After confirmation, it sends the original brief plus the revision to the same agent. If the stop cannot be confirmed, Butler reports that no revision was submitted. Stopping a worker cannot undo external actions already taken.
+
+Use “Cancel it” for one recent task or “For <reference>, cancel” to specify one. Telegram also supports `/cancel <reference>`. Only a confirmed worker stop yields a cancelled result. A worker that finishes first retains its terminal state.
+
+To involve two specialists, try “Have a product manager and a QA specialist collaborate. Draft a launch plan.” The QA alias resolves to Reality Checker. With two eligible named peers, the orchestrator schedules the contributor first. The lead receives the completed contribution as quoted data. Neither agent receives new delegation privileges.
 
 The standard private Telegram poller uses each allowed sender's own Butler identity. Queued requests survive poller restarts in the profile database. Only the original bot and allowed user can receive the notification. A send with an uncertain outcome is never automatically repeated. Use `/status <reference>` to retrieve the result again. Bare `/status` still reports service health.
 

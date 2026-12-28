@@ -573,7 +573,10 @@ class ButlerGateway:
                             previous_agent
                             and self.scoped_request(binding, parent_request_id).state == "queued"
                         ):
-                            if re.match(r"(?i)^(?:continue|keep going|how about)\b", message):
+                            if re.match(
+                                r"(?i)^(?:(?:please|can you|could you)\s+)*(?:continue|keep going|how about|status|progress|any updates?|how far|what.s the status|is it done)\b",
+                                message,
+                            ):
                                 local = await self._progress(binding, thread_id, destination_id)
                             else:
                                 replacement, message, local = await self._replace_active(
@@ -1098,7 +1101,7 @@ class ButlerGateway:
 
         # Only a verified private board binding can stop its exact worker.
         # Retry durable intent after restart. A remote lease may still be active.
-        if record.cancel_requested and task.status.value in {"pending", "running"}:
+        if record.cancel_requested:
             cancel = getattr(self._butler._orchestrator, "cancel_task", None)
             if callable(cancel):
                 self.authorize_thread(
@@ -1107,16 +1110,42 @@ class ButlerGateway:
                     destination_id=record.destination,
                     write=True,
                 )
-                stopped = await cancel(record.task_id)
-                shared = getattr(manager, "store", None)
-                if not stopped and shared is not None:
-                    await shared.request_stop(record.task_id)
-                    # Give the owning process a bounded chance to acknowledge.
-                    for _ in range(10):
-                        await asyncio.sleep(0.1)
-                        observed = await manager.get_task(record.task_id)
-                        if not observed or observed.status.value not in {"pending", "running"}:
-                            break
+
+                async def stop_worker(worker: Any) -> bool:
+                    if worker.status.value not in {"pending", "running"}:
+                        return True
+                    if await cancel(worker.task_id):
+                        return True
+                    shared = getattr(manager, "store", None)
+                    if shared is not None:
+                        await shared.request_stop(worker.task_id)
+                        for _ in range(10):
+                            await asyncio.sleep(0.1)
+                            observed = await manager.get_task(worker.task_id)
+                            if observed and observed.status.value not in {"pending", "running"}:
+                                return True
+                    return False
+
+                # Stop the waiting lead first so a failed peer cannot race cancellation.
+                await stop_worker(task)
+                if peer_id := task.input.get("_peer_task"):
+                    peer = await manager.get_task(peer_id)
+                    if (
+                        not peer
+                        or peer.task_id != peer_id
+                        or peer.parent_id
+                        or peer.input.get("context") != context
+                        or peer.input.get("_butler_memory") != task.input.get("_butler_memory")
+                    ):
+                        return
+                    self.authorize_thread(
+                        binding,
+                        thread_id=record.thread_id,
+                        destination_id=record.destination,
+                        write=True,
+                    )
+                    if not await stop_worker(peer):
+                        return
                 task = await manager.get_task(record.task_id)
                 if (
                     not task

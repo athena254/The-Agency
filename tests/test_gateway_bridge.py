@@ -922,6 +922,8 @@ async def test_active_revision_stops_previous_worker(env, change):
     butler._orchestrator = SimpleNamespace(
         _task_manager=SimpleNamespace(get_task=lookup), cancel_task=cancel
     )
+    report = await send("query", "For one, any updates?")
+    assert "running" in report.reply_text and not stopped
     response = await send("two", change)
     assert stopped and store.get_request("one").state == "cancelled"
     if change == "Cancel it":

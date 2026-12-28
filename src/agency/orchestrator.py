@@ -940,18 +940,7 @@ class AgencyOrchestrator:
         Returns whether the root stopped. Remote workers retain their leases.
         """
         dispatcher = self._dispatcher
-        if dispatcher is None:
-            return False
-        root = await self._task_manager.get_task(task_id)
-        if (
-            root
-            and root.status in {TaskStatus.PENDING, TaskStatus.RUNNING}
-            and "_peer_task" in root.input
-        ):
-            peer_id = root.input["_peer_task"]
-            if not await dispatcher.cancel(peer_id) and self._task_manager.store:
-                await self._task_manager.store.request_stop(peer_id)
-        if not await dispatcher.cancel(task_id):
+        if dispatcher is None or not await dispatcher.cancel(task_id):
             return False
         children: dict[str, list[str]] = {}
         for task in await self._task_manager.list_tasks():
