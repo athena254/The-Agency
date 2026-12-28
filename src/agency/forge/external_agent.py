@@ -934,6 +934,16 @@ def run_external_agent(
             gate="FAIL",
         )
 
+    # Use the same exact file list for worker instructions and post-build checks.
+    paths = (str(p).replace("\\", "/").strip("/") for p in (expected_files or ()))
+    expected_normalized = tuple(sorted({path for path in paths if path}))
+    worker_task = task
+    if expected_normalized:
+        worker_task += (
+            "\n\nCreate or update every file listed below and change no other files.\n"
+            f"Repository-relative paths: {json.dumps(expected_normalized)}"
+        )
+
     # Discover review configuration at worker start: only the repo-local .env
     # is read, and explicit environment variables win (overwrite=False). Keys
     # are used for their side effect only — neither keys nor values are logged
@@ -962,14 +972,14 @@ def run_external_agent(
     # Resolve a bare executable name to a full path on Windows (e.g. opencode.cmd).
     base_cmd[0] = _resolve_executable(base_cmd[0])
     has_task_placeholder = any("{task}" in str(x) for x in base_cmd)
-    cmd_list = [str(x).replace("{task}", task) for x in base_cmd]
+    cmd_list = [str(x).replace("{task}", worker_task) for x in base_cmd]
     effective_model = model or effective_route.model
     cmd_list, model_mechanism = apply_route_model(cmd_list, effective_model)
     model_applied = effective_model if model_mechanism == "placeholder" else ""
     if model_mechanism in ("flag", "already-set"):
         model_applied = pinned_model(cmd_list if model_mechanism == "flag" else base_cmd)
     if not has_task_placeholder:
-        cmd_list = cmd_list + [task]
+        cmd_list = cmd_list + [worker_task]
 
     protected = (
         tuple(str(p).replace("\\", "/") for p in protected_paths)
@@ -1112,18 +1122,6 @@ def run_external_agent(
             tuple(p for p in changed if not path_allowed(p, plan_report.allowed_files))
             if plan_report is not None and plan_report.allowed_files
             else ()
-        )
-        # Deterministic acceptance manifest: when the work order names the
-        # expected deliverable files, missing files and changes outside
-        # their top-level scope fail here, before any LLM reviewer judgement.
-        expected_normalized = tuple(
-            sorted(
-                {
-                    str(p).replace("\\", "/").strip("/")
-                    for p in (expected_files or ())
-                    if str(p).replace("\\", "/").strip("/")
-                }
-            )
         )
         changed_set = set(changed)
         missing_expected = tuple(

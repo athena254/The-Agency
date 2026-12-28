@@ -1396,6 +1396,37 @@ def test_required_holdout_that_runs_and_passes_is_allowed(tmp_path):
     assert report.gate == "PASS"
 
 
+def test_worker_receives_original_task_without_manifest(tmp_path):
+    repo = _git_repo(tmp_path)
+    agent = _write_agent(tmp_path, "import sys\nprint(sys.argv[1])")
+    report = run_external_agent(
+        repo, [sys.executable, str(agent)], "build site", run_review_flag=False, cleanup=True
+    )
+    assert report.stdout.splitlines() == ["build site"]
+
+
+@pytest.mark.parametrize("args", [[], ["{task}"]])
+def test_worker_receives_exact_manifest_before_build(tmp_path, args):
+    repo = _git_repo(tmp_path)
+    agent = _write_agent(tmp_path, "import sys\nprint(sys.argv[1])")
+    report = run_external_agent(
+        repo,
+        [sys.executable, str(agent), *args],
+        "build site",
+        expected_files=iter([r"site\index.html", "README.md", "site/index.html"]),
+        run_review_flag=False,
+        cleanup=True,
+    )
+    assert report.task == "build site"
+    assert report.stdout.splitlines() == [
+        "build site",
+        "",
+        "Create or update every file listed below and change no other files.",
+        'Repository-relative paths: ["README.md", "site/index.html"]',
+    ]
+    assert "expected_files_missing" in report.caveats
+
+
 def test_manifest_rejects_deleted_deliverable(tmp_path):
     repo = _git_repo(tmp_path)
     agent = _write_agent(tmp_path, 'from pathlib import Path\nPath("README.md").unlink()')
@@ -1415,7 +1446,7 @@ def test_manifest_rejects_extra_file_inside_expected_directory(tmp_path, monkeyp
     repo = _git_repo(tmp_path)
     agent = _write_agent(
         tmp_path,
-        'from pathlib import Path\n'
+        "from pathlib import Path\n"
         'Path("site").mkdir(exist_ok=True)\n'
         'Path("site/index.html").write_text("<h1>ok</h1>\\n")\n'
         'Path("site/extra.html").write_text("<h1>unrequested</h1>\\n")\n',

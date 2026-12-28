@@ -322,7 +322,7 @@ TOOL_DEFS: tuple[ToolDef, ...] = (
                 },
                 "expected_files": {
                     **_paths_prop(),
-                    "description": "Required changed files relative to the repo. Changes outside their top-level paths fail the build.",
+                    "description": "Exact repository-relative files the worker must create or update. Missing or extra changes fail the build.",
                 },
                 "agent_timeout_s": {
                     "type": "integer",
