@@ -182,6 +182,7 @@ class ChannelBoardTurn:
     def __init__(self, scope: WorkScope, reader: BoardReader) -> None:
         self.scope = scope
         self.reader = reader
+        self.defer_result = False
 
     async def context(self, message: str, remaining: float) -> str:
         return await self.reader.context(self.scope, message, purpose="status", remaining=remaining)

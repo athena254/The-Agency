@@ -196,6 +196,11 @@ class ButlerGateway:
                 "agent TEXT NOT NULL)"
             )
 
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS board_notifications("
+                "request_id TEXT PRIMARY KEY, agent TEXT NOT NULL)"
+            )
+
     def _board_turn(
         self,
         binding: PrincipalBinding,
@@ -373,6 +378,7 @@ class ButlerGateway:
         commands_enabled: bool = False,
         parent_request_id: str | None = None,
         record_on_board: bool = False,
+        bridge_chat: bool = False,
     ) -> TurnReceipt:
         """Admit and run one turn; a replay never creates a second job.
 
@@ -382,6 +388,65 @@ class ButlerGateway:
         """
         if not isinstance(thread_id, str) or not thread_id.strip():
             raise AuthorizationError("thread_not_allowed")
+        # Only the private server composition can opt into conversational intake.
+        # Exact matches keep mixed requests ("Hi, research ...") on the agent path.
+        local = None
+        defer = False
+        if bridge_chat and audience == "private" and binding.platform == "local":
+            intent = " ".join(message.casefold().split()).rstrip("!.?")
+            if not record_on_board and not parent_request_id:
+                if intent in {"hi", "hello", "hey", "good morning", "good evening"}:
+                    local = "Hello! What can I help you with?"
+                elif intent in {
+                    "who are you",
+                    "what is butler",
+                    "what is the agency",
+                    "what can you do",
+                }:
+                    local = (
+                        "I'm Butler. The Agency's agents do the work. I pass along your "
+                        "requests and report progress from the Workboard."
+                    )
+                elif intent in {
+                    "status",
+                    "progress",
+                    "any updates",
+                    "any update",
+                    "update me",
+                    "how far are they",
+                    "how is it going",
+                    "how's it going",
+                    "what's the status",
+                    "what is the status",
+                    "show progress",
+                    "progress report",
+                    "what are they working on",
+                    "what are the agents doing",
+                    "how far have they gotten",
+                    "any progress",
+                    "are they done",
+                    "is it done",
+                    "check progress",
+                }:
+                    local = (
+                        "progress"
+                        if hasattr(self, "_board")
+                        else "Workboard status is unavailable."
+                    )
+                elif (
+                    hasattr(self, "_board")
+                    and not intent.startswith("/")
+                    and not re.fullmatch(r"(?:what is |what's )?[0-9 .+*/()-]+", intent)
+                ):
+                    # Keep simple informational questions synchronous. All other
+                    # turns go through the existing authorized agent dispatcher.
+                    question = re.match(r"^(what|who|where|when|why|how|which|is|are)\b", intent)
+                    work = re.search(
+                        r"\b(research|write|build|implement|create|fix|review|analy[sz]e|compare|draft|design|test|deploy|search|find)\b",
+                        intent,
+                    )
+                    if not question or work:
+                        record_on_board = defer = True
         if parent_request_id or record_on_board:
             if audience != "private" or not hasattr(self, "_board"):
                 raise AuthorizationError("not_found")
@@ -399,7 +464,7 @@ class ButlerGateway:
                 fingerprint = hashlib.sha256(
                     repr((fingerprint, parent_request_id)).encode()
                 ).hexdigest()
-            if record_on_board:
+            if record_on_board and not defer:
                 fingerprint = hashlib.sha256(("board:" + fingerprint).encode()).hexdigest()
         started = time.monotonic()
         record, replayed = self._authorize_and_admit(
@@ -463,7 +528,7 @@ class ButlerGateway:
             "destination_id": destination_id,
             "request_id": request_id,
         }
-        # Exactly one route and one execute. Authorization already happened.
+        # Local answers share the same authorized, replay-safe admission as agent work.
         try:
             options: dict[str, Any] = {}
             if (
@@ -474,13 +539,31 @@ class ButlerGateway:
                 options["board_turn"] = self._board_turn(
                     binding, thread_id, destination_id, request_id, message, parent_request_id
                 )
-            turn = await self._butler.handle_message_turn(
-                message,
-                binding.owner_id,
-                context,
-                commands_enabled=commands_enabled,
-                **options,
-            )
+            if local is not None:
+                if (
+                    self.authorize_thread(
+                        binding, thread_id=thread_id, destination_id=destination_id, write=True
+                    )
+                    != "private"
+                ):
+                    raise AuthorizationError("not_found")
+                from agency.butler.service import ButlerTurn
+
+                if local == "progress":
+                    local = await self._progress(binding, thread_id, destination_id)
+                self._threads.append_message(binding.owner_id, thread_id, "user", message)
+                self._threads.append_message(binding.owner_id, thread_id, "assistant", local)
+                turn = ButlerTurn(text=local, status="command", thread_id=thread_id)
+            else:
+                if defer:
+                    options["board_turn"].defer_result = True
+                turn = await self._butler.handle_message_turn(
+                    message,
+                    binding.owner_id,
+                    context,
+                    commands_enabled=commands_enabled,
+                    **options,
+                )
             if options:
                 verified = options["board_turn"]
                 verified.reader.authorize(verified.scope)
@@ -498,6 +581,7 @@ class ButlerGateway:
             "completed": "completed",
             "timeout": "uncertain",  # the dispatcher may still be running
             "failed": "failed",
+            "blocked": "blocked",
             "command": "completed",
             "queued": "queued",  # durable submission, still cancellable
             # 05: a channel turn that could not run anything, and one whose
@@ -583,6 +667,10 @@ class ButlerGateway:
         elif record_on_board and turn.task_id and turn.agent and state in ("queued", "uncertain"):
             scope = options["board_turn"].scope
             with self._store.transaction() as conn:
+                if defer:
+                    conn.execute(
+                        "INSERT INTO board_notifications VALUES(?,?)", (request_id, turn.agent.id)
+                    )
                 conn.execute(
                     "INSERT INTO board_pending VALUES(?,?,?,?)",
                     (request_id, scope.partition, turn.task_id, turn.agent.id),
@@ -600,6 +688,10 @@ class ButlerGateway:
                     ),
                 )
         elif options:
+            if turn.task_id:
+                self._board.link_task(
+                    options["board_turn"].scope.partition, request_id, turn.task_id
+                )
             from agency.admission.models import PilotError
 
             try:
@@ -723,6 +815,98 @@ class ButlerGateway:
             self._store.update_request(request_id, state=target)
         return projected
 
+    async def notify_pending(self, after: int = 0) -> int:
+        """Resume local private notifications after restart. Never submit or rerun a task."""
+        rows = self._store.connection.execute(
+            "SELECT n.rowid,n.request_id,n.agent,g.sender_id,g.installation_id FROM board_notifications n "
+            "JOIN gateway_requests g ON g.request_id=n.request_id "
+            "WHERE g.platform='local' AND n.rowid>? ORDER BY n.rowid LIMIT 32",
+            (after,),
+        ).fetchall()
+        for _, key, agent, sender, installation in rows:
+            try:
+                binding = self.resolve("local", sender, installation)
+                await self.refresh_board(binding, key)
+                record = self._scoped_record(binding, key, sender)
+                if record.cancel_requested or record.state == "cancelled":
+                    if record.state != "cancelled":
+                        continue
+                    text = "Cancelled."
+                elif record.state in {"blocked", "failed", "completed"}:
+                    result = self.status(binding, key).get("private_result")
+                    if record.state == "completed":
+                        if not result or result["kind"] != "result":
+                            continue
+                        text = "Agent response (delivery unverified)\n" + result["text"]
+                    else:
+                        text = f"Work {record.state}."
+                        if result and result["kind"] == "partial":
+                            text += "\nPartial response\n" + result["text"]
+                else:
+                    continue
+                if (
+                    self.authorize_thread(
+                        binding, thread_id=record.thread_id, destination_id=sender, write=True
+                    )
+                    != "private"
+                ):
+                    continue
+                self._threads.append_message(
+                    binding.owner_id,
+                    record.thread_id,
+                    "assistant",
+                    f"{agent} · {key}\n{text}",
+                    notification_key=key,
+                )
+                with self._store.transaction() as conn:
+                    conn.execute("DELETE FROM board_notifications WHERE request_id=?", (key,))
+            except (AuthorizationError, KeyError):
+                continue
+            except Exception as exc:  # noqa: BLE001 - isolate retries from other conversations
+                logging.getLogger(__name__).warning(
+                    "Workboard notice unavailable (%s)", type(exc).__name__
+                )
+        return rows[-1][0] if len(rows) == 32 else 0
+
+    async def _progress(self, binding: PrincipalBinding, thread: str, destination: str) -> str:
+        """Report only work in this verified private conversation, without an agent turn."""
+        from agency.board_scope import recheck_gateway_scope
+
+        scope = recheck_gateway_scope(self, binding, thread_id=thread, destination_id=destination)
+        rows = self._store.connection.execute(
+            "SELECT w.request_id,p.agent FROM work_bindings w JOIN gateway_requests g "
+            "ON g.request_id=w.request_id AND g.task_id=w.task_id "
+            "LEFT JOIN board_pending p ON p.request_id=w.request_id AND p.task=w.task_id "
+            "WHERE w.partition=? AND w.thread_id=? AND w.operation='admit' AND g.destination=? "
+            "ORDER BY w.created_at DESC LIMIT 3",
+            (scope.partition, thread, destination),
+        ).fetchall()
+        updates = []
+        for row in rows:
+            key = row[0]
+            await self.refresh_board(binding, key)
+            record = self._scoped_record(binding, key, destination)
+            if (
+                self.authorize_thread(binding, thread_id=thread, destination_id=destination)
+                != "private"
+            ):
+                raise AuthorizationError("not_found")
+            link = self._board.get(scope.partition, key)
+            if not link or link.thread_id != thread or record.thread_id != thread:
+                continue
+            state = link.state
+            if record.cancel_requested:
+                state = "cancelled" if record.state == "cancelled" else "cancellation requested"
+            elif state == "running" and record.state in ("queued", "uncertain"):
+                state = "running"
+            elif state != record.state:
+                state = "awaiting confirmation"
+            elif state == "completed":
+                state = "agent responded, delivery unverified"
+            label = f"{row[1]} ({key})" if row[1] else key
+            updates.append(f"{label} — {state}")
+        return "\n".join(updates) or "No tracked work in this conversation yet."
+
     async def refresh_board(self, binding: PrincipalBinding, request_id: str) -> None:
         """Reconcile a delayed private turn from the linked worker ledger on authorized reads."""
         if not hasattr(self, "_board"):
@@ -771,6 +955,17 @@ class ButlerGateway:
         from agency.butler.board_context import record_worker_result
 
         state = task.status.value
+        if state == "running" and work.state in ("queued", "uncertain"):
+            # The gateway receipt remains queued until terminal settlement. Only
+            # project the worker's observed progress onto this exact board task.
+            with self._store.transaction() as conn:
+                conn.execute(
+                    "UPDATE work_bindings SET state='running',updated_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now') "
+                    "WHERE partition=? AND request_id=? AND task_id=? AND operation='admit' "
+                    "AND state IN ('queued','uncertain')",
+                    (partition, request_id, record.task_id),
+                )
+            return
         if state not in ("completed", "failed", "blocked", "cancelled"):
             return
         summary = (
@@ -814,7 +1009,7 @@ class ButlerGateway:
                 "WHERE request_id=? AND task_id=? AND state IN ('queued','uncertain') AND cancel_requested=0 "
                 "AND NOT EXISTS (SELECT 1 FROM gateway_events WHERE request_id=? AND kind IN ('result','partial')) "
                 "AND EXISTS (SELECT 1 FROM work_bindings WHERE partition=? AND request_id=? AND task_id=? "
-                "AND state IN ('queued','uncertain') AND operation='admit')",
+                "AND state IN ('queued','uncertain','running') AND operation='admit')",
                 (
                     state,
                     request_id,

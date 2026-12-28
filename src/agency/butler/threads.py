@@ -439,7 +439,15 @@ class ThreadStore:
     # Messages
     # ------------------------------------------------------------------ #
 
-    def append_message(self, owner: str, thread_id: str, role: str, content: str) -> ThreadMessage:
+    def append_message(
+        self,
+        owner: str,
+        thread_id: str,
+        role: str,
+        content: str,
+        *,
+        notification_key: str | None = None,
+    ) -> ThreadMessage:
         """Append a message to ``owner``'s thread and touch ``updated_at``."""
         clean_owner = _require_nonblank(owner, "owner")
         if not isinstance(thread_id, str) or not thread_id.strip():
@@ -448,8 +456,15 @@ class ThreadStore:
         clean_content = _require_content(content)
         self._thread_row_or_raise(clean_owner, thread_id)
 
+        # A restart between the thread commit and gateway acknowledgement
+        # must not deliver the same private notification twice.
+        message_id = (
+            uuid.uuid4().hex
+            if notification_key is None
+            else uuid.uuid5(uuid.NAMESPACE_URL, f"agency:notice:{thread_id}:{notification_key}").hex
+        )
         message = ThreadMessage(
-            id=uuid.uuid4().hex,
+            id=message_id,
             thread_id=thread_id,
             role=role,
             content=clean_content,
@@ -457,9 +472,9 @@ class ThreadStore:
         )
         conn = self._connection()
         with conn:
-            conn.execute(
+            inserted = conn.execute(
                 "INSERT INTO thread_messages (id, thread_id, role, content, created_at)"
-                " VALUES (?, ?, ?, ?, ?)",
+                " VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
                 (
                     message.id,
                     message.thread_id,
@@ -468,6 +483,12 @@ class ThreadStore:
                     message.created_at,
                 ),
             )
+            if not inserted.rowcount:
+                existing = conn.execute(
+                    "SELECT id,thread_id,role,content,created_at FROM thread_messages WHERE id=? AND thread_id=?",
+                    (message_id, thread_id),
+                ).fetchone()
+                return ThreadMessage(**dict(existing))
             conn.execute(
                 "UPDATE threads SET updated_at = ? WHERE id = ? AND owner = ?",
                 (message.created_at, thread_id, clean_owner),

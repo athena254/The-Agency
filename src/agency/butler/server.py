@@ -82,7 +82,7 @@ _CALLER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 def _wire_forge_gateway(
     application: FastAPI, config: ButlerConfig, service: ButlerService
 ) -> tuple[Any, Any]:
-    """Compose the forge-draft gateway when ``forge_db`` is configured.
+    """Compose the private Workboard gateway and optional Forge support.
 
     Mirrors the prototype composition (``prototype/app.py``): the gateway
     ledger lives beside the Forge DB unless ``gateway_db`` is set, and the
@@ -97,24 +97,32 @@ def _wire_forge_gateway(
         return None, None
     if getattr(service, "_forge_gateway", None) is not None:
         return None, None
-    if not config.forge_db:
+    board_enabled = os.getenv("AGENCY_BOARD_ENABLED") == "1"
+    if not config.forge_db and not board_enabled:
         return None, None
-    forge_db = Path(config.forge_db).expanduser()
-    if not forge_db.is_absolute() or not forge_db.parent.is_dir():
-        raise RuntimeError("butler forge_db must be an absolute path in an existing directory")
-    if config.forge_repo is None:
-        raise RuntimeError("butler forge_repo is required when forge_db is configured")
-    forge_repo = Path(config.forge_repo).expanduser()
-    if not forge_repo.is_absolute() or not forge_repo.is_dir():
-        raise RuntimeError("butler forge_repo must be an existing absolute directory")
+    forge_db = forge_repo = None
+    if config.forge_db:
+        forge_db = Path(config.forge_db).expanduser()
+        if not forge_db.is_absolute() or not forge_db.parent.is_dir():
+            raise RuntimeError("butler forge_db must be an absolute path in an existing directory")
+        if config.forge_repo is None:
+            raise RuntimeError("butler forge_repo is required when forge_db is configured")
+        forge_repo = Path(config.forge_repo).expanduser()
+        if not forge_repo.is_absolute() or not forge_repo.is_dir():
+            raise RuntimeError("butler forge_repo must be an existing absolute directory")
     if config.gateway_db:
         gateway_db = Path(config.gateway_db).expanduser()
         if not gateway_db.is_absolute() or not gateway_db.parent.is_dir():
             raise RuntimeError(
                 "butler gateway_db must be an absolute path in an existing directory"
             )
-    else:
+    elif forge_db is not None:
         gateway_db = forge_db.with_name("butler_gateway.db")
+    else:
+        thread_db = service.thread_store.db_path
+        if thread_db == ":memory:":
+            raise RuntimeError("Private Workboard requires a gateway_db or persistent threads.")
+        gateway_db = Path(thread_db).resolve().with_name("butler_gateway.db")
     store: Any = None
     forge: Any = None
     try:
@@ -124,9 +132,10 @@ def _wire_forge_gateway(
 
         store = GatewayStore(str(gateway_db))
         gateway = ButlerGateway(store, service, service.thread_store)
-        if os.getenv("AGENCY_BOARD_ENABLED") == "1":
+        if board_enabled:
             gateway.enable_board(explicit_only=True)
-        forge = ForgeGateway(forge_db, forge_repo)
+        if forge_db is not None and forge_repo is not None:
+            forge = ForgeGateway(forge_db, forge_repo)
     except Exception as exc:
         if forge is not None:
             try:
@@ -136,7 +145,8 @@ def _wire_forge_gateway(
         if store is not None:
             store.close()
         raise RuntimeError("butler forge gateway wiring failed") from exc
-    service.attach_forge_gateway(gateway, forge)
+    if forge is not None:
+        service.attach_forge_gateway(gateway, forge)
     application.state.butler_gateway = gateway
     application.state.butler_gateway_store = store
     application.state.forge_gateway = forge
@@ -507,6 +517,7 @@ async def _admit_gateway_turn(
         commands_enabled=True,
         parent_request_id=parent,
         record_on_board=record_on_board,
+        bridge_chat=True,
     )
     log.info(
         "butler.api.message",
@@ -726,7 +737,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             seed_approver=governor,
         )
         application.state.butler = service
-    # Forge-draft gateway composition (forge_db-gated): a configured-but-
+    # Private gateway composition (board or Forge): a configured-but-
     # invalid path raises here, before the service starts serving turns.
     gateway_store, gateway_forge = _wire_forge_gateway(application, config, service)
     try:
@@ -833,10 +844,25 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         await channel_consumer.start()
         application.state.channel_job_consumer = channel_consumer
     workspace = getattr(application.state, "human_work_queue", None)
+
+    async def report_work(gateway: Any) -> None:
+        cursor = 0
+        while True:
+            await asyncio.sleep(2)
+            try:
+                cursor = await gateway.notify_pending(cursor)
+            except Exception as exc:  # noqa: BLE001 - isolate retries from other conversations
+                log.warning("butler.board_refresh_failed", error_type=type(exc).__name__)
+
+    gateway = getattr(application.state, "butler_gateway", None)
+    reporter = asyncio.create_task(report_work(gateway)) if hasattr(gateway, "_board") else None
     worker = asyncio.create_task(workspace.serve()) if workspace is not None else None
     try:
         yield
     finally:
+        if reporter is not None:
+            reporter.cancel()
+            await asyncio.gather(reporter, return_exceptions=True)
         if worker is not None:
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)

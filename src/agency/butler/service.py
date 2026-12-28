@@ -52,6 +52,7 @@ from agency.butler.router import (
     MessageRouter,
     NoEligibleAgentError,
     SelectionReason,
+    agent_exclusion_reason,
     is_followup_message,
     partition_eligible_agents,
     pick_domain_agent,
@@ -1469,6 +1470,8 @@ class ButlerService:
         error_status: int | None = None
         notice: str | None = None
         exec_kwargs: dict[str, Any] = {"task_holder": task_holder}
+        if board_turn is not None and board_turn.defer_result and channel_scope is None:
+            exec_kwargs["defer_result"] = True
         if channel_scope is not None:
             # Only a channel turn gets the scope: legacy doubles and embedders
             # that override _execute_result with the old signature stay valid.
@@ -1512,6 +1515,8 @@ class ButlerService:
                 # submission, report the durable queue link explicitly.
                 result = "queued"
                 receipt_state = "queued"
+            elif exec_status == "blocked":
+                result = receipt_state = "blocked"
             elif exec_status == "cancelled":
                 result = "cancelled"
                 receipt_state = "cancelled"
@@ -1569,7 +1574,9 @@ class ButlerService:
             target=agent.id,
             evidence={
                 "message_length": len(text),
-                "response_length": len(response),
+                # Count the complete text reply, including the separator and
+                # runtime warning that handle_message adds for text channels.
+                "response_length": len(response) + (2 + len(notice) if notice else 0),
                 "duration_s": (datetime.now(UTC) - started).total_seconds(),
                 "framing": framing,
             },
@@ -2366,6 +2373,7 @@ class ButlerService:
         beta_principal: BetaPrincipal | None = None,
         *,
         task_holder: dict[str, str] | None = None,
+        defer_result: bool = False,
         channel_scope: ChannelTurnScope | None = None,
     ) -> tuple[str, str | None, str, str | None, int | None, str | None]:
         """Run a turn and return output, durable task ID and execution status.
@@ -2385,6 +2393,8 @@ class ButlerService:
             raise TypeError("beta_principal must be a BetaPrincipal")
         if beta_principal is not None:
             raise RuntimeError("beta execution disabled: policy, budget and audit gates missing")
+        if agent_exclusion_reason(agent):
+            raise ValueError("The selected identity cannot perform Agency work.")
         # LE-8: consume the reserved turn deadline here (popped like the
         # other server-stamped context keys) so it never persists into the
         # durable task context; the dispatcher wait below clamps to it.
@@ -2431,6 +2441,22 @@ class ButlerService:
         # ``has_dispatcher`` is looked up defensively: test double orchestrators
         # (and older embedders) predate the queue consumer.
         if getattr(self._orchestrator, "has_dispatcher", False):
+            if defer_result:
+                await self._audit_append(
+                    agent=agent.id,
+                    action="butler.execute",
+                    result="queued",
+                    target=task.task_id,
+                    evidence={"task_id": task.task_id},
+                )
+                return (
+                    f"Submitted to {agent.name}. Ask for an update here anytime.",
+                    task.task_id,
+                    "queued",
+                    None,
+                    None,
+                    None,
+                )
             # One execution authority: the dispatcher claims and runs the task
             # (bounded by the caller's turn timeout); this coroutine just
             # awaits the terminal state and reads the stored result payload.

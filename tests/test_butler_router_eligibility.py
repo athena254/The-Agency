@@ -326,3 +326,10 @@ async def test_service_no_eligible_turn_is_explicit_failed_turn(eligibility_serv
     assert turn.routing_reason["chosen_agent_id"] is None
     assert turn.routing_reason["eligible_count"] == 0
     assert turn.routing_reason["excluded_count"] > 0
+
+
+@pytest.mark.asyncio
+async def test_butler_is_never_a_worker():
+    router = _router(_agent("butler", "coding"), _agent("butler-agent", "research"))
+    with pytest.raises(NoEligibleAgentError):
+        await router.route(CODING_PROBE, {})

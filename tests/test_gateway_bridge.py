@@ -728,3 +728,63 @@ async def test_delayed_private_result(env, mode):
         store.revoke_thread_access("owner-1", thread.id, "owner-1")
         with pytest.raises(AuthorizationError):
             restarted.acknowledge_delivery(binding, "req-1", "local-owner", seq)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["completed", "blocked", "failed", "revoked"])
+async def test_bridge_notifies_original_thread_once(env, outcome):
+    from types import SimpleNamespace
+
+    from agency.kernel.tasks import Task, TaskStatus
+
+    gateway, store, threads, thread, butler = env
+    gateway.enable_board(explicit_only=True)
+    binding = gateway.resolve("local", "owner-1", "local")
+    butler.status = "queued"
+    args = _admit_kwargs(thread.id)
+    args["destination_id"] = "owner-1"
+    store.allow_destination("owner-1", thread.id, "local", "owner-1")
+    await gateway.admit_turn(binding=binding, bridge_chat=True, **args)
+    context = dict(butler.calls[-1]["context"])
+
+    running = True
+
+    async def lookup(task_id):
+        return Task(
+            task_id=task_id,
+            created_by="worker-1",
+            status=TaskStatus.RUNNING
+            if running
+            else TaskStatus("completed" if outcome == "revoked" else outcome),
+            input={"context": context},
+            output={"summary": "agent finding"},
+        )
+
+    butler._orchestrator = SimpleNamespace(_task_manager=SimpleNamespace(get_task=lookup))
+    progress = dict(args, request_id="progress", message="Any progress?")
+    report = await gateway.admit_turn(binding=binding, bridge_chat=True, **progress)
+    assert "running" in report.reply_text and "worker-1" in report.reply_text
+    assert len(butler.calls) == 1
+    running = False
+    if outcome == "revoked":
+        store.revoke_thread_access("owner-1", thread.id, "owner-1")
+    restarted = ButlerGateway(store, butler, threads)
+    restarted.enable_board(explicit_only=True)
+    await restarted.notify_pending()
+    if outcome != "revoked":
+        with store.transaction() as conn:
+            conn.execute("INSERT OR IGNORE INTO board_notifications VALUES('req-1','worker-1')")
+    await restarted.notify_pending()
+    messages = threads.list_messages("owner-1", thread.id)[2:]
+    if outcome == "revoked":
+        assert messages == []
+        return
+    assert len(messages) == 1
+    assert "worker-1" in messages[0].content
+    if outcome == "completed":
+        assert "agent finding" in messages[0].content
+        assert "unverified" in messages[0].content
+    else:
+        assert outcome in messages[0].content
+        assert "agent finding" not in messages[0].content
+    assert not store.connection.execute("SELECT * FROM board_notifications").fetchall()

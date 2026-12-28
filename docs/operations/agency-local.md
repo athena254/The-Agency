@@ -12,6 +12,16 @@ Use `.\scripts\start_stack.ps1 -Stop` before restarting. Check that the three lo
 
 The owner board switch enables private topics only. It leaves Forge projection disabled. Workspace dispatch uses the optional worker configuration below. Live capacity and paid qualification remain gated by the [preflight](board-capacity.md).
 
+## Private Butler chat
+
+With `-OwnerBoard` or `AGENCY_BOARD_ENABLED=1`, the Butler HTTP service opens a private gateway ledger beside its thread database. Set `BUTLER_GATEWAY_DB` to choose an absolute path. A configured Forge database still supplies the default ledger directory when present. Enabling the board alone grants no Forge access.
+
+In a private conversation on `POST /v1/message`, try “Hello”, “Research green energy” and “Any updates?” in that order. Butler answers the greeting, submits the research to an agent, then checks the three most recent tracked requests in the same thread. Save the returned request ID for retries. Use the same ID and message to retry a submission and a fresh ID for each new progress check.
+
+The service checks pending work every two seconds in batches of 32. It posts the agent's response or a failure notice in the originating thread after rechecking access. An agent response alone does not verify delivery. The authenticated status endpoint is `GET /v1/requests/{request_id}`.
+
+Simple factual questions can still use synchronous agent replies. Explicit board requests, linked continuations, workspace dispatch, Forge approvals and external channel adapters retain their existing flows. Progress questions cover private gateway work only.
+
 ## Worker memory
 
 Butler binds worker memory to the authenticated owner, stored workspace and thread. Use the same thread to recall earlier work. Unbound Butler jobs cannot read or publish shared worker memories. Earlier executor-only rows are not imported because the worker ID cannot prove ownership.

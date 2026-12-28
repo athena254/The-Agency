@@ -635,3 +635,74 @@ def test_clean_response_and_notice_survive_replay(wired_env, monkeypatch):
         result = _post(client, "Return JSON", "req-clean").json()
         assert result["response"] == body
         assert result["assessment_notice"] == notice
+
+
+@pytest.mark.usefixtures("enabled_board")
+def test_bridge_chat_and_progress_do_not_dispatch(wired_env, monkeypatch):
+    client, app, service, _threads = wired_env
+    client.portal.call(service.orchestrator.start_dispatcher)
+
+    async def unexpected_wait(*args, **kwargs):
+        pytest.fail("Bridge must return after durable submission")
+
+    monkeypatch.setattr(service.orchestrator, "wait_task_result", unexpected_wait)
+    for i, message in enumerate(("Hi!", "What is The Agency?", "Any updates?")):
+        reply = _post(client, message, f"chat-{i}").json()
+        assert reply["task_id"] is None
+        assert reply["agent_id"] is None
+    assert "no tracked work" in reply["response"].lower()
+    work = _post(client, "Hi, research renewable energy", "assigned").json()
+    assert work["state"] == "queued"
+    assert work["agent_id"] and work["task_id"]
+    assert (
+        _post(client, "Hi, research renewable energy", "assigned").json()["task_id"]
+        == work["task_id"]
+    )
+    progress = _post(client, "How far are they?", "progress").json()
+    assert progress["task_id"] is None
+    assert "assigned" in progress["response"]
+    db = app.state.butler_gateway_store.connection
+    assert db.execute("SELECT count(*) FROM work_bindings").fetchone()[0] == 1
+    assert _post(client, "/new Other", "switch").status_code == 200
+    assert "no tracked work" in _post(client, "Any updates?", "other").json()["response"].lower()
+
+
+@pytest.mark.usefixtures("enabled_board")
+def test_bridge_real_dispatcher_reports_to_original_thread(wired_env):
+    import time
+
+    client, app, service, threads = wired_env
+    client.portal.call(service.orchestrator.start_dispatcher)
+    response = _post(client, "Reply with exactly: ready", "notice-test").json()
+    assert response["state"] == "queued"
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        messages = threads.list_messages("danny", response["thread_id"])
+        if len(messages) >= 3:
+            break
+        time.sleep(0.1)
+    assert len(messages) == 3, app.state.butler_gateway_store.get_request("notice-test")
+    assert "notice-test" in messages[-1].content
+    assert response["agent_id"] in messages[-1].content
+
+
+@pytest.mark.usefixtures("enabled_board")
+def test_private_board_without_forge(tmp_path, monkeypatch):
+    _tokens(tmp_path, monkeypatch)
+    service, orchestrator, threads = _service(tmp_path)
+    app = create_app(ButlerConfig())
+    app.state.butler = service
+    app.state.orchestrator = orchestrator
+    try:
+        with TestClient(app) as client:
+            assert app.state.forge_gateway is None
+            assert (
+                "no tracked work"
+                in _post(client, "Any updates?", "empty").json()["response"].lower()
+            )
+            work = _post(client, "Research green energy", "work").json()
+            assert work["task_id"]
+            assert "work" in _post(client, "Any updates?", "read").json()["response"]
+            assert (tmp_path / "butler_gateway.db").exists()
+    finally:
+        threads.close()

@@ -311,6 +311,8 @@ def agent_exclusion_reason(agent: Agent) -> str | None:
     """
     if getattr(agent, "revoked", False):
         return "revoked"
+    if agent.id.strip().casefold() in {"butler", "butler-agent"}:
+        return "conversation-only"
     metadata = getattr(agent, "metadata", None)
     if isinstance(metadata, dict):
         if metadata.get("disabled") is True or metadata.get("enabled") is False:
