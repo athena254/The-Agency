@@ -193,3 +193,24 @@ the second attempt. The sequence restarts on process startup. A single
 user turn can involve several model calls. Frozen owner dispatches,
 explicit different models and local workers keep their configured route.
 The service logs `zenllm.completed` with the selected model and source.
+
+## Butler live validation on 2026-12-28
+
+Tested the local stack at c15fb02c using isolated threads and synthetic requests.
+The original active threads were restored.
+
+- A duplicate request returned the same task. Other callers could not read it.
+  The original thread received one result. A 58-second task produced a final
+  notice, with no automatic intermediate milestone observed.
+- A request for joint Product Manager and QA work produced one Product Manager
+  task and no recorded child tasks. The response claimed joint authorship.
+- A mid-task rename and length change shared the Workboard topic but went to
+  a separate research agent. The original response still used the old name.
+- Two cancellation calls acknowledged intent. The worker finished anyway.
+  The request remained queued across 50 polls over more than two minutes.
+- In isolated adapter processes, an unavailable model triggered successful
+  backup generation. With ZenLLM exhausted, TokenRouter returned the expected
+  marker after two HTTP 429 responses. One normal primary response missed
+  the exact marker check.
+- Live Telegram getMe and both private getChat calls succeeded. The handler
+  test used simulated outbound delivery. Real message delivery remains open.
