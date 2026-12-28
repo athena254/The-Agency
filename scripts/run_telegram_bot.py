@@ -6,7 +6,7 @@ checkouts which no longer exist.
 
 Guarantees before starting:
 
-* the ``src`` and ``tests`` git tree ids match the verified free-program revision,
+* the ``src`` and ``tests`` git tree ids match the tested release,
   so documentation-only commits on main cannot invalidate the pin while any real
   source change refuses to start;
 * the working tree has no local edits under ``src`` or ``tests``;
@@ -34,10 +34,10 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Verified trees at d1a6f9e: 6177 Python tests passed, 102 skipped, Ruff and mypy clean.
-# See docs/research-evidence/late-review-verification.json for scope/warnings.
-VERIFIED_SRC_TREE = "3b29b459aadaaa7b9f882d6662f825134365edd3"
-VERIFIED_TESTS_TREE = "5b3b69d165590e77e3e46df1a49a8694064f8ff5"
+# 2026-12-28 targeted verification (504 passed, 1 skipped), plus live Butler
+# identity isolation. See docs/operations/agency-local.md for scope and re-pinning.
+VERIFIED_SRC_TREE = "53b92aecb3481a02ed73a45cd9b694be611ecf26"
+VERIFIED_TESTS_TREE = "9dcc3f42507aaee5e3a9035b4ebdcb0fce10d697"
 
 
 def git(*args: str) -> str:
@@ -87,6 +87,24 @@ def main() -> None:
         raise RuntimeError("TELEGRAM_BOT_TOKEN is not available; refusing to start")
     assert_allowlist_configured()
 
+    if not os.environ.get("BUTLER_CHANNEL_TOKEN"):
+        from agency.telegram.gateway_client import sender_tokens
+
+        registry = os.environ.get("TELEGRAM_BUTLER_REGISTRY")
+        if not registry:
+            registry = (
+                str(Path(os.environ["LOCALAPPDATA"]) / "TheAgency" / "api-tokens.json")
+                if os.environ.get("LOCALAPPDATA")
+                else os.environ.get("AGENCY_API_TOKENS")
+            )
+        if not registry:
+            raise RuntimeError("A Telegram Butler registry is required")
+        users = {
+            "telegram:" + str(int(u)) for u in os.environ["TELEGRAM_ALLOWED_USER_IDS"].split(",")
+        }
+        if not users <= sender_tokens(registry).keys():
+            raise RuntimeError("Each allowed user needs a separate Butler identity")
+        os.environ["TELEGRAM_BUTLER_REGISTRY"] = registry
     revision = git("rev-parse", "HEAD")
     if "--check" in sys.argv:
         print(

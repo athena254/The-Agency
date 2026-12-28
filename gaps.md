@@ -23,6 +23,49 @@ resolved records; their full pre-2026-12-27 text remains in git history
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
 
+## 2026-12-28 - Thread recall and Telegram isolation rerun
+
+[Live rerun](docs/operations/2026-12-28-thread-recall-rerun.json) passed
+12/12 with no foreign labels. Studio recovered both earlier labels on the
+running service after restart. Hosted model availability remains variable.
+The polling launcher requires a separate Butler identity per allowed user.
+The handler saw distinct active threads with outbound messages mocked.
+See [setup and test scope](docs/operations/agency-local.md#studio-continuations-and-telegram-polling).
+Long summaries still omit details and live Telegram delivery needs confirmation.
+
+## 2026-12-28 - Concurrent recall and Telegram checks (baseline)
+
+[Live Butler results](docs/operations/2026-12-28-thread-recall.json) from
+`scripts/check_thread_recall.py` with three explicit thread IDs, four
+concurrent batches and one correction. 11/12 matched, one client read
+timeout after 210 seconds. No foreign labels in received answers. All
+three final answers matched and the original active thread was restored.
+This short test does not cover summary retention or restarts.
+
+Studio separately repeated two distinct labels. Both concurrent linked
+follow-ups failed with HTTPStatusError after fallback. Sequential retries
+gave one failure and one UNKNOWN. Single-worker follow-ups need verified
+thread history in addition to board context.
+
+Telegram read-only checks authenticated the bot and resolved both private
+chats. No local poller or webhook. The launcher's verified source pin does
+not match. The configured Telegram client can reach Butler, but two
+simulated senders using its shared credential got the same /current result.
+Verify distinct sender bindings before enabling multi-user delivery.
+No Telegram updates were consumed or messages sent.
+
+## 2026-12-28 - Configurable Butler workspace workers
+
+[Local setup](docs/operations/agency-local.md#optional-butler-workspace-workers).
+Scoped chat can route to a dedicated workspace using a matching bearer
+and human session. The optional pool supports local models or two free TokenRouter models,
+compact page teams and approved public research questions. The installed
+owner workspace completed a live single-worker prompt and a local median.
+Wikipedia search is an additional fallback. Sequential memory writes can
+reuse successful receipts in the same task context. Governed writes still
+require a fresh decision. Process restarts and other side effects remain open.
+The hosted team path still needs live multi-worker qualification.
+
 ## 2026-12-28 - Research rerun
 
 [Live results](docs/operations/2026-12-28-research-rerun.json) scored 4/10

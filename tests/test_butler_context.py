@@ -459,3 +459,38 @@ async def test_service_command_error_is_user_visible(tmp_path) -> None:
     finally:
         await service.stop()
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_long_threads_survive_reopen_without_mixing(tmp_path, memory):
+    import asyncio
+
+    path = str(tmp_path / "long.db")
+    store = ThreadStore(path)
+    try:
+        threads = [_seed_thread(store, "alice", title) for title in ("red", "blue", "green")]
+        for turn in range(100):
+            for i, thread in enumerate(threads):
+                store.append_message(
+                    "alice",
+                    thread.id,
+                    "user" if turn % 2 == 0 else "assistant",
+                    f"thread-{i}-item-{turn} " + "detail " * 12,
+                )
+        engine = ThreadContextEngine(store, memory)
+        await asyncio.gather(
+            *(engine.assemble("alice", t.id, "history", local_only=True) for t in threads)
+        )
+    finally:
+        store.close()
+    store = ThreadStore(path)
+    try:
+        engine = ThreadContextEngine(store, memory)
+        for i, thread in enumerate(threads):
+            ctx = await engine.assemble("alice", thread.id, "history", local_only=True)
+            assert f"thread-{i}-item-0 " in ctx.summary
+            assert f"thread-{i}-item-89 " in ctx.summary
+            assert f"thread-{i}-item-99 " in ctx.window
+            assert all(f"thread-{j}-" not in ctx.render() for j in range(3) if j != i)
+    finally:
+        store.close()

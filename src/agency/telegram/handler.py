@@ -15,6 +15,7 @@ from agency.telegram.adapter import TelegramAdapter
 from agency.telegram.budget_store import BetaBudgetStore, BudgetUnavailable
 from agency.telegram.config import TelegramConfig
 from agency.telegram.gateway_client import (
+    ButlerGatewayClient,
     ButlerGatewayUnavailable,
     ButlerTaskNotFound,
     ChannelGatewayClient,
@@ -532,12 +533,12 @@ class TelegramHandler:
                     )
                 return {"status": "ok", "chat_id": chat_id, "command": "/cancel"}
             if argument:
-                response = await self._task_command(command_base, argument)
+                response = await self._task_command(command_base, argument, sender)
                 if chat_id:
                     await self._adapter.send_message(chat_id, response)
                 return {"status": "ok", "chat_id": chat_id, "command": command_base}
         if effective_command in ("/agents", "/status", "/whoami", "/proposals", "/start", "/help"):
-            response = await self._system_answer(effective_command, display_name)
+            response = await self._system_answer(effective_command, display_name, sender)
             if chat_id:
                 await self._adapter.send_message(chat_id, response)
             return {"status": "ok", "chat_id": chat_id, "command": effective_command}
@@ -721,7 +722,7 @@ class TelegramHandler:
             }
         return None
 
-    async def _task_command(self, command: str, reference: str) -> str:
+    async def _task_command(self, command: str, reference: str, sender: str = "") -> str:
         """Task status/cancel through scoped operations; no model, no retry."""
         if _TASK_REF_RE.fullmatch(reference) is None:
             return f"No task found for {reference[:64]}."
@@ -733,11 +734,12 @@ class TelegramHandler:
             return _CHANNEL_CANCEL_UNAVAILABLE
         if self._butler is None:
             return GATEWAY_UNAVAILABLE_NOTICE
+        identity = {"sender": sender} if isinstance(self._butler, ButlerGatewayClient) else {}
         try:
             if command == "/status":
-                result = await self._butler.task_status(reference)
+                result = await self._butler.task_status(reference, **identity)
             else:
-                result = await self._butler.cancel_task(reference)
+                result = await self._butler.cancel_task(reference, **identity)
         except ButlerTaskNotFound:
             # Foreign and unknown references are deliberately identical.
             return f"No task found for {reference}."
@@ -844,13 +846,18 @@ class TelegramHandler:
             return "Could not save your name. Please try again.", False
         return f"You can call me {value.strip()} in your conversations.", True
 
-    async def _system_answer(self, command: str, display_name: str = "Remex") -> str:
+    async def _system_answer(
+        self, command: str, display_name: str = "Remex", sender: str = ""
+    ) -> str:
         """Deterministic answers built from real gateway system state."""
         if command == "/agents":
             if self._butler is None:
                 return GATEWAY_UNAVAILABLE_NOTICE
             try:
-                agents = await self._butler.list_agents()
+                identity = (
+                    {"sender": sender} if isinstance(self._butler, ButlerGatewayClient) else {}
+                )
+                agents = await self._butler.list_agents(**identity)
             except ButlerGatewayUnavailable:
                 self._log.warning("telegram.gateway_unavailable")
                 return GATEWAY_UNAVAILABLE_NOTICE

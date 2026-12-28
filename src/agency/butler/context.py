@@ -200,8 +200,11 @@ class ThreadContextEngine:
             lines.append(f"- [{role}] {_clip(m.content, _WINDOW_LINE_CHARS)}")
         text = "\n".join(lines)
         if len(text) > _MAX_SUMMARY_CHARS:
-            # Keep the most recent content within the cap.
-            text = "…" + text[-_MAX_SUMMARY_CHARS:]
+            # Preserve the initial brief as well as recent decisions.
+            opening = lines[0]
+            marker = "\n…\n"
+            tail = _MAX_SUMMARY_CHARS - len(opening) - len(marker)
+            text = opening + marker + text[-tail:]
         return text
 
     # ------------------------------------------------------------------ #

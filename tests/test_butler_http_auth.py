@@ -259,3 +259,147 @@ async def test_workspace_chat(tmp_path, monkeypatch, kind):
     finally:
         store.close()
         await app.state.butler.stop()
+
+
+@pytest.mark.parametrize("failure", [429, 504])
+async def test_configured_workspace_rotation(tmp_path, monkeypatch, failure):
+    import sqlite3
+
+    import httpx
+
+    from tests.test_board_scope import _setup_store
+
+    db = tmp_path / "workers.db"
+    _setup_store(db).close()
+    config = tmp_path / "workers.json"
+    models = ["first", "second", "third"]
+    config.write_text(json.dumps({"database": str(db), "workspace": "ws-one", "models": models}))
+    tokens = tmp_path / "tokens.json"
+    tokens.write_text(json.dumps([{"token": OWNER_TOKEN, "caller_id": "alice", "role": "human"}]))
+    monkeypatch.setenv("AGENCY_API_TOKENS", str(tokens))
+    monkeypatch.setenv("AGENCY_BUTLER_WORKERS", str(config))
+    app = create_app()
+    pool = app.state.human_work_queue
+    app.state.butler = ButlerService(
+        config=ButlerConfig(),
+        orchestrator=AgencyOrchestrator(memory_db_path=":memory:", skill_db_path=":memory:"),
+        llm=None,
+    )
+    calls = []
+    real_send = AsyncClient.send
+
+    async def send(self, request, **kwargs):
+        if request.url.host == "test":
+            return await real_send(self, request, **kwargs)
+        assert request.url.host == "127.0.0.1"
+        payload = json.loads(request.content)
+        calls.append(payload["model"])
+        prompt = payload["messages"][0]["content"]
+        answer = "Ready."
+        if "Recall previous reply" in prompt:
+            assert (
+                "Are you ready?" in prompt and "Ready." in prompt and "Reviewed memo." not in prompt
+            )
+            answer = "History found."
+        elif "ADMIT or DENY" in prompt:
+            answer = "ADMIT"
+        elif "APPROVE if ready" in prompt:
+            answer = "APPROVE"
+        elif "Deliver the requested document" in prompt:
+            answer = "Reviewed memo."
+        return httpx.Response(
+            failure if len(calls) < 3 else 200,
+            request=request,
+            json={"choices": [{"message": {"content": answer}}]},
+        )
+
+    monkeypatch.setattr(AsyncClient, "send", send)
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": f"Bearer {OWNER_TOKEN}"},
+        ) as client:
+            login = "/v1/requests/workspaces/session"
+            body = {"human_id": "bob", "secret": "bob-secret-value"}
+            assert (await client.post(login, json=body)).status_code == 403
+            body = {"human_id": "alice", "secret": "alice-secret-value"}
+            response = await client.post(login, json=body)
+            assert response.status_code == 200, response.text
+            data = {
+                "message": "Are you ready?",
+                "context": {"workspace_id": "ws-one", "request_id": "req1"},
+            }
+            result = await client.post("/v1/message", json=data)
+            assert result.status_code == 200, result.text
+            link = result.json()["status_link"]
+            for _ in models:
+                with sqlite3.connect(db) as conn:
+                    conn.execute(
+                        "UPDATE wq_assignments SET backoff_until=NULL WHERE status='pending'"
+                    )
+                await pool.drain()
+            assert calls == models
+            assert (await client.get(link)).json()["answer"] == "Ready."
+            data["message"] = "Draft a memo with operations and marketing."
+            data["context"]["request_id"] = "req2"
+            queued = await client.post("/v1/message", json=data)
+            await pool.drain()
+            memo = await client.get(queued.json()["status_link"])
+            assert memo.json()["answer"] == "Reviewed memo.", memo.text
+            assert calls == models + ["first"] * 6
+            data["message"] = "Recall previous reply"
+            data["context"].update(request_id="req3", parent_request_id="req1")
+            child = await client.post("/v1/message", json=data)
+            await pool.drain()
+            status = await client.get(child.json()["status_link"])
+            assert status.json()["answer"] == "History found."
+            assert (await client.delete(login)).status_code == 200
+            assert (await client.get(link)).status_code == 401
+    finally:
+        pool.store.close()
+        await app.state.butler.stop()
+
+
+def test_compact_team_keeps_explicit_roles():
+    from agency.work_dispatch import DomainTeam
+
+    team = DomainTeam(
+        {
+            "design": ("d", ("artist", "type")),
+            "engineering": ("e", ("dev",)),
+            "testing": ("t", ("qa",)),
+        },
+        "writer",
+        "reviewer",
+        compact=True,
+    )
+    assert not team.stages("Draft a memo", infer_page=True)
+    assert len(team.stages("Build a website", infer_page=True)) == 6
+    assert len(team.stages("Build a website with design engineering testing", infer_page=True)) == 9
+
+
+def test_free_worker_credentials_and_limits(tmp_path, monkeypatch):
+    from agency.butler.workers import WorkerConfig, _transport_config
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("AGENCY_LLM_API_KEY=fixture-key\n")
+    monkeypatch.setenv("AGENCY_ENV_FILE", str(env_file))
+    monkeypatch.delenv("AGENCY_LLM_API_KEY", raising=False)
+    monkeypatch.setenv("BUTLER_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("BUTLER_API_KEY_ENV_VAR", "AGENCY_LLM_API_KEY")
+    monkeypatch.setenv("BUTLER_LLM_BASE_URL", "https://api.tokenrouter.com/v1")
+    config = WorkerConfig(
+        database=env_file, workspace="test", models=["deepseek/deepseek-v4.1-flash-1214-free"]
+    )
+    assert _transport_config(config)[1] == {}
+    config.provider = "tokenrouter-free"
+    assert _transport_config(config) == (
+        "https://api.tokenrouter.com/v1/chat/completions",
+        {"Authorization": "Bearer fixture-key"},
+    )
+    with pytest.raises(ValueError):
+        _transport_config(config.model_copy(update={"models": ["paid"]}))
+    monkeypatch.setenv("BUTLER_LLM_BASE_URL", "https://other.example/v1")
+    with pytest.raises(ValueError):
+        _transport_config(config)

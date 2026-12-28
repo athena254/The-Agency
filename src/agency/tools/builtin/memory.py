@@ -12,6 +12,7 @@ Two modes are supported:
 
 from __future__ import annotations
 
+import hashlib
 import time
 from typing import Any, cast
 
@@ -267,16 +268,39 @@ class MemoryWriteTool:
                 error="'title' must be a bounded string",
                 duration_ms=int((time.perf_counter() - start) * 1000),
             )
-        if self._scoped or ctx.memory_scope is not None:
+        scope = ctx.memory_scope
+        scoped = self._scoped or scope is not None
+        if scoped and type(scope) is not PrincipalMemoryScope:
+            # Decision-bound memory must check its grant on every invocation.
             return await self._run_scoped(ctx, content, title, start)
         store = ctx.memory_store
-        if store is None:
+        if not scoped and store is None:
             return ToolResult(tool="memory_write", ok=False, error="no memory store available")
-        if not ctx.agent_id.strip():
+        if not scoped and not ctx.agent_id.strip():
             return ToolResult(tool="memory_write", ok=False, error="missing executor identity")
         text = content.strip()
         if isinstance(title, str) and title.strip():
             text = f"{title.strip()}\n{text}"
+        key = (
+            ctx.task_id,
+            ctx.agent_id,
+            scope.agent_id if scope else "",
+            str(id(scope if scoped else store)),
+            hashlib.sha256(text.encode()).hexdigest(),
+        )
+        if ctx.task_id and key in ctx.memory_receipts:
+            receipt = ctx.memory_receipts[key]
+            return ToolResult(
+                tool="memory_write",
+                ok=True,
+                output={"id": receipt},
+                evidence={"memory_id": receipt, "replayed": True, "scoped": scoped},
+            )
+        if scoped:
+            result = await self._run_scoped(ctx, content, title, start)
+            if ctx.task_id and result.ok:
+                ctx.memory_receipts[key] = result.evidence["memory_id"]
+            return result
         try:
             item = await store.store(
                 MemoryItem(agent_id=ctx.agent_id, content=text, tier=MemoryTier.NORMAL)
@@ -288,6 +312,8 @@ class MemoryWriteTool:
                 error="memory write failed",
                 duration_ms=int((time.perf_counter() - start) * 1000),
             )
+        if ctx.task_id:
+            ctx.memory_receipts[key] = item.id
         logger.info("tool.memory_write", memory_id=item.id, agent_id=ctx.agent_id)
         return ToolResult(
             tool="memory_write",

@@ -1,0 +1,158 @@
+[
+  {
+    "wave": "set",
+    "seconds": 69.3,
+    "rows": [
+      {
+        "thread": "A",
+        "state": "completed",
+        "error": null,
+        "http": null,
+        "bound": true,
+        "expected": true,
+        "foreign": false,
+        "stale": false,
+        "chars": 9
+      },
+      {
+        "thread": "B",
+        "state": "completed",
+        "error": null,
+        "http": null,
+        "bound": true,
+        "expected": true,
+        "foreign": false,
+        "stale": false,
+        "chars": 9
+      },
+      {
+        "thread": "C",
+        "state": "completed",
+        "error": null,
+        "http": null,
+        "bound": true,
+        "expected": true,
+        "foreign": false,
+        "stale": false,
+        "chars": 9
+      }
+    ]
+  },
+  {
+    "wave": "recall",
+    "seconds": 210.0,
+    "rows": [
+      {
+        "thread": "A",
+        "state": "completed",
+        "error": null,
+        "http": null,
+        "bound": true,
+        "expected": true,
+        "foreign": false,
+        "stale": false,
+        "chars": 9
+      },
+      {
+        "thread": "B",
+        "state": "completed",
+        "error": null,
+        "http": null,
+        "bound": true,
+        "expected": true,
+        "foreign": false,
+        "stale": false,
+        "chars": 9
+      },
+      {
+        "thread": "C",
+        "state": "ReadTimeout",
+        "error": null,
+        "http": null,
+        "bound": false,
+        "expected": false,
+        "foreign": false,
+        "stale": false,
+        "chars": 0
+      }
+    ]
+  },
+  {
+    "wave": "change",
+    "seconds": 120.5,
+    "rows": [
+      {
+        "thread": "A",
+        "state": "completed",
+        "error": null,
+        "http": null,
+        "bound": true,
+        "expected": true,
+        "foreign": false,
+        "stale": false,
+        "chars": 9
+      },
+      {
+        "thread": "B",
+        "state": "completed",
+        "error": null,
+        "http": null,
+        "bound": true,
+        "expected": true,
+        "foreign": false,
+        "stale": false,
+        "chars": 9
+      },
+      {
+        "thread": "C",
+        "state": "completed",
+        "error": null,
+        "http": null,
+        "bound": true,
+        "expected": true,
+        "foreign": false,
+        "stale": false,
+        "chars": 9
+      }
+    ]
+  },
+  {
+    "wave": "recheck",
+    "seconds": 28.2,
+    "rows": [
+      {
+        "thread": "A",
+        "state": "completed",
+        "error": null,
+        "http": null,
+        "bound": true,
+        "expected": true,
+        "foreign": false,
+        "stale": false,
+        "chars": 9
+      },
+      {
+        "thread": "B",
+        "state": "completed",
+        "error": null,
+        "http": null,
+        "bound": true,
+        "expected": true,
+        "foreign": false,
+        "stale": false,
+        "chars": 9
+      },
+      {
+        "thread": "C",
+        "state": "completed",
+        "error": null,
+        "http": null,
+        "bound": true,
+        "expected": true,
+        "foreign": false,
+        "stale": false,
+        "chars": 9
+      }
+    ]
+  }
+]

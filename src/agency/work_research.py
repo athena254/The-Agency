@@ -32,6 +32,7 @@ class ResearchPlan:
     urls: tuple[str, ...] = ()
     felo_fallback: bool = False
     encyclopedia_fallback: bool = False
+    wiki_search: bool = False
 
     def __post_init__(self) -> None:
         if bool(self.query.strip()) == bool(self.urls) or len(self.urls) > 3:
@@ -129,6 +130,8 @@ async def _retrieve(
     allowed = {"web_search", "web_fetch"}
     if plan.felo_fallback:
         allowed.add("felo_search")
+    if plan.wiki_search:
+        allowed.add("wiki_search")
     ctx = ToolContext(
         agent_id=agent,
         task_id=task,
@@ -138,6 +141,8 @@ async def _retrieve(
     candidates: list[dict[str, str]] = []
     seen: set[str] = set()
     providers = ["web_search", "felo_search"] if plan.felo_fallback else ["web_search"]
+    if plan.wiki_search and re.fullmatch(r"[\w ,?'.-]+", plan.query):
+        providers.append("wiki_search")
     if plan.encyclopedia_fallback:
         providers.append("encyclopedia")
     for provider in providers:
@@ -146,7 +151,7 @@ async def _retrieve(
             urls = _reference_urls(plan.query)
         elif not urls:
             check()
-            if provider == "web_search":
+            if provider in ("web_search", "wiki_search"):
                 hits = await plan.registry.call(
                     provider, {"query": plan.query, "max_results": 8}, ctx
                 )
@@ -213,6 +218,7 @@ async def cited_answer(
                 plan.urls,
                 plan.felo_fallback,
                 plan.encyclopedia_fallback,
+                plan.wiki_search,
                 message,
             ]
         ).encode()

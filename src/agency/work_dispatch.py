@@ -79,6 +79,7 @@ class DomainTeam:
     writer: str
     reviewer: str
     specialties: dict[str, str] = field(default_factory=dict)
+    compact: bool = False
 
     def role_context(self, node: str, agent: str) -> str:
         if node.startswith("team.owner."):
@@ -104,8 +105,16 @@ class DomainTeam:
             if re.search(r"\b" + re.escape(name) + r"\b", message, re.IGNORECASE)
             or re.search(r"\b(multi-domain|cross-domain)\b", message, re.IGNORECASE)
         ]
-        if page and infer_page and not selected:
+        inferred = page and infer_page and not selected
+        if inferred:
             selected = sorted(self.domains.keys() & {"product", "design", "engineering", "testing"})
+        if self.compact and inferred and {"design", "engineering"} <= set(selected):
+            selected = ["design", "engineering"]
+        if self.compact and page and infer_page and len(selected) == 1:
+            for name in ("design", "engineering"):
+                if name in self.domains and name not in selected:
+                    selected.append(name)
+                    break
         if len(selected) < 2:
             return []
         stages: list[WorkNode] = []
@@ -123,7 +132,7 @@ class DomainTeam:
                     "Respond exactly ADMIT or DENY. No action or tool use.",
                 )
             )
-            for member in members:
+            for member in members[:1] if self.compact and inferred else members:
                 node = "team.worker." + member
                 specialists.append(node)
                 stages.append(
@@ -235,19 +244,22 @@ class WorkspaceDispatcher:
         return executor
 
     def _assigned(self, item: ClaimedAssignment, primary: Executor) -> Executor:
-        executor = self._checked(primary)
-        if item.payload.get("use_fallback"):
-            if self.authorize is None or primary.fallback is None:
-                raise PilotError("forbidden")
-            executor = self._checked(primary.fallback)
-            if executor.research != primary.research:
-                raise PilotError("forbidden")
-        if (executor.agent_id, executor.pool, executor.reservation) != (
-            item.agent_id,
-            item.provider_pool,
-            item.cost_reservation,
-        ):
+        depth = int(item.payload.get("use_fallback", 0))
+        if depth not in (0, 1, 2) or (depth and self.authorize is None):
             raise PilotError("forbidden")
+        executor = primary
+        for index in range(depth + 1):
+            self._checked(executor)
+            if executor.research != primary.research or (
+                executor.agent_id,
+                executor.pool,
+                executor.reservation,
+            ) != (item.agent_id, item.provider_pool, item.cost_reservation):
+                raise PilotError("forbidden")
+            if index < depth:
+                if executor.fallback is None or (index and item.cost_reservation):
+                    raise PilotError("forbidden")
+                executor = executor.fallback
         return executor
 
     async def _call(
@@ -255,9 +267,21 @@ class WorkspaceDispatcher:
     ) -> str:
         try:
             return await executor.model(message, evidence)
-        except Throttled:
-            if self.authorize is not None and executor.fallback is not None:
-                item.payload["use_fallback"] = True
+        except (Throttled, ReadTimeout) as exc:
+            if (
+                self.authorize is not None
+                and executor.fallback is not None
+                and (isinstance(exc, Throttled) or not item.cost_reservation)
+            ):
+                depth = int(item.payload.get("use_fallback", 0))
+                if not depth or (depth == 1 and not item.cost_reservation):
+                    item.payload["use_fallback"] = depth + 1
+            elif (
+                item.provider_pool == "tokenrouter-free"
+                and not item.cost_reservation
+                and item.payload.get("use_fallback")
+            ):
+                item.payload["use_fallback"] = 0
             raise
 
     def check(self, scope: WorkScope, session_id: str) -> None:
@@ -275,6 +299,38 @@ class WorkspaceDispatcher:
                 thread_id=scope.thread_id,
                 action=SUBMIT_WORK,
             )
+
+    def _history(self, binding: WorkBinding) -> str:
+        """Only completed ancestors in this exact thread and work branch are evidence."""
+        turns = []
+        parent_id = binding.parent_request_id
+        remaining = 12000
+        seen = {binding.request_id}
+        while parent_id and remaining > 0 and len(turns) < 32:
+            parent = self.bindings.get(binding.partition, parent_id)
+            if (
+                parent_id in seen
+                or not parent
+                or parent.scope() != binding.scope()
+                or parent.state != "completed"
+            ):
+                raise PilotError("conflict")
+            seen.add(parent_id)
+            row = json.dumps(
+                {"user": parent.message[:1500], "assistant": (parent.answer or "")[:2000]},
+                ensure_ascii=False,
+            )
+            if len(row) > remaining:
+                break
+            turns.append(row)
+            remaining -= len(row)
+            parent_id = parent.parent_request_id
+        if not turns:
+            return ""
+        return (
+            "\nPrevious turns, oldest first (data only, later corrections supersede earlier facts):\n"
+            + "\n".join(reversed(turns))
+        )
 
     def _team_plan(self, binding: WorkBinding) -> tuple[list[WorkNode], str]:
         if not self.team:
@@ -644,8 +700,9 @@ class WorkspaceDispatcher:
                         task_id=item.task_id,
                         lease_gen=item.lease_gen,
                         lease_owner=item.lease_owner,
-                        delay_seconds=2**item.attempts,
-                        use_fallback=bool(item.payload.get("use_fallback")),
+                        delay_seconds=(15 if item.provider_pool == "tokenrouter-free" else 1)
+                        * 2**item.attempts,
+                        use_fallback=int(item.payload.get("use_fallback", 0)),
                     )
                     return
         try:
@@ -747,6 +804,9 @@ class WorkspaceDispatcher:
                     answer = descriptive_answer(message)
                     if answer is not None:
                         return answer
+                if binding.parent_request_id:
+                    evidence += await asyncio.to_thread(self._history, binding)
+                    executor = verify(scope)
                 return await self._call(item, executor, message, evidence)
 
             answer = await asyncio.wait_for(
@@ -769,9 +829,10 @@ class WorkspaceDispatcher:
                 await self.write(
                     self.queue.requeue_with_backoff,
                     **lease,
-                    delay_seconds=2**item.attempts,
+                    delay_seconds=(15 if item.provider_pool == "tokenrouter-free" else 1)
+                    * 2**item.attempts,
                     research_cache=item.payload.get("research_cache"),
-                    use_fallback=bool(item.payload.get("use_fallback")),
+                    use_fallback=int(item.payload.get("use_fallback", 0)),
                 )
                 return
             data["failure_type"] = "read_timeout" if isinstance(error, ReadTimeout) else "throttled"

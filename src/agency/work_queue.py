@@ -539,7 +539,7 @@ class WorkQueue:
         lease_owner: str,
         lease_gen: int,
         delay_seconds: float,
-        use_fallback: bool = False,
+        use_fallback: int | None = None,
         page_issue: str | None = None,
         research_cache: dict[str, str] | None = None,
     ) -> bool:
@@ -552,8 +552,8 @@ class WorkQueue:
         patch: dict[str, Any] = {}
         if research_cache:
             patch["research_cache"] = research_cache
-        if use_fallback:
-            patch["use_fallback"] = True
+        if use_fallback is not None:
+            patch["use_fallback"] = use_fallback
         if page_issue:
             patch["page_issue"] = page_issue
         until = _iso(now + timedelta(seconds=max(0.0, delay_seconds)))

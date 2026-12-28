@@ -244,3 +244,32 @@ def test_passage_does_not_run_into_next_sentence():
     assert _passages("Mount Kent is tall.[2] Its slopes are steep.", "Mount Kent") == [
         "Mount Kent is tall.[2]"
     ]
+
+
+async def test_wiki_search_requires_fetched_evidence():
+    from agency.tools.builtin.web import WikiSearchTool
+    from agency.work_research import _retrieve
+
+    paths = []
+
+    def respond(request):
+        paths.append(request.url.path)
+        if "duckduckgo" in request.url.host:
+            return httpx.Response(503)
+        if request.url.path == "/w/api.php":
+            return httpx.Response(
+                200, json={"query": {"search": [{"title": "Museum history", "snippet": "Wrong"}]}}
+            )
+        assert request.url.path == "/wiki/Museum_history"
+        return httpx.Response(200, text="<p>The museum opened in 1987.</p>")
+
+    transport = httpx.MockTransport(respond)
+    registry = ToolRegistry()
+    registry.register(WebSearchTool(transport))
+    registry.register(WikiSearchTool(transport))
+    registry.register(
+        WebFetchTool(transport=transport, dns_resolver=lambda host: ["93.184.216.34"])
+    )
+    plan = ResearchPlan(registry, query="museum history", wiki_search=True)
+    results = await _retrieve(plan, "solo", "task", "museum history", lambda: None)
+    assert "1987" in results[0]["quote"] and len(paths) == 3

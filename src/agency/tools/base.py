@@ -93,6 +93,10 @@ class ToolContext:
     metadata: dict[str, Any] = field(default_factory=dict)
     beta_principal: BetaPrincipal | None = None
     owner_grant: OwnerExecutionGrant | None = None
+    # A single task context survives a transient model restart.
+    memory_receipts: dict[tuple[str, ...], str] = field(
+        default_factory=dict, init=False, repr=False
+    )
     check_active: Callable[[], Awaitable[None]] | None = field(default=None, repr=False)
 
 

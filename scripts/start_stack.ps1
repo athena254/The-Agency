@@ -119,6 +119,14 @@ if ($OwnerBoard) {
     $env:AGENCY_BOARD_FORGE = '0'
 }
 
+# Only the private installed stack picks up its adjacent worker configuration.
+if ($OwnerBoard -and $ApiTokensPath -and -not $env:AGENCY_BUTLER_WORKERS) {
+    $workerConfig = Join-Path (Split-Path -Parent $env:AGENCY_API_TOKENS) 'butler-workers.json'
+    if (Test-Path -LiteralPath $workerConfig -PathType Leaf) {
+        $env:AGENCY_BUTLER_WORKERS = $workerConfig
+    }
+}
+
 $services = @(
     [ordered]@{
         name    = 'api'

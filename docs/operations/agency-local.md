@@ -10,7 +10,7 @@ $pilot = Join-Path $homeDir 'pilot'
 
 Use `.\scripts\start_stack.ps1 -Stop` before restarting. Check that the three loopback ports are free, especially when using virtual environment launchers on Windows. The API and Butler use ports 8000 and 8001. Check `/v1/health` on both. Read tasks on 8000 and the agent roster on 8001 with the existing bearer. The core API deliberately closes the roster route. Open [Mission Control](http://127.0.0.1:47110/mission-control/) and use the existing owner pilot login. Check `/api/health` and `/api/pilot/board/topics` with the pilot credential.
 
-The owner board switch enables private topics only. It leaves Forge projection disabled. Human workspace dispatch still requires a separately provisioned dispatcher. Live capacity and paid qualification remain gated by the [preflight](board-capacity.md).
+The owner board switch enables private topics only. It leaves Forge projection disabled. Workspace dispatch uses the optional worker configuration below. Live capacity and paid qualification remain gated by the [preflight](board-capacity.md).
 
 ## Worker memory
 
@@ -21,3 +21,132 @@ Butler binds worker memory to the authenticated owner, stored workspace and thre
 A repository with `.factory/adapter.yaml`, a pinned policy entry or a managed route requires an approved test recipe. Read-only adoption stays available. Review the complete manifest including build, lint and test commands. Configure the trusted Forge process with `AGENCY_FORGE_APPROVED_ADAPTERS`, a JSON object mapping absolute repository paths to approved lowercase SHA-256 values for the exact manifest bytes. Keep approvals outside the repository. Never approve a digest automatically.
 
 The queue records the digest at admission and checks the file and policy again after claiming the job. A changed, missing, linked or unapproved adapter blocks dispatch. Re-review changes and submit a new request. The digest and test command appear in the work order. The adapter grants no release or deployment rights.
+
+
+## Optional Butler workspace workers
+
+The installed owner stack loads `butler-workers.json` beside the bearer
+registry when started with `-OwnerBoard` and `-ApiTokensPath`. An explicit
+`AGENCY_BUTLER_WORKERS` path takes priority. Without either configuration
+the gateway runs without workspace dispatch.
+
+On the configured PC run `.venv/Scripts/python.exe scripts/studio.py` and
+enter a task. This uses the local owner bearer and a separate workspace
+secret in the private installation directory. Reuse the printed request ID
+with `--request-id` and identical wording to check the same task.
+
+The installed `studio` profile sets `provider` to `tokenrouter-free` and lists
+`deepseek/deepseek-v4.1-flash-1214-free` and
+`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` in order. Model calls
+send task text and relevant findings to TokenRouter. Keep sensitive tasks
+off this profile. The key comes from the Butler resolver and the existing
+environment file. The client only accepts the approved models and fixed
+TokenRouter HTTPS endpoint. Timeouts and rate limits can advance the chain.
+Ordinary chat without workspace context stays on the existing route.
+
+For local inference omit `provider` or set it to `local`.
+The example assumes a trusted, zero-cost, local OpenAI-compatible model
+server on port 11434. Replace the example names with one to three installed
+models, cheapest first. Do not point this at a proxy to a metered or public
+provider. The server receives private task text. The client disables
+environment proxies and sends requests to loopback only.
+
+```json
+{
+  "database": "C:/AgencyData/butler-workers.db",
+  "workspace": "studio",
+  "port": 11434,
+  "models": ["small-local", "backup-local"],
+  "check_pages": true,
+  "public_queries": {
+    "When did the Apollo 11 mission launch?": "Apollo 11 launch date"
+  }
+}
+```
+
+Use a dedicated workspace database with one Butler process. Never share
+the running pilot's database. The file must exist before startup. To create
+a fresh workspace offline, use the following in the checkout's Python
+environment with an existing authorized human bearer identity and a private
+data directory. The example creates a new database and refuses to overwrite
+one. Store the separate workspace secret in a password manager.
+
+```python
+from getpass import getpass
+from pathlib import Path
+from agency.prototype.workspaces_api import WorkspaceStore
+
+path = Path("C:/AgencyData/butler-workers.db")
+human = input("Bearer caller ID > ").strip()
+secret = getpass("New workspace secret > ")
+if not secret or not human:
+    raise ValueError("Missing credentials")
+path.touch(exist_ok=False)
+store = WorkspaceStore(path)
+try:
+    store.add_human(human, secret)
+    store.add_workspace("studio", "Studio", human)
+    store.add_member("studio", human, "Operator")
+finally:
+    store.close()
+```
+
+Use the same bearer and cookie jar for all requests on port 8001.
+The bearer needs chat send and task read permissions.
+
+1. POST `/v1/requests/workspaces/session` with JSON fields `human_id`
+   and `secret`. The human ID must match the bearer caller ID.
+2. POST `/v1/message` with a fresh request ID for each new task.
+   Repeat the same body and ID to recover an existing request.
+
+```json
+{
+  "message": "Draft a launch memo with operations and marketing for 40 buns.",
+  "context": {"workspace_id": "studio", "request_id": "memo-001"}
+}
+```
+
+3. GET the returned `status_link` until the request finishes. A reviewed
+   website also provides a preview URL. Page checks need Node and the GUI
+   Playwright browser installation.
+4. DELETE `/v1/requests/workspaces/session` to sign out after work finishes.
+   Revocation stops pending work from using that session.
+
+Only an exact, standalone question in `public_queries` enables external
+research for a single worker. The mapped public term is sent to search
+providers. Leave the mapping empty to disable this. An empty primary result
+can trigger Wikipedia article search and title lookup. A fetched passage
+is required for a citation. Search snippets are never accepted as evidence.
+
+
+## Studio continuations and Telegram polling
+
+Use `.venv/Scripts/python.exe scripts/studio.py --parent REQUEST_ID` for a
+new turn on a completed Studio request. Single-worker prompts include up to
+32 earlier turns on that branch within a 12,000-character budget, with
+per-message clipping. An unrelated request ID starts a separate conversation.
+For hosted workers, earlier turns also go to the configured provider.
+
+The supported polling launcher is `.venv/Scripts/python.exe scripts/run_telegram_bot.py`.
+Check it first with `--check`. In standard polling mode every allowed Telegram
+ID requires a distinct human bearer in Butler's registry with caller ID
+`telegram:<numeric id>`. The launcher reads `TELEGRAM_BUTLER_REGISTRY` or
+the installed registry in the local TheAgency directory. Both processes must
+use the same identities. Restart both after credential changes. Earlier
+shared owner history stays with the original owner. The bot is separate
+from the three-service stack.
+
+The launcher compares the exact committed source and test trees and rejects
+uncommitted edits there. To update the pins, verify the proposed trees first,
+record test coverage and then copy `git rev-parse HEAD:src` and
+`git rev-parse HEAD:tests` from the tested commit into the launcher. Repeat
+the preflight on a clean checkout. Do not derive the pins at launch.
+
+December 28 verification covered all test files matching `test*telegram*.py`
+and the Butler context, HTTP auth, gateway HTTP, board scope, work queue,
+memory tools, statistics, research, non-coding scorecard and web tools suites.
+504 passed and one optional live board test was skipped. The 100-message
+test uses a reopened SQLite database and three synthetic threads. The
+[separate live probe](2026-12-28-thread-recall-rerun.json) covers four
+turns per thread. Telegram handler checks used live Butler and mocked outbound
+delivery. No messages were sent as part of the probe.

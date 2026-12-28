@@ -548,3 +548,44 @@ async def test_adapter_parse_fallback_log_has_no_chat_id() -> None:
     assert captured, "expected the parse-fallback warning"
     assert "999999" not in repr(captured)
     assert "chat_id" not in captured[0]
+
+
+@pytest.mark.asyncio
+async def test_sender_credentials_isolate_concurrent_requests(tmp_path, monkeypatch):
+    import asyncio
+
+    path = tmp_path / "registry.json"
+    path.write_text(
+        json.dumps(
+            [{"role": "owner", "caller_id": "owner", "token": TOKEN}]
+            + [
+                {"role": "human", "caller_id": f"telegram:{i}", "token": TOKEN + str(i)}
+                for i in (101, 202)
+            ]
+        )
+    )
+    monkeypatch.setenv("TELEGRAM_BUTLER_REGISTRY", str(path))
+    monkeypatch.setenv("AGENCY_API_TOKEN", TOKEN)
+    seen = []
+
+    async def respond(request):
+        await asyncio.sleep(0)
+        seen.append(request.headers["authorization"])
+        return httpx.Response(200, json={"response": "ok"})
+
+    client = ButlerGatewayClient(transport=httpx.MockTransport(respond))
+    try:
+        await asyncio.gather(
+            *(client.handle_message("/current", f"telegram:{i}", {}) for i in (101, 202))
+        )
+        assert sorted(seen) == ["Bearer " + TOKEN + "101", "Bearer " + TOKEN + "202"]
+        await client.task_status("request", sender="telegram:202")
+        await client.cancel_task("request", sender="telegram:101")
+        assert seen[-2:] == ["Bearer " + TOKEN + "202", "Bearer " + TOKEN + "101"]
+        with pytest.raises(ButlerGatewayUnavailable):
+            await client.handle_message("/current", "telegram:303", {})
+        with pytest.raises(ButlerGatewayUnavailable):
+            await client.task_status("request")
+        assert len(seen) == 4
+    finally:
+        await client.close()

@@ -105,6 +105,26 @@ def resolve_gateway_token(explicit: str | None = None) -> str:
     return ""
 
 
+def sender_tokens(path: str) -> dict[str, str]:
+    """Only dedicated human credentials qualify. Never substitute an owner."""
+    entries = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    tokens: dict[str, str] = {}
+    for row in entries:
+        caller = row["caller_id"]
+        if not re.fullmatch(r"telegram:[1-9][0-9]*", caller):
+            continue
+        if (
+            row["role"] != "human"
+            or caller in tokens
+            or not row["token"]
+            or row["token"] in tokens.values()
+            or not {"chat:send", "tasks:read"} <= set(row.get("scopes", ROLE_SCOPES["human"]))
+        ):
+            raise ValueError("Invalid Telegram identity mapping")
+        tokens[caller] = row["token"]
+    return tokens
+
+
 def resolve_channel_token(explicit: str | None = None) -> str:
     """This installation's own credential; never the first token in a file."""
     if explicit:
@@ -134,12 +154,19 @@ class ButlerGatewayClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._base_url = _resolve_base_url(base_url)
-        self._token = resolve_gateway_token(token)
+        registry = os.environ.get("TELEGRAM_BUTLER_REGISTRY") if token is None else None
+        self._senders = sender_tokens(registry) if registry else None
+        self._token = "" if registry else resolve_gateway_token(token)
         self._timeout = timeout
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, sender: str = "") -> dict[str, str]:
+        if self._senders is not None:
+            credential = self._senders.get(sender)
+            if not credential:
+                raise ButlerGatewayUnavailable("unbound Telegram sender")
+            return {"Authorization": "Bearer " + credential}
         self._token = self._token or resolve_gateway_token()
         if not self._token:
             raise ButlerGatewayUnavailable("butler gateway token not configured")
@@ -166,8 +193,8 @@ class ButlerGatewayClient:
     async def stop(self) -> None:
         await self.close()
 
-    async def _request_json(self, method: str, path: str, **kw: Any) -> Any:
-        headers = self._headers()
+    async def _request_json(self, method: str, path: str, *, sender: str = "", **kw: Any) -> Any:
+        headers = self._headers(sender)
         client = await self._get_client()
         try:
             response = await client.request(method, path, headers=headers, **kw)
@@ -206,7 +233,7 @@ class ButlerGatewayClient:
             "sender": sender,
             "context": {k: v for k, v in dict(context).items() if k != "token"},
         }
-        data = await self._request_json("POST", "/v1/message", json=payload)
+        data = await self._request_json("POST", "/v1/message", sender=sender, json=payload)
         if not isinstance(data, dict) or not isinstance(data.get("response"), str):
             raise ButlerGatewayUnavailable("butler gateway returned a malformed reply")
         text = str(data["response"])
@@ -216,22 +243,26 @@ class ButlerGatewayClient:
             text = f"{text}\n\nRef: {reference}"
         return text
 
-    async def task_status(self, request_id: str) -> dict[str, Any]:
+    async def task_status(self, request_id: str, *, sender: str = "") -> dict[str, Any]:
         """GET caller-scoped status of one task reference."""
-        data = await self._request_json("GET", f"/v1/requests/{quote(request_id, safe='')}")
+        data = await self._request_json(
+            "GET", f"/v1/requests/{quote(request_id, safe='')}", sender=sender
+        )
         if not isinstance(data, dict):
             raise ButlerGatewayUnavailable("butler gateway returned a malformed status")
         return data
 
-    async def cancel_task(self, request_id: str) -> dict[str, Any]:
+    async def cancel_task(self, request_id: str, *, sender: str = "") -> dict[str, Any]:
         """POST idempotent cancellation intent for one task reference."""
-        data = await self._request_json("POST", f"/v1/requests/{quote(request_id, safe='')}/cancel")
+        data = await self._request_json(
+            "POST", f"/v1/requests/{quote(request_id, safe='')}/cancel", sender=sender
+        )
         if not isinstance(data, dict):
             raise ButlerGatewayUnavailable("butler gateway returned a malformed cancel receipt")
         return data
 
-    async def list_agents(self) -> list[Any]:
-        data = await self._request_json("GET", "/v1/agents")
+    async def list_agents(self, *, sender: str = "") -> list[Any]:
+        data = await self._request_json("GET", "/v1/agents", sender=sender)
         if not isinstance(data, list):
             raise ButlerGatewayUnavailable("butler gateway returned a malformed agent list")
         return data

@@ -505,6 +505,57 @@ class WebSearchTool:
         )
 
 
+class WikiSearchTool:
+    """Look up article titles only. Evidence still requires a separate checked fetch."""
+
+    def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self._transport = transport
+        self.spec = ToolSpec(
+            name="wiki_search",
+            description="Find English Wikipedia articles for an approved public topic.",
+            parameters=WebSearchTool().spec.parameters,
+            risk=ToolRisk.READ_ONLY,
+        )
+
+    async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        query = args.get("query")
+        limit = args.get("max_results", 5)
+        if not isinstance(query, str) or not query.strip() or type(limit) is not int:
+            return ToolResult(tool="wiki_search", ok=False, error="invalid search")
+        limit = max(1, min(limit, 8))
+        try:
+            async with httpx.AsyncClient(transport=self._transport, timeout=8.0) as client:
+                response = await client.get(
+                    "https://en.wikipedia.org/w/api.php",
+                    headers={"User-Agent": "TheAgency/1.0 (workspace reference lookup)"},
+                    params={
+                        "action": "query",
+                        "list": "search",
+                        "srsearch": query,
+                        "srlimit": limit,
+                        "srprop": "",
+                        "format": "json",
+                    },
+                )
+                response.raise_for_status()
+                hits = response.json()["query"]["search"]
+                if not isinstance(hits, list):
+                    raise TypeError
+                rows = [
+                    {
+                        "url": "https://en.wikipedia.org/wiki/"
+                        + urllib.parse.quote(hit["title"].replace(" ", "_"), safe="")
+                    }
+                    for hit in hits[:limit]
+                    if isinstance(hit, dict)
+                    and isinstance(hit.get("title"), str)
+                    and hit["title"].strip()
+                ]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return ToolResult(tool="wiki_search", ok=False, error="article search unavailable")
+        return ToolResult(tool="wiki_search", ok=True, output=rows)
+
+
 class WebFetchTool:
     """Fetch an HTTPS URL and return extracted text (capped).
 

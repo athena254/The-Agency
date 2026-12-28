@@ -840,6 +840,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         if worker is not None:
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)
+            if application.state.owns_pool:
+                workspace.store.close()
         if channel_consumer is not None:
             try:
                 await channel_consumer.stop()
@@ -897,12 +899,19 @@ def create_app(
     config: ButlerConfig | None = None, *, workspace_dispatcher: WorkspaceDispatcher | None = None
 ) -> FastAPI:
     """Build the Butler FastAPI application."""
+    owns_pool = workspace_dispatcher is None and bool(os.environ.get("AGENCY_BUTLER_WORKERS"))
+    if owns_pool:
+        from agency.butler.workers import configured_pool
+
+        workspace_dispatcher = configured_pool(os.environ["AGENCY_BUTLER_WORKERS"])
+    session_path = "/v1/requests/workspaces/session"
     application = FastAPI(
         title="Butler API",
         version=__version__,
         description="Conversational gateway for The Agency.",
         lifespan=lifespan,
     )
+    application.state.owns_pool = owns_pool
     application.state.butler_config = config or ButlerConfig()
     # Owner-issued bearer tokens (agency.api.auth). ``None`` keeps /v1/message
     # at 503 — the default-deny posture is unchanged.
@@ -979,7 +988,12 @@ def create_app(
         is_request_route = path.startswith("/v1/requests/") and (
             request.method == "GET" or (request.method == "POST" and path.endswith("/cancel"))
         )
-        if is_request_route and has_bearer_auth:
+        is_session_route = (
+            workspace_dispatcher is not None
+            and path == session_path
+            and request.method in ("POST", "DELETE")
+        )
+        if (is_request_route or is_session_route) and has_bearer_auth:
             return await call_next(request)
         # Owner-bearer Forge draft surface (F05): the middleware only admits a
         # presented bearer when the registry is configured; the route
@@ -1007,11 +1021,34 @@ def create_app(
             preview_page,
             submit_workspace_message,
         )
-        from agency.prototype.workspaces_api import authenticate, workspaces_error_handler
+        from agency.prototype.workspaces_api import (
+            _check_origin,
+            authenticate,
+            create_session,
+            delete_session,
+            workspaces_error_handler,
+        )
 
         application.state.human_work_queue = workspace_dispatcher
         application.state.workspaces_store = workspace_dispatcher.store
         application.add_exception_handler(PilotError, workspaces_error_handler)
+
+        async def session_access(
+            request: Request,
+            principal: Annotated[Principal, Depends(principal_dependency("chat:send"))],
+        ) -> None:
+            _check_origin(request)
+            if request.method == "POST":
+                from agency.prototype.workspaces_api import _read_body
+
+                body = await _read_body(request)
+                if not isinstance(body, dict) or body.get("human_id") != principal.caller_id:
+                    raise PilotError("forbidden")
+            elif authenticate(request).human_id != principal.caller_id:
+                raise PilotError("forbidden")
+
+        application.post(session_path, dependencies=[Depends(session_access)])(create_session)
+        application.delete(session_path, dependencies=[Depends(session_access)])(delete_session)
 
         async def verify_reader(
             request: Request,
@@ -1040,7 +1077,10 @@ def create_app(
                 status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail=f"message exceeds {service.config.max_message_length} chars.",
             )
-        if "workspace_work" in payload.context:
+        scoped_request = workspace_dispatcher is not None and (
+            "workspace_id" in payload.context and "request_id" in payload.context
+        )
+        if "workspace_work" in payload.context or scoped_request:
             if workspace_dispatcher is None:
                 raise HTTPException(status_code=503, detail="Workspace work unavailable.")
             if getattr(request.state, "auth_kind", None) != "bearer":
@@ -1048,7 +1088,7 @@ def create_app(
             context = payload.context
             workspace = context.get("workspace_id")
             if (
-                context["workspace_work"] is not True
+                context.get("workspace_work", True) is not True
                 or not isinstance(workspace, str)
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", workspace)
                 or context.keys()

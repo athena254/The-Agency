@@ -105,3 +105,31 @@ async def test_write_rejects_empty_content(file_memory_store: MemoryStore):
     tool = MemoryWriteTool()
     result = await tool.run({"content": "   "}, _ctx(file_memory_store))
     assert result.ok is False
+
+
+async def test_successful_write_replayed_only_in_same_task(file_memory_store):
+    ctx = _ctx(file_memory_store)
+    tool = MemoryWriteTool()
+    first = await tool.run({"content": " fact "}, ctx)
+    second = await tool.run({"content": "fact"}, ctx)
+    assert first.ok and second.evidence["replayed"] and first.output == second.output
+    assert len(await file_memory_store.list_by_agent(ctx.agent_id, 10)) == 1
+    ctx.task_id = "different"
+    assert (await tool.run({"content": "fact"}, ctx)).output != first.output
+
+
+async def test_scoped_write_receipts_do_not_cross_users(file_memory_store):
+    from agency.memory.service.scope import PrincipalMemoryScope, PrincipalScope
+
+    ctx = _ctx(file_memory_store)
+    tool = MemoryWriteTool(scoped=True)
+    results = []
+    for user in ("alice", "bob"):
+        ctx.memory_scope = PrincipalMemoryScope(
+            file_memory_store, PrincipalScope("owner", "local", user)
+        )
+        for _ in range(2):
+            result = await tool.run({"content": "same fact"}, ctx)
+            assert result.ok
+            results.append(result.output)
+    assert results[0] == results[1] != results[2] == results[3]
