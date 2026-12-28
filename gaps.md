@@ -23,6 +23,28 @@ resolved records; their full pre-2026-12-27 text remains in git history
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
 
+## 2026-12-28 — Team-built static pages
+
+A workspace with DomainTeam configured can handle an explicit request such as
+“Build a landing page with product, engineering and testing.” A review request
+still produces a brief. To build from it, submit “Build the landing page”
+with the reviewed request as parent in the same workspace and thread.
+
+The page writer can return up to 64,000 characters. The team checks document
+structure and passes the full HTML to the reviewer. On approval the work
+status includes a private preview_url. The route checks access and serves
+only the HTML that was passed to the reviewer. It blocks scripts, external
+assets and form submissions. This path supports static previews only.
+
+The [DAYBREAK example](docs/examples/daybreak/index.html) used six saved
+specialist findings and live writer and reviewer calls. Brave checks caught
+duplicate mobile controls. The Agency corrected the page and approved a
+final spelling edit. Desktop and mobile checks covered keyboard operation,
+horizontal overflow and footer clearance. These browser checks were run
+separately from the team workflow. To serve the example locally run
+`python -m agency.work_page docs/examples/daybreak/index.html` in the
+project environment and open http://127.0.0.1:18847/.
+
 ## 2026-12-28 — P0 implementation and remaining live checks
 
 - **Lifecycle.** SQLite startup reconciles the task ledger into Lattice, repairs

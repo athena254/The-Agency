@@ -19,6 +19,7 @@ from uuid import uuid4
 from agency.admission.models import PilotError
 from agency.board_scope import WorkScope, request_fingerprint
 from agency.prototype.board_store import connect_sqlite, run_sqlite_transaction
+from agency.work_page import page_requested
 from agency.work_queue import ClaimedAssignment, WorkAssignment, WorkQueue
 
 COORDINATOR_SCHEMA = """
@@ -90,7 +91,7 @@ def classify_request(message: str) -> RequestClass:
     text = (message or "").strip()
     if not text:
         return "direct_answer"
-    if _WORK_RE.search(text):
+    if page_requested(text) or _WORK_RE.search(text):
         return "admitted_work"
     if _STATUS_RE.search(text):
         return "retrieval"
@@ -441,7 +442,13 @@ class WorkCoordinator:
                         (part, dag_id),
                     )
                 )[:16000]
-                if "team.verify" in by_id and "team.synthesis" in by_id:
+                if "team.verify" in by_id and "team.page" in by_id:
+                    summary = (
+                        "Team verification blocked."
+                        if any_blocked
+                        else "Reviewed page ready: index.html"
+                    )
+                elif "team.verify" in by_id and "team.synthesis" in by_id:
                     summary = (
                         "Team verification blocked."
                         if any_blocked

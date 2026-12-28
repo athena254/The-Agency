@@ -1563,3 +1563,126 @@ async def test_domain_team_one_request_restart_and_verdict(tmp_path, approve):
             assert len(nodes) == 11 and "proof-" not in str(nodes)
             assert "merged answer" not in str(nodes)
     store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["pass", "reject", "plan", "script", "truncated", "followup"])
+async def test_team_page_delivery(tmp_path, mode):
+    from agency.work_dispatch import DomainTeam, Executor, WorkspaceDispatcher
+    from agency.work_page import page_requested
+
+    assert not page_requested("Review a proposed mobile landing page")
+    assert not page_requested("Create a plan for a website")
+    store = _setup_store(tmp_path / "pages.db")
+    team = DomainTeam(
+        {"product": ("po", ("design",)), "engineering": ("eo", ("css",))}, "writer", "reviewer"
+    )
+    doc = (
+        "<!doctype html><html><head><title>Shop</title></head><body><h1>Shop</h1>"
+        + "hello " * 510
+        + "</body></html>"
+    )
+    calls = []
+
+    def resolve(binding, agent):
+        async def model(message, context):
+            calls.append(agent)
+            if agent in ("po", "eo"):
+                return "ADMIT"
+            if binding.request_id == "brief":
+                return "APPROVE" if agent == "reviewer" else "Shop design brief"
+            if mode == "followup":
+                assert "Shop design brief" in message
+            if agent == "writer":
+                assert "index.html" in message
+                return {
+                    "plan": "I plan to build a shop.",
+                    "script": doc.replace("</body>", "<script>alert(1)</script></body>"),
+                    "truncated": doc[:-12],
+                }.get(mode, doc)
+            if agent == "reviewer":
+                assert doc in context
+                return "REJECT" if mode == "reject" else "APPROVE"
+            return "Accessible text"
+
+        return Executor(agent, model, "local", 0)
+
+    def dispatcher():
+        return WorkspaceDispatcher(store, resolve, team=team, authorize=lambda ex: None)
+
+    pool = dispatcher()
+    app = _make_app(store, work_queue=pool)
+    app.state.board_enabled = True
+    session = store.open_session("alice")
+    headers = {"Cookie": f"{COOKIE_NAME}={session.token}", "Origin": "http://127.0.0.1"}
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://127.0.0.1/api/workspaces/ws-one/",
+            headers=headers,
+        ) as c:
+            data = {
+                "request_id": "shop",
+                "message": "Create a website with product and engineering",
+            }
+            if mode == "followup":
+                brief = {
+                    "request_id": "brief",
+                    "message": "Review a landing page with product and engineering",
+                }
+                assert (await c.post("work", json=brief)).status_code == 202
+                await pool.drain()
+                assert (await c.get("work/brief/index.html")).status_code == 404
+                data.update(message="Build the landing page", parent_request_id="brief")
+                calls.clear()
+            assert (await c.post("work", json=data)).status_code == 202
+            url = "work/shop/index.html"
+            assert (await c.get(url)).status_code == 404
+            await pool.drain()
+            app.state.human_work_queue = dispatcher()
+            status = (await c.get("work/shop")).json()
+            response = await c.get(url)
+            if mode in ("pass", "followup"):
+                assert status["artifact"] == "index.html" and status["state"] == "completed"
+                assert status["preview_url"] == "/api/workspaces/ws-one/work/shop/index.html"
+                assert (
+                    response.text == doc
+                    and "sandbox" in response.headers["content-security-policy"]
+                )
+                assert (await c.post("work", json=data)).json()["replayed"]
+                await app.state.human_work_queue.drain()
+                assert len(calls) == 6
+                import sqlite3
+
+                with sqlite3.connect(store.db_path) as db:
+                    db.execute(
+                        "UPDATE wc_nodes SET finding=replace(finding,'Shop','Changed') WHERE node_id='team.page'"
+                    )
+                assert (await c.get(url)).status_code == 404
+                with sqlite3.connect(store.db_path) as db:
+                    db.execute("UPDATE wc_nodes SET finding=? WHERE node_id='team.page'", (doc,))
+                assert (await c.get(url)).text == doc
+                bob = store.open_session("bob")
+                assert (
+                    await c.get(url, headers={"Cookie": f"{COOKIE_NAME}={bob.token}"})
+                ).status_code == 404
+                store.revoke_session(session.token)
+                assert (await c.get(url)).status_code in (401, 403)
+            else:
+                assert status["state"] == "blocked" and "artifact" not in status
+                assert response.status_code == 404
+                assert ("reviewer" in calls) == (mode == "reject")
+    finally:
+        store.close()
+
+
+def test_responsive_single_button():
+    from agency.work_page import checked_page
+
+    doc = "<!doctype html><html><head><title>Shop</title></head><body><h1>Shop</h1>{}</body></html>"
+    action = "<details><summary>Buy</summary>Pickup</details>"
+    brief = "Make a website with one high contrast Buy button"
+    assert checked_page(doc.format(action), brief=brief) == doc.format(action)
+    for controls in ("", action * 2):
+        with pytest.raises(ValueError, match="one action"):
+            checked_page(doc.format(controls), brief=brief)

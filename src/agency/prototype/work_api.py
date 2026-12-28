@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, TypeVar, cast
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
 
 from agency.admission.models import PilotError
 from agency.board_scope import (
+    WorkBinding,
     WorkBindingStore,
     WorkScope,
     require_human_scope,
@@ -172,6 +173,31 @@ async def admit_workspace_work(request: Request, workspace_id: str) -> JSONRespo
 @router.get("/{workspace_id}/work/{request_id}")
 async def get_workspace_work(request: Request, workspace_id: str, request_id: str) -> JSONResponse:
     """Return scoped status and answer for one admitted human work request."""
+    binding = _authorized_binding(request, workspace_id, request_id)
+    queue = getattr(request.app.state, "human_work_queue", None)
+    progress = queue.progress(binding) if queue is not None and hasattr(queue, "progress") else {}
+    if progress.get("artifact") == "index.html":
+        progress["preview_url"] = request.url.path.rstrip("/") + "/index.html"
+    return JSONResponse(content={**binding.public_view(), **progress})
+
+
+@router.get("/{workspace_id}/work/{request_id}/index.html")
+async def preview_page(request: Request, workspace_id: str, request_id: str) -> Response:
+    from agency.work_page import PAGE_HEADERS
+
+    binding = _authorized_binding(request, workspace_id, request_id)
+    queue = getattr(request.app.state, "human_work_queue", None)
+    html = (
+        queue.reviewed_page(binding)
+        if queue is not None and hasattr(queue, "reviewed_page")
+        else None
+    )
+    if not html:
+        raise PilotError("not_found")
+    return Response(html, media_type="text/html", headers=PAGE_HEADERS)
+
+
+def _authorized_binding(request: Request, workspace_id: str, request_id: str) -> WorkBinding:
     principal = authenticate(request)
     require_member(principal, workspace_id)
     bindings = binding_store_for(request, principal.store)
@@ -190,9 +216,7 @@ async def get_workspace_work(request: Request, workspace_id: str, request_id: st
         thread_id=binding.thread_id,
         require_thread_owner=True,
     )
-    queue = getattr(request.app.state, "human_work_queue", None)
-    progress = queue.progress(binding) if queue is not None and hasattr(queue, "progress") else {}
-    return JSONResponse(content={**binding.public_view(), **progress})
+    return binding
 
 
 __all__ = [
