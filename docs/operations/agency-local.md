@@ -162,7 +162,9 @@ record test coverage and then copy `git rev-parse HEAD:src` and
 `git rev-parse HEAD:tests` from the tested commit into the launcher. Repeat
 the preflight on a clean checkout. Do not derive the pins at launch.
 
-At `aad76cf`, all 285 Telegram tests passed with simulated outbound delivery. The private gateway and HTTP suites passed 45 tests at `934627b`, including work selection, restart recovery and access revocation.
+The December 28 bridge rollout at `63e968c` passed 462 Butler and gateway tests and 285 Telegram tests. Live checks confirmed the API, Butler, authenticated pilot and polling process started. A private task returned a queue receipt, moved to running and produced a single result notice. Retrying reused the task. “Make it shorter” produced a linked follow-up under the same Workboard topic.
+
+Two Telegram identities used distinct threads against the live gateway. A cross-user status read was denied. The Telegram handler issued an acknowledgement and a final result to the original sender through a mocked outbound adapter. This check does not establish delivery through Telegram's network.
 
 December 28 verification covered all test files matching `test*telegram*.py`
 and the Butler context, HTTP auth, gateway HTTP, board scope, work queue,
