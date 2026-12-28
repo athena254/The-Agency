@@ -26,6 +26,10 @@
 .PARAMETER OwnerBoard
     Enable the local owner discussion board without enabling Forge submissions.
 
+.PARAMETER Telegram
+    Supervise the verified Telegram poller. For owner stacks, a telegram.enabled
+    file beside the token registry enables this by default. Use -Telegram:$false to opt out.
+
 .PARAMETER BindHost
     Must be loopback (127.0.0.1, ::1 or localhost); anything else is refused.
 
@@ -48,6 +52,7 @@ param(
     [string]$PythonExe = '',
     [string]$ApiTokensPath = '',
     [switch]$OwnerBoard,
+    [switch]$Telegram,
     [int]$MaxRestarts = 5,
     [int]$MaxLogMB = 10,
     [int]$MaxLogFiles = 7,
@@ -145,6 +150,24 @@ $services = @(
             '--host', $BindHost, '--port', "$PilotPort")
     }
 )
+
+if ($OwnerBoard -and $ApiTokensPath -and -not $PSBoundParameters.ContainsKey('Telegram')) {
+    $marker = Join-Path (Split-Path -Parent $env:AGENCY_API_TOKENS) 'telegram.enabled'
+    $Telegram = Test-Path -LiteralPath $marker -PathType Leaf
+}
+if ($Telegram) {
+    if (-not $env:AGENCY_API_TOKENS) { throw 'Telegram requires the Butler token registry' }
+    $gatewayHost = if ($BindHost -eq '::1') { '[::1]' } else { $BindHost }
+    $env:AGENCY_STACK_BUTLER_URL = "http://${gatewayHost}:$ButlerPort"
+    $env:AGENCY_STACK_REGISTRY = (Resolve-Path -LiteralPath $env:AGENCY_API_TOKENS).Path
+    $launcher = Join-Path $RepoRoot 'scripts/run_telegram_bot.py'
+    & $PythonExe $launcher --stack --check
+    if ($LASTEXITCODE -ne 0) { throw 'Telegram preflight failed' }
+    $services += [ordered]@{
+        name = 'telegram'
+        command = @($PythonExe, '-X', 'utf8', '-u', $launcher, '--stack')
+    }
+}
 
 $specPath = Join-Path $StateDir 'services.json'
 [System.IO.File]::WriteAllText($specPath, (ConvertTo-Json -InputObject $services -Depth 5))

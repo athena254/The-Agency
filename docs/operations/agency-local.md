@@ -133,8 +133,14 @@ ID requires a distinct human bearer in Butler's registry with caller ID
 `telegram:<numeric id>`. The launcher reads `TELEGRAM_BUTLER_REGISTRY` or
 the installed registry in the local TheAgency directory. Both processes must
 use the same identities. Restart both after credential changes. Earlier
-shared owner history stays with the original owner. The bot is separate
-from the three-service stack.
+shared owner history stays with the original owner. The installed owner stack enables Telegram with an empty
+`telegram.enabled` file beside the registry. Use `-Telegram` to enable it
+explicitly or `-Telegram:$false` to disable it for one launch. Stop any
+standalone poller first. The stack runs the same preflight, waits for
+Butler health and supervises polling with bounded retries. Check
+`logs/stack/telegram.log` for polling startup. The supervisor writes
+`logs/stack/state/supervisor-state.json` at shutdown.
+The common stop command includes Telegram.
 
 The launcher compares the exact committed source and test trees and rejects
 uncommitted edits there. To update the pins, verify the proposed trees first,

@@ -28,6 +28,7 @@ import os
 import runpy
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -82,7 +83,14 @@ def verify() -> None:
 def main() -> None:
     """Run the preflight, then execute the bot from this checkout."""
     verify()
+    stacked = "--stack" in sys.argv
+    if stacked:
+        gateway = os.environ["AGENCY_STACK_BUTLER_URL"]
+        registry_path = os.environ["AGENCY_STACK_REGISTRY"]
     load_dotenv(ROOT / ".env", override=True)
+    if stacked:
+        os.environ["BUTLER_SERVER_URL"] = gateway
+        os.environ["TELEGRAM_BUTLER_REGISTRY"] = registry_path
     if not os.environ.get("TELEGRAM_BOT_TOKEN"):
         raise RuntimeError("TELEGRAM_BOT_TOKEN is not available; refusing to start")
     assert_allowlist_configured()
@@ -112,6 +120,21 @@ def main() -> None:
             f"tests_tree_verified=True local_src_edits=False"
         )
         return
+
+    if stacked:
+        import httpx
+
+        deadline = time.monotonic() + 90
+        with httpx.Client(timeout=2, trust_env=False) as client:
+            while time.monotonic() < deadline:
+                try:
+                    if client.get(gateway + "/v1/health").status_code == 200:
+                        break
+                except httpx.HTTPError:
+                    pass
+                time.sleep(1)
+            else:
+                raise RuntimeError("Butler did not become ready for Telegram")
 
     os.environ["AGENCY_BETA_MODE"] = "0"
     os.environ.pop("TELEGRAM_WEBHOOK_URL", None)
