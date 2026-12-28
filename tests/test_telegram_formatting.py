@@ -17,6 +17,7 @@ from agency.telegram.formatting import (
     markdown_to_telegram_html,
     split_html_for_delivery,
 )
+from agency.telegram.gateway_client import ButlerGatewayClient
 from agency.telegram.handler import TelegramHandler
 
 
@@ -140,3 +141,32 @@ async def test_agents_grouped_by_domain_and_task_formatted() -> None:
     assert "• **Worker task:** `task-456`" in task_reply
     assert "  - step 1 failed" in task_reply
     await handler.close()
+
+
+@pytest.mark.asyncio
+async def test_butler_gateway_client_appends_agent_attribution_footer() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "response": "Here is the analysis.",
+                "agent_name": "Research Advisor",
+                "agent_id": "research-advisor",
+                "domain": "research",
+                "request_id": "req-99",
+            },
+        )
+
+    client = ButlerGatewayClient("http://127.0.0.1:8001", token="tok")
+    client._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(respond),
+        base_url="http://127.0.0.1:8001",
+    )
+    try:
+        reply = await client.handle_message("hi", "telegram:101", {})
+    finally:
+        await client.close()
+
+    assert "Here is the analysis." in reply
+    assert "🤖 **Agent:** Research Advisor (research)" in reply
+    assert "Ref: req-99" in reply

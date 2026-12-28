@@ -38,6 +38,40 @@ _CHANNEL_TOKEN_ENV = "BUTLER_CHANNEL_TOKEN"
 # Same bounded identifier shape the gateway enforces server-side: a
 # malformed reference from a gateway reply is never echoed into chat text.
 _REFERENCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+
+def _extract_agent_labels(data: dict[str, Any]) -> list[str]:
+    """Extract formatted agent attribution label(s) from a Butler message payload."""
+    labels: list[str] = []
+    raw_agents = data.get("agents")
+    if isinstance(raw_agents, list) and raw_agents:
+        for item in raw_agents:
+            if isinstance(item, dict):
+                name = item.get("agent_name") or item.get("name") or item.get("agent_id")
+                domain = item.get("domain")
+                if isinstance(name, str) and name.strip():
+                    label = name.strip()
+                    if isinstance(domain, str) and domain.strip():
+                        label = f"{label} ({domain.strip()})"
+                    if label not in labels:
+                        labels.append(label)
+            elif isinstance(item, str) and item.strip():
+                label = item.strip()
+                if label not in labels:
+                    labels.append(label)
+        if labels:
+            return labels
+
+    agent_name = data.get("agent_name")
+    raw_label = agent_name.strip() if isinstance(agent_name, str) and agent_name.strip() else ""
+    if not raw_label:
+        return []
+    domain = data.get("domain")
+    if isinstance(domain, str) and domain.strip():
+        return [f"{raw_label} ({domain.strip()})"]
+    return [raw_label]
+
+
 # The only fields a connector may send: the private ingress forbids extras.
 _CHANNEL_FIELDS = ("account", "chat", "topic", "event_id", "text")
 
@@ -237,10 +271,16 @@ class ButlerGatewayClient:
         if not isinstance(data, dict) or not isinstance(data.get("response"), str):
             raise ButlerGatewayUnavailable("butler gateway returned a malformed reply")
         text = str(data["response"])
+        footer_lines: list[str] = []
+        agent_labels = _extract_agent_labels(data)
+        if agent_labels:
+            footer_lines.append(f"🤖 **Agent:** {', '.join(agent_labels)}")
         reference = data.get("request_id")
         if isinstance(reference, str) and _REFERENCE_RE.fullmatch(reference):
             # Surface the stable reference so /status and /cancel can reuse it.
-            text = f"{text}\n\nRef: {reference}"
+            footer_lines.append(f"Ref: {reference}")
+        if footer_lines:
+            text = f"{text}\n\n" + "\n".join(footer_lines)
         return text
 
     async def task_status(self, request_id: str, *, sender: str = "") -> dict[str, Any]:

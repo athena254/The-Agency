@@ -811,7 +811,7 @@ class TelegramHandler:
         if isinstance(task_id, str) and task_id:
             lines.append(f"• **Worker task:** `{task_id}`")
         if result.get("cancel_requested") is True:
-            lines.append("• **Cancellation:** requested")
+            lines.append("• **Cancellation: requested**")
         step = result.get("last_verified_step")
         if isinstance(step, str) and step:
             lines.append(f"• **Last step:** {step[:300]}")
