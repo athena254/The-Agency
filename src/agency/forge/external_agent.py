@@ -61,6 +61,7 @@ from agency.forge.env_config import (
 )
 from agency.forge.gold_set import GoldSet
 from agency.forge.holdout import run_holdout
+from agency.forge.host_hygiene import check_host_hygiene
 from agency.forge.human_gates import required_human_gates
 from agency.forge.inspection import InspectionReport, inspect_changes
 from agency.forge.observability import PhaseTiming
@@ -1011,6 +1012,15 @@ def run_external_agent(
                 failure_detail=detail,
                 gate="FAIL",
             )
+
+    hygiene = check_host_hygiene()
+    if hygiene.warning:
+        logger.warning(
+            "forge.host_hygiene_warning",
+            process_count=hygiene.process_count,
+            processes=[{"pid": p.pid, "name": p.name} for p in hygiene.processes[:10]],
+            detail=hygiene.warning,
+        )
 
     try:
         info: WorktreeInfo = create_worktree(
