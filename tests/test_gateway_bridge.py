@@ -788,3 +788,30 @@ async def test_bridge_notifies_original_thread_once(env, outcome):
         assert outcome in messages[0].content
         assert "agent finding" not in messages[0].content
     assert not store.connection.execute("SELECT * FROM board_notifications").fetchall()
+
+
+@pytest.mark.asyncio
+async def test_private_followups_share_work_and_ask_on_ambiguity(env):
+    gateway, store, _, thread, _ = env
+    gateway.enable_board(explicit_only=True)
+    gateway._butler = agent = EvidenceButler()
+    binding = gateway.resolve("local", "owner-1", "local")
+
+    async def send(key, text):
+        args = _admit_kwargs(thread.id, key)
+        args["message"] = text
+        return await gateway.admit_turn(binding=binding, bridge_chat=True, **args)
+
+    await send("first", "Research tea")
+    await send("edit", "Make it shorter")
+    assert "Research tea" in agent.evidence[-1]
+    assert agent.calls[0]["board_turn"].scope == agent.calls[1]["board_turn"].scope
+    await send("second", "Research coffee")
+    assert (await send("edit", "Make it shorter")).replayed
+    question = await send("ambiguous", "Make it shorter")
+    assert "Which request" in question.reply_text and "second" in question.reply_text
+    assert len(agent.calls) == 3
+    await send("choose", "For edit, shorten it")
+    assert agent.calls[-1]["message"] == "shorten it"
+    assert "Research tea" in agent.evidence[-1] and "coffee" not in agent.evidence[-1]
+    assert store.connection.execute("SELECT COUNT(*) FROM board_topics").fetchone()[0] == 2

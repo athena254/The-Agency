@@ -445,7 +445,7 @@ class ButlerGateway:
                         r"\b(research|write|build|implement|create|fix|review|analy[sz]e|compare|draft|design|test|deploy|search|find)\b",
                         intent,
                     )
-                    if not question or work:
+                    if not question or work or intent.startswith("how about "):
                         record_on_board = defer = True
         if parent_request_id or record_on_board:
             if audience != "private" or not hasattr(self, "_board"):
@@ -530,6 +530,35 @@ class ButlerGateway:
         }
         # Local answers share the same authorized, replay-safe admission as agent work.
         try:
+            # Resolve after claiming the request. Replays must keep their original
+            # parent even when the thread has moved on to a different project.
+            if defer:
+                explicit = re.fullmatch(
+                    r"(?is)for ([a-z0-9][a-z0-9._:-]{0,127}),\s*(.+)", message.strip()
+                )
+                followup = re.match(
+                    r"(?i)^(?:(?:please|also|can you|could you)\s+)*(?:(?:make|change|update|revise|expand|shorten|simplify|rewrite|continue|improve|redo)\s+(?:it|that|this|the same)\b|add .+ (?:too|to it|to that)$|continue$|keep going$|how about .+)",
+                    message.strip().rstrip("!?."),
+                )
+                if explicit or followup:
+                    recent = self._recent_work(binding, thread_id, destination_id)
+                    if explicit:
+                        recent = [item for item in recent if item[0] == explicit[1]]
+                    if len(recent) == 1:
+                        parent_request_id = recent[0][0]
+                        await self.refresh_board(binding, parent_request_id)
+                        if explicit:
+                            message = explicit[2]
+                    elif recent:
+                        local = (
+                            "Which request should I update? "
+                            + ", ".join(r[0] for r in recent)
+                            + ". Reply with ‘For <reference>, <change>’."
+                        )
+                    else:
+                        local = "Which task do you mean? I couldn't find a matching Workboard item here."
+                    if local:
+                        record_on_board = defer = False
             options: dict[str, Any] = {}
             if (
                 audience == "private"
@@ -868,19 +897,45 @@ class ButlerGateway:
                 )
         return rows[-1][0] if len(rows) == 32 else 0
 
+    def _recent_work(
+        self, binding: PrincipalBinding, thread: str, destination: str
+    ) -> list[tuple[str, str | None]]:
+        """One latest request per work item, limited to the same private conversation."""
+        from agency.board_scope import recheck_gateway_scope
+
+        scope = recheck_gateway_scope(self, binding, thread_id=thread, destination_id=destination)
+        if (
+            self.authorize_thread(binding, thread_id=thread, destination_id=destination)
+            != "private"
+        ):
+            raise AuthorizationError("not_found")
+        rows = self._store.connection.execute(
+            "WITH recent AS (SELECT w.request_id,p.agent,w.created_at, "
+            "ROW_NUMBER() OVER (PARTITION BY w.work_id ORDER BY w.created_at DESC,w.rowid DESC) AS pos "
+            "FROM work_bindings w JOIN gateway_requests g "
+            "ON g.request_id=w.request_id AND g.task_id=w.task_id AND g.thread_id=w.thread_id "
+            "LEFT JOIN board_pending p ON p.request_id=w.request_id AND p.task=w.task_id "
+            "WHERE w.partition=? AND w.thread_id=? AND w.operation='admit' AND g.destination=? "
+            "AND g.owner_id=? AND g.sender_id=? AND g.platform=? AND g.installation_id=?) "
+            "SELECT request_id,agent FROM recent WHERE pos=1 ORDER BY created_at DESC LIMIT 3",
+            (
+                scope.partition,
+                thread,
+                destination,
+                binding.owner_id,
+                binding.account_id,
+                binding.platform,
+                binding.installation_id,
+            ),
+        ).fetchall()
+        return [(row[0], row[1]) for row in rows]
+
     async def _progress(self, binding: PrincipalBinding, thread: str, destination: str) -> str:
         """Report only work in this verified private conversation, without an agent turn."""
         from agency.board_scope import recheck_gateway_scope
 
         scope = recheck_gateway_scope(self, binding, thread_id=thread, destination_id=destination)
-        rows = self._store.connection.execute(
-            "SELECT w.request_id,p.agent FROM work_bindings w JOIN gateway_requests g "
-            "ON g.request_id=w.request_id AND g.task_id=w.task_id "
-            "LEFT JOIN board_pending p ON p.request_id=w.request_id AND p.task=w.task_id "
-            "WHERE w.partition=? AND w.thread_id=? AND w.operation='admit' AND g.destination=? "
-            "ORDER BY w.created_at DESC LIMIT 3",
-            (scope.partition, thread, destination),
-        ).fetchall()
+        rows = self._recent_work(binding, thread, destination)
         updates = []
         for row in rows:
             key = row[0]
