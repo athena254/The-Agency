@@ -220,3 +220,12 @@ The original active threads were restored.
   test used simulated outbound delivery. Real message delivery remains open.
 
 Regression checks for the December 28 fixes passed 435 Butler tests, 87 gateway, dispatcher and specialist tests, and 285 Telegram tests. The final scope and stop ordering changes in 11e9ce8 were covered by the 87-test run.
+
+### Live retest after the fixes
+
+On December 28, the supervised stack started at `30556d75`. The API, Butler and authenticated pilot returned HTTP 200 and Telegram polling started.
+
+- The Product Manager and Reality Checker received separate tasks. A mid-run edit stopped both original workers and restarted both on the same Workboard item. Both completed. The revised answer used the new product name and two nonempty lines.
+- The original thread received one waiting notice, one contribution notice and one final answer. No test items remained pending.
+- A separate running worker stopped. Two cancellation calls both returned cancelled.
+- Simulated requests under both configured Telegram identities produced different markers. Each identity was denied the other result. The real Telegram sendMessage API acknowledged one test result in each intended private chat. This verified outbound routing. No human-originated Telegram update or read receipt was tested.
