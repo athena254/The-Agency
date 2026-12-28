@@ -124,6 +124,13 @@ if ($OwnerBoard) {
     $env:AGENCY_BOARD_FORGE = '0'
 }
 
+if ($OwnerBoard -and $ApiTokensPath) {
+    $zenMarker = Join-Path (Split-Path -Parent $env:AGENCY_API_TOKENS) 'zenllm.enabled'
+    if (Test-Path -LiteralPath $zenMarker -PathType Leaf) {
+        $env:AGENCY_ZENLLM_FREE = '1'
+    }
+}
+
 # Only the private installed stack picks up its adjacent worker configuration.
 if ($OwnerBoard -and $ApiTokensPath -and -not $env:AGENCY_BUTLER_WORKERS) {
     $workerConfig = Join-Path (Split-Path -Parent $env:AGENCY_API_TOKENS) 'butler-workers.json'

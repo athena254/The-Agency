@@ -156,3 +156,22 @@ test uses a reopened SQLite database and three synthetic threads. The
 [separate live probe](2026-12-28-thread-recall-rerun.json) covers four
 turns per thread. Telegram handler checks used live Butler and mocked outbound
 delivery. No messages were sent as part of the probe.
+
+
+## Free ZenLLM rotation
+
+The installed owner stack opts in with an empty `zenllm.enabled` file next
+to the API token registry. Keep `ZENLLM_API_KEY` in the ignored local
+environment file. Remove the marker and restart to disable rotation.
+When enabled, prompts and relevant history for the default free DeepSeek
+route may go to ZenLLM and TokenRouter. Keep private material off these
+hosted routes.
+
+Each regular model adapter and the Studio worker pool alternate the
+initial choice between `deepseek-v4.1-flash-1214:free` and
+`hy4.1-flash:free`. A generation can retry the other free model before
+using the original TokenRouter route. An invalid ZenLLM credential skips
+the second attempt. The sequence restarts on process startup. A single
+user turn can involve several model calls. Frozen owner dispatches,
+explicit different models and local workers keep their configured route.
+The service logs `zenllm.completed` with the selected model and source.

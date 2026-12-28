@@ -13,6 +13,7 @@ from agency.admission.models import PilotError
 from agency.board_scope import WorkBinding
 from agency.butler.config import ButlerConfig, resolve_butler_llm_config
 from agency.config.settings import resolve_env_file
+from agency.llm.zenllm import free_rotation
 from agency.prototype.workspaces_api import WorkspaceStore
 from agency.tools.builtin.web import WebFetchTool, WebSearchTool, WikiSearchTool
 from agency.tools.registry import ToolRegistry
@@ -69,6 +70,7 @@ def configured_pool(path: str) -> WorkspaceDispatcher:
     ):
         raise ValueError("Use an absolute database path and distinct model names")
     endpoint, headers = _transport_config(config)
+    rotation = free_rotation("studio", endpoint.removesuffix("/chat/completions"), config.models[0])
     registry = ToolRegistry()
     for tool in (WebSearchTool(), WebFetchTool(), WikiSearchTool()):
         registry.register(tool)
@@ -105,11 +107,17 @@ def configured_pool(path: str) -> WorkspaceDispatcher:
                     + "\nCurrent request:\n"
                     + message
                 )
+            if rotation is not None and name == config.models[0]:
+                data = await rotation.try_chat(messages, timeout=30, max_tokens=16384)
+                if data is not None:
+                    return str(data["choices"][0]["message"]["content"]).strip()
             body = {"model": name, "messages": messages, "stream": False}
             if config.provider == "tokenrouter-free" and name.startswith("deepseek/"):
                 body["thinking"] = {"type": "disabled"}
             try:
-                async with httpx.AsyncClient(timeout=90, trust_env=False) as client:
+                async with httpx.AsyncClient(
+                    timeout=45 if rotation else 90, trust_env=False
+                ) as client:
                     response = await client.post(
                         endpoint,
                         headers=headers,

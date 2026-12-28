@@ -17,6 +17,7 @@ import structlog
 from dotenv import load_dotenv
 
 from agency.llm.codex_cli import DEFAULT_CODEX_MODEL, generate_with_codex
+from agency.llm.zenllm import free_rotation
 
 load_dotenv()
 
@@ -429,6 +430,7 @@ class LLMAdapter:
         # Multi-key ring: clones share this adapter's resolved dispatch but
         # carry one key each, so a call rotates across the group. Echo/offline
         # and keyless providers are excluded (nothing to rotate).
+        self._free_rotation = free_rotation("adapter", self._base_url, self._model)
         self._key_ring: list[LLMAdapter] = []
         self._key_ring_next = 0
         self._key_ring_lock = threading.Lock()
@@ -609,6 +611,20 @@ class LLMAdapter:
         # Only hand the sink down when one was supplied: existing duck-typed
         # provider callables (tests, monkeypatched adapters) keep their shape.
         sink_kwargs: dict[str, Any] = {} if usage_sink is None else {"usage_sink": usage_sink}
+
+        if (
+            self._free_rotation is not None
+            and provider == self._provider == "openai"
+            and model == self._model
+        ):
+            data = await self._free_rotation.try_chat(
+                [{"role": "user", "content": prompt}],
+                timeout=min(35.0, self._timeout * 0.4),
+                max_tokens=self._max_tokens,
+            )
+            if data is not None:
+                _report_usage(usage_sink, _openai_usage(data))
+                return _choice_content(data)
 
         attempt = 0
         while True:
