@@ -392,6 +392,12 @@ async def test_independent_then_dependent(tmp_path: Path) -> None:
     assert coord.dag_status(s.partition, dag_cancel)["state"] == "cancelled"
 
     # Classification helper sanity.
+    assert (
+        classify_request("Follow these directions in order and calculate the distance.")
+        == "direct_answer"
+    )
+    assert classify_request("Where is my order?") == "retrieval"
+    assert classify_request("Track order #123") == "retrieval"
     assert classify_request("What is 2+2?") == "direct_answer"
     assert classify_request("Did my retry work?") == "retrieval"
     assert classify_request("Investigate the failing retry and compare API logs") == "admitted_work"

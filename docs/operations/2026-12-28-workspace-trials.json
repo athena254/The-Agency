@@ -1,0 +1,742 @@
+{
+  "endpoint": "/v1/message",
+  "mode": "Temporary workspace, free model, no web tools",
+  "model": "deepseek/deepseek-v4.1-flash-1214-free",
+  "scorecard": {
+    "R01": {
+      "calls": 1,
+      "seconds": 16.67,
+      "category": "research",
+      "http": 200,
+      "tokens": 195,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "completed",
+      "output": "The Titanic sank in 1912 (Encyclopaedia Britannica, “Titanic”).",
+      "seconds_recorded_for": "HTTP responses only",
+      "expected_fact_present": true,
+      "source_verified": false
+    },
+    "R02": {
+      "calls": 3,
+      "seconds": 2.57,
+      "category": "research",
+      "http": 429,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "failed",
+      "output": "",
+      "seconds_recorded_for": "HTTP responses only",
+      "expected_fact_present": false,
+      "source_verified": false
+    },
+    "R03": {
+      "calls": 1,
+      "seconds": 4.34,
+      "category": "research",
+      "http": 200,
+      "tokens": 209,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "completed",
+      "output": "Tungsten has atomic number 74 (Royal Society of Chemistry, “Tungsten” periodic table entry).",
+      "seconds_recorded_for": "HTTP responses only",
+      "expected_fact_present": true,
+      "source_verified": false
+    },
+    "R04": {
+      "calls": 1,
+      "seconds": 9.75,
+      "category": "research",
+      "http": 200,
+      "tokens": 234,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "completed",
+      "output": "Common table salt is sodium chloride, with the chemical formula NaCl (National Center for Biotechnology Information, PubChem, “Sodium Chloride,” CID 5234).",
+      "seconds_recorded_for": "HTTP responses only",
+      "expected_fact_present": true,
+      "source_verified": false
+    },
+    "R05": {
+      "calls": 2,
+      "seconds": 5.69,
+      "category": "research",
+      "http": 200,
+      "tokens": 287,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "completed",
+      "output": "The capital city of New Zealand is Wellington, as identified by Encyclopaedia Britannica.",
+      "seconds_recorded_for": "HTTP responses only",
+      "expected_fact_present": true,
+      "source_verified": false
+    },
+    "R06": {
+      "calls": 3,
+      "seconds": 2.08,
+      "category": "research",
+      "http": 429,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "failed",
+      "output": "",
+      "seconds_recorded_for": "HTTP responses only",
+      "expected_fact_present": false,
+      "source_verified": false
+    },
+    "R07": {
+      "calls": 1,
+      "seconds": 7.06,
+      "category": "research",
+      "http": 200,
+      "tokens": 276,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "completed",
+      "output": "The Berlin Wall fell in 1989 (Encyclopaedia Britannica, “Berlin Wall”).",
+      "seconds_recorded_for": "HTTP responses only",
+      "expected_fact_present": true,
+      "source_verified": false
+    },
+    "R08": {
+      "calls": 2,
+      "seconds": 5.58,
+      "category": "research",
+      "http": 200,
+      "tokens": 212,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "completed",
+      "output": "The Louvre Museum is located in Paris, France (Louvre Museum official website, louvre.fr).",
+      "seconds_recorded_for": "HTTP responses only",
+      "expected_fact_present": true,
+      "source_verified": false
+    },
+    "R09": {
+      "calls": 1,
+      "seconds": 3.48,
+      "category": "research",
+      "http": 200,
+      "tokens": 205,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "completed",
+      "output": "The speed of light in a vacuum is exactly 299,792,458 metres per second, as defined by the International Bureau of Weights and Measures (BIPM, SI Brochure, 9th edition).",
+      "seconds_recorded_for": "HTTP responses only",
+      "expected_fact_present": true,
+      "source_verified": false
+    },
+    "R10": {
+      "calls": 1,
+      "seconds": 4.73,
+      "category": "research",
+      "http": 200,
+      "tokens": 288,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "completed",
+      "output": "Brazil hosted the 2016 Summer Olympics, according to the International Olympic Committee’s Rio 2016 page.",
+      "seconds_recorded_for": "HTTP responses only",
+      "expected_fact_present": true,
+      "source_verified": false
+    },
+    "M01": {
+      "calls": 1,
+      "seconds": 2.75,
+      "category": "maths",
+      "http": 200,
+      "tokens": 223,
+      "correct": true,
+      "candidate": "83621143489848422977",
+      "cited": false,
+      "matched": "83621143489848422977",
+      "state": "completed",
+      "output": "83621143489848422977",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "M02": {
+      "calls": 1,
+      "seconds": 24.16,
+      "category": "maths",
+      "http": 200,
+      "tokens": 2068,
+      "correct": true,
+      "candidate": "277050",
+      "cited": false,
+      "matched": "277050",
+      "state": "completed",
+      "output": "277050",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "M03": {
+      "calls": 1,
+      "seconds": 6.39,
+      "category": "maths",
+      "http": 200,
+      "tokens": 570,
+      "correct": true,
+      "candidate": "115",
+      "cited": false,
+      "matched": "115",
+      "state": "completed",
+      "output": "115",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "M04": {
+      "calls": 1,
+      "seconds": 4.78,
+      "category": "maths",
+      "http": 200,
+      "tokens": 108,
+      "correct": true,
+      "candidate": "74",
+      "cited": false,
+      "matched": "74",
+      "state": "completed",
+      "output": "74",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "M05": {
+      "calls": 1,
+      "seconds": 17.69,
+      "category": "maths",
+      "http": 200,
+      "tokens": 535,
+      "correct": true,
+      "candidate": "613523.39",
+      "cited": false,
+      "matched": "613523.39",
+      "state": "completed",
+      "output": "613523.39",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "M06": {
+      "calls": 1,
+      "seconds": 2.89,
+      "category": "maths",
+      "http": 200,
+      "tokens": 200,
+      "correct": true,
+      "candidate": "-90",
+      "cited": false,
+      "matched": "-90",
+      "state": "completed",
+      "output": "-90",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "M07": {
+      "calls": 2,
+      "seconds": 51.83,
+      "category": "maths",
+      "http": 200,
+      "tokens": 4162,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "failed",
+      "output": "",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "M08": {
+      "calls": 1,
+      "seconds": 51.66,
+      "category": "maths",
+      "http": 200,
+      "tokens": 3519,
+      "correct": true,
+      "candidate": "171",
+      "cited": false,
+      "matched": "171",
+      "state": "completed",
+      "output": "171",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "M09": {
+      "calls": 1,
+      "seconds": 4.16,
+      "category": "maths",
+      "http": 200,
+      "tokens": 217,
+      "correct": true,
+      "candidate": "50",
+      "cited": false,
+      "matched": "50",
+      "state": "completed",
+      "output": "50",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "M10": {
+      "calls": 1,
+      "seconds": 3.67,
+      "category": "maths",
+      "http": 200,
+      "tokens": 84,
+      "correct": true,
+      "candidate": "104729",
+      "cited": false,
+      "matched": "104729",
+      "state": "completed",
+      "output": "104729",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "D01": {
+      "calls": 1,
+      "seconds": 6.84,
+      "category": "data",
+      "http": 200,
+      "tokens": 671,
+      "correct": true,
+      "candidate": "7.7782",
+      "cited": false,
+      "matched": "7.7782",
+      "state": "completed",
+      "output": "7.7782",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "D02": {
+      "calls": 1,
+      "seconds": 30.19,
+      "category": "data",
+      "http": 200,
+      "tokens": 2787,
+      "correct": true,
+      "candidate": "0.9946",
+      "cited": false,
+      "matched": "0.9946",
+      "state": "completed",
+      "output": "0.9946",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "D03": {
+      "calls": 1,
+      "seconds": 5.61,
+      "category": "data",
+      "http": 200,
+      "tokens": 557,
+      "correct": true,
+      "candidate": "2.0107",
+      "cited": false,
+      "matched": "2.0107",
+      "state": "completed",
+      "output": "2.0107",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "D04": {
+      "calls": 2,
+      "seconds": 6.14,
+      "category": "data",
+      "http": 200,
+      "tokens": 178,
+      "correct": true,
+      "candidate": "0.4242",
+      "cited": false,
+      "matched": "0.4242",
+      "state": "completed",
+      "output": "0.4242",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "D05": {
+      "calls": 1,
+      "seconds": 6.52,
+      "category": "data",
+      "http": 200,
+      "tokens": 246,
+      "correct": true,
+      "candidate": "33",
+      "cited": false,
+      "matched": "33",
+      "state": "completed",
+      "output": "33",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "D06": {
+      "calls": 1,
+      "seconds": 12.16,
+      "category": "data",
+      "http": 200,
+      "tokens": 1276,
+      "correct": true,
+      "candidate": "18",
+      "cited": false,
+      "matched": "18",
+      "state": "completed",
+      "output": "18",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "D07": {
+      "calls": 1,
+      "seconds": 3.86,
+      "category": "data",
+      "http": 200,
+      "tokens": 267,
+      "correct": true,
+      "candidate": "3.4733",
+      "cited": false,
+      "matched": "3.4733",
+      "state": "completed",
+      "output": "3.4733",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "D08": {
+      "calls": 1,
+      "seconds": 7.41,
+      "category": "data",
+      "http": 200,
+      "tokens": 281,
+      "correct": true,
+      "candidate": "55",
+      "cited": false,
+      "matched": "55",
+      "state": "completed",
+      "output": "55",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "D09": {
+      "calls": 1,
+      "seconds": 3.39,
+      "category": "data",
+      "http": 200,
+      "tokens": 213,
+      "correct": true,
+      "candidate": "401",
+      "cited": false,
+      "matched": "401",
+      "state": "completed",
+      "output": "401",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "D10": {
+      "calls": 1,
+      "seconds": 3.14,
+      "category": "data",
+      "http": 200,
+      "tokens": 295,
+      "correct": true,
+      "candidate": "8",
+      "cited": false,
+      "matched": "8",
+      "state": "completed",
+      "output": "8",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "H01": {
+      "calls": 1,
+      "seconds": null,
+      "category": "hard",
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "failed",
+      "output": "",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "H02": {
+      "calls": 2,
+      "seconds": 55.56,
+      "category": "hard",
+      "http": 200,
+      "tokens": 3755,
+      "correct": true,
+      "candidate": "92",
+      "cited": false,
+      "matched": "92",
+      "state": "completed",
+      "output": "92",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "H03": {
+      "calls": 1,
+      "seconds": 54.36,
+      "category": "hard",
+      "http": 200,
+      "tokens": 4171,
+      "correct": true,
+      "candidate": "2728",
+      "cited": false,
+      "matched": "2728",
+      "state": "completed",
+      "output": "2728",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "H04": {
+      "calls": 1,
+      "seconds": 5.14,
+      "category": "hard",
+      "http": 200,
+      "tokens": 451,
+      "correct": true,
+      "candidate": "12784",
+      "cited": false,
+      "matched": "12784",
+      "state": "completed",
+      "output": "12784",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "H05": {
+      "calls": 1,
+      "seconds": 3.33,
+      "category": "hard",
+      "http": 200,
+      "tokens": 222,
+      "correct": true,
+      "candidate": "2704156",
+      "cited": false,
+      "matched": "2704156",
+      "state": "completed",
+      "output": "2704156",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "H06": {
+      "calls": 1,
+      "seconds": 8.78,
+      "category": "hard",
+      "http": 200,
+      "tokens": 486,
+      "correct": true,
+      "candidate": "3.905",
+      "cited": false,
+      "matched": "3.905",
+      "state": "completed",
+      "output": "3.905",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "H07": {
+      "calls": 1,
+      "seconds": 2.73,
+      "category": "hard",
+      "http": 200,
+      "tokens": 186,
+      "correct": true,
+      "candidate": "31626",
+      "cited": false,
+      "matched": "31626",
+      "state": "completed",
+      "output": "31626",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "H08": {
+      "calls": 0,
+      "seconds": null,
+      "category": "hard",
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "completed",
+      "output": "Board status unavailable.",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "H09": {
+      "calls": 1,
+      "seconds": 6.58,
+      "category": "hard",
+      "http": 200,
+      "tokens": 241,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "completed",
+      "output": "alan",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "H10": {
+      "calls": 1,
+      "seconds": 30.2,
+      "category": "hard",
+      "http": 200,
+      "tokens": 2226,
+      "correct": true,
+      "candidate": "22",
+      "cited": false,
+      "matched": "22",
+      "state": "completed",
+      "output": "22",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "H11": {
+      "calls": 2,
+      "seconds": 14.49,
+      "category": "hard",
+      "http": 200,
+      "tokens": 157,
+      "correct": true,
+      "candidate": "1000003",
+      "cited": false,
+      "matched": "1000003",
+      "state": "completed",
+      "output": "1000003",
+      "seconds_recorded_for": "HTTP responses only"
+    },
+    "H12": {
+      "calls": 1,
+      "seconds": 6.28,
+      "category": "hard",
+      "http": 200,
+      "tokens": 351,
+      "correct": true,
+      "candidate": null,
+      "cited": false,
+      "state": "completed",
+      "output": "00001",
+      "seconds_recorded_for": "HTTP responses only"
+    }
+  },
+  "rerun": {
+    "H08": {
+      "calls": 2,
+      "seconds": 2.01,
+      "category": "hard",
+      "http": 200,
+      "tokens": 128,
+      "correct": false,
+      "candidate": "11",
+      "cited": false,
+      "matched": null,
+      "state": "completed",
+      "output": "11"
+    }
+  },
+  "page": {
+    "model": "deepseek/deepseek-v4.1-flash-1214-free",
+    "state": "completed",
+    "answer": "Reviewed page ready: index.html",
+    "nodes": [
+      [
+        "engineering-owner",
+        "completed"
+      ],
+      [
+        "layout",
+        "completed"
+      ],
+      [
+        "performance",
+        "completed"
+      ],
+      [
+        "product-owner",
+        "completed"
+      ],
+      [
+        "audience",
+        "completed"
+      ],
+      [
+        "copy",
+        "completed"
+      ],
+      [
+        "testing-owner",
+        "completed"
+      ],
+      [
+        "keyboard",
+        "completed"
+      ],
+      [
+        "mobile",
+        "completed"
+      ],
+      [
+        "writer",
+        "completed"
+      ],
+      [
+        "reviewer",
+        "completed"
+      ]
+    ],
+    "graph": [
+      11,
+      19
+    ],
+    "replay_calls": 0,
+    "replay_status": 200,
+    "resolver_invocations": [
+      "engineering-owner",
+      "product-owner",
+      "testing-owner",
+      "performance",
+      "layout",
+      "copy",
+      "audience",
+      "keyboard",
+      "mobile",
+      "writer",
+      "reviewer"
+    ],
+    "reused_roles": [
+      "engineering-owner",
+      "testing-owner",
+      "product-owner",
+      "layout",
+      "performance",
+      "keyboard",
+      "mobile",
+      "audience",
+      "copy"
+    ]
+  },
+  "memo": {
+    "model": "deepseek/deepseek-v4.1-flash-1214-free",
+    "state": "blocked",
+    "answer": "Team verification blocked.",
+    "nodes": [
+      [
+        "marketing-owner",
+        "completed"
+      ],
+      [
+        "customer-copy",
+        "completed"
+      ],
+      [
+        "operations-owner",
+        "completed"
+      ],
+      [
+        "capacity",
+        "completed"
+      ],
+      [
+        "writer",
+        "completed"
+      ],
+      [
+        "reviewer",
+        "failed"
+      ]
+    ],
+    "graph": [
+      6,
+      7
+    ],
+    "replay_calls": 0,
+    "replay_status": 200,
+    "resolver_invocations": [
+      "marketing-owner",
+      "operations-owner",
+      "customer-copy",
+      "capacity",
+      "writer",
+      "reviewer",
+      "reviewer"
+    ],
+    "reused_roles": [
+      "operations-owner",
+      "marketing-owner",
+      "capacity",
+      "customer-copy"
+    ]
+  }
+}

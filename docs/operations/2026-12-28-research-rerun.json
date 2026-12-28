@@ -1,0 +1,151 @@
+{
+  "benchmark": "Butler workspace, ten original research questions, unfiltered search with opt-in encyclopedia fallback",
+  "model": "deepseek/deepseek-v4.1-flash-1214-free",
+  "passed": 4,
+  "cases": {
+    "R01": {
+      "calls": 0,
+      "seconds": 0,
+      "category": "research",
+      "citations": null,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "blocked",
+      "output": "No supporting passage could be verified from the available sources."
+    },
+    "R02": {
+      "calls": 0,
+      "seconds": 0,
+      "category": "research",
+      "citations": null,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "blocked",
+      "output": "No supporting passage could be verified from the available sources."
+    },
+    "R03": {
+      "calls": 3,
+      "seconds": 2.1100000000000003,
+      "category": "research",
+      "http": 429,
+      "citations": null,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "failed",
+      "output": "",
+      "failure_type": "throttled"
+    },
+    "R04": {
+      "calls": 0,
+      "seconds": 0,
+      "category": "research",
+      "citations": null,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "blocked",
+      "output": "No supporting passage could be verified from the available sources."
+    },
+    "R05": {
+      "calls": 3,
+      "seconds": 36.26,
+      "category": "research",
+      "http": 200,
+      "tokens": 359,
+      "citations": [
+        {
+          "quote": "te Atua) Location of New Zealand, including outlying islands, its territorial claim in the Antarctic, and Tokelau Capital Wellington",
+          "text_sha256": "9fc9f791e0e2a513a3f2f3e53299590874d8af8c3e8b1087e84e40e09e925e7e",
+          "url": "https://en.wikipedia.org/wiki/New_Zealand"
+        }
+      ],
+      "correct": true,
+      "candidate": null,
+      "cited": true,
+      "state": "completed",
+      "output": "\u201cte Atua) Location of New Zealand, including outlying islands, its territorial claim in the Antarctic, and Tokelau Capital Wellington\u201d [1]\n\n[1] https://en.wikipedia.org/wiki/New_Zealand"
+    },
+    "R06": {
+      "calls": 1,
+      "seconds": 1.95,
+      "category": "research",
+      "http": 200,
+      "tokens": 321,
+      "citations": [
+        {
+          "quote": "Mona Lisa la Gioconda, Monna Lisa (Italian), la Joconde (French) Artist Leonardo da Vinci Year c.",
+          "text_sha256": "da185dedc746b846ed33ed6dacabcb6969c3b95a3470cf29859896be81e93bbb",
+          "url": "https://en.wikipedia.org/wiki/Mona_Lisa"
+        }
+      ],
+      "correct": true,
+      "candidate": null,
+      "cited": true,
+      "state": "completed",
+      "output": "\u201cMona Lisa la Gioconda, Monna Lisa (Italian), la Joconde (French) Artist Leonardo da Vinci Year c.\u201d [1]\n\n[1] https://en.wikipedia.org/wiki/Mona_Lisa"
+    },
+    "R07": {
+      "calls": 0,
+      "seconds": 0,
+      "category": "research",
+      "citations": null,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "blocked",
+      "output": "No supporting passage could be verified from the available sources."
+    },
+    "R08": {
+      "calls": 0,
+      "seconds": 0,
+      "category": "research",
+      "citations": null,
+      "correct": false,
+      "candidate": null,
+      "cited": false,
+      "state": "blocked",
+      "output": "No supporting passage could be verified from the available sources."
+    },
+    "R09": {
+      "calls": 1,
+      "seconds": 9.11,
+      "category": "research",
+      "http": 200,
+      "tokens": 327,
+      "citations": [
+        {
+          "quote": "The speed of light in vacuum is a universal physical constant denoted c (in ISO and IEC standards c0[4]), exactly equal to 299792458 m\u22c5s\u22121.[2]",
+          "text_sha256": "763c2b863cf3d20946fc51553127d7b5c33cdcb510c8f334dc08ac99da55a96d",
+          "url": "https://en.wikipedia.org/wiki/Speed_of_light"
+        }
+      ],
+      "correct": true,
+      "candidate": null,
+      "cited": true,
+      "state": "completed",
+      "output": "\u201cThe speed of light in vacuum is a universal physical constant denoted c (in ISO and IEC standards c0[4]), exactly equal to 299792458 m\u22c5s\u22121.[2]\u201d [1]\n\n[1] https://en.wikipedia.org/wiki/Speed_of_light"
+    },
+    "R10": {
+      "calls": 1,
+      "seconds": 18.53,
+      "category": "research",
+      "http": 200,
+      "tokens": 375,
+      "citations": [
+        {
+          "quote": "2016 Summer Olympics bidding results[11] City Country Round 1 2 3 Rio de Janeiro Brazil 26 46 66 Madrid Spain 28 29 32 Tokyo Japan",
+          "text_sha256": "726b9a1ae30d2ba20571a7c49d128074aaef759efa6e5a88ec8e8a75f7ae8373",
+          "url": "https://en.wikipedia.org/wiki/2016_Summer_Olympics"
+        }
+      ],
+      "correct": true,
+      "candidate": null,
+      "cited": true,
+      "state": "completed",
+      "output": "\u201c2016 Summer Olympics bidding results[11] City Country Round 1 2 3 Rio de Janeiro Brazil 26 46 66 Madrid Spain 28 29 32 Tokyo Japan\u201d [1]\n\n[1] https://en.wikipedia.org/wiki/2016_Summer_Olympics"
+    }
+  }
+}

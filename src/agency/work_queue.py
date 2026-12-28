@@ -539,21 +539,31 @@ class WorkQueue:
         lease_owner: str,
         lease_gen: int,
         delay_seconds: float,
+        use_fallback: bool = False,
+        page_issue: str | None = None,
+        research_cache: dict[str, str] | None = None,
     ) -> bool:
-        """Release the slot and defer retry when a provider throttles.
+        """Release the slot and persist retry instructions under the same lease.
 
         The reservation stays counted against the user budget while the task
         is pending and is charged at its final settlement.
         """
         now = _now()
+        patch: dict[str, Any] = {}
+        if research_cache:
+            patch["research_cache"] = research_cache
+        if use_fallback:
+            patch["use_fallback"] = True
+        if page_issue:
+            patch["page_issue"] = page_issue
         until = _iso(now + timedelta(seconds=max(0.0, delay_seconds)))
         now_iso = _iso(now)
 
         def work(conn: sqlite3.Connection) -> bool:
             cur = conn.execute(
                 "UPDATE wq_assignments SET status='pending', lease_owner=NULL, lease_expires_at=NULL, "
-                "backoff_until=?, updated_at=? WHERE task_id=? AND status='running' AND lease_owner=? AND lease_gen=? AND lease_expires_at>?",
-                (until, now_iso, task_id, lease_owner, lease_gen, now_iso),
+                "payload_json=json_patch(payload_json, ?), backoff_until=?, updated_at=? WHERE task_id=? AND status='running' AND lease_owner=? AND lease_gen=? AND lease_expires_at>?",
+                (json.dumps(patch), until, now_iso, task_id, lease_owner, lease_gen, now_iso),
             )
             return cur.rowcount > 0
 

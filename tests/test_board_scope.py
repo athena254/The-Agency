@@ -1566,7 +1566,22 @@ async def test_domain_team_one_request_restart_and_verdict(tmp_path, approve):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["pass", "reject", "plan", "script", "truncated", "followup"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "pass",
+        "reject",
+        "plan",
+        "script",
+        "truncated",
+        "followup",
+        "implicit",
+        "recover",
+        "wrong_pool",
+        "paid",
+        "exhausted",
+    ],
+)
 async def test_team_page_delivery(tmp_path, mode):
     from agency.work_dispatch import DomainTeam, Executor, WorkspaceDispatcher
     from agency.work_page import page_requested
@@ -1584,6 +1599,14 @@ async def test_team_page_delivery(tmp_path, mode):
     )
     calls = []
 
+    async def backup(message, context):
+        calls.append("backup")
+        assert "Accessible text" in context
+        if calls.count("backup") == 1:
+            return doc.replace("<body>", '<body style="min-width:900px">')
+        assert "horizontal overflow" in message
+        return doc
+
     def resolve(binding, agent):
         async def model(message, context):
             calls.append(agent)
@@ -1594,6 +1617,11 @@ async def test_team_page_delivery(tmp_path, mode):
             if mode == "followup":
                 assert "Shop design brief" in message
             if agent == "writer":
+                assert "custom artwork" in message
+                if mode in ("recover", "wrong_pool"):
+                    from agency.work_dispatch import Throttled
+
+                    raise Throttled
                 assert "index.html" in message
                 return {
                     "plan": "I plan to build a shop.",
@@ -1601,13 +1629,32 @@ async def test_team_page_delivery(tmp_path, mode):
                     "truncated": doc[:-12],
                 }.get(mode, doc)
             if agent == "reviewer":
+                assert "placeholder artwork" in message
                 assert doc in context
                 return "REJECT" if mode == "reject" else "APPROVE"
             return "Accessible text"
 
+        if mode == "paid" and agent == "writer":
+            return Executor(agent, model, "local", 1)
+        if mode == "wrong_pool" and agent == "writer":
+            return Executor(agent, model, "local", 0, fallback=Executor(agent, backup, "other", 0))
+        if mode == "recover" and agent == "writer":
+            return Executor(agent, model, "local", 0, fallback=Executor(agent, backup, "local", 0))
         return Executor(agent, model, "local", 0)
 
     def dispatcher():
+        if mode in ("recover", "paid", "exhausted"):
+
+            async def browser_check(html):
+                return (
+                    "horizontal overflow"
+                    if mode in ("paid", "exhausted") or "min-width:900px" in html
+                    else None
+                )
+
+            return WorkspaceDispatcher(
+                store, resolve, team=team, authorize=lambda ex: None, page_check=browser_check
+            )
         return WorkspaceDispatcher(store, resolve, team=team, authorize=lambda ex: None)
 
     pool = dispatcher()
@@ -1625,6 +1672,8 @@ async def test_team_page_delivery(tmp_path, mode):
                 "request_id": "shop",
                 "message": "Create a website with product and engineering",
             }
+            if mode in ("implicit", "recover"):
+                data["message"] = "Build me a professional website for my bakery."
             if mode == "followup":
                 brief = {
                     "request_id": "brief",
@@ -1640,9 +1689,19 @@ async def test_team_page_delivery(tmp_path, mode):
             assert (await c.get(url)).status_code == 404
             await pool.drain()
             app.state.human_work_queue = dispatcher()
+            if mode in ("recover", "wrong_pool"):
+                import sqlite3
+
+                assert (await c.get(url)).status_code == 404
+                assert "reviewer" not in calls
+                with sqlite3.connect(store.db_path) as db:
+                    db.execute(
+                        "UPDATE wq_assignments SET backoff_until=NULL WHERE status='pending'"
+                    )
+                await app.state.human_work_queue.drain()
             status = (await c.get("work/shop")).json()
             response = await c.get(url)
-            if mode in ("pass", "followup"):
+            if mode in ("pass", "followup", "implicit", "recover"):
                 assert status["artifact"] == "index.html" and status["state"] == "completed"
                 assert status["preview_url"] == "/api/workspaces/ws-one/work/shop/index.html"
                 assert (
@@ -1651,7 +1710,9 @@ async def test_team_page_delivery(tmp_path, mode):
                 )
                 assert (await c.post("work", json=data)).json()["replayed"]
                 await app.state.human_work_queue.drain()
-                assert len(calls) == 6
+                assert len(calls) == (8 if mode == "recover" else 6)
+                if mode == "recover":
+                    assert calls[-4:] == ["writer", "backup", "backup", "reviewer"]
                 import sqlite3
 
                 with sqlite3.connect(store.db_path) as db:
@@ -1671,6 +1732,9 @@ async def test_team_page_delivery(tmp_path, mode):
             else:
                 assert status["state"] == "blocked" and "artifact" not in status
                 assert response.status_code == 404
+                if mode in ("paid", "wrong_pool", "exhausted"):
+                    assert calls.count("writer") == (3 if mode == "exhausted" else 1)
+                    assert "backup" not in calls
                 assert ("reviewer" in calls) == (mode == "reject")
     finally:
         store.close()
@@ -1686,3 +1750,29 @@ def test_responsive_single_button():
     for controls in ("", action * 2):
         with pytest.raises(ValueError, match="one action"):
             checked_page(doc.format(controls), brief=brief)
+
+
+@pytest.mark.asyncio
+async def test_preview_browser_layout():
+    import os
+    from pathlib import Path
+
+    from agency.work_page import browser_check, checked_page
+
+    if not os.getenv("AGENCY_TEST_PREVIEW_BROWSER"):
+        pytest.skip("Requires GUI Playwright and Chromium")
+    page = Path(__file__).resolve().parents[1] / "docs/examples/daybreak/index.html"
+    html = checked_page(page.read_text(encoding="utf-8"))
+    assert await browser_check(html) is None
+    live = page.parent.parent / "daybreak-team"
+    assert (
+        await browser_check(checked_page((live / "index.html").read_text(encoding="utf-8"))) is None
+    )
+    assert (
+        await browser_check(checked_page((live / "original.html").read_text(encoding="utf-8")))
+        == "horizontal overflow"
+    )
+    assert (
+        await browser_check(html.replace("<body>", '<body style="min-width:900px">'))
+        == "horizontal overflow"
+    )

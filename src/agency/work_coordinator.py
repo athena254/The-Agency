@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS wc_join_receipts (
 RequestClass = Literal["direct_answer", "retrieval", "admitted_work"]
 
 _STATUS_RE = re.compile(
-    r"\b(did my|status of|is my|what happened|progress|check my|retry work|order)\b",
+    r"\b(did my|status of|is my|what happened|progress|check my|retry work|(?:my|our|track|check) order|order (?:status|number|id)|order(?=\s*#)|^order$)\b",
     re.IGNORECASE,
 )
 _WORK_RE = re.compile(
@@ -91,7 +91,15 @@ def classify_request(message: str) -> RequestClass:
     text = (message or "").strip()
     if not text:
         return "direct_answer"
-    if page_requested(text) or _WORK_RE.search(text):
+    if (
+        page_requested(text)
+        or _WORK_RE.search(text)
+        or re.match(
+            r"^(?:please\s+)?(?:write|draft|prepare|summarize|summarise|research|plan|evaluate)\b",
+            text,
+            re.IGNORECASE,
+        )
+    ):
         return "admitted_work"
     if _STATUS_RE.search(text):
         return "retrieval"
@@ -288,6 +296,42 @@ class WorkCoordinator:
         dag_id, replayed, _ = run_sqlite_transaction(self._db_path, work)
         return dag_id, replayed
 
+    @staticmethod
+    def _prepare_revision(
+        conn: sqlite3.Connection, claimed: ClaimedAssignment, feedback: str, now: str
+    ) -> dict[str, str] | None:
+        """Reopen just the two free stages, retaining both original lease receipts."""
+        dag = claimed.payload["dag_id"]
+        part = claimed.scope.partition
+        if claimed.task_id != f"{dag}:team.verify" or claimed.cost_reservation:
+            return None
+        writer = conn.execute(
+            """SELECT n.task_id,n.node_id,n.finding FROM wc_nodes n
+               JOIN wq_assignments a ON a.task_id=n.task_id AND a.partition=n.partition
+               WHERE n.partition=? AND n.dag_id=? AND n.node_id IN ('team.synthesis','team.page')
+               AND n.state='completed' AND a.cost_reservation=0 AND a.status='completed'""",
+            (part, dag),
+        ).fetchone()
+        if not writer or writer["node_id"] not in claimed.dependencies:
+            return None
+        if (
+            claimed.payload["dependency_findings"][writer["node_id"]]["finding"]
+            != writer["finding"]
+        ):
+            return None
+        for original in (writer["task_id"], claimed.task_id):
+            revised = original + ":revision"
+            conn.execute(
+                "INSERT INTO wc_options SELECT ?,options FROM wc_options WHERE task_id=?",
+                (revised, original),
+            )
+            conn.execute(
+                "UPDATE wc_nodes SET task_id=?,state='waiting',finding=NULL,updated_at=? "
+                "WHERE partition=? AND dag_id=? AND task_id=?",
+                (revised, now, part, dag, original),
+            )
+        return {"feedback": feedback, "draft": writer["finding"]}
+
     def settle_node(
         self,
         claimed: ClaimedAssignment,
@@ -295,6 +339,7 @@ class WorkCoordinator:
         status: Literal["completed", "failed"],
         finding: str,
         publish: Callable[[sqlite3.Connection], None] | None = None,
+        revision: str | None = None,
     ) -> bool:
         """Complete a node under its lease and wake ready downstream join nodes once."""
         dag_id = str(claimed.payload.get("dag_id", ""))
@@ -338,6 +383,9 @@ class WorkCoordinator:
                 "WHERE partition=? AND dag_id=? AND node_id=?",
                 (status, finding, now_iso, part, dag_id, node_id),
             )
+            correction = None
+            if status == "failed" and revision and node_id == "team.verify":
+                correction = self._prepare_revision(conn, claimed, revision, now_iso)
             all_nodes = conn.execute(
                 "SELECT * FROM wc_nodes WHERE partition=? AND dag_id=?", (part, dag_id)
             ).fetchall()
@@ -362,7 +410,7 @@ class WorkCoordinator:
                     any_blocked = True
                     continue
                 if all(s == "completed" for s in dep_states):
-                    stage = f"{dag_id}:{row['node_id']}"
+                    stage = str(row["task_id"])
                     # Unique (partition, work_id, stage) join receipt ensures once-only wake.
                     cur = conn.execute(
                         "INSERT OR IGNORE INTO wc_join_receipts(partition, work_id, stage, created_at) "
@@ -400,6 +448,12 @@ class WorkCoordinator:
                                 "node_id": str(row["node_id"]),
                                 "goal": str(row["goal"]),
                                 "dependency_findings": dep_findings,
+                                **(
+                                    {"correction": correction}
+                                    if correction
+                                    and row["node_id"] in ("team.synthesis", "team.page")
+                                    else {}
+                                ),
                             },
                         )
                     )

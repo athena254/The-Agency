@@ -102,7 +102,20 @@ def _parse_admit(raw: dict[str, Any]) -> AdmitWorkRequest:
 @router.post("/{workspace_id}/work")
 async def admit_workspace_work(request: Request, workspace_id: str) -> JSONResponse:
     """Admit a private human request or continuation inside one workspace."""
+    data, replayed = await submit_workspace_message(request, workspace_id)
+    return JSONResponse(status_code=200 if replayed else 202, content=data)
+
+
+async def submit_workspace_message(
+    request: Request,
+    workspace_id: str,
+    *,
+    caller: str | None = None,
+    message: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], bool]:
     principal = authenticate(request)
+    if caller is not None and principal.human_id != caller:
+        raise PilotError("forbidden")
     _require_csrf_if_configured(request)
     require_human_scope(principal, workspace_id, action=SUBMIT_WORK)
 
@@ -110,7 +123,7 @@ async def admit_workspace_work(request: Request, workspace_id: str) -> JSONRespo
     if queue is None:
         raise PilotError("disabled")
 
-    payload = _parse_admit(await _read_body(request))
+    payload = _parse_admit(message if message is not None else await _read_body(request))
     store = principal.store
     bindings = binding_store_for(request, store)
 
@@ -159,7 +172,6 @@ async def admit_workspace_work(request: Request, workspace_id: str) -> JSONRespo
         if callable(enqueue):
             await enqueue(binding.scope(), binding)
 
-    status_code = 200 if replayed else 202
     body = {
         "request_id": binding.request_id,
         "work_id": binding.work_id,
@@ -167,7 +179,7 @@ async def admit_workspace_work(request: Request, workspace_id: str) -> JSONRespo
         "state": binding.state,
         "replayed": replayed,
     }
-    return JSONResponse(status_code=status_code, content=body)
+    return body, replayed
 
 
 @router.get("/{workspace_id}/work/{request_id}")

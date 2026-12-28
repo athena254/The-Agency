@@ -23,6 +23,68 @@ resolved records; their full pre-2026-12-27 text remains in git history
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
 
+## 2026-12-28 - Research rerun
+
+[Live results](docs/operations/2026-12-28-research-rerun.json) scored 4/10
+on the original research questions. Primary search returned no hits. The
+trial enabled ResearchPlan.encyclopedia_fallback for public queries. The
+separate opt-in felo_fallback produced no usable results in its trial.
+Ranked exact passages now survive throttling and free model read retries
+on the same assignment. Source availability and answer relevance remain open.
+The previous 42-case baseline has not been rescored.
+
+## 2026-12-28 — Source-backed answers and one review revision
+
+[Setup, limits and trial evidence](docs/operations/2026-12-28-research-review.md).
+A provisioned single-agent executor can search or fetch approved references,
+then return a short exact passage and the final source URL. R02 passed with
+a selected official reference and again with live domain-limited search.
+A live reviewer corrected the bakery memo
+through one writer revision and fresh review. The earlier 42-case baseline
+is unchanged. Still open are broader research
+coverage, checking arbitrary team claims against multiple sources and
+production grants.
+
+## 2026-12-28 — Butler workspace chat and non-coding trials
+
+Supply a dedicated WorkspaceDispatcher to Butler create_app via
+workspace_dispatcher. The app runs its worker during lifespan. POST /v1/message
+with a matching bearer and human session plus context containing workspace_work
+set to true, workspace_id and request_id. Follow status_link for private
+results and preview_url for approved pages. A parent_request_id and thread_id
+are optional. Ordinary gateway chat and Forge approval remain separate.
+
+The [workspace trials](docs/operations/2026-12-28-workspace-trials.md) cover
+a reviewed site, a blocked shift memo and 28/42 non-coding cases passed.
+See the follow-up above for citations and review. The standard /v1/tasks
+benchmark and production provisioning remain open. Single-agent
+work now shares authorized fallback on throttle. Standalone, zero-reservation
+statistics requests can use local decimal calculations without a provider.
+
+## 2026-12-28 — Workspace page routing, recovery and design review
+
+A new, explicit page build with no named domain now selects configured
+product, design, engineering and testing teams when at least two are available.
+Explicit selections and continuations retain the existing rules. Specialists
+receive distinct page guidance. The writer and reviewer check the subject,
+copy, artwork, type and mobile layout. The [DAYBREAK example](docs/examples/daybreak/index.html)
+was redesigned by hand as a visual reference. The separate team trial above records the generated page and manual corrections.
+
+A team executor may supply one authorized fallback with the same agent ID,
+provider pool and reservation. A pre-execution Throttled exception selects
+that fallback on retry. The queue saves that choice across dispatcher restarts.
+Cross-pool failover, provider health tracking and general Butler chat routing
+remain open. Forge approval rules are unchanged.
+
+For a source checkout with GUI dependencies and Playwright Chromium installed,
+pass page_check=agency.work_page.browser_check to WorkspaceDispatcher. The
+optional check renders the private page offline at five widths from 320 to 1440 pixels before
+review. Horizontal overflow or a missing visible heading sends feedback to
+the writer only for zero-reservation work. Throttles and layout retries share
+three attempts. A failed check blocks delivery. Set AGENCY_TEST_PREVIEW_BROWSER=1
+to run the Chromium test in tests/test_board_scope.py. This check does not
+judge aesthetic quality or compare screenshots.
+
 ## 2026-12-28 — Team-built static pages
 
 A workspace with DomainTeam configured can handle an explicit request such as
@@ -36,7 +98,7 @@ status includes a private preview_url. The route checks access and serves
 only the HTML that was passed to the reviewer. It blocks scripts, external
 assets and form submissions. This path supports static previews only.
 
-The [DAYBREAK example](docs/examples/daybreak/index.html) used six saved
+The original DAYBREAK example used six saved
 specialist findings and live writer and reviewer calls. Brave checks caught
 duplicate mobile controls. The Agency corrected the page and approved a
 final spelling edit. Desktop and mobile checks covered keyboard operation,

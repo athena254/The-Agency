@@ -1,0 +1,94 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash-1214-free",
+  "endpoint": "/v1/message",
+  "workspace": "temporary",
+  "research": {
+    "case": "R02",
+    "mode": "One server-selected official reference. No live search.",
+    "result": {
+      "calls": 1,
+      "seconds": 3.12,
+      "category": "research",
+      "http": 200,
+      "tokens": 1279,
+      "citations": [
+        {
+          "quote": "The Nobel Prize in Physics 1921 was awarded to Albert Einstein",
+          "text_sha256": "919c0c85369c76cb0423acc5ca6aa3b6c170ecc83f1df6ed890897edc6dfb16c",
+          "url": "https://www.nobelprize.org/prizes/physics/1921/summary/"
+        }
+      ],
+      "correct": true,
+      "candidate": null,
+      "cited": true,
+      "state": "completed",
+      "output": "“The Nobel Prize in Physics 1921 was awarded to Albert Einstein” [1]\n\n[1] https://www.nobelprize.org/prizes/physics/1921/summary/"
+    },
+    "live_search": {
+      "query": "site:nobelprize.org Nobel prize physics 1921 winner",
+      "pages_fetched": 3,
+      "result": {
+        "calls": 1,
+        "seconds": 4.91,
+        "category": "research",
+        "http": 200,
+        "tokens": 4585,
+        "citations": [
+          {
+            "quote": "The Nobel Prize in Physics 1921 was awarded to Albert Einstein",
+            "text_sha256": "919c0c85369c76cb0423acc5ca6aa3b6c170ecc83f1df6ed890897edc6dfb16c",
+            "url": "https://www.nobelprize.org/prizes/physics/1921/summary/"
+          }
+        ],
+        "correct": true,
+        "candidate": null,
+        "cited": true,
+        "state": "completed",
+        "output": "“The Nobel Prize in Physics 1921 was awarded to Albert Einstein” [1]\n\n[1] https://www.nobelprize.org/prizes/physics/1921/summary/"
+      }
+    }
+  },
+  "memo": {
+    "reused": [
+      "owner votes",
+      "specialist findings",
+      "original memo"
+    ],
+    "live": [
+      "reviewer",
+      "writer revision",
+      "reviewer"
+    ],
+    "events": [
+      {
+        "stage": "team.synthesis",
+        "attempts": 1,
+        "state": "completed",
+        "finding": "**Shift Memo — Croissants (Operations & Marketing)**\n\nPer the shift sheet (reported, not independently verified): 96 croissants available, 84 preorders. Per the manager: 4 reserved for replacements.\n\nArithmetic: 96 − 84 = 12; 12 − 4 = 8. **Walk-in capacity: 8 croissants**, assuming all preorders and replacements are filled first and the 96-unit figure excludes damaged stock—neither is confirmed.\n\n**At sellout:** Mark croissants out of stock, stop quoting quantities or estimates, keep the 4-unit reserve intact, and offer an alternative item. Do not promise replenishment; its timing is unknown.\n\n**Customer-facing:** \"We have 8 croissants set aside for walk-ins today; once they sell out, we're unable to offer more until the next bake.\"\n\nCovers croissants only."
+      },
+      {
+        "stage": "team.verify",
+        "attempts": 2,
+        "state": "failed",
+        "finding": "REVISE: Replace the customer-facing sentence promising no more until the \"next bake\" (unsupported timing; specialist flagged replenishment timing unknown, and deliverable bars invented timings) with the operations line: \"We're sold out of croissants for today—thank you for understanding.\" Keep the 8-unit arithmetic, attribution, and sellout actions."
+      },
+      {
+        "stage": "team.synthesis",
+        "attempts": 2,
+        "state": "completed",
+        "finding": "**Shift Memo — Croissants (Operations & Marketing)**\n\nPer the shift sheet (reported, not independently verified): 96 croissants available, 84 preorders. Per the manager's requirement: 4 reserved for replacements.\n\nArithmetic: 96 − 84 − 4 = 8. **Walk-in capacity: 8 croissants**, assuming all preorders and replacements are filled first and the 96-unit figure excludes damaged stock—neither is confirmed.\n\n**At sellout:** Mark croissants out of stock, stop quoting quantities or estimates, keep the 4-unit reserve intact, and direct customers to an alternative item. Do not promise replenishment; its timing is unknown.\n\n**Customer-facing:** \"We're sold out of croissants for today—thank you for understanding.\"\n\nCovers croissants only."
+      },
+      {
+        "stage": "team.verify",
+        "attempts": 2,
+        "state": "completed",
+        "finding": "APPROVE"
+      }
+    ],
+    "graph": [
+      6,
+      7
+    ],
+    "replay_calls": 0
+  }
+}

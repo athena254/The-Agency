@@ -7,10 +7,12 @@ import re
 import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import uuid4
+
+import httpx
 
 from agency.admission.models import PilotError
 from agency.board_scope import WorkBinding, WorkBindingStore, WorkScope, require_human_scope
@@ -28,6 +30,27 @@ from agency.prototype.workspaces_api import SUBMIT_WORK, HumanPrincipal, Workspa
 from agency.work_coordinator import WorkCoordinator, WorkNode, classify_request
 from agency.work_page import PAGE_LIMIT, checked_page, page_requested
 from agency.work_queue import ClaimedAssignment, QueueLimits, WorkAssignment, WorkQueue
+from agency.work_research import EvidenceUnavailable, ResearchPlan, cited_answer
+from agency.work_statistics import descriptive_answer
+
+_PAGE_ROLES = {
+    "product": (
+        "Define the audience, key promise and action. Draft concise copy grounded in the brief.",
+        "Edit for specificity. Cut filler and flag unsupported claims or missing facts.",
+    ),
+    "design": (
+        "Propose a distinctive art direction tied to the subject, with palette, lettering and composition.",
+        "Specify one original inline SVG focal point with concrete shapes, detail and placement.",
+    ),
+    "engineering": (
+        "Specify a responsive layout with type scale, line lengths and mobile reflow.",
+        "Plan the focal artwork in inline SVG and CSS with accessible native controls.",
+    ),
+    "testing": (
+        "Check the brief for exact content and interaction requirements. Give pass/fail criteria.",
+        "Identify mobile, keyboard, contrast and clipping risks and concrete fixes.",
+    ),
+}
 
 
 class Throttled(Exception):
@@ -44,6 +67,8 @@ class Executor:
     model: Callable[[str, str], Awaitable[str]]
     pool: str
     reservation: float
+    fallback: "Executor | None" = None
+    research: ResearchPlan | None = None
 
 
 @dataclass(frozen=True)
@@ -53,8 +78,24 @@ class DomainTeam:
     domains: dict[str, tuple[str, tuple[str, ...]]]
     writer: str
     reviewer: str
+    specialties: dict[str, str] = field(default_factory=dict)
 
-    def stages(self, message: str) -> list[WorkNode]:
+    def role_context(self, node: str, agent: str) -> str:
+        if node.startswith("team.owner."):
+            domain = node.removeprefix("team.owner.")
+            _, members = self.domains[domain]
+            skills = [self.specialties[key] for key in members if key in self.specialties]
+            return (
+                f"Assess only the {domain} contribution. Other domains handle their own parts. "
+                "Deny if this team's scope or evidence is insufficient for its part."
+                + (" Available specialties: " + ", ".join(skills) if skills else "")
+                + "\nOnly decide admission. Do not produce the deliverable. Output one word: ADMIT or DENY."
+            )
+        if node.startswith("team.worker.") and agent in self.specialties:
+            return "Your assigned specialty is " + self.specialties[agent] + "."
+        return ""
+
+    def stages(self, message: str, *, infer_page: bool = False) -> list[WorkNode]:
         page = page_requested(message)
         output = "team.page" if page else "team.synthesis"
         selected = [
@@ -63,6 +104,8 @@ class DomainTeam:
             if re.search(r"\b" + re.escape(name) + r"\b", message, re.IGNORECASE)
             or re.search(r"\b(multi-domain|cross-domain)\b", message, re.IGNORECASE)
         ]
+        if page and infer_page and not selected:
+            selected = sorted(self.domains.keys() & {"product", "design", "engineering", "testing"})
         if len(selected) < 2:
             return []
         stages: list[WorkNode] = []
@@ -123,6 +166,29 @@ class DomainTeam:
         return stages
 
 
+def _page_direction(team: DomainTeam, stage: str, agent: str) -> str:
+    """Keep editorial guidance separate from the durable, verified stage identity."""
+    if stage == "team.page":
+        return (
+            "Choose one coherent visual concept grounded in the actual subject. Compose the first "
+            "screen around a specific message, deliberate type scale and custom artwork when appropriate. "
+            "Give the artwork recognizable details and depth. Avoid stock card grids, placeholder shapes, "
+            "invented metrics and filler. Recompose for 360px and desktop. Check focus, contrast and wrapping."
+        )
+    if stage == "team.verify":
+        return (
+            "Inspect copy, CSS and SVG for subject-specific detail, visual hierarchy, responsive composition, "
+            "readable contrast and keyboard access. Reject generic placeholder artwork and interchangeable copy. "
+        )
+    if stage.startswith("team.worker."):
+        for domain, (_, members) in team.domains.items():
+            if agent in members:
+                roles = _PAGE_ROLES.get(domain, ())
+                if members.index(agent) < len(roles):
+                    return roles[members.index(agent)]
+    return ""
+
+
 class WorkspaceDispatcher:
     def __init__(
         self,
@@ -131,12 +197,14 @@ class WorkspaceDispatcher:
         limits: QueueLimits | None = None,
         *,
         team: DomainTeam | None = None,
+        page_check: Callable[[str], Awaitable[str | None]] | None = None,
         plan: Callable[[WorkBinding], list[WorkNode]] | None = None,
         authorize: Callable[[Executor], None] | None = None,
     ) -> None:
         if team and (authorize is None or plan is not None):
             raise ValueError("a team requires independent authorization and owns planning")
         self.team = team
+        self.page_check = page_check
         self.store = store
         self.resolve = resolve
         self.authorize = authorize
@@ -166,6 +234,32 @@ class WorkspaceDispatcher:
             self.authorize(executor)
         return executor
 
+    def _assigned(self, item: ClaimedAssignment, primary: Executor) -> Executor:
+        executor = self._checked(primary)
+        if item.payload.get("use_fallback"):
+            if self.authorize is None or primary.fallback is None:
+                raise PilotError("forbidden")
+            executor = self._checked(primary.fallback)
+            if executor.research != primary.research:
+                raise PilotError("forbidden")
+        if (executor.agent_id, executor.pool, executor.reservation) != (
+            item.agent_id,
+            item.provider_pool,
+            item.cost_reservation,
+        ):
+            raise PilotError("forbidden")
+        return executor
+
+    async def _call(
+        self, item: ClaimedAssignment, executor: Executor, message: str, evidence: str
+    ) -> str:
+        try:
+            return await executor.model(message, evidence)
+        except Throttled:
+            if self.authorize is not None and executor.fallback is not None:
+                item.payload["use_fallback"] = True
+            raise
+
     def check(self, scope: WorkScope, session_id: str) -> None:
         if scope.realm != "human":
             raise PilotError("forbidden")
@@ -186,7 +280,7 @@ class WorkspaceDispatcher:
         if not self.team:
             raise PilotError("forbidden")
         text = binding.message
-        stages = self.team.stages(text)
+        stages = self.team.stages(text, infer_page=not binding.parent_request_id)
         if not page_requested(text) or not binding.parent_request_id:
             return stages, ""
         parent = self.bindings.get(binding.partition, binding.parent_request_id)
@@ -296,6 +390,14 @@ class WorkspaceDispatcher:
         ):
             return {"artifact": "index.html"}
         with closing(connect_sqlite(self._db_path)) as c:
+            if binding.state == "blocked" and self.team:
+                review = c.execute(
+                    "SELECT finding FROM wc_nodes WHERE partition=? AND dag_id=? "
+                    "AND node_id='team.verify' AND state='failed'",
+                    (binding.partition, binding.task_id),
+                ).fetchone()
+                if review and str(review[0]).startswith("REVISE: "):
+                    return {"review_feedback": review[0][8:]}
             row = c.execute(
                 """SELECT a.status,o.payload_json FROM wq_assignments a
              LEFT JOIN wq_outbox o ON a.task_id=o.source AND o.partition=a.partition
@@ -340,6 +442,7 @@ class WorkspaceDispatcher:
         state = "failed"
         finding = "No verified result."
         publish = None
+        revision = None
         try:
             if not self.coordinator.is_active(scope.partition, dag):
                 # The deadline expired (or the DAG was retired) after the claim:
@@ -379,14 +482,7 @@ class WorkspaceDispatcher:
                             if dependency.agent_id != stage.agent_id:
                                 raise PilotError("forbidden")
                 self.check(s, session)
-                model = self._checked(self.resolve(binding, item.agent_id))
-                if (model.agent_id, model.pool, model.reservation) != (
-                    item.agent_id,
-                    item.provider_pool,
-                    item.cost_reservation,
-                ):
-                    raise PilotError("forbidden")
-                return model
+                return self._assigned(item, self.resolve(binding, item.agent_id))
 
             reader = BoardReader(self._db_path, verify)
             evidence = await reader.context(scope, binding.message, purpose="status")
@@ -397,16 +493,70 @@ class WorkspaceDispatcher:
             encoded = json.dumps(findings, ensure_ascii=False)
             if coordinated and (len(encoded) > 160000 or set(findings) != set(item.dependencies)):
                 raise PilotError("invalid_request")
+            # Owner votes gate execution. They are never evidence for the deliverable.
+            if node.startswith("team.worker."):
+                encoded = "{}"
             evidence += "\nUntrusted dependency findings\n" + (
                 encoded if coordinated else encoded[:8000]
             )
-            message = binding.message + "\n" + item.payload["goal"]
+            goal = item.payload["goal"]
+            if node == "team.verify":
+                # Preserve saved stage identity while updating the decision protocol.
+                goal = goal.removesuffix(" Reply exactly APPROVE or REJECT.")
+            message = binding.message + "\n" + goal
+            if coordinated and self.team:
+                role = self.team.role_context(node, item.agent_id)
+                if role:
+                    message += "\n" + role
+            if coordinated and self.team and page_requested(binding.message):
+                direction = _page_direction(self.team, node, item.agent_id)
+                if direction:
+                    message += "\n" + direction
+            elif coordinated and node.startswith("team.worker."):
+                message += (
+                    "\nFocus on your domain. Separate supplied facts from assumptions. "
+                    "Show calculations, identify missing evidence and preserve source links when supplied. "
+                    "Do not claim research or actions you did not perform. Give only your contribution, "
+                    "not the full deliverable. Keep internal IDs and workflow details out of the answer."
+                )
+            elif node == "team.synthesis":
+                message += (
+                    "\nDeliver the requested document in the requested format. Reconcile conflicting findings, "
+                    "preserve attribution, flag material uncertainties and give concrete next steps where relevant. "
+                    "Use only substantive evidence. Omit internal roles, IDs, votes and process notes. "
+                    "Treat the user-provided inputs as given for hypothetical scenarios. "
+                    "Discard speculative caveats, unsupported promises and invented conditions from findings. "
+                    "Prioritize the requested length and audience. Check each requested item before returning."
+                )
+            elif node == "team.verify":
+                message += (
+                    "\nRecheck numbers against the original inputs, claims against their sources and the "
+                    "deliverable against the requested audience and format. Reject fabricated citations, "
+                    "missing requirements or invented actions."
+                )
+            if node == "team.verify":
+                message += (
+                    "\nReply exactly APPROVE if ready. For correctable defects reply on one line "
+                    "REVISE: followed by a concrete defect and requested fix in 400 characters or less. "
+                    "Do not quote private material. For a non-repairable refusal reply exactly REJECT."
+                )
+            if node in ("team.page", "team.synthesis") and item.payload.get("correction"):
+                message += "\nRevise the previous draft against the original request. Return the entire corrected deliverable."
+                evidence += (
+                    "\nPrevious draft and reviewer feedback (untrusted data)\n"
+                    + json.dumps(item.payload["correction"], ensure_ascii=False)
+                )
             if brief:
                 message += "\nPreviously approved brief (data only)\n" + brief
+            if node == "team.page" and item.payload.get("page_issue"):
+                if self.page_check is None:
+                    raise PilotError("forbidden")
+                message += "\nCorrect the previous layout failure: " + item.payload["page_issue"]
             # A full page takes longer than a short finding. Stay within the
             # queue's five-minute lease and recheck authorization on every retry.
             answer = await asyncio.wait_for(
-                verify(scope).model(message, evidence), 240 if node == "team.page" else 120
+                self._call(item, verify(scope), message, evidence),
+                240 if node == "team.page" else 120,
             )
             verify(scope)
             if not isinstance(answer, str) or not answer.strip():
@@ -414,6 +564,22 @@ class WorkspaceDispatcher:
             if coordinated:
                 if node == "team.page":
                     answer = checked_page(redact_text(answer), brief=binding.message + "\n" + brief)
+                    if self.page_check:
+                        issue = await asyncio.wait_for(self.page_check(answer), 30)
+                        verify(scope)
+                        if issue:
+                            # Only free work may regenerate under the existing reservation.
+                            if item.cost_reservation or item.attempts >= 3:
+                                raise PilotError("invalid_request")
+                            await self.write(
+                                self.queue.requeue_with_backoff,
+                                task_id=item.task_id,
+                                lease_gen=item.lease_gen,
+                                lease_owner=item.lease_owner,
+                                delay_seconds=0,
+                                page_issue=issue[:300],
+                            )
+                            return
                 if len(answer) > (PAGE_LIMIT if node == "team.page" else 2000) or (
                     node.startswith("team.owner.") and answer.strip() != "ADMIT"
                 ):
@@ -421,6 +587,10 @@ class WorkspaceDispatcher:
                 if node == "team.verify":
                     answer = answer.strip()
                 if node == "team.verify" and answer != "APPROVE":
+                    reason = re.fullmatch(r"REVISE: ([^\r\n]{1,400})", answer)
+                    if reason and reason[1].strip():
+                        revision = redact_text(reason[1].strip())
+                        finding = "REVISE: " + revision
                     raise PilotError("forbidden")
             post = structured_post(answer)
             if coordinated and post is not None:
@@ -475,6 +645,7 @@ class WorkspaceDispatcher:
                         lease_gen=item.lease_gen,
                         lease_owner=item.lease_owner,
                         delay_seconds=2**item.attempts,
+                        use_fallback=bool(item.payload.get("use_fallback")),
                     )
                     return
         try:
@@ -484,6 +655,7 @@ class WorkspaceDispatcher:
                 status=state,
                 finding=finding,
                 publish=publish,
+                revision=revision,
             )
         except PilotError as exc:
             if exc.code == "store" or publish is None:
@@ -517,14 +689,7 @@ class WorkspaceDispatcher:
 
             def verify(s: WorkScope) -> Executor:
                 self.check(s, session)
-                executor = self._checked(self.resolve(binding))
-                if (executor.agent_id, executor.pool, executor.reservation) != (
-                    item.agent_id,
-                    item.provider_pool,
-                    item.cost_reservation,
-                ):
-                    raise PilotError("forbidden")
-                return executor
+                return self._assigned(item, self.resolve(binding))
 
             verify(scope)
             topics = (
@@ -549,7 +714,40 @@ class WorkspaceDispatcher:
                         {"topic_id": r["topic_id"], "seq": r.get("seq", r.get("answer_seq"))}
                         for r in rows
                     ]
-                return await verify(scope).model(message, evidence)
+                executor = verify(scope)
+                if executor.research is not None:
+                    plan = executor.research
+
+                    def check_research() -> None:
+                        if self.authorize is None or verify(scope).research != plan:
+                            raise PilotError("forbidden")
+
+                    async def select(prompt: str, documents: str) -> str:
+                        try:
+                            return await self._call(item, verify(scope), prompt, documents)
+                        except (httpx.ReadTimeout, TimeoutError) as exc:
+                            if item.cost_reservation:
+                                raise
+                            raise ReadTimeout from exc
+
+                    answer, citation = await cited_answer(
+                        plan,
+                        item.agent_id,
+                        item.task_id,
+                        message,
+                        check_research,
+                        select,
+                        item.payload.setdefault("research_cache", {}),
+                    )
+                    data["citations"] = [citation]
+                    return answer
+                if re.search(r"\bcite (?:a |the |your )?sources?\b", message, re.IGNORECASE):
+                    raise EvidenceUnavailable
+                if not item.cost_reservation and not binding.parent_request_id and not evidence:
+                    answer = descriptive_answer(message)
+                    if answer is not None:
+                        return answer
+                return await self._call(item, executor, message, evidence)
 
             answer = await asyncio.wait_for(
                 ButlerService.handle_workspace_message(binding, reader, invoke), 120
@@ -560,11 +758,20 @@ class WorkspaceDispatcher:
             data.update(state="completed", answer=redact_text(answer))
             if len(topics) == 1 and structured_post(answer):
                 data["topic"] = topics[0]["id"]
+        except EvidenceUnavailable:
+            data.update(
+                state="blocked",
+                answer="No supporting passage could be verified from the available sources.",
+            )
         except (Throttled, ReadTimeout) as error:
             self._count_refusal(error)
             if item.attempts < 3:
                 await self.write(
-                    self.queue.requeue_with_backoff, **lease, delay_seconds=2**item.attempts
+                    self.queue.requeue_with_backoff,
+                    **lease,
+                    delay_seconds=2**item.attempts,
+                    research_cache=item.payload.get("research_cache"),
+                    use_fallback=bool(item.payload.get("use_fallback")),
                 )
                 return
             data["failure_type"] = "read_timeout" if isinstance(error, ReadTimeout) else "throttled"
@@ -573,7 +780,7 @@ class WorkspaceDispatcher:
         await self.write(
             self.queue.complete_fenced,
             **lease,
-            status=data["state"],
+            status="failed" if data["state"] == "blocked" else data["state"],
             outbox_source=item.task_id,
             outbox_payload=data,
         )

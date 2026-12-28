@@ -15,6 +15,7 @@ Run with::
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import re
@@ -22,7 +23,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from uuid import uuid4
 
 import structlog
@@ -202,6 +203,10 @@ def _build_llm_callable(config: ButlerConfig):  # type: ignore[no-untyped-def]
 # --------------------------------------------------------------------------- #
 # Request / response models (Pydantic v2)
 # --------------------------------------------------------------------------- #
+
+
+if TYPE_CHECKING:
+    from agency.work_dispatch import WorkspaceDispatcher
 
 
 class MessageRequest(BaseModel):
@@ -827,9 +832,14 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         channel_consumer = ChannelJobConsumer(channel_store, service)
         await channel_consumer.start()
         application.state.channel_job_consumer = channel_consumer
+    workspace = getattr(application.state, "human_work_queue", None)
+    worker = asyncio.create_task(workspace.serve()) if workspace is not None else None
     try:
         yield
     finally:
+        if worker is not None:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
         if channel_consumer is not None:
             try:
                 await channel_consumer.stop()
@@ -883,7 +893,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         log.info("butler.api_shutdown")
 
 
-def create_app(config: ButlerConfig | None = None) -> FastAPI:
+def create_app(
+    config: ButlerConfig | None = None, *, workspace_dispatcher: WorkspaceDispatcher | None = None
+) -> FastAPI:
     """Build the Butler FastAPI application."""
     application = FastAPI(
         title="Butler API",
@@ -988,6 +1000,30 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             content={"detail": "Peer authorization is unavailable."},
         )
 
+    if workspace_dispatcher is not None:
+        from agency.admission.models import PilotError
+        from agency.prototype.work_api import (
+            get_workspace_work,
+            preview_page,
+            submit_workspace_message,
+        )
+        from agency.prototype.workspaces_api import authenticate, workspaces_error_handler
+
+        application.state.human_work_queue = workspace_dispatcher
+        application.state.workspaces_store = workspace_dispatcher.store
+        application.add_exception_handler(PilotError, workspaces_error_handler)
+
+        async def verify_reader(
+            request: Request,
+            principal: Annotated[Principal, Depends(principal_dependency("tasks:read"))],
+        ) -> None:
+            if authenticate(request).human_id != principal.caller_id:
+                raise PilotError("forbidden")
+
+        prefix = "/v1/requests/workspaces/{workspace_id}/{request_id}"
+        application.get(prefix, dependencies=[Depends(verify_reader)])(get_workspace_work)
+        application.get(prefix + "/index.html", dependencies=[Depends(verify_reader)])(preview_page)
+
     @application.post(
         "/v1/message", response_model=MessageResponse, tags=["butler"], summary="Send a message"
     )
@@ -1003,6 +1039,38 @@ def create_app(config: ButlerConfig | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail=f"message exceeds {service.config.max_message_length} chars.",
+            )
+        if "workspace_work" in payload.context:
+            if workspace_dispatcher is None:
+                raise HTTPException(status_code=503, detail="Workspace work unavailable.")
+            if getattr(request.state, "auth_kind", None) != "bearer":
+                raise HTTPException(status_code=403, detail="Workspace bearer required.")
+            context = payload.context
+            workspace = context.get("workspace_id")
+            if (
+                context["workspace_work"] is not True
+                or not isinstance(workspace, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", workspace)
+                or context.keys()
+                - {"workspace_work", "workspace_id", "request_id", "thread_id", "parent_request_id"}
+            ):
+                raise HTTPException(status_code=422, detail="Invalid workspace context.")
+            data = {k: v for k, v in context.items() if k not in ("workspace_work", "workspace_id")}
+            admitted, _ = await submit_workspace_message(
+                request,
+                workspace,
+                caller=principal.caller_id,
+                message={**data, "message": payload.message},
+            )
+            key = admitted["request_id"]
+            return MessageResponse(
+                response="Private workspace request " + admitted["state"] + ".",
+                state=admitted["state"],
+                receipt_state=admitted["state"],
+                request_id=key,
+                thread_id=admitted["thread_id"],
+                project_id=workspace,
+                status_link=f"/v1/requests/workspaces/{workspace}/{key}",
             )
         # Authenticated channel: the caller's identity is bound server-side
         # (never to the request body) — the bearer caller or, on the grant

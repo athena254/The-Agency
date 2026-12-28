@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DAYBREAK — Butter croissant before the matatu | Westlands, Nairobi</title>
+<style>
+  :root{
+    --cream:#FFF4DF;
+    --cream-deep:#F7E2B8;
+    --ink:#2A140B;
+    --ink-soft:#5A3423;
+    --butter:#F2A41B;
+    --butter-light:#FFD469;
+    --crust:#B4561E;
+    --crust-dark:#7A3210;
+    --tomato:#D2371B;
+    --green:#1F5B44;
+    --focus:#0A4FD1;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;
+    background:var(--cream);
+    color:var(--ink);
+    line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
+  }
+  img,svg{display:block;max-width:100%}
+  .wrap{
+    width:100%;
+    max-width:1180px;
+    margin:0 auto;
+    padding:0 clamp(18px,4.5vw,48px);
+  }
+
+  /* ---------- TOP BAR ---------- */
+  .topbar{
+    border-bottom:3px solid var(--ink);
+    background:var(--cream);
+  }
+  .topbar-inner{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:16px;
+    padding:14px 0;
+    flex-wrap:wrap;
+  }
+  .brand{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    font-weight:900;
+    letter-spacing:.08em;
+    font-size:1.05rem;
+    text-transform:uppercase;
+  }
+  .brand .sun{
+    width:26px;height:26px;flex:0 0 auto;
+  }
+  .where{
+    font-size:.72rem;
+    font-weight:800;
+    letter-spacing:.16em;
+    text-transform:uppercase;
+    color:var(--ink-soft);
+    background:var(--cream-deep);
+    border:2px solid var(--ink);
+    padding:5px 11px;
+    border-radius:999px;
+    white-space:nowrap;
+  }
+
+  /* ---------- HERO ---------- */
+  .hero{
+    position:relative;
+    padding:clamp(22px,4vw,44px) 0 clamp(30px,5vw,60px);
+    display:grid;
+    grid-template-columns:1.05fr 1.25fr;
+    gap:clamp(20px,3vw,48px);
+    align-items:center;
+  }
+  .hero-copy{
+    order:1;
+    min-width:0;
+  }
+  .kicker{
+    display:inline-flex;
+    align-items:center;
+    gap:9px;
+    font-size:.7rem;
+    font-weight:900;
+    letter-spacing:.2em;
+    text-transform:uppercase;
+    color:var(--crust-dark);
+    margin:0 0 16px;
+  }
+  .kicker::before{
+    content:"";
+    width:11px;height:11px;
+    background:var(--tomato);
+    border-radius:50%;
+    box-shadow:0 0 0 3px var(--cream),0 0 0 5px var(--ink);
+  }
+  h1{
+    font-size:clamp(2.7rem,8.2vw,5.4rem);
+    line-height:.88;
+    letter-spacing:-.03em;
+    font-weight:900;
+    margin:0 0 18px;
+    text-transform:uppercase;
+  }
+  h1 .dot{color:var(--tomato)}
+  .lede{
+    font-size:clamp(1rem,1.7vw,1.28rem);
+    font-weight:600;
+    color:var(--ink-soft);
+    margin:0 0 22px;
+    max-width:34ch;
+  }
+  .lede strong{color:var(--ink)}
+
+  .price-row{
+    display:flex;
+    align-items:baseline;
+    gap:14px;
+    flex-wrap:wrap;
+    border-top:2px solid var(--ink);
+    border-bottom:2px solid var(--ink);
+    padding:14px 0;
+    margin-bottom:20px;
+  }
+  .price{
+    font-size:clamp(2rem,5vw,3rem);
+    font-weight:900;
+    letter-spacing:-.02em;
+    line-height:1;
+  }
+  .price small{
+    font-size:.38em;
+    font-weight:900;
+    letter-spacing:.06em;
+    margin-right:4px;
+    vertical-align:.28em;
+  }
+  .price-label{
+    font-size:.74rem;
+    font-weight:800;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    color:var(--ink-soft);
+    line-height:1.35;
+  }
+
+  /* ---------- ORDER PAGE-ACTION ---------- */
+  .order-wrap{
+    width:100%;
+  }
+  .order-btn{
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    gap:12px;
+    width:100%;
+    min-height:60px;
+    padding:14px 26px;
+    background:var(--tomato);
+    color:#fff;
+    border:3px solid var(--ink);
+    border-radius:14px;
+    font-size:1.12rem;
+    font-weight:900;
+    letter-spacing:.05em;
+    text-transform:uppercase;
+    cursor:pointer;
+    list-style:none;
+    box-shadow:5px 5px 0 var(--ink);
+    transition:transform .08s ease, box-shadow .08s ease, background .15s ease;
+    -webkit-tap-highlight-color:transparent;
+  }
+  .order-btn::-webkit-details-marker{display:none}
+  .order-btn::marker{content:""}
+  .order-btn:hover{background:#B92C13}
+  .order-btn:active{transform:translate(4px,4px);box-shadow:1px 1px 0 var(--ink)}
+  .order-btn:focus-visible{
+    outline:4px solid var(--focus);
+    outline-offset:4px;
+  }
+  .order-btn .arrow{
+    width:20px;height:20px;
+    transition:transform .2s ease;
+  }
+  .order-details[open] .order-btn .arrow{transform:rotate(90deg)}
+
+  .order-btn-note{
+    margin:10px 0 0;
+    font-size:.8rem;
+    font-weight:600;
+    color:var(--ink-soft);
+  }
+
+  .order-details{
+    width:100%;
+  }
+  .notice{
+    margin-top:16px;
+    background:var(--ink);
+    color:var(--cream);
+    border-radius:14px;
+    padding:clamp(16px,2.6vw,24px);
+    border:3px solid var(--ink);
+    position:relative;
+  }
+  .notice h2{
+    margin:0 0 8px;
+    font-size:1.05rem;
+    letter-spacing:.04em;
+    text-transform:uppercase;
+    color:var(--butter-light);
+  }
+  .notice p{
+    margin:0 0 10px;
+    font-size:.95rem;
+    line-height:1.55;
+    max-width:46ch;
+  }
+  .notice p:last-child{margin-bottom:0}
+  .notice .stamp{
+    display:inline-block;
+    margin-top:6px;
+    font-size:.68rem;
+    font-weight:900;
+    letter-spacing:.16em;
+    text-transform:uppercase;
+    color:var(--ink);
+    background:var(--butter-light);
+    padding:5px 10px;
+    border-radius:6px;
+  }
+
+  /* ---------- POSTER ARTWORK ---------- */
+  .poster{
+    order:2;
+    position:relative;
+    min-width:0;
+  }
+  .poster-frame{
+    position:relative;
+    border:3px solid var(--ink);
+    border-radius:18px;
+    background:
+      radial-gradient(circle at 30% 18%, var(--butter-light) 0%, transparent 55%),
+      linear-gradient(160deg, var(--butter) 0%, var(--butter-light) 100%);
+    overflow:hidden;
+    aspect-ratio:4/4.6;
+    box-shadow:8px 8px 0 var(--ink);
+  }
+  .poster-frame svg{
+    width:100%;
+    height:100%;
+    display:block;
+  }
+  .poster-caption{
+    position:absolute;
+    left:50%;
+    bottom:14px;
+    transform:translateX(-50%) rotate(-1.5deg);
+    background:var(--ink);
+    color:var(--cream);
+    font-size:.66rem;
+    font-weight:900;
+    letter-spacing:.2em;
+    text-transform:uppercase;
+    padding:6px 14px;
+    border-radius:4px;
+    white-space:nowrap;
+    z-index:3;
+  }
+
+  /* ---------- HOURS STRIP ---------- */
+  .hours{
+    margin-top:clamp(6px,3vw,26px);
+    border:3px solid var(--ink);
+    border-radius:16px;
+    background:var(--cream-deep);
+    display:grid;
+    grid-template-columns:1fr 1fr;
+  }
+  .hours .cell{
+    padding:clamp(14px,2.4vw,22px);
+  }
+  .hours .cell + .cell{
+    border-left:3px solid var(--ink);
+  }
+  .hours .day{
+    font-size:.68rem;
+    font-weight:900;
+    letter-spacing:.18em;
+    text-transform:uppercase;
+    color:var(--crust-dark);
+    margin:0 0 6px;
+  }
+  .hours .time{
+    font-size:clamp(1.15rem,3.4vw,1.7rem);
+    font-weight:900;
+    letter-spacing:-.01em;
+    line-height:1.1;
+    margin:0;
+  }
+  .hours .sub{
+    font-size:.78rem;
+    font-weight:700;
+    color:var(--ink-soft);
+    margin:5px 0 0;
+  }
+
+  /* ---------- FOOTER ---------- */
+  footer{
+    border-top:3px solid var(--ink);
+    margin-top:clamp(34px,5vw,64px);
+    padding:22px 0 30px;
+  }
+  .foot-inner{
+    display:flex;
+    flex-wrap:wrap;
+    gap:14px 28px;
+    align-items:center;
+    justify-content:space-between;
+  }
+  .foot-brand{
+    font-weight:900;
+    letter-spacing:.09em;
+    text-transform:uppercase;
+    font-size:.86rem;
+  }
+  .foot-note{
+    font-size:.78rem;
+    color:var(--ink-soft);
+    font-weight:600;
+    margin:0;
+  }
+  .foot-note a{color:var(--ink);font-weight:800;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
+  .foot-note a:focus-visible{outline:3px solid var(--focus);outline-offset:3px;border-radius:3px}
+
+  /* ---------- RESPONSIVE ---------- */
+  @media (max-width:820px){
+    .hero{
+      grid-template-columns:1fr;
+      gap:26px;
+    }
+    .poster{order:1}
+    .hero-copy{order:2}
+    .poster-frame{aspect-ratio:4/3.7;box-shadow:5px 5px 0 var(--ink)}
+    .lede{max-width:44ch}
+    .order-btn{box-shadow:4px 4px 0 var(--ink)}
+  }
+  @media (max-width:420px){
+    h1{font-size:clamp(2.5rem,15vw,3.4rem)}
+    .hours{grid-template-columns:1fr}
+    .hours .cell + .cell{border-left:none;border-top:3px solid var(--ink)}
+    .poster-caption{font-size:.58rem;letter-spacing:.14em;bottom:10px;padding:5px 10px}
+    .price-label{font-size:.68rem}
+    .brand{font-size:.9rem}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{transition:none!important;scroll-behavior:auto!important}
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <div class="brand">
+      <svg class="sun" viewBox="0 0 26 26" aria-hidden="true" focusable="false">
+        <circle cx="13" cy="13" r="6.2" fill="#F2A41B" stroke="#2A140B" stroke-width="2"/>
+        <g stroke="#2A140B" stroke-width="2" stroke-linecap="round">
+          <path d="M13 2.2v2.6M13 21.2v2.6M2.2 13h2.6M21.2 13h2.6M5.4 5.4l1.9 1.9M18.7 18.7l1.9 1.9M20.6 5.4l-1.9 1.9M7.3 18.7l-1.9 1.9"/>
+        </g>
+      </svg>
+      Daybreak
+    </div>
+    <span class="where">Westlands · Nairobi</span>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <section class="hero" aria-labelledby="page-title">
+
+      <!-- COPY -->
+      <div class="hero-copy">
+        <p class="kicker">Commuter bakery</p>
+        <h1 id="page-title">Butter<br>croissant<span class="dot">.</span></h1>
+        <p class="lede">One flaky, golden croissant — folded by hand, baked for the morning rush. <strong>Eat it before the matatu.</strong></p>
+
+        <div class="price-row">
+          <span class="price"><small>KSh</small>250</span>
+          <span class="price-label">each<br>butter croissant</span>
+        </div>
+
+        <!-- SINGLE ORDER ACTION / NATIVE DETAILS -->
+        <details class="order-details">
+          <summary class="order-btn" aria-label="Order: opens demo notice">
+            Order
+            <svg class="arrow" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <path d="M4 10h11M10.5 4.5L16 10l-5.5 5.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </summary>
+          <div class="notice" role="region" aria-live="polite">
+            <h2>This is a demo</h2>
+            <p>DAYBREAK is a fictional commuter bakery. This page is a design demonstration only — no order is placed, no payment is taken, and no personal details are collected.</p>
+            <p>In a real bakery, this button would start a KSh 250 pickup order for one butter croissant.</p>
+            <span class="stamp">Demo only · No payment</span>
+          </div>
+        </details>
+        <p class="order-btn-note">Order opens a short demo notice. No payment, no card details.</p>
+      </div>
+
+      <!-- ILLUSTRATED POSTER -->
+      <div class="poster">
+        <figure class="poster-frame" role="img" aria-label="Bold illustrated bakery poster showing a large golden butter croissant with layered flaky curves, sitting above the words Daybreak and KSh 250.">
+          <svg viewBox="0 0 400 460" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false">
+            <defs>
+              <radialGradient id="glow" cx="50%" cy="42%" r="62%">
+                <stop offset="0%" stop-color="#FFE9A8"/>
+                <stop offset="60%" stop-color="#F2A41B" stop-opacity="0.35"/>
+                <stop offset="100%" stop-color="#F2A41B" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="crustGrad" x1="0%" y1="0%" x2="40%" y2="100%">
+                <stop offset="0%" stop-color="#FFC65A"/>
+                <stop offset="42%" stop-color="#ED9827"/>
+                <stop offset="100%" stop-color="#A94A14"/>
+              </linearGradient>
+              <linearGradient id="crustHi" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#FFE29B"/>
+                <stop offset="100%" stop-color="#F3A62C" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="shadowGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#7A3210" stop-opacity="0.38"/>
+                <stop offset="100%" stop-color="#7A3210" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="crustDeep" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#D2761E"/>
+                <stop offset="100%" stop-color="#8A3A0E"/>
+              </linearGradient>
+            </defs>
+
+            <!-- Poster background rays and sun -->
+            <rect width="400" height="460" fill="#F6B733"/>
+            <circle cx="200" cy="200" r="190" fill="url(#glow)"/>
+            <g stroke="#E8961A" stroke-width="3" stroke-linecap="round" opacity="0.55">
+              <path d="M200 34v46M200 356v46M34 200h46M320 200h46M82 82l33 33M285 285l33 33M318 82l-33 33M115 285l-33 33"/>
+            </g>
+
+            <!-- Ground shadow under croissant -->
+            <ellipse cx="200" cy="262" rx="132" ry="30" fill="url(#shadowGrad)"/>
+
+            <!-- ===== CROISSANT ===== -->
+            <g transform="translate(200 196) rotate(-8)">
+              <!-- Main body / crescent -->
+              <path d="M-146 20
+                       C-158 -30 -128 -96 -78 -122
+                       C-56 -134 -30 -120 -14 -98
+                       C-4 -84 4 -84 14 -98
+                       C30 -120 56 -134 78 -122
+                       C128 -96 158 -30 146 20
+                       C140 58 128 80 104 92
+                       C70 108 24 110 0 104
+                       C-24 110 -70 108 -104 92
+                       C-128 80 -140 58 -146 20 Z"
+                    fill="url(#crustGrad)" stroke="#7A3210" stroke-width="5" stroke-linejoin="round"/>
+
+              <!-- Layered segment 1 (left tip) -->
+              <path d="M-146 20
+                       C-158 -30 -128 -96 -78 -122
+                       C-64 -128 -48 -127 -36 -118
+                       C-58 -96 -70 -60 -70 -16
+                       C-70 20 -62 56 -46 84
+                       C-72 100 -100 96 -116 84
+                       C-136 68 -144 44 -146 20 Z"
+                    fill="url(#crustDeep)" opacity="0.9"/>
+
+              <!-- Layered segment 2 (left mid) -->
+              <path d="M-70 -16
+                       C-70 -60 -58 -96 -36 -118
+                       C-30 -122 -23 -121 -18 -116
+                       C-24 -86 -26 -50 -24 -14
+                       C-22 22 -16 58 -2 88
+                       C-20 96 -40 96 -54 86
+                       C-64 60 -70 22 -70 -16 Z"
+                    fill="url(#crustGrad)"/>
+
+              <!-- Layered segment 3 (center) -->
+              <path d="M-24 -14
+                       C-26 -50 -24 -86 -18 -116
+                       C-10 -126 10 -126 18 -116
+                       C24 -86 26 -50 24 -14
+                       C22 22 16 58 2 88
+                       C-2 90 -8 90 -14 88
+                       C-22 58 -24 22 -24 -14 Z"
+                    fill="url(#crustHi)" opacity="0.95"/>
+
+              <!-- Layered segment 4 (right mid) -->
+              <path d="M24 -14
+                       C26 -50 24 -86 18 -116
+                       C23 -121 30 -122 36 -118
+                       C58 -96 70 -60 70 -16
+                       C70 20 64 60 54 86
+                       C40 96 20 96 2 88
+                       C16 58 22 22 24 -14 Z"
+                    fill="url(#crustGrad)" opacity="0.92"/>
+
+              <!-- Layered segment 5 (right tip) -->
+              <path d="M70 -16
+                       C70 -60 58 -96 36 -118
+                       C48 -127 64 -128 78 -122
+                       C128 -96 158 -30 146 20
+                       C144 44 136 68 116 84
+                       C100 96 72 100 46 84
+                       C62 56 70 20 70 -16 Z"
+                    fill="url(#crustDeep)" opacity="0.9"/>
+
+              <!-- Flaky roll ridges (curved lines) -->
+              <g fill="none" stroke="#7A3210" stroke-width="4.5" stroke-linecap="round" opacity="0.85">
+                <path d="M-108 -46 C-96 -70 -76 -90 -54 -104"/>
+                <path d="M-58 -92 C-50 -104 -40 -112 -30 -116"/>
+                <path d="M-18 -104 C-14 -112 -8 -118 0 -120"/>
+                <path d="M18 -104 C24 -112 30 -118 36 -120"/>
+                <path d="M58 -92 C66 -104 74 -112 84 -116"/>
+                <path d="M108 -46 C120 -70 128 -84 134 -92"/>
+              </g>
+
+              <!-- Upper highlight sheen -->
+              <path d="M-96 -70 C-70 -100 -36 -116 -10 -110 C-30 -100 -52 -80 -66 -54 Z"
+                    fill="#FFE9B0" opacity="0.55"/>
+              <path d="M96 -70 C70 -100 36 -116 10 -110 C30 -100 52 -80 66 -54 Z"
+                    fill="#FFE9B0" opacity="0.4"/>
+
+              <!-- Central butter dome highlight -->
+              <path d="M-14 -74 C-6 -86 6 -86 14 -74 C20 -58 20 -36 14 -18 C8 -10 -8 -10 -14 -18 C-20 -36 -20 -58 -14 -74 Z"
+                    fill="#FFE7A0" opacity="0.8"/>
+
+              <!-- Butter crumb dots -->
+              <g fill="#7A3210" opacity="0.5">
+                <circle cx="-88" cy="-18" r="3"/>
+                <circle cx="-52" cy="24" r="3.4"/>
+                <circle cx="0" cy="46" r="3.8"/>
+                <circle cx="52" cy="24" r="3.4"/>
+                <circle cx="88" cy="-18" r="3"/>
+                <circle cx="-30" cy="-44" r="2.6"/>
+                <circle cx="30" cy="-44" r="2.6"/>
+              </g>
+
+              <!-- Bottom shadow inside croissant -->
+              <path d="M-104 92 C-70 108 -24 110 0 104 C24 110 70 108 104 92 C70 96 26 100 0 100 C-26 100 -70 96 -104 92 Z"
+                    fill="#7A3210" opacity="0.55"/>
+            </g>
+
+            <!-- ===== POSTER TYPOGRAPHY ===== -->
+            <g fill="#2A140B">
+              <text x="200" y="352" text-anchor="middle"
+                    font-family="Helvetica Neue, Helvetica, Arial, sans-serif"
+                    font-weight="900" font-size="52" letter-spacing="3">DAYBREAK</text>
+              <text x="200" y="386" text-anchor="middle"
+                    font-family="Helvetica Neue, Helvetica, Arial, sans-serif"
+                    font-weight="800" font-size="17" letter-spacing="5">WESTLANDS · NAIROBI</text>
+              <text x="200" y="424" text-anchor="middle"
+                    font-family="Helvetica Neue, Helvetica, Arial, sans-serif"
+                    font-weight="900" font-size="34" letter-spacing="1">KSh 250</text>
+            </g>
+            <text x="200" y="444" text-anchor="middle"
+                  font-family="Helvetica Neue, Helvetica, Arial, sans-serif"
+                  font-weight="800" font-size="13" letter-spacing="3.5" fill="#7A3210">ONE BUTTER CROISSANT</text>
+
+            <!-- Corner tick marks -->
+            <g stroke="#2A140B" stroke-width="4">
+              <path d="M14 14h22M14 14v22"/>
+              <path d="M386 14h-22M386 14v22"/>
+              <path d="M14 446h22M14 446v-22"/>
+              <path d="M386 446h-22M386 446v-22"/>
+            </g>
+          </svg>
+        </figure>
+        <span class="poster-caption" aria-hidden="true">Baked before the ride</span>
+      </div>
+
+    </section>
+
+    <!-- HOURS -->
+    <section class="hours" aria-label="Pickup hours">
+      <div class="cell">
+        <p class="day">Mon – Sat</p>
+        <p class="time">6:30 – 10:30 <small>am</small></p>
+        <p class="sub">Pickup in Westlands</p>
+      </div>
+      <div class="cell">
+        <p class="day">Sunday</p>
+        <p class="time">7 – 10 <small>am</small></p>
+        <p class="sub">Pickup in Westlands</p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot-inner">
+    <span class="foot-brand">Daybreak · Westlands</span>
+    <p class="foot-note">Fictional demo bakery — no payments taken. <a href="#page-title">Back to top ↑</a></p>
+  </div>
+</footer>
+
+</body>
+</html>

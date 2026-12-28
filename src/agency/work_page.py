@@ -1,7 +1,10 @@
 """Static page delivery for explicit workspace team builds."""
 
+import asyncio
+import json
 import re
 from html.parser import HTMLParser
+from pathlib import Path
 
 PAGE_LIMIT = 64000
 PAGE_HEADERS = {
@@ -95,10 +98,33 @@ def checked_page(raw: str, *, brief: str = "") -> str:
     return html
 
 
+async def browser_check(html: str) -> str | None:
+    """Optional local Playwright gate for source deployments with the GUI installed."""
+    script = Path(__file__).resolve().parents[2] / "gui" / "check-page.cjs"
+    proc = await asyncio.create_subprocess_exec(
+        "node",
+        str(script),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+    )
+    try:
+        payload = json.dumps({"html": html, "headers": PAGE_HEADERS}).encode()
+        stdout, _ = await proc.communicate(payload)
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    if proc.returncode:
+        raise RuntimeError("Page browser check failed")
+    result = stdout.decode().strip()
+    if result not in {"ok", "horizontal overflow", "missing visible heading"}:
+        raise RuntimeError("Invalid browser result")
+    return None if result == "ok" else result
+
+
 def main() -> None:
     """Serve only the selected static page on loopback, never its directory."""
     import argparse
-    from pathlib import Path
 
     import uvicorn
     from starlette.applications import Starlette
