@@ -261,7 +261,16 @@ class ButlerGatewayClient:
         the authenticated Butler route enables deterministic commands
         server-side, so the flag is never trusted from this client.
         """
-        _ = commands_enabled
+        text, _ = await self.submit_message(message, sender, context)
+        return text
+
+    def has_identity(self, sender: str) -> bool:
+        return self._senders is not None and sender in self._senders
+
+    async def submit_message(
+        self, message: str, sender: str, context: dict[str, Any]
+    ) -> tuple[str, str | None]:
+        """Return the display text and any pending worker reference separately."""
         payload = {
             "message": message,
             "sender": sender,
@@ -281,7 +290,15 @@ class ButlerGatewayClient:
             footer_lines.append(f"Ref: {reference}")
         if footer_lines:
             text = f"{text}\n\n" + "\n".join(footer_lines)
-        return text
+        pending = (
+            reference
+            if isinstance(reference, str)
+            and _REFERENCE_RE.fullmatch(reference)
+            and data.get("task_id")
+            and data.get("state") in ("queued", "uncertain", "running")
+            else None
+        )
+        return text, pending
 
     async def task_status(self, request_id: str, *, sender: str = "") -> dict[str, Any]:
         """GET caller-scoped status of one task reference."""

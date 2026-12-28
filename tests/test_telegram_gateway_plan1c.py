@@ -589,3 +589,68 @@ async def test_sender_credentials_isolate_concurrent_requests(tmp_path, monkeypa
         assert len(seen) == 4
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_telegram_private_work_survives_restart(tmp_path, monkeypatch):
+    from agency.telegram.profile_store import ProfileStore
+
+    registry = tmp_path / "registry.json"
+    registry.write_text(
+        json.dumps([{"caller_id": "telegram:101", "role": "human", "token": TOKEN}])
+    )
+    monkeypatch.setenv("TELEGRAM_BUTLER_REGISTRY", str(registry))
+    calls = []
+
+    def handle(request):
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        calls.append(request.method)
+        if request.method == "POST":
+            return httpx.Response(
+                200,
+                json={
+                    "response": "Queued",
+                    "state": "queued",
+                    "request_id": "work-1",
+                    "task_id": "a",
+                },
+            )
+        assert request.url.path == "/v1/requests/work-1"
+        return httpx.Response(
+            200,
+            json={
+                "state": "completed",
+                "request_id": "work-1",
+                "private_result": {"kind": "result", "text": "actual finding"},
+            },
+        )
+
+    client = ButlerGatewayClient(transport=httpx.MockTransport(handle))
+
+    def open_handler(config):
+        handler = TelegramHandler(
+            config,
+            butler=client,
+            bot_id="testbot",
+            profile_store=ProfileStore(str(tmp_path / "bot.db")),
+        )
+        handler._adapter.send_message = AsyncMock()
+        return handler
+
+    handler = open_handler(_config())
+    await handler.handle_update(_update(101, "/research planets"))
+    assert "finished" not in handler._adapter.send_message.await_args.args[1]
+    await handler.close()
+    revoked = open_handler(_config(allowed_user_ids=[202]))
+    await revoked.report_batch()
+    revoked._adapter.send_message.assert_not_awaited()
+    await revoked.close()
+    handler = open_handler(_config())
+    await handler.report_batch()
+    await handler.report_batch()
+    assert calls == ["POST", "GET"]
+    handler._adapter.send_message.assert_awaited_once()
+    chat, text = handler._adapter.send_message.await_args.args[:2]
+    assert chat == 101 and "actual finding" in text
+    await handler.close()
+    await client.close()

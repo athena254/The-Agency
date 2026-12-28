@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import sqlite3
 import unicodedata
@@ -644,6 +645,15 @@ class TelegramHandler:
         from agency.butler.service import ButlerAuditError
 
         try:
+            if isinstance(self._butler, ButlerGatewayClient) and not self._config.beta_mode:
+                response, pending = await self._butler.submit_message(message, sender, context)
+                if pending and self._bot_id and self._butler.has_identity(sender):
+                    try:
+                        self._profiles.track_reply(self._bot_id, int(sender.split(":")[1]), pending)
+                    except sqlite3.Error:
+                        self._log.warning("telegram.reply_tracking_unavailable")
+                        response += f"\nCheck /status {pending} for the result."
+                return response, True
             response = await self._butler.handle_message(
                 message, sender, context, commands_enabled=commands_enabled
             )
@@ -672,7 +682,7 @@ class TelegramHandler:
             {"assistant_name": display_name},
             commands_enabled=True,
         )
-        if not acknowledged:
+        if not acknowledged or isinstance(self._butler, ButlerGatewayClient):
             return response
         output = assessed_output(
             response,
@@ -721,6 +731,54 @@ class TelegramHandler:
                 "total_parts": exc.total_parts,
             }
         return None
+
+    async def report_work(self) -> None:
+        """Monitor existing user-scoped receipts without submitting any work."""
+        cursor = 0
+        while True:
+            await asyncio.sleep(3)
+            try:
+                cursor = await self.report_batch(cursor)
+            except sqlite3.Error:
+                self._log.warning("telegram.reply_store_unavailable")
+
+    async def report_batch(self, cursor: int = 0) -> int:
+        if (
+            not self._bot_id
+            or self._config.beta_mode
+            or self._channel is not None
+            or not isinstance(self._butler, ButlerGatewayClient)
+        ):
+            return 0
+        rows = self._profiles.pending_replies(self._bot_id, cursor)
+        for _, uid, ref in rows:
+            sender = f"telegram:{uid}"
+            if (
+                uid not in self._config.allowed_user_ids
+                or (self._config.allowed_chat_ids and uid not in self._config.allowed_chat_ids)
+                or not self._butler.has_identity(sender)
+            ):
+                continue
+            try:
+                result = await self._butler.task_status(ref, sender=sender)
+            except ButlerTaskNotFound:
+                self._profiles.claim_reply(self._bot_id, uid, ref)
+                continue
+            except ButlerGatewayUnavailable:
+                continue
+            if result.get("request_id") != ref or result.get("state") not in (
+                "completed",
+                "blocked",
+                "failed",
+                "cancelled",
+            ):
+                continue
+            if result.get("cancel_requested") and result["state"] != "cancelled":
+                continue
+            text = self._render_task("/status", ref, result)
+            if self._profiles.claim_reply(self._bot_id, uid, ref):
+                await self._deliver(uid, text)
+        return rows[-1][0] if len(rows) == 16 else 0
 
     async def _task_command(self, command: str, reference: str, sender: str = "") -> str:
         """Task status/cancel through scoped operations; no model, no retry."""
@@ -806,6 +864,14 @@ class TelegramHandler:
             if result.get("cancel_requested") is True:
                 return f"Cancellation requested for `{request_id}`. Current state: **{state}**."
             return f"Task `{request_id}` is already **{state}**; nothing to cancel."
+        private = result.get("private_result")
+        if isinstance(private, dict) and not result.get("cancel_requested"):
+            body = private.get("text")
+            if isinstance(body, str) and body.strip():
+                if state == "completed" and private.get("kind") == "result":
+                    return f"Agent response · {request_id} (delivery unverified)\n\n{body}"
+                if state in ("failed", "blocked") and private.get("kind") == "partial":
+                    return f"Work {state} · {request_id} · Partial response\n\n{body}"
         lines = [f"📋 **Task** `{request_id}`", f"• **State:** {state}"]
         task_id = result.get("task_id")
         if isinstance(task_id, str) and task_id:

@@ -421,7 +421,15 @@ class TelegramBot:
             logger.info("telegram_webhook_set", url=self._config.webhook_url)
         else:
             logger.info("telegram_polling_started")
-            await self._poll()
+            reporter = None
+            if not self._config.beta_mode and self._channel_client is None:
+                reporter = asyncio.create_task(self._handler.report_work())
+            try:
+                await self._poll()
+            finally:
+                if reporter is not None:
+                    reporter.cancel()
+                    await asyncio.gather(reporter, return_exceptions=True)
 
     async def stop(self) -> None:
         """Stop the bot."""
