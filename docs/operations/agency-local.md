@@ -218,3 +218,5 @@ The original active threads were restored.
   the exact marker check.
 - Live Telegram getMe and both private getChat calls succeeded. The handler
   test used simulated outbound delivery. Real message delivery remains open.
+
+Regression checks for the December 28 fixes passed 435 Butler tests, 87 gateway, dispatcher and specialist tests, and 285 Telegram tests. The final scope and stop ordering changes in 11e9ce8 were covered by the 87-test run.

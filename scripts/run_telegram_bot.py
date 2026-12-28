@@ -37,8 +37,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Workboard bridge and Telegram notifications, tested at aad76cf.
 # See docs/operations/agency-local.md for scope and re-pinning.
-VERIFIED_SRC_TREE = "ea2fe1011a9abccf4cf471f551383cd38cde3b04"
-VERIFIED_TESTS_TREE = "853b2da276f6f6aa56378061bad90bc3d406ac3b"
+VERIFIED_SRC_TREE = "f61e281d7b402ab1900ec77bb0bb290d96d0b799"
+VERIFIED_TESTS_TREE = "759099e450d11a63e9033a13baf19a755cce1d2b"
 
 
 def git(*args: str) -> str:
