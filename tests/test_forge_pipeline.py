@@ -11,11 +11,11 @@ from agency.forge import run_pipeline
 from agency.forge.inspection import InspectionReport
 from agency.forge.pipeline import ForgePipelineReport, qualify_pipeline
 from agency.forge.security_scan import SecurityReport
-from agency.forge.test_runner import TestReport
+from agency.forge.test_runner import TestReport as ForgeTestReport
 
 
-def _test_report(gate: str, *, returncode: int | None = None) -> TestReport:
-    return TestReport(
+def _test_report(gate: str, *, returncode: int | None = None) -> ForgeTestReport:
+    return ForgeTestReport(
         report_id="t",
         created_at=datetime.now(UTC),
         root=".",
@@ -27,7 +27,7 @@ def _test_report(gate: str, *, returncode: int | None = None) -> TestReport:
     )
 
 
-def _pipeline_report(tmp_path: Path, tests: TestReport | None) -> ForgePipelineReport:
+def _pipeline_report(tmp_path: Path, tests: ForgeTestReport | None) -> ForgePipelineReport:
     now = datetime.now(UTC)
     return ForgePipelineReport(
         report_id="r",
@@ -189,9 +189,7 @@ def _skipped_test_report(root: Path):
     from datetime import UTC, datetime
     from uuid import uuid4
 
-    from agency.forge.test_runner import TestReport
-
-    return TestReport(
+    return ForgeTestReport(
         report_id=str(uuid4()),
         created_at=datetime.now(UTC),
         root=str(root),

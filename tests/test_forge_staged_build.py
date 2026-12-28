@@ -96,6 +96,49 @@ def test_wrong_design_cannot_start_builder(staged_repo, monkeypatch):
     assert calls == ["design"] * 3
 
 
+@pytest.mark.parametrize("failure", ["test", "review", "persistent", "security", "offline"])
+def test_staged_repair_uses_feedback_and_respects_limits(staged_repo, failure):
+    repo, calls = staged_repo
+    tasks = []
+
+    def build(repo, command, task, **kwargs):
+        tasks.append(task)
+        return external_agent.run_external_agent(repo, command, task, **kwargs)
+
+    def check(*args, **kwargs):
+        gates = verify(*args, **kwargs)
+        if len(tasks) > 1 and failure != "persistent":
+            return gates
+        gates.gate = "FAIL"
+        if failure in ("test", "persistent", "security"):
+            gates.tests = SimpleNamespace(
+                gate="FAIL",
+                returncode=1,
+                stdout="FAILED test_title.py::test_blue - password=hidden123",
+            )
+            if failure == "security":
+                gates.security = SimpleNamespace(gate="FAIL")
+        else:
+            rule = "LLM_REVIEW_FAILED" if failure == "offline" else "TITLE"
+            finding = SimpleNamespace(
+                rule_id=rule, path="page.py", line=1, resolved=False, severity="high"
+            )
+            gates.review = SimpleNamespace(gate="FAIL", findings=[finding])
+        return gates
+
+    result = build_from_spec(repo, "Build a website", agent_runner=build, pipeline_runner=check)
+    if failure in ("security", "offline"):
+        assert len(tasks) == 1 and result.gate == "FAIL"
+    else:
+        assert len(tasks) == (3 if failure == "persistent" else 2)
+        assert ("TITLE" if failure == "review" else "test_title.py::test_blue") in tasks[1]
+        assert "hidden123" not in tasks[1]
+        assert result.gate == ("FAIL" if failure == "persistent" else "PASS")
+    assert bool(result.candidate_path) == (result.gate == "PASS")
+    assert calls.count("design") == 1
+    assert (repo / "page.py").read_text() == "title = 'old'\n"
+
+
 def test_timed_out_verification_reuses_patch(staged_repo):
     repo, calls = staged_repo
 

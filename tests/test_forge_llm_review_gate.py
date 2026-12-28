@@ -396,6 +396,37 @@ def test_no_shadow_llm_means_absent_shadow_fields(tmp_path: Path, monkeypatch) -
     assert report.shadow_score is None
 
 
+@pytest.mark.parametrize("status", [429, 503, 403, 200])
+def test_google_review_uses_backup_only_on_transient_failure(tmp_path, monkeypatch, status):
+    import httpx
+
+    monkeypatch.setenv("AGENCY_FORGE_REVIEW_PROVIDER", "google")
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    monkeypatch.setenv("AGENCY_SERIOUS_MODEL", "primary")
+    monkeypatch.setattr(reviewer, "REVIEW_RETRY_DELAY_S", 0)
+    calls = []
+
+    async def generate(self, prompt, context=None):
+        calls.append(self.model)
+        if self.model == "primary":
+            request = httpx.Request("POST", "https://example.invalid")
+            httpx.Response(status, request=request).raise_for_status()
+            return "invalid verdict"
+        return _CLEAN_JSON
+
+    monkeypatch.setattr(LLMAdapter, "generate", generate)
+    (tmp_path / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    report = run_pipeline(tmp_path, ["ok.py"])
+    if status in (429, 503):
+        assert report.gate == "PASS"
+        assert "review_fallback_judge" in report.review.caveats
+        assert calls[:2] == ["primary", "primary"]
+        assert len(calls) == 3 and calls[-1] != "primary"
+    else:
+        assert calls == ["primary"]
+        assert report.gate == "FAIL"
+
+
 @pytest.mark.parametrize(("status", "attempts"), [(400, 1), (401, 1), (403, 1), (503, 3)])
 def test_review_retries_only_transient_errors(tmp_path, monkeypatch, status, attempts):
     import httpx

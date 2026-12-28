@@ -120,6 +120,23 @@ def review_provider_mode() -> str:
     return "auto"
 
 
+@dataclass(frozen=True)
+class _ReviewModels:
+    primary: Any
+    backup: Any
+
+    @property
+    def provider(self) -> str:
+        return str(self.primary.provider)
+
+    @property
+    def model(self) -> str:
+        return str(self.primary.model)
+
+    async def generate(self, prompt: str, context: Any = None) -> str:
+        return str(await self.primary.generate(prompt, context))
+
+
 def build_review_llm(timeout_s: float = 120.0) -> Any | None:
     """Build the configured Agency LLM for the review gate.
 
@@ -156,11 +173,11 @@ def build_review_llm(timeout_s: float = 120.0) -> Any | None:
         # LLM's (AGENCY_LLM_TIMEOUT can be 600s): a hung review must fail
         # closed in ~2 minutes, not burn ten.
         if google_config is not None and mode != "agency":
-            return LLMAdapter(
-                config=google_config.model_copy(
-                    update={"model": serious_model(), "timeout": float(timeout_s)}
-                )
-            )
+            config = google_config.model_copy(update={"timeout": float(timeout_s)})
+            primary = LLMAdapter(config=config.model_copy(update={"model": serious_model()}))
+            if config.model and config.model != primary.model:
+                return _ReviewModels(primary, LLMAdapter(config=config))
+            return primary
         if mode == "google":
             return None
         config = load_forge_config()
@@ -872,6 +889,11 @@ def run_review(
     if use_llm and llm is None:
         llm = build_review_llm()
     llm_requested = bool(use_llm and llm is not None)
+    retries = REVIEW_MAX_PROVIDER_RETRIES
+    if isinstance(llm, _ReviewModels) and fallback_llm is None and retries:
+        # Reserve the last call for the same provider's configured model.
+        fallback_llm = llm.backup
+        retries -= 1
 
     # Delta re-review scope (frozen-tree follow-up): re-review only what
     # changed since the recorded base sha. An unresolvable base falls back to
@@ -895,7 +917,7 @@ def run_review(
             try:
                 # Provider failures get a patient retry: a down judge must not
                 # burn the builder's attempts when a short wait cures it.
-                for attempt in range(REVIEW_MAX_PROVIDER_RETRIES + 1):
+                for attempt in range(retries + 1):
                     try:
                         score, findings, _ = _llm_review_one_round(
                             llm,
@@ -911,16 +933,14 @@ def run_review(
                         used_llm = True
                         break
                     except _LLMReviewError as exc:
-                        if not exc.retryable or attempt == REVIEW_MAX_PROVIDER_RETRIES:
+                        if not exc.retryable or attempt == retries:
                             raise
                         logger.warning("forge.review_provider_retry", attempt=attempt + 1)
                         time.sleep(REVIEW_RETRY_DELAY_S)
-            except _LLMReviewError:
-                # Cross-family fallback judge: when the primary reviewer's
-                # provider is down, an independent second family (e.g. the
-                # hermes CLI) may judge instead — maker stays != checker.
+            except _LLMReviewError as failure:
+                # Never retry refusals, malformed verdicts or authorization failures.
                 fallback_used = False
-                if fallback_llm is not None:
+                if failure.retryable and fallback_llm is not None:
                     try:
                         score, findings, _ = _llm_review_one_round(
                             fallback_llm,
