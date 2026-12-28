@@ -765,6 +765,20 @@ async def test_bridge_notifies_original_thread_once(env, outcome):
     report = await gateway.admit_turn(binding=binding, bridge_chat=True, **progress)
     assert "running" in report.reply_text and "worker-1" in report.reply_text
     assert len(butler.calls) == 1
+    if outcome != "revoked":
+        await gateway.notify_pending()
+        await gateway.notify_pending()
+        assert gateway.status(binding, "req-1")["state"] == "running"
+        assert (
+            len(
+                [
+                    m
+                    for m in threads.list_messages("owner-1", thread.id)
+                    if "Work started." in m.content
+                ]
+            )
+            == 1
+        )
     running = False
     if outcome == "revoked":
         store.revoke_thread_access("owner-1", thread.id, "owner-1")
@@ -779,7 +793,8 @@ async def test_bridge_notifies_original_thread_once(env, outcome):
     if outcome == "revoked":
         assert messages == []
         return
-    assert len(messages) == 1
+    assert len(messages) == 2
+    messages = messages[1:]
     assert "worker-1" in messages[0].content
     if outcome == "completed":
         assert "agent finding" in messages[0].content

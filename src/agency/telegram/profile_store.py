@@ -42,6 +42,9 @@ class ProfileStore:
             "CREATE TABLE IF NOT EXISTS pending_replies (bot TEXT, user_id INTEGER, "
             "ref TEXT, PRIMARY KEY (bot,user_id,ref))"
         )
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS sent_steps (bot TEXT,user_id INTEGER,ref TEXT,step TEXT,PRIMARY KEY(bot,user_id,ref,step))"
+        )
         self._conn.commit()
 
     def track_reply(self, bot: str, uid: int, ref: str) -> None:
@@ -56,10 +59,24 @@ class ProfileStore:
             (bot, cursor),
         ).fetchall()
 
+    def claim_step(self, bot: str, uid: int, ref: str, step: str) -> bool:
+        with self._conn:
+            return (
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO sent_steps SELECT bot,user_id,ref,? FROM pending_replies WHERE bot=? AND user_id=? AND ref=?",
+                    (step, bot, _user_id(uid), ref),
+                ).rowcount
+                == 1
+            )
+
     def claim_reply(self, bot: str, uid: int, ref: str) -> bool:
         # Claim once before sending. A lost Telegram acknowledgement must not
         # cause automatic redelivery. The receipt remains readable via /status.
         with self._conn:
+            self._conn.execute(
+                "DELETE FROM sent_steps WHERE bot=? AND user_id=? AND ref=?",
+                (bot, _user_id(uid), ref),
+            )
             return (
                 self._conn.execute(
                     "DELETE FROM pending_replies WHERE bot=? AND user_id=? AND ref=?",

@@ -198,6 +198,9 @@ class ButlerGateway:
             )
 
             conn.execute(
+                "CREATE TABLE IF NOT EXISTS board_steps(request_id TEXT PRIMARY KEY, task TEXT NOT NULL, step TEXT NOT NULL)"
+            )
+            conn.execute(
                 "CREATE TABLE IF NOT EXISTS board_notifications("
                 "request_id TEXT PRIMARY KEY, agent TEXT NOT NULL)"
             )
@@ -933,6 +936,7 @@ class ButlerGateway:
                 binding = self.resolve("local", sender, installation)
                 await self.refresh_board(binding, key)
                 record = self._scoped_record(binding, key, sender)
+                step = None
                 if record.state == "cancelled":
                     text = "Cancelled."
                 elif record.cancel_requested:
@@ -950,7 +954,10 @@ class ButlerGateway:
                         if result and result["kind"] == "partial":
                             text += "\nPartial response\n" + result["text"]
                 else:
-                    continue
+                    step = self.status(binding, key).get("workboard_step")
+                    if not step:
+                        continue
+                    text = step
                 if (
                     self.authorize_thread(
                         binding, thread_id=record.thread_id, destination_id=sender, write=True
@@ -963,8 +970,10 @@ class ButlerGateway:
                     record.thread_id,
                     "assistant",
                     f"{agent} · {key}\n{text}",
-                    notification_key=key,
+                    notification_key=f"step/{key}/{step}" if step else key,
                 )
+                if step:
+                    continue
                 with self._store.transaction() as conn:
                     conn.execute("DELETE FROM board_notifications WHERE request_id=?", (key,))
             except (AuthorizationError, KeyError):
@@ -1123,7 +1132,20 @@ class ButlerGateway:
             "cancelled during execution",
         }:
             state = "cancelled"
-        if state == "running" and work.state in ("queued", "uncertain"):
+        if state == "running" and work.state in ("queued", "uncertain", "running"):
+            step = "Work started."
+            peer_id = task.input.get("_peer_task")
+            if peer_id:
+                peer = await manager.get_task(peer_id)
+                if (
+                    peer
+                    and peer.input.get("context") == context
+                    and peer.status.value == "completed"
+                    and peer.output.get("summary")
+                ):
+                    step = f"Contribution received from {peer.created_by}. Lead agent is working."
+                else:
+                    step = "Waiting for the specialist contribution."
             # The gateway receipt remains queued until terminal settlement. Only
             # project the worker's observed progress onto this exact board task.
             with self._store.transaction() as conn:
@@ -1132,6 +1154,12 @@ class ButlerGateway:
                     "WHERE partition=? AND request_id=? AND task_id=? AND operation='admit' "
                     "AND state IN ('queued','uncertain')",
                     (partition, request_id, record.task_id),
+                )
+                conn.execute(
+                    "INSERT INTO board_steps SELECT request_id,task,? FROM board_pending "
+                    "WHERE request_id=? AND task=? AND partition=? "
+                    "ON CONFLICT(request_id) DO UPDATE SET step=excluded.step WHERE step!=excluded.step",
+                    (step, request_id, record.task_id, partition),
                 )
             return
         if state not in ("completed", "failed", "blocked", "cancelled"):
@@ -1222,6 +1250,7 @@ class ButlerGateway:
                 task_id=record.task_id,
                 evidence_ids=("private-board-result",),
             )
+            conn.execute("DELETE FROM board_steps WHERE request_id=?", (request_id,))
             conn.execute("DELETE FROM board_pending WHERE request_id=?", (request_id,))
 
     def status(self, binding: PrincipalBinding, request_id: str) -> dict[str, Any]:
@@ -1234,6 +1263,16 @@ class ButlerGateway:
         projected = self._reconcile_forge(request_id)
         status = self._store.status(request_id)
         if audience == "private" and not record.cancel_requested and record.task_id:
+            if hasattr(self, "_board") and record.state in {"queued", "uncertain"}:
+                step = self._store.connection.execute(
+                    "SELECT s.step FROM board_steps s JOIN board_pending p ON s.request_id=p.request_id AND s.task=p.task "
+                    "JOIN work_bindings w ON w.request_id=p.request_id AND w.partition=p.partition AND w.task_id=p.task "
+                    "WHERE s.request_id=? AND s.task=? AND w.thread_id=? AND w.state='running' AND w.operation='admit'",
+                    (request_id, record.task_id, record.thread_id),
+                ).fetchone()
+                if step:
+                    status["workboard_step"] = step[0]
+                    status["state"] = "running"
             private = [
                 event
                 for event in self._store.events_since(request_id)

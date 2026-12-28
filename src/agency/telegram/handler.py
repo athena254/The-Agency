@@ -766,7 +766,19 @@ class TelegramHandler:
                 continue
             except ButlerGatewayUnavailable:
                 continue
-            if result.get("request_id") != ref or result.get("state") not in (
+            if result.get("request_id") != ref:
+                continue
+            step = result.get("workboard_step")
+            if (
+                result.get("state") == "running"
+                and isinstance(step, str)
+                and step
+                and not result.get("cancel_requested")
+            ):
+                if self._profiles.claim_step(self._bot_id, uid, ref, step):
+                    await self._deliver(uid, f"Workboard · {ref}\n{step[:300]}")
+                continue
+            if result.get("state") not in (
                 "completed",
                 "blocked",
                 "failed",
@@ -878,7 +890,7 @@ class TelegramHandler:
             lines.append(f"• **Worker task:** `{task_id}`")
         if result.get("cancel_requested") is True:
             lines.append("• **Cancellation: requested**")
-        step = result.get("last_verified_step")
+        step = result.get("workboard_step") or result.get("last_verified_step")
         if isinstance(step, str) and step:
             lines.append(f"• **Last step:** {step[:300]}")
         decision = result.get("decision_needed")

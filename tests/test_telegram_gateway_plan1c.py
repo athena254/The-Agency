@@ -616,6 +616,15 @@ async def test_telegram_private_work_survives_restart(tmp_path, monkeypatch):
                 },
             )
         assert request.url.path == "/v1/requests/work-1"
+        if len(calls) < 4:
+            return httpx.Response(
+                200,
+                json={
+                    "request_id": "work-1",
+                    "state": "running",
+                    "workboard_step": "Work started.",
+                },
+            )
         return httpx.Response(
             200,
             json={
@@ -648,7 +657,13 @@ async def test_telegram_private_work_survives_restart(tmp_path, monkeypatch):
     handler = open_handler(_config())
     await handler.report_batch()
     await handler.report_batch()
-    assert calls == ["POST", "GET"]
+    handler._adapter.send_message.assert_awaited_once()
+    assert "Work started." in handler._adapter.send_message.await_args.args[1]
+    await handler.close()
+    handler = open_handler(_config())
+    await handler.report_batch()
+    await handler.report_batch()
+    assert calls == ["POST", "GET", "GET", "GET"]
     handler._adapter.send_message.assert_awaited_once()
     chat, text = handler._adapter.send_message.await_args.args[:2]
     assert chat == 101 and "actual finding" in text
