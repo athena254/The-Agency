@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
+import { submitForgeJob, useCsrf } from '../api/pilot'
 import {
   closeIdeSession,
   createIdeSession,
@@ -73,6 +74,8 @@ export function IdePage() {
   const scope = useScope()
   const scopeId = `${scope.session}|${scope.workspace}`
   const token = useAuth((state) => state.ownerToken)
+  const csrf = useCsrf()
+  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const requestedSessionId = params.get('session')
   const requestedFile = params.get('file')
@@ -202,6 +205,24 @@ export function IdePage() {
       setActionError(null)
       void sessions.refetch()
       void session.refetch()
+    },
+    onError: (err) => setActionError(ideProblem(err).message),
+  })
+
+  const sendToForgeMutation = useMutation({
+    mutationFn: () => {
+      const current = session.data
+      if (!current) throw new Error('No active session')
+      const files = changedFiles.slice(0, 20)
+      return submitForgeJob(csrf, {
+        request_id: `ide-forge-${current.id}-g${current.generation}-${Date.now()}`,
+        title: `IDE ${current.repository_id}: ${files[0] ?? current.id}`,
+        task: `Review and gate changes from IDE session ${current.id} (branch ide/${current.id}) in ${current.repository_id}.${files.length ? ` Changed files: ${files.join(', ')}.` : ''}`,
+      })
+    },
+    onSuccess: (res) => {
+      setActionError(null)
+      void navigate(`/build?tab=forge&job=${encodeURIComponent(res.job.job_id)}`)
     },
     onError: (err) => setActionError(ideProblem(err).message),
   })
@@ -675,6 +696,16 @@ export function IdePage() {
                     onClick={() => closeSessionMutation.mutate()}
                   >
                     {closeSessionMutation.isPending ? 'Closing…' : 'Close & clean worktree'}
+                  </button>
+                ) : null}
+                {changedFiles.length > 0 ? (
+                  <button
+                    type="button"
+                    className="mc-btn mc-btn-primary"
+                    disabled={sendToForgeMutation.isPending}
+                    onClick={() => sendToForgeMutation.mutate()}
+                  >
+                    {sendToForgeMutation.isPending ? 'Sending…' : 'Send to Forge'}
                   </button>
                 ) : null}
               </div>

@@ -6,6 +6,8 @@ import { RouteErrorBoundary } from './components/ErrorBoundary'
 import { Notice, ToastRegion } from './components/ui'
 import { rememberMcRoute } from './lib/lastRoute'
 import { SURFACES, surfaceForPath } from './lib/surfaces'
+import { BuildPage } from './routes/Build'
+import { CodingPage } from './routes/Coding'
 import { useAuth } from './stores/auth'
 import { Sidebar, Topbar } from './components/Sidebar'
 import { ButlerHost } from './components/Butler/ButlerHost'
@@ -158,6 +160,30 @@ function MainArea() {
             />
           )
         })}
+        <Route
+          path="/forge"
+          element={
+            <RouteErrorBoundary page="Build">
+              <BuildPage initialTab="forge" />
+            </RouteErrorBoundary>
+          }
+        />
+        <Route
+          path="/ide"
+          element={
+            <RouteErrorBoundary page="Build">
+              <BuildPage initialTab="ide" />
+            </RouteErrorBoundary>
+          }
+        />
+        <Route
+          path="/coding"
+          element={
+            <RouteErrorBoundary page="Coding">
+              <CodingPage />
+            </RouteErrorBoundary>
+          }
+        />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </main>
