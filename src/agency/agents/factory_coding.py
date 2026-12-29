@@ -676,8 +676,13 @@ class NativeCodingExecutor:
                 if call_count != 1:
                     raise NativeCodingDenied("model call count exceeded")
                 prefix = issued_system_prompt(agent)
+                from agency.system_knowledge import runtime_context
+
+                # Preserve the issued guard and the planner's opening role declaration.
+                role, _, body = prompt.partition("\n")
+                grounded = f"{role}\n{runtime_context(agent)}\n{body}"
                 text = await model.generate(
-                    (prefix + "\n\n" if prefix else "") + prompt,
+                    (prefix + "\n\n" if prefix else "") + grounded,
                     {"owner_grant": grant, "task_id": b.task_id, "strict": True},
                 )
             except Exception as exc:

@@ -82,6 +82,7 @@ from agency.forge.runtime_specs import spec_for
 from agency.forge.runtime_verify import RuntimeReport, verify_runtime
 from agency.forge.security_scan import SecurityReport, scan_changes
 from agency.forge.test_runner import MAX_TEST_TIMEOUT_S, TestReport, run_tests
+from agency.forge.worker_command import worker_failure
 from agency.forge.worktree import (
     WorktreeError,
     WorktreeInfo,
@@ -158,6 +159,7 @@ class ExternalAgentReport(BaseModel):
     command: tuple[str, ...] = ()
     task: str = ""
     exit_code: int | None = None
+    worker_failure: str = ""
     changed_paths: tuple[str, ...] = ()
     protected_paths: tuple[str, ...] = ()
     main_repo_changes: tuple[str, ...] = ()
@@ -937,7 +939,9 @@ def run_external_agent(
     # Use the same exact file list for worker instructions and post-build checks.
     paths = (str(p).replace("\\", "/").strip("/") for p in (expected_files or ()))
     expected_normalized = tuple(sorted({path for path in paths if path}))
-    worker_task = task
+    from agency.forge.agency_maintenance import worker_brief
+
+    worker_task = worker_brief(real_repo, task)
     if expected_normalized:
         worker_task += (
             "\n\nCreate or update every file listed below and change no other files.\n"
@@ -1079,12 +1083,14 @@ def run_external_agent(
         # Meter the full captured stream; the report keeps only a bounded copy.
         token_usage = parse_token_usage(stdout) or parse_token_usage(stderr)
         step_durations_ms: tuple[int, ...] = ()
+        failure_kind = "timeout" if exit_code == 124 else ""
         if Path(base_cmd[0]).stem.lower() == "opencode" and base_cmd[1:5] == [
             "run",
             "--auto",
             "--format",
             "json",
         ]:
+            failure_kind = worker_failure(exit_code, stdout) or worker_failure(exit_code, stderr)
             stdout, step_durations_ms = _opencode_output(stdout)
         violations = isolation_violations(real_repo, before_snapshot)
         changed = _changed_paths(worktree_path, base_commit)
@@ -1490,6 +1496,7 @@ def run_external_agent(
             command=tuple(cmd_list),
             task=task,
             exit_code=exit_code,
+            worker_failure=failure_kind,
             changed_paths=tuple(changed),
             protected_paths=protected_hits,
             main_repo_changes=main_repo_changes,

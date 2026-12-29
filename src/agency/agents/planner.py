@@ -262,7 +262,7 @@ def make_llm_strategy(
 ) -> DecomposeStrategy:
     """Return a sync decomposition strategy backed by ``adapter.generate``.
 
-    The prompt carries only the task text and output size is bounded by the
+    The prompt carries runtime facts and the task. Output size is bounded by the
     adapter's ``max_tokens``. Any failure — malformed or over-cap reply,
     timeout, provider error, empty plan — falls back to ``fallback``
     (default the deterministic regex strategy) with an honest log line that
@@ -271,8 +271,14 @@ def make_llm_strategy(
     floor = fallback or _default_strategy
 
     def strategy(task: str) -> list[SubtaskSpec]:
-        prompt = _DECOMPOSE_PROMPT.format(
-            max_subtasks=max_subtasks, task=task.strip()[:_LLM_TASK_PROMPT_MAX]
+        from agency.system_knowledge import runtime_context
+
+        prompt = (
+            runtime_context()
+            + "\n\n"
+            + _DECOMPOSE_PROMPT.format(
+                max_subtasks=max_subtasks, task=task.strip()[:_LLM_TASK_PROMPT_MAX]
+            )
         )
         try:
             raw = _run_awaitable_blocking(adapter.generate(prompt))

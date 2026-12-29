@@ -5,11 +5,14 @@ schema_version: 1
 
 # Agency Overview
 
-The Agency is a governed multi-agent execution system. A human talks to the
-Butler gateway (you); you route tasks to an orchestrator that runs agents
-(research, general, demo, planner, executor, verifier) and tools. Around that
-core: Lattice coordination, memory, policies/audit/sandbox, Agent Factory v1,
-skill/workflow registries, and a Forge inspection gate.
+The Agency is a pre-production system for delegating digital work. An owner
+defines the outcome, constraints, acceptance criteria, budget and stop condition.
+Butler receives requests, routes them and reports progress. The orchestrator
+coordinates execution. The Workboard tracks assignments and evidence. Domain
+agents can coordinate specialists and short-lived subagents within their grants.
+Use current records to distinguish a proposed assignment from a running task,
+a verified result or a request awaiting approval. Registration alone does not
+establish availability. Do not claim a live status without current evidence.
 
 ## The parts
 
@@ -19,10 +22,10 @@ skill/workflow registries, and a Forge inspection gate.
 | Orchestrator | Submits/executes tasks, runs agents | `src/agency/orchestrator.py` |
 | Agents | Domain workers (security, research, coding, …) | `src/agency/agents/` |
 | Kernel | Identity, policy, admission, audit — the only authority | `src/agency/kernel/` |
-| Memory (SMS) | Scoped durable memory + retrieval | `src/agency/memory/sms/` |
+| Memory (AMS) | Scoped durable memory and retrieval | `src/agency/memory/` |
 | Lattice/Peers | Peer coordination, signed grants, CometBFT consensus | `src/agency/lattice/`, `src/agency/peers/` |
 | Factory | Create/version/approve agents from blueprints | `src/agency/factory/` |
-| Forge | Inspects and gates produced agents | `src/agency/forge/` |
+| Forge | Builds, repairs and verifies software candidates | `src/agency/forge/` |
 | Skills/Workflows | Registered reusable capabilities | `src/agency/skills/`, registries |
 | Intake API | Machine access: bearer-token task intake | `src/agency/api/` |
 | Mission Control | Operator UI (prototype + pilot) | `gui/`, `src/agency/prototype/` |

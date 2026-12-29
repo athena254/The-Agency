@@ -63,7 +63,9 @@ def _resolve_roots(
     if template_root is not None:
         template = Path(template_root)
     else:
-        template = Path(__file__).resolve().parents[3] / _TEMPLATE_SUBDIR
+        template = Path(__file__).resolve().parents[1] / "_templates" / "butler"
+        if not template.is_dir():
+            template = Path(__file__).resolve().parents[3] / _TEMPLATE_SUBDIR
     return private, template
 
 

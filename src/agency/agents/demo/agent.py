@@ -100,7 +100,7 @@ class DemoAgent(SkillAwareAgent):
         target = text[4:].strip() or "target"
         prompt = f"You are a security scanner. Scan '{target}' for vulnerabilities. Provide a brief report with findings."
         try:
-            response = await self._llm.generate(prompt, {"max_tokens": 500})
+            response = await self._llm.generate(self.with_skills(prompt), {"max_tokens": 500})
             return f"{self._prefix} *Security Scan: {target}*\n\n{response}"
         except Exception:  # noqa: BLE001 — UI boundary must not claim a failed scan is clean.
             return f"{self._prefix} Could not scan '{target}'; no findings were verified."
@@ -113,7 +113,7 @@ class DemoAgent(SkillAwareAgent):
         """Chat using the LLM."""
         prompt = f"Respond to this message concisely: {text}"
         try:
-            response = await self._llm.generate(prompt, {"max_tokens": 300})
+            response = await self._llm.generate(self.with_skills(prompt), {"max_tokens": 300})
             return f"{self._prefix} {response}"
         except Exception:  # noqa: BLE001 — demo-only fallback for any LLM backend failure.
             return f"{self._prefix} Echo: {text}"

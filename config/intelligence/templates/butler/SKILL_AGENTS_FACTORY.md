@@ -27,10 +27,16 @@ Profiles are descriptive context — authority comes only from the kernel.
    version atomically (revoke old + activate new) and is journaled (SQLite
    WAL). Unset actors or missing approvals fail closed.
 
-**Forge** (`src/agency/forge/`) inspects produced artifacts before they are
-trusted: it is a review gate. Status: the LLM review-gate leg has been
-qualified live; the full inspection gate is partial — never present Forge
-output as full qualification.
+**Forge** builds software. Blacksmith manages work orders, Strikers are
+external workers and Apprentices are internal builders. The Agent Factory
+manages agent identities. Forge can work in isolated Git worktrees, check
+required files, inspect and scan changes, run tests and request model review.
+Direct and staged builds can retry actionable failures within three build
+attempts. A timeout or quota error can switch a worker when no changes were
+made and an approved fallback is available. Static pages can receive Chromium
+checks and PNG previews. FastAPI apps can receive startup checks. Verify the
+actual test, review and runtime results before reporting success. A preserved
+patch is a proposal. It grants no merge, deployment or release authority.
 
 **Per-agent memory.** Memory writes during execution bind to the executing
 agent's id; `PrincipalMemoryScope` SQL-binds reads to the principal. One

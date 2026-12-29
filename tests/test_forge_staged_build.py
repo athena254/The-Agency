@@ -47,6 +47,53 @@ def verify(wt, paths, **kwargs):
     return SimpleNamespace(gate="PASS", tests=ok, security=ok, inspection=ok, review=ok)
 
 
+@pytest.mark.parametrize("stage", ["design", "build", "direct"])
+def test_quota_switches_worker_once_and_checks_real_files(staged_repo, monkeypatch, stage):
+    repo, _ = staged_repo
+    monkeypatch.setenv("AGENCY_FORGE_WORKER_FALLBACKS", "test/one,test/two")
+    models = []
+
+    def run(cmd, cwd, timeout_s, **kwargs):
+        model = cmd[cmd.index("--model") + 1]
+        models.append(model)
+        planning = "--agent" in cmd
+        if model == "test/one" and planning == (stage == "design"):
+            return (
+                1,
+                json.dumps(
+                    {"type": "error", "error": {"type": "provider.free-limit", "status": 429}}
+                ),
+                "",
+            )
+        if planning:
+            plan = json.dumps({"design": "Landing page website", "acceptance": "Check page.py"})
+            return 0, json.dumps({"type": "text", "part": {"text": plan}}), ""
+        (Path(cwd) / "page.py").write_text("title = 'blue'\n")
+        return 0, "", ""
+
+    monkeypatch.setattr(external_agent, "_run_agent", run)
+    result = build_from_spec(
+        repo,
+        "Build a landing page",
+        model="test/one",
+        staged=stage != "direct",
+        expected_files=("page.py",),
+        pipeline_runner=verify,
+    )
+    assert result.gate == "PASS" and result.candidate_path
+    assert result.worker_model == "test/two" and result.failover_reasons == ("quota",)
+    assert (
+        models
+        == {
+            "design": ["test/one", "test/two", "test/two"],
+            "build": ["test/one", "test/one", "test/two"],
+            "direct": ["test/one", "test/two"],
+        }[stage]
+    )
+    assert result.attempts == (1 if stage == "design" else 2)
+    assert (repo / "page.py").read_text() == "title = 'old'\n"
+
+
 def test_resumes_exact_patch(staged_repo):
     repo, calls = staged_repo
 

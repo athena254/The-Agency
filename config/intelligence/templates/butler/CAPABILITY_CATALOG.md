@@ -53,8 +53,11 @@ Label every answer with the honest status. Status words: **Implemented**
 
 - Blueprint → owner-approved agent lifecycle: **Implemented** (approve
   recorded in audit).
-- Forge review gate: **Partial** — LLM review-gate leg qualified live
-  (Google credentials path); full P2 authority: **Planned**.
+- Forge builds and repairs software in isolated Git worktrees. Inspection,
+  scanning, optional tests and review are implemented. Static sites and FastAPI
+  have bounded startup checks. Actual results depend on the build report.
+  The Agency maintenance profile can check core behavior, build a wheel and
+  propose a scoped repair. Approval remains mandatory for release.
 - Skill/workflow registries + SkillSpector-gated imports: **Implemented**.
 
 ## Machine access

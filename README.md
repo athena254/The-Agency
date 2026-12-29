@@ -99,6 +99,42 @@ processes protect the checkout but do not sandbox application code. Startup
 checks complement functional tests. A preview is a screenshot, and the
 candidate patch still requires owner approval.
 
+## Maintaining The Agency with Forge
+
+Run these from the project root using the development environment.
+
+~~~powershell
+python -m agency.forge.agency_maintenance check
+python -m agency.forge.agency_maintenance check --area butler
+python -m agency.forge.agency_maintenance build
+~~~
+
+The installed command is `agency-maintain`. The default check starts the
+orchestrator with temporary state and exercises specialist dispatch in a copied
+checkout. Select `butler`, `gateway`, `agents` or `forge` to add focused tests.
+The build command uses uv to produce a local wheel in `recovered/wheels`.
+It does not publish or replace a running installation.
+
+For repairs, use a clean checkout and provide the exact files that should change.
+For example, a Butler knowledge fix could use the following command.
+
+~~~powershell
+python -m agency.forge.agency_maintenance repair --area butler --task "Fix the reported knowledge selection defect and add a regression test" --expect-file src/agency/butler/knowledge.py --expect-file tests/test_butler_knowledge.py
+~~~
+
+Repair uses the existing build pipeline with the selected tests, tests associated
+with affected components and changed test modules. Review the resulting patch
+and run the full project checks before release.
+
+Direct and staged Forge builds can switch from OpenCode to the installed Codex
+CLI on a quota error or timeout before any files change. The alternate worker
+receives the assignment and its own worktree. The default is `codex-cli` when
+available. Set the process variable `AGENCY_FORGE_WORKER_FALLBACKS` to an ordered
+comma-separated list of OpenCode model IDs and/or `codex-cli`. An empty value
+disables switching. Up to two alternatives share the three build attempts with
+repairs. The staged planner has its own three attempts. Check `worker_model`
+and `failover_reasons` on the build result.
+
 ## Agent memory
 
 AMS runs inside The Agency. From the project root, use these commands with

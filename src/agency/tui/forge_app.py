@@ -30,7 +30,8 @@ from agency.forge.inspection import inspect_changes
 from agency.forge.pipeline import run_pipeline
 from agency.forge.product_check import ProductCheck, check_product
 from agency.forge.protected_paths import is_protected, protected_paths
-from agency.forge.worker_command import build_worker_command
+from agency.forge.worker_command import worker_choices
+from agency.forge.worker_command import worker_command as build_worker_command
 from agency.forge.worktree import WorktreeError, remove_worktree
 from agency.tui.base import BaseTUI
 from agency.tui.spec_rules import check_spec, draft_from_text, render_spec_md
@@ -83,6 +84,8 @@ class BuildResult(BaseModel):
     gate: str
     stages: tuple[str, ...] = ()
     attempts: int = 1
+    worker_model: str = ""
+    failover_reasons: tuple[str, ...] = ()
     review_gate: str | None = None
     runtime_gate: str = "SKIP"
     runtime_kind: str = ""
@@ -243,13 +246,16 @@ def build_from_spec(
         )
     # One supported command for every launch path (A03). The builder returns an
     # immutable tuple; the agent runner boundary expects a list of arguments.
-    command = list(build_worker_command(model=DEFAULT_BUILD_MODEL if model is None else model))
+    choices = worker_choices(DEFAULT_BUILD_MODEL if model is None else model)
+    reasons: list[str] = []
 
     from agency.forge.external_agent import _delete_branch_quiet
     from agency.forge.staged_build import _repair_feedback
 
     feedback = ""
     for attempt in range(1, 4):
+        selected = choices[len(reasons)]
+        command = build_worker_command(model=selected)
         branch = BUILD_BRANCH if attempt == 1 else f"forge-repair-{uuid4().hex[:16]}"
         worker_task = spec_text
         if feedback:
@@ -279,6 +285,8 @@ def build_from_spec(
                 gate="FAIL",
                 agent_gate=_gate_of(agent_report),
                 attempts=attempt,
+                worker_model=selected,
+                failover_reasons=tuple(reasons),
                 pipeline_gate="SKIPPED",
                 inspection_gate="SKIPPED",
                 security_gate="SKIPPED",
@@ -288,6 +296,30 @@ def build_from_spec(
         runtime = ProductCheck()
         candidate_id = candidate_base = candidate_sha256 = candidate_path = ""
         try:
+            reason = getattr(agent_report, "worker_failure", "")
+            if reason in ("timeout", "quota") and not changed and _gate_of(agent_report) == "FAIL":
+                if (
+                    attempt < 3
+                    and len(reasons) + 1 < len(choices)
+                    and not isolation
+                    and not getattr(agent_report, "protected_paths", ())
+                    and getattr(agent_report, "policy_allowed", False)
+                ):
+                    reasons.append(reason)
+                    continue
+                return BuildResult(
+                    gate="FAIL",
+                    agent_gate="FAIL",
+                    attempts=attempt,
+                    worker_model=selected,
+                    failover_reasons=tuple(reasons),
+                    pipeline_gate="SKIPPED",
+                    inspection_gate="SKIPPED",
+                    security_gate="SKIPPED",
+                    tests_gate=None,
+                    isolation_violations=isolation,
+                    note=f"Worker unavailable ({reason})",
+                )
             manifest_errors = tuple(
                 rule
                 for rule in getattr(agent_report, "caveats", ())
@@ -298,6 +330,8 @@ def build_from_spec(
                     gate="FAIL",
                     agent_gate=_gate_of(agent_report),
                     attempts=attempt,
+                    worker_model=selected,
+                    failover_reasons=tuple(reasons),
                     pipeline_gate="SKIPPED",
                     inspection_gate=_gate_of(getattr(agent_report, "inspection", None)),
                     security_gate=_gate_of(getattr(agent_report, "security", None)),
@@ -369,6 +403,8 @@ def build_from_spec(
         return BuildResult(
             gate=gate,
             attempts=attempt,
+            worker_model=selected,
+            failover_reasons=tuple(reasons),
             review_gate=_gate_of(review) if review else None,
             runtime_gate=runtime.gate,
             runtime_kind=runtime.kind,
@@ -539,6 +575,10 @@ class ForgeApp(BaseTUI):
         )
         if result.runtime_issue:
             self.say(result.runtime_issue)
+        if result.failover_reasons:
+            self.say(
+                f"Worker switched ({', '.join(result.failover_reasons)}) to {result.worker_model}"
+            )
         if result.preview_path:
             self.say(f"Preview: {result.preview_path}")
         if result.candidate_path:

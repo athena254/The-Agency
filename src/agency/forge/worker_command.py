@@ -8,7 +8,95 @@ therefore only ever emitted for that approved isolated mode.
 
 from __future__ import annotations
 
+import json
+import os
+import re
+import shutil
 from collections.abc import Sequence
+from pathlib import Path
+
+from agency.llm.codex_cli import DEFAULT_CODEX_MODEL
+
+CODEX_WORKER = "codex-cli"
+
+
+def codex_executable() -> str | None:
+    path = shutil.which("codex")
+    if path and path.lower().endswith((".cmd", ".bat")):
+        # Do not pass a multiline work order through cmd.exe.
+        package = Path(path).parent / "node_modules/@openai/codex/node_modules/@openai"
+        native = next(package.glob("codex-win32-*/vendor/*/bin/codex.exe"), None)
+        return str(native) if native else None
+    return path
+
+
+def worker_choices(primary: str) -> tuple[str, ...]:
+    """Resolve operator choices before loading any target checkout configuration."""
+    choices = [primary]
+    for name in os.getenv("AGENCY_FORGE_WORKER_FALLBACKS", CODEX_WORKER).split(","):
+        name = name.strip()
+        if not name or name in choices:
+            continue
+        if name == CODEX_WORKER:
+            if not codex_executable():
+                continue
+        elif not re.fullmatch(r"[\w.-]+/[\w./:-]+", name):
+            raise ValueError("Invalid Forge fallback worker name")
+        choices.append(name)
+    return tuple(choices[:3])
+
+
+def worker_command(model: str, *, plan: bool = False) -> list[str]:
+    if model == CODEX_WORKER:
+        exe = codex_executable()
+        if not exe:
+            raise RuntimeError("Codex worker unavailable")
+        return [
+            exe,
+            *(["-c", 'windows.sandbox="unelevated"'] if os.name == "nt" else []),
+            "exec",
+            "--ephemeral",
+            "--ignore-user-config",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only" if plan else "workspace-write",
+            "--model",
+            DEFAULT_CODEX_MODEL,
+            "--",
+            "{task}\nWrite source files as UTF-8 without a BOM and with a final newline.",
+        ]
+    if plan:
+        return ["opencode", "run", "--format", "json", "--agent", "plan", "--model", model]
+    return list(build_worker_command(model=model))
+
+
+def worker_failure(code: int | None, output: str) -> str:
+    """Classify terminal errors only, never arbitrary assistant text or tool output."""
+    if code == 124:
+        return "timeout"
+    if code in (None, 0):
+        return ""
+    for line in reversed(output.splitlines()):
+        if not line.startswith("{") or len(line) > 65536:
+            continue
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(event, dict) or event.get("type") != "error":
+            continue
+        error = event.get("error")
+        if not isinstance(error, dict):
+            return ""
+        data = error.get("data")
+        status = error.get("status") or (data.get("statusCode") if isinstance(data, dict) else None)
+        if status == 429 or (not status and error.get("type") == "provider.free-limit"):
+            return "quota"
+        if status in (408, 504):
+            return "timeout"
+        return ""
+    return ""
+
 
 #: Launch modes qualified for Forge. ``cwd`` means the child process runs with
 #: its working directory set to the isolated worktree; it is the only mode

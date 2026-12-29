@@ -397,20 +397,14 @@ class ButlerGateway:
         local = None
         defer = False
         if bridge_chat and audience == "private" and binding.platform == "local":
+            from agency.system_knowledge import BUTLER_ANSWERS
+
             intent = " ".join(message.casefold().split()).rstrip("!.?")
             if not record_on_board and not parent_request_id:
                 if intent in {"hi", "hello", "hey", "good morning", "good evening"}:
                     local = "Hello! What can I help you with?"
-                elif intent in {
-                    "who are you",
-                    "what is butler",
-                    "what is the agency",
-                    "what can you do",
-                }:
-                    local = (
-                        "I'm Butler. The Agency's agents do the work. I pass along your "
-                        "requests and report progress from the Workboard."
-                    )
+                elif intent in BUTLER_ANSWERS:
+                    local = BUTLER_ANSWERS[intent]
                 elif intent in {
                     "status",
                     "progress",

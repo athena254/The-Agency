@@ -46,7 +46,9 @@ class SkillAwareAgent:
         return runtime
 
     def with_skills(self, base_prompt: str) -> str:
-        return f"{base_prompt}\n\n{SKILL_INSTRUCTION}"
+        from agency.system_knowledge import runtime_context
+
+        return f"{base_prompt}\n\n{runtime_context()}\n\n{SKILL_INSTRUCTION}"
 
     def skills_list(self) -> tuple[SkillEntry, ...]:
         return self.skill_runtime.list_entries()

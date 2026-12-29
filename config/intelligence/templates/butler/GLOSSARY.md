@@ -14,7 +14,7 @@ schema_version: 1
   what may run. Markdown text never grants permissions.
 - **Task** — an executable unit tracked by the task store with a lifecycle
   (pending → running → completed/failed) and CAS-safe status writes.
-- **SMS (Scoped Memory System)** — durable memory keyed by owner/agent id,
+- **AMS** — scoped memory keyed by owner and agent identity,
   with tiers, FTS5 retrieval and principal-bound scopes.
 - **Thread / Workspace** — owner-scoped conversation containers with
   ownership checks; unknown and wrong-owner ids are indistinguishable.
@@ -28,8 +28,9 @@ schema_version: 1
 - **CometBFT** — the pinned consensus engine (0.38.26) used by the peer lab.
 - **Factory** — creates and versions agents from blueprints with an
   owner-approved activate/revoke lifecycle.
-- **Forge** — inspects produced agents/artifacts; a review gate, not a rubber
-  stamp.
+- **Forge** — the software factory that builds, tests, reviews and repairs
+  candidate changes. The owner retains release authority.
+- **Workboard** — tracks requests, assignments, progress and supporting evidence.
 - **Skill** — a registered operational capability with inputs/outputs and
   possible tools. Distinct from **patterns** (reasoning recipes, no tools)
   and **workflows** (versioned multi-step orchestration).

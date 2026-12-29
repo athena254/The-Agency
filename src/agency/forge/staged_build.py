@@ -25,7 +25,7 @@ from agency.forge.env_config import scrubbed_child_env
 from agency.forge.gold_set import redact_secrets
 from agency.forge.product_check import ProductCheck, check_product
 from agency.forge.protected_paths import is_protected
-from agency.forge.worker_command import build_worker_command
+from agency.forge.worker_command import CODEX_WORKER, worker_choices, worker_command, worker_failure
 from agency.forge.worktree import create_worktree
 from agency.tui.forge_app import (
     FORGE_BUILD_PROTECTED_PATHS,
@@ -35,6 +35,10 @@ from agency.tui.forge_app import (
     _head_commit,
 )
 from agency.workflows.recovery import RecoverableLock
+
+
+class _Unavailable(Exception):
+    pass
 
 
 def design(spec: str, model: str, timeout: int, files: tuple[str, ...]) -> str:
@@ -48,26 +52,25 @@ def design(spec: str, model: str, timeout: int, files: tuple[str, ...]) -> str:
         "Reuse key terms from this request. No unrelated work. Under 3000 characters."
     )
     with tempfile.TemporaryDirectory() as cwd:
-        code, output, _ = worker._run_agent(
-            [
-                worker._resolve_executable("opencode"),
-                "run",
-                "--format",
-                "json",
-                "--agent",
-                "plan",
-                "--model",
-                model,
-                prompt,
-            ],
+        command = worker_command(model, plan=True)
+        command[0] = worker._resolve_executable(command[0])
+        if model == CODEX_WORKER:
+            command[-1] = prompt
+        else:
+            command.append(prompt)
+        code, output, stderr = worker._run_agent(
+            command,
             cwd,
             timeout,
             env=scrubbed_child_env(os.environ, {}),
         )
+    reason = worker_failure(code, output) or worker_failure(code, stderr)
+    if reason:
+        raise _Unavailable(reason)
     if code is None:
         raise TimeoutError
     text = (
-        worker._opencode_output(output)[0]
+        (output if model == CODEX_WORKER else worker._opencode_output(output)[0])
         .strip()
         .removeprefix("```json")
         .removesuffix("```")
@@ -154,8 +157,9 @@ def staged_build(
     destination: str | Path | None,
 ) -> BuildResult:
     head = _head_commit(str(repo))
+    choices = worker_choices(model)
     key = hashlib.sha256(
-        json.dumps(["v4", str(repo), head, spec, model, files, str(destination)]).encode()
+        json.dumps(["v5", str(repo), head, spec, choices, files, str(destination)]).encode()
     ).hexdigest()
     root = Path.home() / ".agency" / "forge-runs" / key
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -166,6 +170,7 @@ def staged_build(
     try:
         with CheckpointStore(db) as store:
             saved = store.load_verified(key, key)
+            reasons = json.loads(saved["switch"].content) if "switch" in saved else []
 
             def save(stage: str, value: str, attempt: int) -> None:
                 saved[stage] = store.record(
@@ -176,8 +181,17 @@ def staged_build(
                     attempt_no=attempt,
                 )
 
+            def switch(reason: str, attempt: int) -> bool:
+                if attempt >= 3 or len(reasons) + 1 >= len(choices):
+                    return False
+                reasons.append(reason)
+                save("switch", json.dumps(reasons), attempt)
+                return True
+
             def fail(reason: str, attempt: int) -> BuildResult:
                 return BuildResult(
+                    worker_model=choices[len(reasons)],
+                    failover_reasons=tuple(reasons),
                     gate="FAIL",
                     agent_gate="FAIL",
                     pipeline_gate="SKIPPED",
@@ -203,7 +217,10 @@ def staged_build(
                 for i in range(start + 1, 4):
                     save("planning", "started", i)
                     try:
-                        plan = design(spec, model, timeout, files)
+                        plan = design(spec, choices[len(reasons)], timeout, files)
+                    except _Unavailable as exc:
+                        if not switch(str(exc), i):
+                            return fail(f"Designer unavailable ({exc})", 0)
                     except (TimeoutError, ValueError):
                         if i == 3:
                             return fail("Design unavailable", 0)
@@ -252,7 +269,7 @@ def staged_build(
                             )
                         report = agent(
                             repo,
-                            list(build_worker_command(model=model)),
+                            worker_command(choices[len(reasons)]),
                             worker_task,
                             branch=branch,
                             base_ref=head,
@@ -275,6 +292,15 @@ def staged_build(
                             or _head_commit(wt) != head
                         ):
                             return fail("Worker boundary failed", attempt)
+                        reason = getattr(report, "worker_failure", "")
+                        if (
+                            reason in ("timeout", "quota")
+                            and not report.changed_paths
+                            and report.gate == "FAIL"
+                        ):
+                            if switch(reason, attempt):
+                                continue
+                            return fail(f"Worker unavailable ({reason})", attempt)
                         if (
                             not report.changed_paths
                             and report.exit_code in (None, 0)
@@ -355,6 +381,8 @@ def staged_build(
                                 save("repair", feedback, attempt)
                                 continue
                     result = BuildResult(
+                        worker_model=choices[len(reasons)],
+                        failover_reasons=tuple(reasons),
                         gate="PASS" if artifact else "FAIL",
                         agent_gate="PASS",
                         pipeline_gate=gates.gate,

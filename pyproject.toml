@@ -49,9 +49,13 @@ honcho = ["honcho-ai==2.11.0"]
 [project.scripts]
 agency = "agency.cli:main"
 forge = "agency.forge.cli:main"
+agency-maintain = "agency.forge.agency_maintenance:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agency"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"config/intelligence/templates" = "agency/_templates"
 
 [tool.hatch.build.targets.sdist]
 exclude = ["/gui/test-results", "/gui/playwright-report"]
