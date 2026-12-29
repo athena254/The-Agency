@@ -77,7 +77,10 @@ def token_file(directory: Path) -> Path:
 
 
 def snapshot(directory: Path) -> dict[str, tuple[bytes, int]]:
-    return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in directory.iterdir()}
+    return {
+        p.name: (p.read_bytes() if p.is_file() else b"", p.stat().st_mtime_ns)
+        for p in directory.iterdir()
+    }
 
 
 def test_prototype_import_is_lazy() -> None:
