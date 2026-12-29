@@ -127,6 +127,7 @@ _RUNTIME_NAMES = frozenset(
         *_REQUIRED_STORE_FILES,
         "spend.db",
         "memory.db",
+        "ide.db",
         "forge_jobs.db",
         "butler_gateway.db",
         "workspaces.db",
@@ -944,6 +945,8 @@ async def serve(settings: Settings) -> None:
             budget=budget,
             audit=audit,
             provider_config=settings.provider_config,
+            # Match the offline operator's signing key and supported store layout.
+            recovery_key=token if settings.config.spending is None else None,
             owner_id=settings.config.owner_id,
             workspace_id=workspace_id,
             spending=(
@@ -985,6 +988,23 @@ async def serve(settings: Settings) -> None:
             forge_db=settings.data_dir / "forge_jobs.db",
             forge_repo=Path(__file__).resolve().parents[2],
         )
+        from agency.api.auth import ROLE_SCOPES, Principal, TokenRegistry
+        from agency.ide.api import router as ide_router
+        from agency.ide.service import IdeService, repositories_from_env
+        from agency.ide.store import IdeStore
+
+        ide_store = IdeStore(settings.data_dir / "ide.db")
+        stack.callback(ide_store.close)
+        app.state.ide_service = IdeService(ide_store, repositories=repositories_from_env())
+        app.state.token_registry = TokenRegistry(
+            [
+                (
+                    token.get_secret_value(),
+                    Principal(settings.config.owner_id, "owner", ROLE_SCOPES["owner"]),
+                )
+            ]
+        )
+        app.include_router(ide_router)
         app.state.planning_calendar_store = await asyncio.to_thread(
             OwnerDataStore, settings.data_dir / "planning-calendar.db"
         )

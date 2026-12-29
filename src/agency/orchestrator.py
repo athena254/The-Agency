@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from agency.admission.models import OwnerExecutionGrant
+    from agency.agents.staffing import StaffingPolicy
     from agency.llm.metered import MeteredModel
 
 import structlog
@@ -38,7 +39,7 @@ from agency.agents.assessment import (
 )
 from agency.agents.executor import AgentExecutor, ExecutionResult, ExecutionStatus
 from agency.agents.loop import AgentLoop
-from agency.agents.planner import AgentPlanner, Subtask
+from agency.agents.planner import AgentPlanner, Subtask, SubtaskSpec
 from agency.agents.prompts import issued_system_prompt
 from agency.agents.registry import AgentRegistry as RuntimeAgentRegistry
 from agency.agents.verifier import AgentVerifier
@@ -58,7 +59,11 @@ from agency.evidence.store.models import (
     VerificationState,
 )
 from agency.evidence.store.store import EvidenceStore
-from agency.factory.requested_agent import RequestedAgentService, _derived_gaps
+from agency.factory.requested_agent import (
+    RequestedAgentRequest,
+    RequestedAgentService,
+    _derived_gaps,
+)
 from agency.factory.skill_profile import (
     ProfileRegistry,
     ProfileResolutionError,
@@ -709,6 +714,7 @@ class AgencyOrchestrator:
         # only re-versions when factory_self_improve_authorizer accepts
         # factory_self_improve_approver for "agent.self_improve"; otherwise
         # improve_agent fails closed and the hook logs improve_failed.
+        self._staffing_policy: StaffingPolicy | None = None
         self._requested_agent_service: RequestedAgentService | None = None
         factory = self._config.get("agent_factory")
         prompt_registry = self._config.get("prompt_registry")
@@ -1212,6 +1218,8 @@ class AgencyOrchestrator:
                         parent_id=parent_task_id,
                         priority=priority,
                         task_id=child_id,
+                        prefer_local=target.role is Role.SPECIALIZED
+                        and target.identity_source is IdentitySource.FACTORY_BLUEPRINT,
                     )
                 except ValueError as exc:
                     if "already exists" not in str(exc):
@@ -1339,6 +1347,10 @@ class AgencyOrchestrator:
             metadata=metadata,
             beta_principal=beta_principal,
         )
+
+    def attach_requested_agent_service(self, service: RequestedAgentService) -> None:
+        """Use the serving factory after the Butler registries have been wired."""
+        self._requested_agent_service = service
 
     def attach_tool_factory(self, factory: Any) -> None:
         """Borrow the serving factory for live blueprint reads only."""
@@ -1683,6 +1695,9 @@ class AgencyOrchestrator:
         description: str,
         agent_id: str | None = None,
         context: dict[str, Any] | None = None,
+        *,
+        blocked: bool = False,
+        prefer_local: bool = False,
     ) -> Task:
         """Create and route a task.
 
@@ -1699,9 +1714,10 @@ class AgencyOrchestrator:
                 lead = self._identity_registry.get(agent_id) if agent_id else None
                 if (
                     not self.has_dispatcher
+                    or lead is None
+                    or peer is None
                     or any(
-                        a is None
-                        or a.revoked
+                        a.revoked
                         or a.role is Role.SUBAGENT
                         or a.domain in {"forge", "coding"}
                         or a.id in {"butler", "butler-agent"}
@@ -1741,6 +1757,8 @@ class AgencyOrchestrator:
             title=title,
             created_by=agent_id or "system",
             input=task_input,
+            blocked=blocked,
+            prefer_local=prefer_local,
         )
 
         # Other backends retain the original submission-only mirror.
@@ -1774,11 +1792,13 @@ class AgencyOrchestrator:
             self._log.warning("assignment_journal_open_failed")
             return None
 
-    async def _mirror_spawn(self, agent_id: Any) -> None:
+    async def _mirror_spawn(
+        self, agent_id: Any, registry: RuntimeAgentRegistry | None = None
+    ) -> None:
         """Mirror one runtime spawn into the identity registry + lattice (idempotent)."""
         if not isinstance(agent_id, str) or self._identity_registry.get(agent_id):
             return
-        record = self._runtime_registry.get_agent(agent_id)
+        record = (registry if registry is not None else self._runtime_registry).get_agent(agent_id)
         if record is None:
             return
         # A runtime spawn is not issuance. Mirror only identities that satisfy
@@ -1867,6 +1887,48 @@ class AgencyOrchestrator:
 
         return delegate
 
+    def configure_staffing(self, policy: StaffingPolicy) -> None:
+        self._staffing_policy = policy
+
+    async def submit_staffing_request(self, message: str, *, actor: str) -> Task:
+        """Authorize the job, reuse an eligible worker and issue only for a gap."""
+        if self._staffing_policy is None:
+            raise PermissionError("staffing policy unavailable")
+        job, spec = self._staffing_policy.resolve(message, actor)
+        if not self.has_dispatcher:
+            raise RuntimeError("staffing requires a running dispatcher")
+        if not spec.profile_id and spec.name == f"{spec.domain} specialist":
+            from agency.kernel.identity_admission import require_admissible
+
+            for record in self._runtime_registry.list_agents(domain=spec.domain):
+                agent = record.agent
+                if (
+                    agent.role is Role.DOMAIN
+                    and agent.owner_id == spec.owner_id
+                    and agent.identity_source is IdentitySource.FACTORY_BLUEPRINT
+                    and set(spec.capabilities) <= {cap.name for cap in agent.capabilities}
+                ):
+                    if not record.available or self._identity_registry.get(agent.id) is not agent:
+                        raise ValueError("domain worker unavailable")
+                    require_admissible(agent, existing=self._identity_registry.list_agents())
+                    task = await self.submit_task(
+                        title=spec.name, description=job, agent_id=agent.id, prefer_local=True
+                    )
+                    self._log.info(
+                        "staffing.reused_domain", agent_id=agent.id, task_id=task.task_id
+                    )
+                    return await self.wait_task_result(task.task_id, timeout=300)
+        result = await self.submit_autonomous_task(job, requested_agent=spec)
+        if not result.dispatches or not result.dispatches[0].get("child_task_id"):
+            raise ValueError("no assignment receipt")
+        child = await self.get_task(result.dispatches[0]["child_task_id"])
+        self._log.info(
+            "staffing.created" if result.spawns else "staffing.reused_specialist",
+            agent_id=child.created_by,
+            task_id=child.task_id,
+        )
+        return child
+
     async def submit_autonomous_task(
         self,
         task: str,
@@ -1874,9 +1936,60 @@ class AgencyOrchestrator:
         required_tools: list[str] | None = None,
         available_tools: set[str] | None = None,
         budget: int = 10,
+        requested_agent: RequestedAgentRequest | None = None,
     ) -> Any:
-        """Plan+assign/spawn via ``run_autonomous``; mirror spawns + lattice. KISS."""
-        from agency.autonomy.engine import dispatch_assignments, run_autonomous
+        """Dispatch a plan or one explicitly requested specialist job.
+
+        Only the trusted host supplies the factory request and approved profile.
+        Model text never selects an approver, role or grant.
+        """
+        from agency.autonomy.engine import (
+            GovernedSpawnRequest,
+            dispatch_assignments,
+            run_autonomous,
+        )
+
+        registry = self._runtime_registry
+        planner = self._planner
+        requester = None
+        domain_parent: str | None = None
+        if requested_agent is not None:
+            service = self._requested_agent_service
+            if service is None or not self.has_dispatcher or budget <= 0:
+                raise ValueError("specialist job requires a factory, running dispatcher and budget")
+            # Only an approved match may enter the plan. The domain parent
+            # validates the hierarchy but cannot compete for the child's job.
+            registry = RuntimeAgentRegistry()
+            spec = requested_agent
+            existing = service.reusable_specialist(spec)
+            if existing is not None:
+                manager, worker = existing
+                registry.register(manager)
+                registry.register(worker)
+                registry.deregister(manager.id)
+                domain_parent = manager.id
+            planner = AgentPlanner(
+                registry,
+                strategy=lambda text: [
+                    SubtaskSpec(
+                        title=spec.name,
+                        description=text,
+                        required_capabilities=list(spec.capabilities),
+                    )
+                ],
+            )
+
+            def issue(_request: GovernedSpawnRequest) -> str:
+                nonlocal domain_parent
+                if existing is not None:
+                    raise ValueError("approved specialist could not be assigned")
+                parent, specialist = service.request_specialist(spec)
+                registry.register(parent)
+                registry.register(specialist)
+                domain_parent = parent.id
+                return specialist.id
+
+            requester = issue
 
         tools = (
             set(available_tools)
@@ -1889,8 +2002,8 @@ class AgencyOrchestrator:
         )
         result = run_autonomous(
             task,
-            self._runtime_registry,
-            self._planner,
+            registry,
+            planner,
             tools,
             required_tools=required_tools,
             budget=budget,
@@ -1898,10 +2011,14 @@ class AgencyOrchestrator:
             ops=self._blacksmith_ops,
             tool_specs=self._tool_specs,
             tool_registry=self._tool_registry,
+            spawn_requester=requester,
+            specialist=requested_agent,
         )
         # Mirror runtime spawns into identity registry + lattice.
+        if domain_parent is not None:
+            await self._mirror_spawn(domain_parent, registry)
         for spawn in result.spawns:
-            await self._mirror_spawn(spawn.get("agent_id"))
+            await self._mirror_spawn(spawn.get("agent_id"), registry)
         agent_id = next(
             (a["agent_id"] for a in result.assignments if a.get("agent_id") is not None),
             result.spawns[0].get("agent_id") if result.spawns else None,
@@ -1909,14 +2026,14 @@ class AgencyOrchestrator:
         parent = await self.submit_task(
             title=task[:80] or "autonomous",
             description=task,
-            agent_id=agent_id if isinstance(agent_id, str) else None,
+            agent_id=domain_parent or (agent_id if isinstance(agent_id, str) else None),
+            blocked=True,
         )
         # §20 umbrella parent is a container, not executable work: the
         # dispatcher claims PENDING tasks only (TaskStore.claim_next_pending),
         # so hold the parent BLOCKED while its children run, then terminalize
         # it from the dispatch outcomes below. (BLOCKED -> COMPLETED/FAILED
         # is a legal transition; delegate_task does not gate on parent status.)
-        await self._task_manager.update_status(parent.task_id, TaskStatus.BLOCKED)
         # Materialise the engine's assignments as delegated child tasks under
         # the parent (gaps.md #20): depth-bounded, deadline-bounded, honest
         # statuses, optional durable journal record.
@@ -1928,7 +2045,7 @@ class AgencyOrchestrator:
         )
         result = await dispatch_assignments(
             result,
-            self._planner,
+            planner,
             delegate=self._autonomy_delegate(parent.task_id),
             journal=self._assignment_journal,
             max_parallel=max_parallel,
@@ -2848,7 +2965,7 @@ class AgencyOrchestrator:
                     "version": getattr(step, "evidence", {}).get("version"),
                 }
                 for step in loop_result.steps
-                if getattr(step, "tool", None) == "agency_skill"
+                if getattr(step, "tool", None)
             ]
             if loop_result.status == "llm_error":
                 # Keep the partial tool evidence/sources instead of dropping
@@ -3160,14 +3277,17 @@ class AgencyOrchestrator:
                     tool_steps=skill_tool_steps,
                 )
                 if self._config.get("skill_auto_publish") is True:
-                    self._self_improvement.distill_and_publish(trace)
+                    candidate = self._self_improvement.distill_and_publish(trace)
                 else:
-                    self._self_improvement.distill(trace)
+                    candidate = self._self_improvement.distill(trace)
+                if candidate and skill_tool_steps:
+                    self._self_improvement.bind_operation(candidate, trace, self._skill_operations)
                 for step in skill_tool_steps:
                     if step.get("ok") is True:
                         skill_id = step.get("skill_id")
-                        if isinstance(skill_id, str):
-                            self._self_improvement.evolve(skill_id, trace)
+                        version = step.get("version")
+                        if isinstance(skill_id, str) and isinstance(version, str) and version:
+                            self._self_improvement.evolve(skill_id, trace, source_version=version)
             except Exception:  # noqa: BLE001 - never break a task
                 self._log.warning("self_improvement.distill_failed", task_id=task.task_id)
 

@@ -677,3 +677,28 @@ def test_lease_recovery_settings_are_read_scoped(monkeypatch: pytest.MonkeyPatch
         assert task_store._resolve_lease_seconds(None) == 42
     # The override was scoped: the default is back, and no recovery loop ran.
     assert task_store._resolve_lease_seconds(None) == 300
+
+
+@pytest.mark.asyncio
+async def test_reserved_jobs_wake_idle_dispatcher_without_duplicate_claims(tmp_path):
+    from agency.kernel.task_store import TaskStore
+
+    async with TaskStore(str(tmp_path / "staffing.db")) as store:
+        manager = TaskManager(store)
+        probe = ConcurrencyProbe(delay=0.01)
+        dispatcher = TaskDispatcher(
+            manager, probe, max_concurrency=1, poll_interval=60, wait_poll_interval=0.02
+        )
+        dispatcher.start()
+        try:
+            await asyncio.sleep(0.05)
+            jobs = [
+                await manager.create_task(created_by="local", prefer_local=True) for _ in range(2)
+            ]
+            await asyncio.gather(
+                *(dispatcher.wait(job.task_id, timeout=3) for job in jobs for _ in range(2))
+            )
+            assert probe.completed == [job.task_id for job in jobs]
+            assert probe.peak == 1
+        finally:
+            await dispatcher.stop()

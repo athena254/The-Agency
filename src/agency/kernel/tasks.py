@@ -203,6 +203,8 @@ class TaskManager:
         parent_id: str | None = None,
         priority: int = 0,
         task_id: str | None = None,
+        blocked: bool = False,
+        prefer_local: bool = False,
     ) -> Task:
         """Create and register a task.
 
@@ -218,12 +220,20 @@ class TaskManager:
             0..10 scheduling priority (higher runs first).
         task_id:
             Explicit task id; a UUID v4 is generated when omitted.
+        blocked:
+            Create a non-runnable container without ever enqueueing it.
+        prefer_local:
+            Reserve the first claim for a worker with process-local identities.
         """
         task = Task(
             task_id=task_id or str(uuid4()),
             title=title,
+            status=TaskStatus.BLOCKED if blocked else TaskStatus.PENDING,
             created_by=created_by,
             input=input or {},
+            lease_owner=self._store.owner_id
+            if prefer_local and self._store and not blocked
+            else None,
             parent_id=parent_id,
             priority=priority,
         )

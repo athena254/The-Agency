@@ -380,6 +380,7 @@ class ButlerGateway:
         fingerprint: str,
         audience: str = "private",
         commands_enabled: bool = False,
+        factory_enabled: bool = False,
         parent_request_id: str | None = None,
         record_on_board: bool = False,
         bridge_chat: bool = False,
@@ -397,8 +398,10 @@ class ButlerGateway:
         local = None
         defer = False
         if bridge_chat and audience == "private" and binding.platform == "local":
+            from agency.agents.staffing import is_staffing_request
             from agency.system_knowledge import BUTLER_ANSWERS
 
+            specialist = factory_enabled and is_staffing_request(message)
             intent = " ".join(message.casefold().split()).rstrip("!.?")
             if not record_on_board and not parent_request_id:
                 if intent in {"hi", "hello", "hey", "good morning", "good evening"}:
@@ -433,6 +436,7 @@ class ButlerGateway:
                     )
                 elif (
                     hasattr(self, "_board")
+                    and not specialist
                     and not intent.startswith("/")
                     and not re.fullmatch(r"(?:what is |what's )?[0-9 .+*/()-]+", intent)
                 ):
@@ -627,12 +631,15 @@ class ButlerGateway:
                     options["board_turn"].defer_result = True
                     options["board_turn"].replacement_agent = replacement
                     options["board_turn"].pair = pair
+                turn_options: dict[str, Any] = dict(options)
+                if factory_enabled and audience == "private" and not options:
+                    turn_options["factory_enabled"] = True
                 turn = await self._butler.handle_message_turn(
                     message,
                     binding.owner_id,
                     context,
                     commands_enabled=commands_enabled,
-                    **options,
+                    **turn_options,
                 )
             if options:
                 verified = options["board_turn"]

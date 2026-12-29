@@ -1694,15 +1694,10 @@ class BlacksmithOps:
         # FGA-3: verify adapter is approved before dispatch
         # (gaps.md #22.1 — managed-build identification from trusted queue state).
         if job.scope == "code":
-            root = Path(job.repo).resolve()
-            policy = json.loads(
-                os.environ.get("AGENCY_FORGE_APPROVED_ADAPTERS", "{}")
-            )
-            pins: dict[Any, str] = {
-                Path(key): value for key, value in policy.items()
-            }
-            digest, manifest = adapter_snapshot(root)
-            if digest and pins.get(root) != digest:
+            root = Path(job.repo)
+            try:
+                approved_adapter(root, job.adapter_sha256, job.route)
+            except (OSError, ValueError, RuntimeError):
                 detail = (
                     f"code-scope job requires an approved adapter; "
                     f"repo {root} is not a trusted/adapted build"

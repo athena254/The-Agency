@@ -706,3 +706,42 @@ def test_private_board_without_forge(tmp_path, monkeypatch):
             assert (tmp_path / "butler_gateway.db").exists()
     finally:
         threads.close()
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Please create a new research specialist from the Agent Factory using profile copy-profile@1.2.3 to count characters",
+        "Please create a new work specialist to give a two-step project plan for packing a desk. Keep it brief.",
+        "Can you request a new coding agent to review this code?",
+    ],
+)
+def test_owner_staffing_forwards_raw_message_once_on_replay(wired_env, monkeypatch, message):
+    from types import SimpleNamespace
+
+    from agency.kernel.tasks import TaskStatus
+
+    client, _app, service, _threads = wired_env
+    calls = []
+    agent = service.router.list_agents()[0]
+
+    async def submit(message, *, actor):
+        calls.append((message, actor))
+        return SimpleNamespace(
+            task_id="child-job",
+            created_by=agent.id,
+            status=TaskStatus.COMPLETED,
+            output={"summary": "Done"},
+        )
+
+    async def get_task(task_id):
+        return SimpleNamespace(created_by=agent.id)
+
+    monkeypatch.setattr(service.orchestrator, "submit_staffing_request", submit)
+    monkeypatch.setattr(service.orchestrator, "get_task", get_task)
+    for _ in range(2):
+        response = _post(client, message, "specialist-approved").json()
+        assert response["state"] == "completed"
+        assert response["task_id"] == "child-job"
+        assert response["agent_id"] == agent.id
+    assert calls == [(message, "danny")]

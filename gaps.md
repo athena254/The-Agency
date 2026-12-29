@@ -14,6 +14,7 @@ resolved records; their full pre-2026-12-27 text remains in git history
 
 | Gap | Where |
 |---|---|
+| Executable skill coverage, provider rate limits and IDE execution | [December 29 verification](#2026-12-29--live-recovery-and-specialist-verification) |
 | Lattice/workboard readiness (latest) | [2026-12-27 Lattice entry](#2026-12-27--lattice-workboard-and-non-coding-readiness) below |
 | Forge job pressure points (concurrency, observability, acceptance gates) | [2026-12-27 Forge pressure points](#2026-12-27--forge-pressure-points-observed-live-website-job-forge-code) below |
 | Provider credential rotation and deployment verification | [2026-12-21 Butler pressure tests](#2026-12-21---live-butler-gateway-pressure-tests---open) and [2026-12-22 blockers](#2026-12-22--blockers-ranked-by-estimated-effort-easiest-first) |
@@ -22,6 +23,232 @@ resolved records; their full pre-2026-12-27 text remains in git history
 | Board live qualification 06/07/08/10d/11; 0/300 verified identities | [Plan audit](#2026-12-26--plan-completion-audit-every-plan-in-the-repo) and [Discussion board qualification](#2026-12-21-discussion-board-qualification) |
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
+
+## 2026-12-29 — Butler staffing handoff and reuse
+
+This supersedes the earlier chat issuance behavior. A unique blueprint per message
+and an empty planner registry had forced issuance. Explicit staffing requests now
+take priority over Forge keywords. Private owner chat forwards the request and
+authenticated sender. The orchestrator checks actor and domain permissions, selects
+the profile, checks eligible workers and calls the factory only for an unfilled
+specialist role. Revoked or incompatible matches fail closed. Reusable prompts
+exclude job text. Legacy chat agents with job-specific prompts are excluded.
+
+[Live receipts](docs/operations/2026-12-29-staffing.json) show one new planning
+specialist on the validation instance and reuse on port 8001 after restart.
+Three distinct code reviews reused the same specialist. The research worker
+returned SAGE27. All three final requests created zero additional blueprints.
+The initial code-review attempts expired before dispatch. Local waiters now wake
+the dispatcher through the same serialized queue claim. 159 focused tests passed.
+
+Open limits include exact role and profile matching, intermittent provider rate
+limits and the Telegram release pin. Butler currently runs under its own supervisor
+on port 8001 (state under %LOCALAPPDATA%/TheAgency/logs/butler-8001/state).
+The original supervisor exhausted its Butler retries. Coordinate both supervisors
+before a full stack restart. Telegram was left running because its verified tree
+does not match the checkout.
+
+## 2026-12-29 — Live recovery and specialist verification
+
+The installed API, Butler and owner Pilot were restarted. The following checks
+supersede the earlier retest for these paths.
+
+| Surface | Result |
+|---|---|
+| Butler owner chat | “Please create a new research specialist from the Agent Factory to reply with exactly BLUE17” returned BLUE17. Task `delegation-4620ed1942a26242048db0dccd343922`. |
+| Business specialist | After one provider rate-limit failure, a fresh job used the calculator once for `(31+7)*4` and returned 152. Replay returned the same agent `0b7d69b7-241b-460f-a1ed-819db631dad6` and task `delegation-41f31275bdf5596ee540118c59723a66`. |
+| Live learning | That task created `learned-business-specialist@1.0.0` as documentation and `1.0.1` bound to `builtin.calculator`. Execution was denied in draft. An in-memory copy passed test review and publication, then returned 72 for `8*9`. Both live versions remain drafts. |
+| Approved profile simulation | Live model with isolated stores and a test-approved copy profile counted 11 characters in `Malindi  45` with receipt `d14dc0d6`. The resulting executable successor counted 4 in `Pate` after isolated review, receipt `f5fb12b7`. |
+| Pilot | Backed up 11 databases under `%LOCALAPPDATA%/TheAgency/pilot-backup-1228`. Recorded owner acknowledgement `owner-recovery-20261228` for one uncertain turn and one pending intent. The original outcome remains unknown and was never replayed. The launcher now verifies signed receipts when spending mode is off. LT-33 to LT-35 passed on port 47110, including a verified 42 and exact pong. |
+| Lattice | Rehearsal and live cleanup both reduced 13,436 agent nodes to 8,305. Removed 5,131 historical singleton seed duplicates. Zero edges changed and zero duplicate groups remained under the script rules. Backup `data/lattice.db.20261228T200144696302Z.bak`. Distinct historical IDs still count separately from the active roster. |
+| Pilot IDE | Options and sessions now return 200 for the owner and 401 without credentials. The private store is included in backups. The live options response reports `no_approved_repository`. No IDE worker is configured, so interactive coding turns remain unavailable. |
+
+**Scope and remaining gaps.** Butler accepts explicit creation requests in private
+owner chat. The local ignored environment enables `BUTLER_FACTORY_ACTORS=local-owner`
+and `BUTLER_FACTORY_DOMAINS=research,coding,work,business,personal`. The shared
+queue reserves a newly issued specialist's first claim for its issuing worker
+until the lease expires. An expired reservation cannot restore a lost identity.
+**Automatic profile selection verified.** The [live coding job](docs/operations/2026-12-29-butler-profile.json)
+requested a code review in plain language. Butler chose the code-review
+profile, pinned the attested skill in the blueprint and delegated task,
+and attached four prompts. The specialist identified subtraction in place
+of addition. Replay preserved both IDs. All 65 focused tests passed.
+
+The local ignored `BUTLER_FACTORY_PROFILES` setting maps domain-specific
+phrases to four reference profiles for research, market research, code
+review and planning. Each pins an exact published version and digest.
+The longest matching phrase wins. Ties require an explicit profile.
+Unmatched requests proceed without a profile. These references do not
+grant executable permissions. Other installations must configure their
+own mappings. Executable
+drafts reuse a registered operation from unambiguous successful tool evidence.
+Arbitrary prose and mixed operations stay documentation-only. Generalization
+beyond the underlying operation is unverified. Provider HTTP 429s remain possible.
+
+**Checks.** 266 focused tests passed with four warnings. Seven additional
+backup/restore tests passed. Mypy passed on 19 changed source modules. The
+full repository suite was not rerun.
+
+## 2026-12-28 — Specialist job retest
+
+**Partially resolved in source.** Two fresh jobs completed using the
+hosted model, separate stores and a synthetic approved counting profile.
+The [retest evidence](docs/operations/2026-12-28-factory-retest.json)
+links each answer to its factory identity, prompt references, exact skill
+pin, tool receipt, delegated task and draft records.
+
+| Input | Count | Receipt |
+|---|---:|---|
+| `Kisumu  8` | 9 | `51a82b88` |
+| `Lamu  23` | 8 | `7df8afd4` |
+
+- A trusted caller can pass a `RequestedAgentRequest` to
+  `await orch.submit_autonomous_task(job, requested_agent=request)` with a
+  configured factory and running dispatcher. This explicitly requests one
+  specialist under its domain parent. The engine checks the issued identity,
+  binds the plan and delegates the work. The parent starts blocked to prevent
+  the dispatcher from claiming it as additional work. An unissued proposal
+  still cannot execute.
+- The driver now carries the skill ID and version from tool results.
+  Each run created a documentation draft and a single successor draft
+  for the pinned counting skill. The successor includes the observed
+  result. The published version and executable operation stayed unchanged.
+- Forge now uses the existing approved-adapter validator before claiming
+  a code job and rechecks the adapter before execution. This removes the
+  broken duplicate JSON parsing path.
+
+**Verification.** The targeted run passed 368 cases with two warnings,
+including all 18 baseline failures. A separate overlapping collaboration
+and specialist run passed 60 cases. Ruff passed on the 15 edited Python
+files and mypy passed on the eight changed source files. The full suite
+was not rerun after these edits. The tests now forward queue retry
+options and check the current SQLite privacy contract, stale-worker
+cancellation, workspace edit tool registration and reviewed preview route.
+These contract updates account for six of the previous failures.
+
+**Open at the time of this earlier run.** Ordinary Butler chat does not construct these trusted
+requests. Automatic discovery of an approved profile for arbitrary jobs,
+executable learning, evidence of better behavior on unseen work, the
+installed pilot failures, Lattice duplication and the IDE routes remain
+unresolved. The installed services were not upgraded or restarted.
+
+## 2026-12-28 — Live factory and skill audit
+
+**Baseline before the retest.** On checkout `3fff30f1`, a job could request a specialist but
+could not get one assigned automatically. See the [live evidence](docs/operations/2026-12-28-factory-live.json)
+for the actual requests, answers, receipts, registry records and individual checks.
+Installed services were tested as running. The isolated orchestrator used
+the checkout, a live hosted model, synthetic labels, a local counting
+operation, test-only approval actors and separate databases.
+
+### Job to specialist
+
+1. Through Butler on port 8001, owner job `9659cfeb-2593-409b-8894-cd5af0e4007f`
+   requested a new label specialist, skill, purpose prompt and receipt.
+   The existing research agent reported it could not issue one. A concurrent
+   follow-up returned UNVERIFIED before the first job finished.
+2. In a controlled one-step plan requiring a missing search capability,
+   `submit_autonomous_task` produced a governed apprentice request.
+   Dispatch skipped it with “no assigned agent” and no child.
+   The orchestrator passes a factory but no `spawn_requester` to
+   `run_autonomous`. In a separate engine probe, a test callback used
+   RequestedAgentService to issue a specialist with an approved copy profile.
+   Both the returned assignment and planner subtask still had null agent IDs.
+   The callback mapped the request to a test specialist, so it does not prove
+   that the requested apprentice role or owner was fulfilled.
+3. The harness registered the factory identities in the separate orchestrator
+   registry and explicitly assigned work. Purpose search alone granted no
+   skill. Unattested composition and unpinned execution were refused.
+   With an approved profile, CopyQA had four prompt references and
+   `text-count@1.0.0`. All three direct jobs returned the purpose prefix,
+   correct count and a fresh matching tool receipt. Agency's own assessment
+   did not independently verify these answers.
+4. With the dispatcher started, a research domain agent delegated to CopyQA.
+   The child returned 9 for `Mombasa 7` with receipt `a49fcaf6`.
+   Replay returned the same child and only one child existed. An unknown
+   target was rejected. A separate start-only run queued the child but
+   could not wait for it without a dispatcher.
+
+Close when the ordinary job path resolves an authorized profile, issues
+the right role, binds a live identity and dispatches the original subtask
+exactly once without manual registration or reassignment.
+
+### Learning from completed work
+
+- The two direct jobs for `Lake  42` and `Nairobi-7` produced
+  `learned-verify-label-length` drafts 1.0.0 and 1.0.1. The descriptions
+  repeat the job instructions. Both are documentation-only. No reusable
+  implementation or demonstrated improvement in behavior resulted.
+- **Automatic evolution failed.** The published counting skill stayed at
+  1.0.0 after both successful calls. In `src/agency/tools/driver.py`,
+  `ToolLoopStep` discards the result evidence that `src/agency/orchestrator.py`
+  reads for skill ID and version. The mock in `tests/test_requested_agent_e2e.py`
+  supplies evidence directly. Add a real driver regression checking the
+  exact invoked version, task provenance and one successor per eligible run.
+- Explicitly calling `evolve` on a separate completed task
+  `10ef9a82-97ca-470c-8071-b4d0181eb0eb` created `text-count@1.0.1`
+  with the observed receipt in its description. It retained `text.count`
+  and stayed in draft. Self-approval failed. A simulated lead approved a
+  prompt refinement distinguishing spaces from letters. Blueprint 1.0.1
+  became active, 1.0.0 was revoked and the pin remained on the published
+  skill. A behavioral improvement still needs a held-out comparison.
+
+### Other live results
+
+- `scripts/live_feature_tests.py --mutating` with installed owner credentials
+  passed 43/51. Starting the test-only Mission Control fixture on loopback
+  port 8300 cleared LT-43/44/45/49/51 on retest. The following three
+  checks remained open on the installed services.
+- LT-34/35 returned HTTP 503 uncertainty for calculator and chat with no
+  task IDs. The owner store had one unresolved turn from December 21.
+  Preserve that record for reconciliation. Two fresh pilot stores using the
+  installed configuration each accepted the calculator job (202), ended
+  UNCERTAIN with no receipt, then rejected chat (503). The second run
+  recorded one model attempt and zero tool attempts. Investigate the
+  model-to-tool handoff and provide owner-visible recovery. The older
+  unresolved turn alone cannot explain the fresh failures.
+- LT-48 counted 303 manifest and pilot agents, 308 Butler agents and
+  13,436 Lattice agent nodes. A dry run on a SQLite snapshot identified
+  5,131 removable duplicates across five groups. Historical identities may
+  account for part of the remaining difference. No live cleanup was applied.
+- Three concurrent Butler threads gave seven immediate matching replies,
+  four queued and one failed. Stored task results showed 11 completed
+  and one failed. All three final labels matched after a correction.
+  No cross-thread label appeared and the original active thread was restored.
+- Forge rejected an isolated counter that stripped edge spaces. After
+  correcting the fixture, inspection, static scan, two tests and AI review
+  passed with score 5/5. No merge, deployment, release or outbound messaging
+  was exercised.
+- Playwright Chromium unlocked the installed pilot and rendered all 17
+  registered routes at 1366 and 390 pixels wide. Both IDE views requested
+  `/api/pilot/ide/sessions` and `/api/pilot/ide/options` and received 404
+  for both. The fixture mounts the IDE router. Verify installed support
+  before offering an editor. This checked navigation and rendering only.
+- Node passed 85/85. Focused Python passed 724/725. The single failure,
+  `tests/test_autonomy_e2e.py:112`, reproduced alone. It expects private
+  text in a Lattice task payload. SQLite `project_task` deliberately stores
+  only the task ID there, confirmed on the parent and delegated child.
+  Test the ID and status while preserving that privacy boundary.
+
+### Full Python regression run
+
+`python -m pytest tests -q --tb=line --disable-warnings --continue-on-collection-errors`
+finished with 9,057 passed, 18 failed, 103 skipped and 9 warnings.
+All 18 failed again when rerun together. The evidence file lists their
+exact names. The focused failure above is included in this total.
+
+| Failures | Observation |
+|---:|---|
+| 11 | Forge code dispatch calls `json.loads` at `src/agency/forge/orchestration.py:1698` without importing `json`. Ten direct exceptions and one CLI result carrying the same exception. The separate pipeline verdict does not cover code-job dispatch. |
+| 1 | Owner Forge dispatch returned 202 but the test worker saw zero calls. Check this again after restoring code dispatch. |
+| 2 | Board retry test doubles reject the new `research_cache` keyword. Throttle and timeout handling remain unverified by those tests. |
+| 1 | Default tool registry includes `edit_file` beyond the expected set. Verify the intended grant and call-time checks. Registration alone does not establish write access. |
+| 1 | Reclaimed-task test received `CancelledError` from the stale worker. Verify cancellation and the final task state together. |
+| 1 | UI contract lacks a classification for GET `/api/workspaces/{param}/work/{param}/index.html`. |
+| 1 | Lattice assertion expects private text as described above. |
+
+Skipped tests, real Telegram delivery, external peer execution, remote
+operations and unattended long-running work remain outside this qualification.
 
 ## 2026-12-28 - Thread recall and Telegram isolation rerun
 
@@ -1371,3 +1598,35 @@ out-of-scope edits; deterministic gates PASSed, reviewer PASSed (score 4),
 overall FAIL on main-repo isolation (concurrent session writes). See the
 2026-12-27 Forge pressure-points entry. The design→build pipeline gap below
 remains OPEN.
+
+---
+
+## 2027-01-05 — Forge cannot build broad/general tasks — OPEN
+
+**Status:** OPEN (discovered 2027-01-05).
+
+**Gap.** When the forge is given a broad, undefined task like "Build a Minecraft game", the striker completes the coding-agent work but the review gate fails or the task gets absorbed into the agency's internal evaluation pipeline rather than producing the requested deliverable. The forge/butler system is designed for governed coding-agent tasks with well-defined scopes (specific features, bug fixes, refactors), not for open-ended game development or general content creation. Broad tasks result in:
+- The striker completing its work (exit code 0)
+- The review LLM timing out or being absorbed into agency evaluation
+- The worktree containing the agency framework codebase, not the requested project
+- No usable deliverable for the original request
+
+**Root cause.** The forge lacks a task-scoping and pipeline orchestration layer for open-ended requests. The butler routes to a single coding agent without stage decomposition, and the review gate evaluates against agency-internal quality rubrics rather than the user's original intent.
+
+**Requirement.** For broad or multi-stage requests, the butler should:
+1. Decompose the request into explicit stages (e.g., design → implementation → testing)
+2. Route each stage to the appropriate specialized agent
+3. Pass stage artifacts between stages
+4. Retain each stage's output and compile the final deliverable from successful stages
+5. Block/retry failed stages rather than starting fresh independent attempts
+
+**Evidence.** 2027-01-05 forge attempt: `agency forge code "Build a Minecraft game"` completed the striker phase in 117s with exit code 0, but the review gate FAILed (LLM ReadTimeout on gemini-4-hydrogen). The worktree `C:\Users\PC\The-Agency-worktrees\forge-external-agent-d9343720` contained the agency framework codebase with live-proof reports (51 mutating tests: 45 PASS, 5 FAIL, 1 NOT-EXPOSED), not a Minecraft game. Forge status: 0 pending jobs. Agency status: ok (version 0.3.8).
+
+**Fix plan.** 
+- Add task-scoping logic in the butler to decompose broad requests
+- Implement multi-stage pipeline orchestration (design → build → test)
+- Add stage artifact passing between agent delegations
+- Create a gate that evaluates against the original task intent, not just agency-internal metrics
+- Add `--acceptance` flag alternative when review is not appropriate
+
+**Verification.** Re-run `agency forge code` with a specific, bounded Minecraft-related task (e.g., "Create a Python pygame with block placement and player movement, 100 lines max") and verify the deliverable matches the task scope.

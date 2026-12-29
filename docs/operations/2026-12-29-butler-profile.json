@@ -1,0 +1,58 @@
+{
+  "message": "Please create a new coding agent to review this code and identify the bug in one sentence. Python function: def add(a, b): return a - b",
+  "request_id": "factory-live-f6a95911534c4e64807cd5fdfbb71a35",
+  "task": {
+    "task_id": "delegation-2f7b0c28c99cae4d1d88e3e4b0208c2b",
+    "status": "completed",
+    "created_by": "71f6d7ca-e9f9-4f45-846b-fe779fad3636"
+  },
+  "factory": {
+    "blueprint_id": "chat-3028d5244d14484c8c75de11ca8ef46b",
+    "runtime_agent_id": "71f6d7ca-e9f9-4f45-846b-fe779fad3636",
+    "prompts": [
+      [
+        "agency-base-identity",
+        "1.0.0"
+      ],
+      [
+        "agency-evidence-discipline",
+        "1.0.0"
+      ],
+      [
+        "agency-l0-scope",
+        "1.0.0"
+      ],
+      [
+        "purpose-chat-3028d5244d14484c8c75de11ca8ef46b",
+        "1.0.0"
+      ]
+    ],
+    "skills": [
+      [
+        "ext-code-review-and-quality-4699e7a1b4",
+        "1.0.0"
+      ]
+    ]
+  },
+  "profile": "code-review",
+  "pin": {
+    "approved": true,
+    "approver": "factory-improvement",
+    "available": true,
+    "digest": "sha256:70234fee01c96de65188ef606be3488972a3b8c8a3961778eafbba97caba7b40",
+    "eligible_roles": [],
+    "form": "instructions",
+    "graph_digest": "sha256:1d429f1c8d4e2e0260f68e30203b7f83ca6738c21a3b3d74f9619838c3d8b381",
+    "min_scope": "",
+    "native_status": "PUBLISHED",
+    "permissions": [],
+    "profile_ref": "code-review@1.0.0",
+    "provenance": "BUTLER_FACTORY_PROFILES code-review sha256:70234fee01c96de65188ef606be3488972a3b8c8a3961778eafbba97caba7b40",
+    "required": true,
+    "skill_id": "ext-code-review-and-quality-4699e7a1b4",
+    "unavailable_reason": "",
+    "version": "1.0.0"
+  },
+  "replay_same_agent_and_task": true,
+  "result": "Identified subtraction in place of addition."
+}

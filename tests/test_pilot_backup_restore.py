@@ -34,6 +34,7 @@ OPTIONAL = (
     "factory.db",
     "prompts.db",
     "workflows.db",
+    "ide.db",
 )
 
 

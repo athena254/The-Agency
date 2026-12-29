@@ -1009,6 +1009,15 @@
  },
  {
   "method": "GET",
+  "normalized_path": "/api/workspaces/{workspace_id}/work/{request_id}/index.html",
+  "access": "human_workspace",
+  "ui_destination": "Board",
+  "exclusion_reason": null,
+  "client": null,
+  "test": null
+ },
+ {
+  "method": "GET",
   "normalized_path": "/api/workspaces/{workspace_id}/work/{request_id}",
   "access": "human_workspace",
   "ui_destination": "Board",

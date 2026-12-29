@@ -521,8 +521,8 @@ class RequestedAgentService:
         if attached:
             lines.append("")
             lines.append(
-                "## Pinned Skills (Agency-native, versioned; invoke via `agency_skill` "
-                "with the exact pinned ID, version, and inputs)"
+                "## Pinned Skills (scoped reference data). Only pins marked callable "
+                "in the task assignment may be invoked via `agency_skill`."
             )
             for skill_id, version in attached:
                 try:
@@ -588,7 +588,7 @@ class RequestedAgentService:
         prompt_version = _next_version(
             [s.version for s in self._prompt_registry.list_versions(pid)]
         )
-        body = self._purpose_body(request, attached, suggestions)
+        body = self._purpose_body(request, attached, ignored)
         self._prompt_registry.register(
             PromptSpec(
                 prompt_id=pid,
@@ -717,6 +717,64 @@ class RequestedAgentService:
             profile_digest=resolution.profile_digest if resolution is not None else "",
         )
 
+    def reusable_specialist(self, request: RequestedAgentRequest) -> tuple[Agent, Agent] | None:
+        """Resolve a stable staffing slot. A stale or revoked slot is never reissued."""
+        self._validate_request(request)
+        versions = self._factory.list_versions(request.blueprint_id)
+        if not versions:
+            return None
+        active = [bp for bp in versions if bp.status is BlueprintStatus.ACTIVE]
+        if len(active) != 1:
+            raise ValueError("staffing slot has no unique active revision")
+        bp = active[0]
+        if (
+            bp.role is not Role.SPECIALIZED
+            or bp.identity_source is not IdentitySource.FACTORY_BLUEPRINT
+            or not bp.runtime_agent_id
+            or bp.creator != request.creator
+            or bp.owner_id != request.owner_id
+            or bp.domain != request.domain
+            or bp.name != request.name
+            or set(bp.capabilities) != set(request.capabilities)
+            or bp.task_binding is not None
+        ):
+            raise ValueError("staffing identity mismatch")
+        resolution = self._resolve_profile(
+            request, (), role=Role.SPECIALIZED, owner=request.owner_id
+        )
+        parent = self._require_domain_parent(request)
+        if bp.parent_id != (parent.metadata.get("blueprint_id") or parent.id):
+            raise ValueError("staffing parent changed")
+        agent = self._kernel.get(bp.runtime_agent_id)
+        if agent is None:
+            agent = self._factory.recover_active(
+                bp.blueprint_id,
+                bp.version,
+                actor=self._approver,
+                evidence="Recover approved specialist for matching assignment",
+            )
+        else:
+            self._factory.validate(bp.blueprint_id, bp.version)
+        record = self._factory.runtime_registry.get_agent(agent.id)
+        if not record or not record.available or record.agent is not agent:
+            raise ValueError("specialist unavailable")
+        require_admissible(agent, existing=self._kernel.list_agents())
+        profile = agent.metadata.get("skill_profile") or {}
+        if profile.get("profile_digest") != (
+            resolution.profile_digest if resolution else None
+        ) or bp.skill_refs != (resolution.attached_skills if resolution else ()):
+            raise ValueError("approved profile changed")
+        return parent, agent
+
+    def request_specialist(self, request: RequestedAgentRequest) -> tuple[Agent, Agent]:
+        """Return the admitted domain parent and its newly issued specialist."""
+        issued = self.request_agent(request)
+        agent = self._kernel.get_required(issued.agent_id)
+        parent = self._require_domain_parent(request)
+        if agent.parent_id != (parent.metadata.get("blueprint_id") or parent.id):
+            raise ValueError("specialist parent changed during issuance")
+        return parent, agent
+
     def is_factory_issued(self, agent_id: str) -> bool:
         agent = self._kernel.get(agent_id)
         return bool(agent is not None and agent.metadata.get("factory") == "agent-factory-v1")
@@ -787,7 +845,7 @@ class RequestedAgentService:
             if (sid, ver) in seen:
                 continue
             seen.add((sid, ver))
-            spec = self._loop.evolve(sid, trace)
+            spec = self._loop.evolve(sid, trace, source_version=ver)
             if spec is not None:
                 evolved.append((spec.skill_id, spec.version))
 

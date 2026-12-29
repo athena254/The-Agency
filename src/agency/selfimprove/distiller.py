@@ -100,6 +100,8 @@ def evolve_skill(
     skill_id: str,
     trace: TaskTrace,
     registry: SkillRegistry,
+    *,
+    source_version: str = "",
 ) -> SkillSpec | None:
     """Create a DRAFT successor from a published skill and new task evidence.
 
@@ -110,18 +112,23 @@ def evolve_skill(
     if trace.status.strip().lower() != "completed" or not trace.description.strip():
         return None
     try:
+        versions = registry.list_versions(skill_id)
         published = [
             item
-            for item in registry.list_versions(skill_id)
+            for item in versions
             if item.status is SkillStatus.PUBLISHED
+            and (not source_version or item.version == source_version)
         ]
         if not published:
             return None
         current = max(published, key=lambda item: tuple(int(p) for p in item.version.split(".")))
+        provenance = f"evolved:{current.skill_id}@{current.version}:task:{trace.task_id}"
+        if any(item.provenance == provenance for item in versions):
+            return None
         version = _next_version(registry, skill_id)
         evidence = _description_from_trace(trace)
         if trace.subtask_outputs:
-            evidence = f"{evidence} Observed outcome: {trace.subtask_outputs[0][:300]}"
+            evidence = f"{evidence[:180]} Observed outcome: {trace.subtask_outputs[0][:300]}"
         return registry.register(
             SkillSpec(
                 skill_id=current.skill_id,
@@ -132,7 +139,7 @@ def evolve_skill(
                 outputs=current.outputs,
                 permissions=current.permissions,
                 implementation=current.implementation,
-                provenance=f"evolved:{current.skill_id}@{current.version}:task:{trace.task_id}",
+                provenance=provenance,
                 status=SkillStatus.DRAFT,
             )
         )

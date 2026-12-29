@@ -42,6 +42,7 @@ _LEGACY_TOOLS = ("memory_query", "memory_write", "sandbox_exec", "web_fetch", "w
 _ORCHESTRATOR_TOOLS = _LEGACY_TOOLS + (
     "read_file",
     "write_file",
+    "edit_file",
     "shell",
     "agency_skill",
     "list_agents",

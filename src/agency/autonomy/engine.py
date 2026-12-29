@@ -36,9 +36,10 @@ from agency.autonomy.assignment_journal import (
 from agency.autonomy.blacksmith import activate_blacksmith
 from agency.autonomy.decisions import decide
 from agency.autonomy.proof import ProofBundle
-from agency.autonomy.router import assign_task
+from agency.autonomy.router import assign_task, score_agent
 from agency.autonomy.spawner import decide_spawn
 from agency.autonomy.toolforge import decide_tool_gap
+from agency.factory.requested_agent import RequestedAgentRequest
 from agency.factory.service import AgentFactory
 from agency.forge.orchestration import BlacksmithOps
 from agency.kernel.identity import IdentitySource, Role
@@ -153,6 +154,7 @@ def _spawn_agent(
     caps: list[str],
     *,
     requester: SpawnRequester | None = None,
+    specialist: RequestedAgentRequest | None = None,
 ) -> tuple[str, dict[str, object]]:
     """Propose a governed worker; return its id and the typed request.
 
@@ -160,14 +162,35 @@ def _spawn_agent(
     generic ``spawned-*`` id is only the request's stable reference; a live
     identity exists only if ``requester`` issued it through the Factory.
     """
-    requested = caps or ["general"]
-    request = GovernedSpawnRequest(
-        subtask_id=subtask_id,
-        capabilities=tuple(requested),
-        blueprint_id=f"spawned-{subtask_id[:8]}-{requested[0]}",
-    )
+    if specialist is not None:
+        request = GovernedSpawnRequest(
+            subtask_id=subtask_id,
+            capabilities=specialist.capabilities,
+            blueprint_id=specialist.blueprint_id,
+            role=Role.SPECIALIZED,
+            owner_id=specialist.owner_id,
+        )
+    else:
+        requested = caps or ["general"]
+        request = GovernedSpawnRequest(
+            subtask_id=subtask_id,
+            capabilities=tuple(requested),
+            blueprint_id=f"spawned-{subtask_id[:8]}-{requested[0]}",
+        )
     if requester is not None:
-        return requester(request), request.as_dict()
+        agent_id = requester(request)
+        record = registry.get_agent(agent_id)
+        if record is not None:
+            agent = record.agent
+            if (
+                agent.role != request.role
+                or agent.owner_id != request.owner_id
+                or agent.identity_source != request.identity_source
+                or agent.metadata.get("blueprint_id") != request.blueprint_id
+            ):
+                raise ValueError("issued worker does not match the governed spawn request")
+            planner.assign_subtask(agent_id, subtask_id, plan_id=plan_id)
+        return agent_id, request.as_dict()
     return request.blueprint_id, request.as_dict()
 
 
@@ -183,6 +206,7 @@ def run_autonomous(
     tool_specs: dict[str, tuple[str, str]] | None = None,
     tool_registry: Any = None,
     spawn_requester: SpawnRequester | None = None,
+    specialist: RequestedAgentRequest | None = None,
 ) -> RunResult:
     """Run one autonomous task: plan, assign/spawn, forge gaps, prove.
 
@@ -202,13 +226,13 @@ def run_autonomous(
             existing_caps.add(getattr(c, "name", str(c)))
     assignments = assign_task(graph, records)
     spawns: list[dict[str, object]] = []
-    for a in assignments:
+    for index, a in enumerate(assignments):
         sub = graph.get(a.subtask_id)
         req = sub.required_capabilities if sub else []
         d = decide_spawn(req, existing_caps)
         if d.spawn:
             spawn_request: dict[str, object] | None = None
-            if "forge" in d.capabilities and factory is not None:
+            if "forge" in d.capabilities and factory is not None and specialist is None:
                 agent_id: str | None = activate_blacksmith(factory)
                 assigned_graph = planner.get_plan(graph.plan_id)
                 assigned_sub = (
@@ -225,6 +249,7 @@ def run_autonomous(
                     a.subtask_id,
                     d.capabilities,
                     requester=spawn_requester,
+                    specialist=specialist,
                 )
             existing_caps.update(d.capabilities)
             spawns.append(
@@ -269,6 +294,7 @@ def run_autonomous(
                 a.subtask_id,
                 ["general"],
                 requester=spawn_requester,
+                specialist=specialist,
             )
             spawns.append(
                 {
@@ -285,9 +311,18 @@ def run_autonomous(
                 "spawn_required",
                 {"subtask": a.subtask_id, "caps": ["general"], "agent": agent_id},
             )
+        if sub is not None and sub.assigned_agent_id is not None and a.needs_spawn:
+            assigned = registry.get_required(sub.assigned_agent_id)
+            assignments[index] = a.model_copy(
+                update={
+                    "agent_id": sub.assigned_agent_id,
+                    "needs_spawn": False,
+                    "score": score_agent(assigned, req),
+                }
+            )
         decision = decide(
             "execute",
-            has_capability=not d.spawn,
+            has_capability=not assignments[index].needs_spawn,
             has_tool=True,
             budget_left=budget,
             risk_trusted=True,

@@ -1,0 +1,1297 @@
+{
+  "date": "2026-12-28",
+  "revision": "3fff30f1",
+  "scope": "Local installed HTTP services plus separate test stores on this checkout. Simulated approval actors. CopyQA and text-count are synthetic fixtures. No production promotion.",
+  "model": "deepseek/deepseek-v4.1-flash-1214-free",
+  "owner": [
+    {
+      "task_id": "8683f34c-879c-4155-8849-61574a206ad4",
+      "status": "completed",
+      "answer": "UNVERIFIED"
+    },
+    {
+      "task_id": "9659cfeb-2593-409b-8894-cd5af0e4007f",
+      "status": "completed",
+      "answer": "QA1228 — OUTCOME: I could NOT issue a new Agent Factory specialist. No agent ID, no skill version, and no task receipt exist, because no issuance, skill attachment, or task execution was performed. I am not fabricating any of those identifiers."
+    }
+  ],
+  "automatic": {
+    "kind": "automatic",
+    "spawns": [
+      {
+        "subtask_id": "af465f3b-bcd7-417b-9e97-7030526e8bdf",
+        "capabilities": [
+          "search"
+        ],
+        "rule": "S-SPAWN",
+        "agent_id": "spawned-af465f3b-search",
+        "request": {
+          "kind": "governed_spawn_request",
+          "subtask_id": "af465f3b-bcd7-417b-9e97-7030526e8bdf",
+          "capabilities": [
+            "search"
+          ],
+          "blueprint_id": "spawned-af465f3b-search",
+          "role": "apprentice",
+          "owner_id": "autonomy",
+          "identity_source": "factory_blueprint"
+        }
+      }
+    ],
+    "dispatch": [
+      {
+        "subtask_id": "af465f3b-bcd7-417b-9e97-7030526e8bdf",
+        "agent_id": null,
+        "status": "skipped",
+        "child_task_id": null,
+        "detail": "no assigned agent; nothing to dispatch",
+        "assignment_id": null
+      }
+    ],
+    "assignments": [
+      {
+        "subtask_id": "af465f3b-bcd7-417b-9e97-7030526e8bdf",
+        "agent_id": null,
+        "score": -2.0,
+        "needs_spawn": true
+      }
+    ]
+  },
+  "callback": {
+    "kind": "callback",
+    "request": {
+      "kind": "governed_spawn_request",
+      "subtask_id": "acec7290-80ba-4315-825e-6760c5ce983e",
+      "capabilities": [
+        "search"
+      ],
+      "blueprint_id": "spawned-acec7290-search",
+      "role": "apprentice",
+      "owner_id": "autonomy",
+      "identity_source": "factory_blueprint"
+    },
+    "agent": "0ee3236d-8767-40ac-b1ed-e091348e8653"
+  },
+  "with_test_callback": {
+    "kind": "bridged",
+    "spawns": [
+      {
+        "subtask_id": "acec7290-80ba-4315-825e-6760c5ce983e",
+        "capabilities": [
+          "search"
+        ],
+        "rule": "S-SPAWN",
+        "agent_id": "0ee3236d-8767-40ac-b1ed-e091348e8653",
+        "request": {
+          "kind": "governed_spawn_request",
+          "subtask_id": "acec7290-80ba-4315-825e-6760c5ce983e",
+          "capabilities": [
+            "search"
+          ],
+          "blueprint_id": "spawned-acec7290-search",
+          "role": "apprentice",
+          "owner_id": "autonomy",
+          "identity_source": "factory_blueprint"
+        }
+      }
+    ],
+    "assignments": [
+      {
+        "subtask_id": "acec7290-80ba-4315-825e-6760c5ce983e",
+        "agent_id": null,
+        "score": -2.0,
+        "needs_spawn": true
+      }
+    ],
+    "assigned": [
+      null
+    ]
+  },
+  "agents": [
+    {
+      "kind": "factory",
+      "result": {
+        "blueprint_id": "advisory",
+        "version": "1.0.0",
+        "agent_id": "32dd630d-55bb-483f-9a93-b17acf556c6c",
+        "attached_skills": [],
+        "prompt_refs": [
+          [
+            "agency-base-identity",
+            "1.0.0"
+          ],
+          [
+            "agency-evidence-discipline",
+            "1.0.0"
+          ],
+          [
+            "agency-l0-scope",
+            "1.0.0"
+          ],
+          [
+            "purpose-advisory",
+            "1.0.0"
+          ]
+        ],
+        "note": "Activated agent 32dd630d-55bb-483f-9a93-b17acf556c6c; pinned skills: none; purpose prompt purpose-advisory v1.0.0; typed proposal specialized/factory_blueprint under research-agent",
+        "proposal": "blueprint_id='advisory' version='1.0.0' role=<Role.SPECIALIZED: 'specialized'> owner_id='owner-default' parent_id='research-agent' identity_source=<IdentitySource.FACTORY_BLUEPRINT: 'factory_blueprint'> domain='research' capabilities=('search',) source_digest='factory:advisory@1.0.0'",
+        "suggestions": [
+          [
+            "text-count",
+            "1.0.0"
+          ]
+        ],
+        "ignored_suggestions": [
+          [
+            "text-count",
+            "1.0.0"
+          ]
+        ],
+        "profile_ref": "",
+        "profile_digest": ""
+      },
+      "visible": false
+    },
+    {
+      "kind": "factory",
+      "result": {
+        "blueprint_id": "copyqa",
+        "version": "1.0.0",
+        "agent_id": "c5042d24-b168-4157-b1f6-8176dd9f6d8f",
+        "attached_skills": [
+          [
+            "text-count",
+            "1.0.0"
+          ]
+        ],
+        "prompt_refs": [
+          [
+            "agency-base-identity",
+            "1.0.0"
+          ],
+          [
+            "agency-evidence-discipline",
+            "1.0.0"
+          ],
+          [
+            "agency-l0-scope",
+            "1.0.0"
+          ],
+          [
+            "purpose-copyqa",
+            "1.0.0"
+          ]
+        ],
+        "note": "Activated agent c5042d24-b168-4157-b1f6-8176dd9f6d8f; pinned skills: (('text-count', '1.0.0'),); purpose prompt purpose-copyqa v1.0.0; typed proposal specialized/factory_blueprint under research-agent",
+        "proposal": "blueprint_id='copyqa' version='1.0.0' role=<Role.SPECIALIZED: 'specialized'> owner_id='owner-default' parent_id='research-agent' identity_source=<IdentitySource.FACTORY_BLUEPRINT: 'factory_blueprint'> domain='research' capabilities=('search',) source_digest='factory:copyqa@1.0.0'",
+        "suggestions": [
+          [
+            "text-count",
+            "1.0.0"
+          ]
+        ],
+        "ignored_suggestions": [],
+        "profile_ref": "copy-profile@1.0.0",
+        "profile_digest": "sha256:0c473d83fbc840ae2125cb4e8df9c85ddbf9a9e9a1d4960f4edcf82524be5bf5"
+      },
+      "visible": false
+    }
+  ],
+  "purpose": "# copyqa\n\n## Role\nYou are an agent manufactured by The Agency's governed Agent Factory.\n- Domain: research\n- Purpose: Count text characters including spaces. Always prefix final answers with COPYQA.\n\n## Pinned Skills (Agency-native, versioned; invoke via `agency_skill` with the exact pinned ID, version, and inputs)\n- text-count v1.0.0: Count text characters including spaces. Inputs require text. Returns count and receipt.\n\n## Suggested skills (advisory only; NOT pinned and NOT callable)\n- text-count v1.0.0: suggestion only\n\n## Behavior\n- Operate only within the capabilities recorded on your identity; never assume authority you were not issued.\n- Stay inside the domain and scope of this blueprint; escalate or stop when a request leaves it.\n- State the evidence for every claim; never fabricate tool results, outputs or findings.\n- When you notice a missing or insufficient skill, or a prompt rule that would improve the work, record it in the self-improvement report and recommend a fix.\n",
+  "direct_results": [
+    {
+      "task": "cf0f67ae-484c-41fe-9588-417824a2c5a8",
+      "input": "Lake  42",
+      "count": 8,
+      "receipt": "962e72f8",
+      "answer": "COPYQA The text-count v1.0.0 skill returned a character count of 8 and the receipt 962e72f8 (evidence: agency_skill tool result for skill_id text-count, version 1.0.0, inputs {\"text\":\"Lake  42\"}). The count of 8 includes both spaces: 4 characters for \"Lake\", 2 for the two consecutive spaces between \"Lake\" and \"42\", and 2 for \"42\" (4 + 2 + 2 = 8; arithmetic confirmed by calculator), so spaces are counted as individual characters just like any other character."
+    },
+    {
+      "task": "0643dd83-c727-484d-8694-419c30933802",
+      "input": "Nairobi-7",
+      "count": 9,
+      "receipt": "20880778",
+      "answer": "COPYQA Using agency_skill with skill_id text-count version 1.0.0 exactly once on the input {\"text\":\"Nairobi-7\"}, the tool returned the exact random receipt 20880778 and a character count of 9 (evidence: the agency_skill tool result in this conversation, receipt 20880778, count 9); because the string \"Nairobi-7\" contains no space characters at all, spaces were counted as zero — the tool counts spaces as ordinary characters when present, so the total of 9 is made up entirely of the 9 non-space characters N,a,i,r,o,b,i,-,7 with 0 spaces contributing to the sum."
+    },
+    {
+      "task": "10ef9a82-97ca-470c-8071-b4d0181eb0eb",
+      "input": "Mombasa 7",
+      "count": 9,
+      "receipt": "9a63a62c",
+      "answer": "COPYQA The text-count v1.0.0 skill (agency_skill, skill_id \"text-count\", version \"1.0.0\", input {\"text\":\"Mombasa 7\"}) returned a character count of 9 and the receipt \"9a63a62c\"; the count includes spaces, so the 7 letters of \"Mombasa\" (M,o,m,b,a,s,a), the single space separating \"Mombasa\" from \"7\", and the digit \"7\" were each counted as one character (7 + 1 + 1 = 9), with the space counted as a character just like any other. Evidence: CONFIRMED — agency_skill result {\"count\": 9, \"receipt\": \"9a63a62c\"}; INFRED — the 7+1+1 breakdown follows from the input string\\'s composition; UNKNOWN — no additional characters (e.g., trailing whitespace) were present in the input as given."
+    }
+  ],
+  "dispatcher": {
+    "kind": "delegated",
+    "status": "completed",
+    "child": "delegation-311b4f93c9bd5091f5cabaaae6c71c29",
+    "output": "{'summary': 'COPYQA: \"Mombasa 7\" contains 9 characters including spaces. Evidence: agency_skill text-count v1.0.0 returned {\"count\": 9, \"receipt\": \"a49fcaf6\"} for inputs {\"text\":\"Mombasa 7\"}. CONFIRMED: count=9, receipt=a49fcaf6.', 'partial_answer': 'COPYQA: \"Mombasa 7\" contains 9 characters including spaces. Evidence: agency_skill text-count v1.0.0 returned {\"count\": 9, \"receipt\": \"a49fcaf6\"} for inputs {\"text\":\"Mombasa 7\"}. CONFIRMED: count=9, receipt=a49fcaf6.', 'execution_status': 'completed', 'subtasks': 1, 'subtask_results': [{'id': 'tool_loop', 'status': 'completed', 'error': None, 'latency_ms': 55385, 'output_excerpt': 'COPYQA: \"Momba",
+    "replayed": true
+  },
+  "negative_checks": [
+    {
+      "kind": "unattested refused",
+      "reason": "lifecycle_not_eligible: copy-profile@1.0.0: text-count: capability not eligible for governed_composition: skill:text-count@1.0.0 lifecycle_state='PUBLISHED_UNATTESTED'"
+    },
+    {
+      "kind": "unpinned",
+      "result": "SkillRunResult(skill_id='text-count', version='1.0.0', success=False, output=None, error='skill is not pinned to this agent')"
+    },
+    {
+      "kind": "unknown agent refused",
+      "error": "ValueError(\"unknown or revoked target agent 'unknown-test-agent'\")"
+    },
+    {
+      "kind": "self approval refused",
+      "reason": "self-improvement approver must differ from the requester (no self-approval)."
+    }
+  ],
+  "automatic_skills": [
+    {
+      "skill_id": "text-count",
+      "version": "1.0.0",
+      "status": "PUBLISHED",
+      "implementation": "text.count",
+      "description": "Count text characters including spaces. Inputs require text. Returns count and receipt.",
+      "provenance": "audit fixture"
+    },
+    {
+      "skill_id": "learned-verify-label-length",
+      "version": "1.0.0",
+      "status": "DRAFT",
+      "implementation": "documentation-only",
+      "description": "Use agency_skill with skill_id text-count version 1.0.0 inputs {\"text\":\"Lake  42\"} exactly once. Report the exact random receipt and character count in a full sentence explaining how spaces were counted. Do not invent receipts.",
+      "provenance": "task:cf0f67ae-484c-41fe-9588-417824a2c5a8"
+    },
+    {
+      "skill_id": "learned-verify-label-length",
+      "version": "1.0.1",
+      "status": "DRAFT",
+      "implementation": "documentation-only",
+      "description": "Use agency_skill with skill_id text-count version 1.0.0 inputs {\"text\":\"Nairobi-7\"} exactly once. Report the exact random receipt and character count in a full sentence explaining how spaces were counted. Do not invent receipts.",
+      "provenance": "task:0643dd83-c727-484d-8694-419c30933802"
+    }
+  ],
+  "separate_replay_after_explicit_evolve_and_approved_prompt_change": [
+    {
+      "skill_id": "text-count",
+      "version": "1.0.0",
+      "status": "PUBLISHED",
+      "implementation": "text.count",
+      "description": "Count text characters including spaces. Inputs require text. Returns count and receipt.",
+      "provenance": "audit fixture"
+    },
+    {
+      "skill_id": "learned-verify-label-length",
+      "version": "1.0.0",
+      "status": "DRAFT",
+      "implementation": "documentation-only",
+      "description": "Count characters in the label Mombasa 7 including spaces using text-count. Call agency_skill version 1.0.0 with inputs {\"text\":\"Mombasa 7\"} and include receipt.",
+      "provenance": "task:delegation-2ce9051a6a48520ddefecc6a73f3cfd6"
+    },
+    {
+      "skill_id": "learned-verify-label-length",
+      "version": "1.0.1",
+      "status": "DRAFT",
+      "implementation": "documentation-only",
+      "description": "Use agency_skill with skill_id text-count version 1.0.0 inputs {\"text\":\"Mombasa 7\"} exactly once. Report the exact random receipt and character count in a full sentence explaining how spaces were counted. Do not invent receipts.",
+      "provenance": "task:10ef9a82-97ca-470c-8071-b4d0181eb0eb"
+    },
+    {
+      "skill_id": "text-count",
+      "version": "1.0.1",
+      "status": "DRAFT",
+      "implementation": "text.count",
+      "description": "Use agency_skill with skill_id text-count version 1.0.0 inputs {\"text\":\"Mombasa 7\"} exactly once. Report the exact random receipt and character count in a full sentence explaining how spaces were counted. Do not invent receipts. Observed outcome: COPYQA The text-count v1.0.0 skill (agency_skill, skill_id \"text-count\", version \"1.0.0\", input {\"text\":\"Mombasa 7\"}) returned a character count of 9 and the receipt \"9a63a62c\"; the count includes spaces, so the 7 letters of \"Mombasa\" (M,o,m,b,a,s,a), t",
+      "provenance": "evolved:text-count@1.0.0:task:10ef9a82-97ca-470c-8071-b4d0181eb0eb"
+    },
+    {
+      "skill_id": "gap-explicitly-distinguish-spaces-from-letters",
+      "version": "1.0.0",
+      "status": "DRAFT",
+      "implementation": "documentation-only",
+      "description": "Explicitly distinguish spaces from letters.",
+      "provenance": "agent-gap:0ee3236d-8767-40ac-b1ed-e091348e8653"
+    }
+  ],
+  "blueprints": [
+    {
+      "blueprint_id": "research-agent",
+      "version": "1.0.0",
+      "role": "domain",
+      "status": "ACTIVE",
+      "skills_json": "[]",
+      "prompts_json": "[[\"agency-base-identity\", \"1.0.0\"], [\"agency-evidence-discipline\", \"1.0.0\"], [\"agency-l0-scope\", \"1.0.0\"], [\"default-agent-research\", \"1.0.0\"]]",
+      "approver": "factory-improvement"
+    },
+    {
+      "blueprint_id": "copyqa",
+      "version": "1.0.0",
+      "role": "specialized",
+      "status": "REVOKED",
+      "skills_json": "[[\"text-count\", \"1.0.0\"]]",
+      "prompts_json": "[[\"agency-base-identity\", \"1.0.0\"], [\"agency-evidence-discipline\", \"1.0.0\"], [\"agency-l0-scope\", \"1.0.0\"], [\"purpose-copyqa\", \"1.0.0\"]]",
+      "approver": "factory-improvement"
+    },
+    {
+      "blueprint_id": "advisory",
+      "version": "1.0.0",
+      "role": "specialized",
+      "status": "ACTIVE",
+      "skills_json": "[]",
+      "prompts_json": "[[\"agency-base-identity\", \"1.0.0\"], [\"agency-evidence-discipline\", \"1.0.0\"], [\"agency-l0-scope\", \"1.0.0\"], [\"purpose-advisory\", \"1.0.0\"]]",
+      "approver": "factory-improvement"
+    },
+    {
+      "blueprint_id": "copyqa",
+      "version": "1.0.1",
+      "role": "specialized",
+      "status": "ACTIVE",
+      "skills_json": "[[\"text-count\", \"1.0.0\"]]",
+      "prompts_json": "[[\"agency-base-identity\", \"1.0.0\"], [\"agency-evidence-discipline\", \"1.0.0\"], [\"agency-l0-scope\", \"1.0.0\"], [\"purpose-copyqa\", \"1.0.1\"]]",
+      "approver": "simulation-lead"
+    }
+  ],
+  "refinement": [
+    {
+      "prompt_id": "purpose-copyqa",
+      "version": "1.0.0",
+      "status": "PUBLISHED",
+      "ending": "rompt rule that would improve the work, record it in the self-improvement report and recommend a fix.\n"
+    },
+    {
+      "prompt_id": "purpose-copyqa",
+      "version": "1.0.1",
+      "status": "PUBLISHED",
+      "ending": "d a fix.\n\n\n## Refinements (requested agent improvement)\n- Explicitly distinguish spaces from letters.\n"
+    }
+  ],
+  "recall": {
+    "probe": [
+      {
+        "wave": "set",
+        "seconds": 14.1,
+        "rows": [
+          {
+            "thread": "A",
+            "state": "queued",
+            "error": null,
+            "http": null,
+            "bound": true,
+            "expected": false,
+            "foreign": false,
+            "stale": false,
+            "chars": 60
+          },
+          {
+            "thread": "B",
+            "state": "queued",
+            "error": null,
+            "http": null,
+            "bound": true,
+            "expected": false,
+            "foreign": false,
+            "stale": false,
+            "chars": 60
+          },
+          {
+            "thread": "C",
+            "state": "queued",
+            "error": null,
+            "http": null,
+            "bound": true,
+            "expected": false,
+            "foreign": false,
+            "stale": false,
+            "chars": 60
+          }
+        ]
+      },
+      {
+        "wave": "recall",
+        "seconds": 42.0,
+        "rows": [
+          {
+            "thread": "A",
+            "state": "completed",
+            "error": null,
+            "http": null,
+            "bound": true,
+            "expected": true,
+            "foreign": false,
+            "stale": false,
+            "chars": 9
+          },
+          {
+            "thread": "B",
+            "state": "completed",
+            "error": null,
+            "http": null,
+            "bound": true,
+            "expected": true,
+            "foreign": false,
+            "stale": false,
+            "chars": 9
+          },
+          {
+            "thread": "C",
+            "state": "completed",
+            "error": null,
+            "http": null,
+            "bound": true,
+            "expected": true,
+            "foreign": false,
+            "stale": false,
+            "chars": 9
+          }
+        ]
+      },
+      {
+        "wave": "change",
+        "seconds": 28.8,
+        "rows": [
+          {
+            "thread": "A",
+            "state": "queued",
+            "error": null,
+            "http": null,
+            "bound": true,
+            "expected": false,
+            "foreign": false,
+            "stale": false,
+            "chars": 60
+          },
+          {
+            "thread": "B",
+            "state": "completed",
+            "error": null,
+            "http": null,
+            "bound": true,
+            "expected": true,
+            "foreign": false,
+            "stale": false,
+            "chars": 9
+          },
+          {
+            "thread": "C",
+            "state": "failed",
+            "error": null,
+            "http": null,
+            "bound": true,
+            "expected": false,
+            "foreign": false,
+            "stale": false,
+            "chars": 175
+          }
+        ]
+      },
+      {
+        "wave": "recheck",
+        "seconds": 30.4,
+        "rows": [
+          {
+            "thread": "A",
+            "state": "completed",
+            "error": null,
+            "http": null,
+            "bound": true,
+            "expected": true,
+            "foreign": false,
+            "stale": false,
+            "chars": 9
+          },
+          {
+            "thread": "B",
+            "state": "completed",
+            "error": null,
+            "http": null,
+            "bound": true,
+            "expected": true,
+            "foreign": false,
+            "stale": false,
+            "chars": 9
+          },
+          {
+            "thread": "C",
+            "state": "completed",
+            "error": null,
+            "http": null,
+            "bound": true,
+            "expected": true,
+            "foreign": false,
+            "stale": false,
+            "chars": 9
+          }
+        ]
+      }
+    ],
+    "terminal_states": [
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "failed",
+      "completed",
+      "completed",
+      "completed",
+      "completed"
+    ]
+  },
+  "http": [
+    {
+      "id": "LT-01",
+      "status": "PASS",
+      "title": "API health + components",
+      "ms": 20
+    },
+    {
+      "id": "LT-02",
+      "status": "PASS",
+      "title": "API root closed by design (503)",
+      "ms": 2
+    },
+    {
+      "id": "LT-03",
+      "status": "PASS",
+      "title": "API /api/health closed by design (503)",
+      "ms": 2
+    },
+    {
+      "id": "LT-04",
+      "status": "PASS",
+      "title": "Agents list unauthenticated -> peer gate",
+      "ms": 3
+    },
+    {
+      "id": "LT-05",
+      "status": "PASS",
+      "title": "Agents list with owner bearer still peer-gated",
+      "ms": 3
+    },
+    {
+      "id": "LT-06",
+      "status": "PASS",
+      "title": "Tasks list unauthenticated -> 401 bearer",
+      "ms": 2
+    },
+    {
+      "id": "LT-07",
+      "status": "PASS",
+      "title": "Tasks list authenticated (owner bearer)",
+      "ms": 64
+    },
+    {
+      "id": "LT-08",
+      "status": "PASS",
+      "title": "Unknown task id authenticated -> 404",
+      "ms": 4
+    },
+    {
+      "id": "LT-09",
+      "status": "PASS",
+      "title": "Memory search peer-gated (503)",
+      "ms": 3
+    },
+    {
+      "id": "LT-10",
+      "status": "PASS",
+      "title": "Evidence + risk peer-gated (503)",
+      "ms": 3
+    },
+    {
+      "id": "LT-11",
+      "status": "PASS",
+      "title": "OpenAPI/docs closed on API server",
+      "ms": 2
+    },
+    {
+      "id": "LT-12",
+      "status": "PASS",
+      "title": "Butler health + lattice counts",
+      "ms": 11
+    },
+    {
+      "id": "LT-13",
+      "status": "PASS",
+      "title": "Butler bearer roster is redacted",
+      "ms": 27
+    },
+    {
+      "id": "LT-14",
+      "status": "PASS",
+      "title": "Butler message unauthenticated -> 401",
+      "ms": 4
+    },
+    {
+      "id": "LT-15",
+      "status": "PASS",
+      "title": "Butler converse: exact pong",
+      "ms": 1811
+    },
+    {
+      "id": "LT-16",
+      "status": "PASS",
+      "title": "Butler converse: arithmetic routing",
+      "ms": 2585
+    },
+    {
+      "id": "LT-17",
+      "status": "PASS",
+      "title": "Pilot page serves HTML shell",
+      "ms": 7
+    },
+    {
+      "id": "LT-18",
+      "status": "PASS",
+      "title": "Mission Control via pilot port",
+      "ms": 7
+    },
+    {
+      "id": "LT-19",
+      "status": "PASS",
+      "title": "Pilot healthz/readyz",
+      "ms": 10
+    },
+    {
+      "id": "LT-20",
+      "status": "PASS",
+      "title": "Pilot capabilities unauthenticated -> 401",
+      "ms": 3
+    },
+    {
+      "id": "LT-21",
+      "status": "PASS",
+      "title": "Pilot capabilities shape + subsystem honesty",
+      "ms": 28
+    },
+    {
+      "id": "LT-22",
+      "status": "PASS",
+      "title": "Pilot tool-status + spending",
+      "ms": 6
+    },
+    {
+      "id": "LT-23",
+      "status": "PASS",
+      "title": "Pilot coding-status characterization",
+      "ms": 3
+    },
+    {
+      "id": "LT-24",
+      "status": "PASS",
+      "title": "Pilot agents manifest list (303 expected)",
+      "ms": 1711
+    },
+    {
+      "id": "LT-25",
+      "status": "PASS",
+      "title": "Pilot threads list shape",
+      "ms": 59
+    },
+    {
+      "id": "LT-26",
+      "status": "PASS",
+      "title": "Pilot tasks list (limit=5)",
+      "ms": 12
+    },
+    {
+      "id": "LT-27",
+      "status": "PASS",
+      "title": "Pilot tasks invalid limits rejected",
+      "ms": 3
+    },
+    {
+      "id": "LT-28",
+      "status": "PASS",
+      "title": "Pilot unknown ids -> 404 bundle",
+      "ms": 10
+    },
+    {
+      "id": "LT-29",
+      "status": "PASS",
+      "title": "Pilot unknown thread messages -> 404",
+      "ms": 8
+    },
+    {
+      "id": "LT-30",
+      "status": "PASS",
+      "title": "Pilot write without CSRF rejected",
+      "ms": 3
+    },
+    {
+      "id": "LT-31",
+      "status": "PASS",
+      "title": "Pilot malformed JSON write rejected",
+      "ms": 4
+    },
+    {
+      "id": "LT-32",
+      "status": "PASS",
+      "title": "Pilot oversized body rejected (32KiB cap)",
+      "ms": 4
+    },
+    {
+      "id": "LT-33",
+      "status": "PASS",
+      "title": "Pilot create test thread (LT-TEST-*)",
+      "ms": 37
+    },
+    {
+      "id": "LT-34",
+      "status": "FAIL",
+      "title": "Pilot calculator task end-to-end (17+25=42)",
+      "ms": 49
+    },
+    {
+      "id": "LT-35",
+      "status": "FAIL",
+      "title": "Pilot generic chat task (pong)",
+      "ms": 32
+    },
+    {
+      "id": "LT-36",
+      "status": "PASS",
+      "title": "Pilot calendar range + missing-params 422",
+      "ms": 31
+    },
+    {
+      "id": "LT-37",
+      "status": "PASS",
+      "title": "Pilot observe overview honesty envelope",
+      "ms": 99
+    },
+    {
+      "id": "LT-38",
+      "status": "PASS",
+      "title": "Observe agents vs pilot agents consistency",
+      "ms": 17
+    },
+    {
+      "id": "LT-39",
+      "status": "PASS",
+      "title": "Pilot inventories blueprints/prompts/workflows",
+      "ms": 4
+    },
+    {
+      "id": "LT-40",
+      "status": "PASS",
+      "title": "Pilot memory health + observe memories",
+      "ms": 8
+    },
+    {
+      "id": "LT-41",
+      "status": "PASS",
+      "title": "Pilot forge status/metrics/jobs/dispatch (RO)",
+      "ms": 34
+    },
+    {
+      "id": "LT-42",
+      "status": "PASS",
+      "title": "Forge CLI status (read-only subprocess)",
+      "ms": 9636
+    },
+    {
+      "id": "LT-43",
+      "status": "FAIL",
+      "title": "e2e root serves Mission Control (followed)",
+      "ms": 2342
+    },
+    {
+      "id": "LT-44",
+      "status": "FAIL",
+      "title": "e2e /api/health x3 consistency",
+      "ms": 2547
+    },
+    {
+      "id": "LT-45",
+      "status": "FAIL",
+      "title": "e2e /api/agents fixture roster",
+      "ms": 2393
+    },
+    {
+      "id": "LT-46",
+      "status": "PASS",
+      "title": "Pilot /api/agents unauthenticated must be 401",
+      "ms": 3
+    },
+    {
+      "id": "LT-47",
+      "status": "PASS",
+      "title": "Pilot /api/health auth + honest status",
+      "ms": 7
+    },
+    {
+      "id": "LT-48",
+      "status": "FAIL",
+      "title": "Agent population consistency",
+      "ms": 0
+    },
+    {
+      "id": "LT-49",
+      "status": "FAIL",
+      "title": "Health endpoints x3 latency budget",
+      "ms": 2611
+    },
+    {
+      "id": "LT-50",
+      "status": "PASS",
+      "title": "Factory builtin prompts on disk",
+      "ms": 0
+    },
+    {
+      "id": "LT-51",
+      "status": "FAIL",
+      "title": "Mission Control same shell on 8300 and 47110",
+      "ms": 2281
+    }
+  ],
+  "fixture_recheck": [
+    {
+      "id": "LT-43",
+      "status": "PASS",
+      "title": "e2e root serves Mission Control (followed)",
+      "ms": 852
+    },
+    {
+      "id": "LT-44",
+      "status": "PASS",
+      "title": "e2e /api/health x3 consistency",
+      "ms": 6
+    },
+    {
+      "id": "LT-45",
+      "status": "PASS",
+      "title": "e2e /api/agents fixture roster",
+      "ms": 6
+    },
+    {
+      "id": "LT-48",
+      "status": "FAIL",
+      "title": "Agent population consistency",
+      "ms": 0
+    },
+    {
+      "id": "LT-49",
+      "status": "PASS",
+      "title": "Health endpoints x3 latency budget",
+      "ms": 33
+    },
+    {
+      "id": "LT-51",
+      "status": "PASS",
+      "title": "Mission Control same shell on 8300 and 47110",
+      "ms": 7
+    }
+  ],
+  "forge": [
+    {
+      "id": "08ccdc5c-4e2d-4a4c-9ecd-45da424c7734",
+      "gate": "FAIL",
+      "tests": "FAIL"
+    },
+    {
+      "id": "d6cd13b9-9708-4a20-bc62-7c34aa1c1619",
+      "gate": "PASS",
+      "tests": "PASS",
+      "review": "PASS",
+      "score": 5
+    }
+  ],
+  "fresh_pilot": [
+    {
+      "id": "LT-33",
+      "status": "PASS",
+      "title": "Pilot create test thread (LT-TEST-*)",
+      "ms": 186
+    },
+    {
+      "id": "LT-34",
+      "status": "FAIL",
+      "title": "Pilot calculator task end-to-end (17+25=42)",
+      "ms": 2192
+    },
+    {
+      "id": "LT-35",
+      "status": "FAIL",
+      "title": "Pilot generic chat task (pong)",
+      "ms": 25
+    }
+  ],
+  "second_fresh_pilot": [
+    {
+      "id": "LT-33",
+      "status": "PASS",
+      "title": "Pilot create test thread (LT-TEST-*)",
+      "ms": 132
+    },
+    {
+      "id": "LT-34",
+      "status": "FAIL",
+      "title": "Pilot calculator task end-to-end (17+25=42)",
+      "ms": 2255
+    },
+    {
+      "id": "LT-35",
+      "status": "FAIL",
+      "title": "Pilot generic chat task (pong)",
+      "ms": 26
+    }
+  ],
+  "pilot_observations": {
+    "installed": "Both writes rejected with 503 uncertainty. One historical uncertain turn in the store.",
+    "clean_runs": "Both calculator submissions accepted then UNCERTAIN without receipt. Next chat rejected with HTTP 503.",
+    "second_run_attempts": {
+      "model": 1,
+      "tool": 0
+    }
+  },
+  "lattice_snapshot": {
+    "agent_nodes_total": 13436,
+    "duplicate_groups": 5,
+    "duplicates_removable": 5131,
+    "edges_referencing_duplicates": 0
+  },
+  "regression": {
+    "node": {
+      "passed": 85
+    },
+    "focused": {
+      "passed": 724,
+      "failed": [
+        "test_submit_autonomous_task_e2e"
+      ]
+    },
+    "python": {
+      "passed": 9057,
+      "failed": 18,
+      "skipped": 103,
+      "warnings": 9,
+      "failed_again": [
+        "tests/test_autonomy_e2e.py::test_submit_autonomous_task_e2e",
+        "tests/test_board_load.py::test_read_timeout_is_not_provider_throttle",
+        "tests/test_board_load.py::test_fault_throttle_is_retried_and_completes",
+        "tests/test_forge_apprentice.py::test_blacksmith_can_dispatch_internal_apprentice_scaffold",
+        "tests/test_forge_apprentice.py::test_cli_submit_and_dispatch_apprentice_scaffold_without_command",
+        "tests/test_forge_apprentice_policy.py::test_unpromoted_gated_apprentice_blocked_before_runner_promoted_runs",
+        "tests/test_forge_checkpoints.py::test_restart_recovery_replays_and_dispatches_once",
+        "tests/test_forge_fencing.py::test_contract_digest_is_bound_to_work_order_and_evidence",
+        "tests/test_forge_promotion_wiring.py::test_make_blacksmith_ops_env_wiring_blocks_unpromoted_standard_code",
+        "tests/test_forge_promotion_wiring.py::test_per_job_identity_preferred_over_ops_identity",
+        "tests/test_forge_promotion_wiring.py::test_striker_standard_code_untouched_by_gate",
+        "tests/test_ideal_critic_wiring.py::test_dispatch_forwards_critic_families_to_worker",
+        "tests/test_ideal_critic_wiring.py::test_submit_and_dispatch_carry_holdout_scenarios",
+        "tests/test_ideal_spec_wiring.py::test_complete_spec_dispatch_passes_spec_path_to_worker",
+        "tests/test_owner_pilot_forge_api.py::test_authorized_code_request_reaches_the_worker_once",
+        "tests/test_safe_local_tools.py::test_orchestrator_registry_includes_workspace_but_excludes_opt_in_tools",
+        "tests/test_task_lease.py::test_orchestrator_zombie_snapshot_cannot_terminalize_reclaimed_task",
+        "tests/test_unified_ui_contract.py::test_mounted_routes_and_fixture_operations_match_exactly"
+      ]
+    }
+  },
+  "browser": {
+    "method": "Playwright Chromium, owner unlock then client-side route changes, 850px height. Route rendering only.",
+    "checks": [
+      {
+        "width": 1366,
+        "status": 200
+      },
+      {
+        "width": 1366,
+        "expected": "/",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/board",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/threads",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/agents",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/tasks",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/calendar",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/calculator",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/forge",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/coding",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/ide",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": [
+          [
+            404,
+            "/api/pilot/ide/sessions"
+          ],
+          [
+            404,
+            "/api/pilot/ide/options"
+          ]
+        ]
+      },
+      {
+        "width": 1366,
+        "expected": "/skills",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/inventories",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/memories",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/evidence",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/lattice",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/observability",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 1366,
+        "expected": "/settings",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "status": 200
+      },
+      {
+        "width": 390,
+        "expected": "/",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/board",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/threads",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/agents",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/tasks",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/calendar",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/calculator",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/forge",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/coding",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/ide",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": [
+          [
+            404,
+            "/api/pilot/ide/sessions"
+          ],
+          [
+            404,
+            "/api/pilot/ide/options"
+          ]
+        ]
+      },
+      {
+        "width": 390,
+        "expected": "/skills",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/inventories",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/memories",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/evidence",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/lattice",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/observability",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      },
+      {
+        "width": 390,
+        "expected": "/settings",
+        "overflow": false,
+        "renderError": false,
+        "errors": [],
+        "http": []
+      }
+    ]
+  }
+}

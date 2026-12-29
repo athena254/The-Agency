@@ -109,8 +109,10 @@ async def test_submit_autonomous_task_e2e(tmp_path) -> None:  # type: ignore[no-
         # lattice nodes created (task node from submit_task mirror)
         after = await orch._lattice.find_nodes(NodeType.TASK, limit=10000)
         assert len(after) > len(before)
-        assert any(
-            "Step 1: research" in str((n.get("properties") or {}).get("payload", "")) for n in after
-        )
+        # SQLite projects committed IDs and status, never private job text.
+        parent = next(t for t in await orch.list_tasks() if t.title.startswith("Step 1: research"))
+        projected = next(n for n in after if n["id"] == f"runtime-task:{parent.task_id}")
+        assert projected["properties"]["payload"] == {"task_id": parent.task_id}
+        assert projected["properties"]["status"] == parent.status.value
     finally:
         await orch.stop()

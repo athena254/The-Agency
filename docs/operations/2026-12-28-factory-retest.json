@@ -1,0 +1,177 @@
+{
+  "scope": "Source checkout, isolated stores, synthetic approved profile and skill, simulated approvers, live model. Explicit Python job requests. No production deployment.",
+  "runs": [
+    {
+      "model": "deepseek/deepseek-v4.1-flash-1214-free",
+      "unattested": "lifecycle_not_eligible: copy-profile@1.0.0: text-count: capability not eligible for governed_composition: skill:text-count@1.0.0 lifecycle_state='PUBLISHED_UNATTESTED'",
+      "operation": {
+        "kind": "operation",
+        "inputs": {
+          "text": "Kisumu  8"
+        },
+        "result": {
+          "count": 9,
+          "receipt": "51a82b88"
+        }
+      },
+      "request": {
+        "kind": "governed_spawn_request",
+        "subtask_id": "344e4eac-765e-42c4-b0fa-a20e69aca6d6",
+        "capabilities": [
+          "search"
+        ],
+        "blueprint_id": "copyqa",
+        "role": "specialized",
+        "owner_id": "owner-default",
+        "identity_source": "factory_blueprint"
+      },
+      "job": {
+        "kind": "job",
+        "child": "delegation-a738d839c2bb7b06bcf4325bb4da61f2",
+        "answer": "COPYQA — Count: 9 characters. Receipt: 51a82b88. Spaces: both space characters in \"Kisumu  8\" were counted as characters (6 letters + 2 spaces + 1 digit = 9), confirmed by the text-count v1.0.0 result {\"count\": 9, \"receipt\": \"51a82b88\"} returned from the single agency_skill invocation (skill_id: text-count, version: 1.0.0, inputs: {\"text\":\"Kisumu  8\"}).",
+        "parent_status": "completed",
+        "executor": "74e58dfe-0f0d-41cd-a743-783f823bdb95",
+        "expected": "74e58dfe-0f0d-41cd-a743-783f823bdb95",
+        "pins": [
+          [
+            "text-count",
+            "1.0.0"
+          ]
+        ],
+        "prompts": [
+          [
+            "agency-base-identity",
+            "1.0.0"
+          ],
+          [
+            "agency-evidence-discipline",
+            "1.0.0"
+          ],
+          [
+            "agency-l0-scope",
+            "1.0.0"
+          ],
+          [
+            "purpose-copyqa",
+            "1.0.0"
+          ]
+        ]
+      },
+      "skills": [
+        {
+          "kind": "skill",
+          "id": "text-count",
+          "version": "1.0.0",
+          "source": "audit fixture",
+          "description": "Count text characters including spaces. Inputs require text. Returns count and receipt.",
+          "status": "PUBLISHED",
+          "implementation": "text.count"
+        },
+        {
+          "kind": "skill",
+          "id": "text-count",
+          "version": "1.0.1",
+          "source": "evolved:text-count@1.0.0:task:delegation-a738d839c2bb7b06bcf4325bb4da61f2",
+          "description": "Use agency_skill with skill_id text-count version 1.0.0 and inputs {\"text\":\"Kisumu  8\"} once. Return count, exact receipt and how you treated the spaces. Observed outcome: COPYQA — Count: 9 characters. Receipt: 51a82b88. Spaces: both space characters in \"Kisumu  8\" were counted as characters (6 letters + 2 spaces + 1 digit = 9), confirmed by the text-count v1.0.0 result {\"count\": 9, \"receipt\": \"51a82b88\"} returned from the single agency_skill invocation (skill_id: tex",
+          "status": "DRAFT",
+          "implementation": "text.count"
+        },
+        {
+          "kind": "skill",
+          "id": "learned-verify-label-length",
+          "version": "1.0.0",
+          "source": "task:delegation-a738d839c2bb7b06bcf4325bb4da61f2",
+          "description": "Use agency_skill with skill_id text-count version 1.0.0 and inputs {\"text\":\"Kisumu  8\"} once. Return count, exact receipt and how you treated the spaces.",
+          "status": "DRAFT",
+          "implementation": "documentation-only"
+        }
+      ]
+    },
+    {
+      "model": "deepseek/deepseek-v4.1-flash-1214-free",
+      "unattested": "lifecycle_not_eligible: copy-profile@1.0.0: text-count: capability not eligible for governed_composition: skill:text-count@1.0.0 lifecycle_state='PUBLISHED_UNATTESTED'",
+      "operation": {
+        "kind": "operation",
+        "inputs": {
+          "text": "Lamu  23"
+        },
+        "result": {
+          "count": 8,
+          "receipt": "7df8afd4"
+        }
+      },
+      "request": {
+        "kind": "governed_spawn_request",
+        "subtask_id": "06be1fad-d91c-41c7-9645-f2f74e4b26fb",
+        "capabilities": [
+          "search"
+        ],
+        "blueprint_id": "copyqa",
+        "role": "specialized",
+        "owner_id": "owner-default",
+        "identity_source": "factory_blueprint"
+      },
+      "job": {
+        "kind": "job",
+        "child": "delegation-1e7e1032d84bf25dfb62754183690e95",
+        "answer": "COPYQA Count: 8. Exact receipt: 7df8afd4. Spaces: the two consecutive spaces in \"Lamu  23\" were both counted as characters (2 spaces), giving 4 letters + 2 spaces + 2 digits = 8. Evidence: agency_skill text-count v1.0.0 returned {\"count\": 8, \"receipt\": \"7df8afd4\"}.",
+        "parent_status": "completed",
+        "executor": "2e6a3aa9-e353-49b3-ad3d-d3ff2b09aa08",
+        "expected": "2e6a3aa9-e353-49b3-ad3d-d3ff2b09aa08",
+        "pins": [
+          [
+            "text-count",
+            "1.0.0"
+          ]
+        ],
+        "prompts": [
+          [
+            "agency-base-identity",
+            "1.0.0"
+          ],
+          [
+            "agency-evidence-discipline",
+            "1.0.0"
+          ],
+          [
+            "agency-l0-scope",
+            "1.0.0"
+          ],
+          [
+            "purpose-copyqa",
+            "1.0.0"
+          ]
+        ]
+      },
+      "skills": [
+        {
+          "kind": "skill",
+          "id": "text-count",
+          "version": "1.0.0",
+          "source": "audit fixture",
+          "description": "Count text characters including spaces. Inputs require text. Returns count and receipt.",
+          "status": "PUBLISHED",
+          "implementation": "text.count"
+        },
+        {
+          "kind": "skill",
+          "id": "text-count",
+          "version": "1.0.1",
+          "source": "evolved:text-count@1.0.0:task:delegation-1e7e1032d84bf25dfb62754183690e95",
+          "description": "Use agency_skill with skill_id text-count version 1.0.0 and inputs {\"text\":\"Lamu  23\"} once. Return count, exact receipt and how you treated the spaces. Observed outcome: COPYQA Count: 8. Exact receipt: 7df8afd4. Spaces: the two consecutive spaces in \"Lamu  23\" were both counted as characters (2 spaces), giving 4 letters + 2 spaces + 2 digits = 8. Evidence: agency_skill text-count v1.0.0 returned {\"count\": 8, \"receipt\": \"7df8afd4\"}.",
+          "status": "DRAFT",
+          "implementation": "text.count"
+        },
+        {
+          "kind": "skill",
+          "id": "learned-verify-label-length",
+          "version": "1.0.0",
+          "source": "task:delegation-1e7e1032d84bf25dfb62754183690e95",
+          "description": "Use agency_skill with skill_id text-count version 1.0.0 and inputs {\"text\":\"Lamu  23\"} once. Return count, exact receipt and how you treated the spaces.",
+          "status": "DRAFT",
+          "implementation": "documentation-only"
+        }
+      ]
+    }
+  ]
+}

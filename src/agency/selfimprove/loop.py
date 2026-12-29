@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import structlog
 
 from agency.selfimprove.distiller import TaskTrace, distill_skill, evolve_skill
+from agency.skills.executor import DOCUMENTATION_ONLY_IMPLEMENTATION, OperationRegistry
 from agency.skills.registry import SkillRegistry, SkillSpec, SkillStatus
 
 _log = structlog.get_logger(__name__)
@@ -24,9 +27,81 @@ class SelfImprovementLoop:
         """Attempt to distill one task trace into a DRAFT skill."""
         return distill_skill(trace, self._registry)
 
-    def evolve(self, skill_id: str, trace: TaskTrace) -> SkillSpec | None:
+    def bind_operation(
+        self, learned: SkillSpec, trace: TaskTrace, operations: OperationRegistry
+    ) -> SkillSpec | None:
+        """Propose an executable successor for one unambiguous observed operation.
+
+        Only the trusted tool driver supplies the trace. Never interpret prose as code,
+        change permissions, or pass this candidate to the automatic publisher.
+        """
+        from agency.selfimprove.distiller import _next_version
+
+        if (
+            trace.status != "completed"
+            or learned.provenance != f"task:{trace.task_id}"
+            or learned.implementation != DOCUMENTATION_ONLY_IMPLEMENTATION
+            or not learned.skill_id.startswith("learned-")
+            or self._registry.get(learned.skill_id, learned.version) != learned
+        ):
+            return None
+        successful = [step for step in trace.tool_steps if step.get("ok") is True]
+        if successful and all(step.get("tool") == "calculator" for step in successful):
+            sid, version = "builtin.calculator", "1.0.0"
+            source = replace(
+                learned,
+                implementation=sid,
+                permissions=(),
+                inputs={"expression": {"type": "string"}},
+                outputs={"expression": {"type": "string"}, "result": {"type": "number"}},
+            )
+        else:
+            refs = set()
+            for step in successful:
+                skill_id, pin = step.get("skill_id"), step.get("version")
+                if (
+                    step.get("tool") != "agency_skill"
+                    or not isinstance(skill_id, str)
+                    or not isinstance(pin, str)
+                ):
+                    return None
+                refs.add((skill_id, pin))
+            if len(refs) != 1:
+                return None
+            sid, version = refs.pop()
+            source = self._registry.get(sid, version)
+            if (
+                source.status is not SkillStatus.PUBLISHED
+                or source.implementation == DOCUMENTATION_ONLY_IMPLEMENTATION
+            ):
+                return None
+        if operations.get(source.implementation) is None:
+            return None
+        provenance = (
+            f"bound:{learned.skill_id}@{learned.version}:from:{sid}@{version}:task:{trace.task_id}"
+        )
+        if any(
+            item.provenance == provenance for item in self._registry.list_versions(learned.skill_id)
+        ):
+            return None
+        return self._registry.register(
+            replace(
+                learned,
+                version=_next_version(self._registry, learned.skill_id),
+                implementation=source.implementation,
+                inputs=source.inputs,
+                outputs=source.outputs,
+                permissions=source.permissions,
+                provenance=provenance,
+                status=SkillStatus.DRAFT,
+            )
+        )
+
+    def evolve(
+        self, skill_id: str, trace: TaskTrace, *, source_version: str = ""
+    ) -> SkillSpec | None:
         """Propose a DRAFT successor for a published skill using new evidence."""
-        return evolve_skill(skill_id, trace, self._registry)
+        return evolve_skill(skill_id, trace, self._registry, source_version=source_version)
 
     def distill_and_publish(
         self, trace: TaskTrace, *, approver: str = "auto-distiller"

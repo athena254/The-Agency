@@ -188,6 +188,17 @@ def request_agent_authorized(
       domain is outside the allowlist is rejected;
     * only then is the governed factory flow delegated to.
     """
+    authorize_agent_request(request, authorizer=authorizer, allowed_domains=allowed_domains)
+    return service.request_agent(request)
+
+
+def authorize_agent_request(
+    request: RequestedAgentRequest,
+    *,
+    authorizer: Callable[[str, str], bool] | None,
+    allowed_domains: Sequence[str] = (),
+) -> None:
+    """Apply the same external issuance policy before immediate or delegated creation."""
     actor = request.creator.strip()
     if authorizer is None:
         raise PermissionError("no agent.request authorizer configured (fail closed).")
@@ -204,7 +215,6 @@ def request_agent_authorized(
         raise PermissionError("agent-request domain allowlist is empty (fail closed).")
     if request.domain.strip().casefold() not in domains:
         raise PermissionError(f"domain {request.domain!r} is not in the agent-request allowlist.")
-    return service.request_agent(request)
 
 
 # --------------------------------------------------------------------------- #

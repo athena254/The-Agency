@@ -328,7 +328,8 @@ async def test_orchestrator_zombie_snapshot_cannot_terminalize_reclaimed_task(
         claimed_b = await manager_b.take_next_pending()
         assert claimed_b is not None and claimed_b.lease_gen == 2
 
-        with pytest.raises(ValueError, match="stale task write"):
+        # The pre-execution lease check cancels the stale worker before any write.
+        with pytest.raises(asyncio.CancelledError, match="no longer active on this worker"):
             await orch.execute_task(claimed_a)
 
         seen = await manager_b.get_task(task.task_id)
@@ -346,3 +347,22 @@ async def test_orchestrator_zombie_snapshot_cannot_terminalize_reclaimed_task(
         await orch.stop()
         await store_a.close()
         await store_b.close()
+
+
+@pytest.mark.asyncio
+async def test_pending_specialist_claim_prefers_issuer_until_expiry(tmp_path):
+    db = str(tmp_path / "jobs.db")
+    async with TaskStore(db, owner_id="butler") as issuer, TaskStore(db, owner_id="api") as peer:
+        tasks = TaskManager(issuer)
+        local = await tasks.create_task(created_by="specialist", prefer_local=True)
+        shared = await tasks.create_task(created_by="shared")
+        assert await peer.claim_task(local.task_id) is None
+        assert (await peer.claim_next_pending()).task_id == shared.task_id
+        assert await peer.claim_next_pending() is None
+        assert (await issuer.claim_next_pending()).task_id == local.task_id
+        expired = await tasks.create_task(created_by="specialist", prefer_local=True)
+        await issuer.connection.execute(
+            "UPDATE tasks SET lease_expires_at='2000-01-01' WHERE task_id=?", (expired.task_id,)
+        )
+        await issuer.connection.commit()
+        assert (await peer.claim_next_pending()).task_id == expired.task_id

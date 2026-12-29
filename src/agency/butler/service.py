@@ -1080,6 +1080,7 @@ class ButlerService:
         memory_enabled: bool = True,
         beta_principal: BetaPrincipal | None = None,
         commands_enabled: bool = False,
+        factory_enabled: bool = False,
         channel_scope: ChannelTurnScope | None = None,
         board_turn: Any = None,
     ) -> ButlerTurn:
@@ -1240,6 +1241,59 @@ class ButlerService:
                 request_id,
                 "This channel request is not bound to a conversation thread.",
             )
+
+        # Explicit staffing requests take precedence over Forge keywords in the job.
+        if channel_scope is None and board_turn is None:
+            from agency.agents.staffing import is_staffing_request
+
+            if is_staffing_request(text):
+                if not factory_enabled or len(message.strip()) > len(text):
+                    return self._unavailable_turn(
+                        sender,
+                        thread_id,
+                        request_id,
+                        "A complete request in authenticated owner chat is required.",
+                    )
+                try:
+                    child = await self._orchestrator.submit_staffing_request(text, actor=sender)
+                except PermissionError:
+                    return self._unavailable_turn(
+                        sender,
+                        thread_id,
+                        request_id,
+                        "This caller or domain is not authorized for staffing.",
+                    )
+                except (ValueError, KeyError, RuntimeError) as exc:
+                    self._log.warning("butler.staffing_rejected", reason=type(exc).__name__)
+                    return self._unavailable_turn(
+                        sender,
+                        thread_id,
+                        request_id,
+                        "The system could not assign this job. Check the domain, profile and worker availability.",
+                    )
+                child_id = child.task_id
+                agent = self._orchestrator._identity_registry.get_required(child.created_by)
+                output = (child.output or {}).get("summary")
+                ok = (
+                    child.status.value == "completed"
+                    and isinstance(output, str)
+                    and bool(output.strip())
+                )
+                reply = str(output) if ok else "The specialist did not return a completed result."
+                if thread_id:
+                    self.thread_store.append_message(sender, thread_id, "user", text)
+                    self.thread_store.append_message(sender, thread_id, "assistant", reply)
+                state = "completed" if ok else "failed"
+                return ButlerTurn(
+                    text=reply,
+                    status=state,
+                    receipt_state=state,
+                    agent=agent,
+                    task_id=child_id,
+                    thread_id=thread_id,
+                    request_id=request_id,
+                    project_id=self._thread_project_id(sender, thread_id),
+                )
 
         # B-3 Forge intents are deterministic and pre-empt routing/execution.
         # Butler performs no Forge work itself (plan §1B row 2): drafting,

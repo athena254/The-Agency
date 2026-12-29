@@ -398,6 +398,14 @@ async def _agents_authority(request: Request) -> str:
     return "bearer"
 
 
+def _factory_owner(request: Request, principal: Principal) -> bool:
+    return (
+        getattr(request.state, "auth_kind", None) == "bearer"
+        and principal.role == "owner"
+        and principal.has_scopes("tasks:admin", "tasks:write")
+    )
+
+
 async def _admit_gateway_turn(
     request: Request,
     service: ButlerService,
@@ -515,6 +523,7 @@ async def _admit_gateway_turn(
         conversation_id=sender,
         fingerprint=fingerprint,
         commands_enabled=True,
+        factory_enabled=_factory_owner(request, principal),
         parent_request_id=parent,
         record_on_board=record_on_board,
         bridge_chat=True,
@@ -538,6 +547,19 @@ async def _admit_gateway_turn(
         (row for row in service.router.list_agents() if row.id == receipt.agent_id),
         None,
     )
+    executor_id = receipt.agent_id
+    if receipt.replayed and receipt.task_id and _factory_owner(request, principal):
+        from agency.agents.staffing import is_staffing_request
+
+        if is_staffing_request(payload.message):
+            try:
+                child = await service.orchestrator.get_task(receipt.task_id)
+            except ValueError:
+                pass  # A receipt can outlive task retention.
+            else:
+                executor_id = child.created_by
+    if agent is None and executor_id:
+        agent = service.orchestrator._identity_registry.get(executor_id)
     try:
         project_id = service.thread_store.get_thread(sender, response_thread_id).workspace_id
     except KeyError:
@@ -547,7 +569,7 @@ async def _admit_gateway_turn(
     return MessageResponse(
         response=event.text if receipt.replayed and event and notice else receipt.reply_text,
         assessment_notice=notice,
-        agent_id=agent.id if agent is not None else receipt.agent_id,
+        agent_id=agent.id if agent is not None else executor_id,
         agent_name=agent.name if agent is not None else None,
         domain=agent.domain if agent is not None else None,
         state=receipt.state,
@@ -678,6 +700,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     task_store: TaskStore | None = None
     governed_factory: Any = None
     governed_prompts: Any = None
+    attestations = None
     # Defined even on the library-injected-service path (no server-owned
     # dispatcher there); the built path below re-reads app.state.
     orchestrator: AgencyOrchestrator | None = None
@@ -689,7 +712,14 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             task_store = TaskStore(_database_path("AGENCY_TASKS_DB", "data/tasks.db"))
             await task_store.initialize()
             application.state.task_store = task_store
+            from agency.skills.executor import OperationRegistry
+            from agency.tools.builtin.calculator import CalculatorTool
+
+            operations = OperationRegistry()
+            if service_tool_config()["tools_enable_utilities"]:
+                operations.register("builtin.calculator", CalculatorTool().operation)
             orchestrator = AgencyOrchestrator(
+                skill_operations=operations,
                 task_manager=TaskManager(task_store),
                 config={
                     "skill_auto_publish": os.environ.get("AGENCY_SKILL_AUTO_PUBLISH", "")
@@ -715,6 +745,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         governed_prompts = PromptRegistry(_database_path("AGENCY_PROMPTS_DB", "data/prompts.db"))
         governor = governor_approver_from_env()
         governor_authorizer = build_governor_authorizer(governor)
+        from agency.skills.registry import SkillStatus
+
+        serving_skills = getattr(orchestrator, "skill_registry", None)
         governed_factory = AgentFactory(
             _database_path("AGENCY_FACTORY_DB", "data/factory.db"),
             authorizer=governor_authorizer,
@@ -722,10 +755,42 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             kernel_registry=getattr(orchestrator, "_identity_registry", None),
             runtime_registry=getattr(orchestrator, "_runtime_registry", None),
             is_prompt_published=governed_prompts.is_published,
+            is_skill_published=lambda sid, version: (
+                serving_skills is not None
+                and serving_skills.get(sid, version).status is SkillStatus.PUBLISHED
+            ),
             prompt_resolver=governed_prompts,
         )
         if isinstance(orchestrator, AgencyOrchestrator):
             orchestrator.attach_tool_factory(governed_factory)
+            if (
+                orchestrator.skill_registry is not None
+                and orchestrator.requested_agent_service is None
+            ):
+                from agency.agents.staffing import reference_registry
+                from agency.capability.attestation import AttestationStore
+                from agency.factory.requested_agent import RequestedAgentService
+
+                profiles = reference_registry(
+                    config.factory_profiles,
+                    orchestrator.skill_registry,
+                    governor,
+                    governor_authorizer,
+                )
+                if config.factory_profiles:
+                    attestations = AttestationStore(
+                        db_path=_database_path("AGENCY_ATTESTATION_DB", "data/attestations.db")
+                    )
+                orchestrator.attach_requested_agent_service(
+                    RequestedAgentService(
+                        factory=governed_factory,
+                        prompt_registry=governed_prompts,
+                        skill_registry=orchestrator.skill_registry,
+                        profile_registry=profiles,
+                        attestation_store=attestations,
+                        approver=governor,
+                    )
+                )
         llm = _build_llm_callable(config)
         service = ButlerService(
             config=config,
@@ -737,6 +802,16 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             seed_approver=governor,
         )
         application.state.butler = service
+    if isinstance(orchestrator, AgencyOrchestrator):
+        from agency.agents.staffing import StaffingPolicy
+
+        orchestrator.configure_staffing(
+            StaffingPolicy(
+                actors=frozenset(a.strip() for a in config.factory_actors.split(",") if a.strip()),
+                domains=tuple(config.factory_domains.split(",")),
+                profiles=dict(config.factory_profiles),
+            )
+        )
     # Private gateway composition (board or Forge): a configured-but-
     # invalid path raises here, before the service starts serving turns.
     gateway_store, gateway_forge = _wire_forge_gateway(application, config, service)
@@ -866,7 +941,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         if worker is not None:
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)
-            if application.state.owns_pool:
+            if application.state.owns_pool and workspace is not None:
                 workspace.store.close()
         if channel_consumer is not None:
             try:
@@ -907,6 +982,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 await task_store.close()
             except Exception:
                 log.exception("butler.task_store_close_failed")
+        if attestations is not None:
+            attestations.close()
         if governed_factory is not None:
             try:
                 governed_factory.close()
@@ -1175,7 +1252,11 @@ def create_app(
         # other callers keep the service default (commands off).
         try:
             turn = await service.handle_message_turn(
-                payload.message, sender, payload.context, commands_enabled=True
+                payload.message,
+                sender,
+                payload.context,
+                commands_enabled=True,
+                factory_enabled=_factory_owner(request, principal),
             )
         except KeyError:
             # Unknown/foreign context.thread_id: the service authorizes the
@@ -1191,7 +1272,7 @@ def create_app(
             auth_kind=getattr(request.state, "auth_kind", "unknown"),
             grant_id=getattr(request.state, "grant_id", None),
         )
-        if turn.agent is None and turn.status != "command":
+        if turn.agent is None and turn.status not in {"command", "unavailable"}:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No routed agent for this message.",

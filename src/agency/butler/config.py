@@ -25,8 +25,19 @@ from pathlib import Path
 from typing import Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ReferenceProfile(BaseModel):
+    """Operator-selected instruction pin and phrases for specialist intake."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    skill_id: str = Field(min_length=1, max_length=128)
+    version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
+    digest: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    phrases: tuple[str, ...] = Field(min_length=1, max_length=32)
+    domains: tuple[str, ...] = Field(min_length=1)
 
 
 class ButlerConfig(BaseSettings):
@@ -39,6 +50,10 @@ class ButlerConfig(BaseSettings):
         extra="ignore",
     )
 
+    # Separate opt-in for owner chat. Never enable the public agent API by implication.
+    factory_actors: str = ""
+    factory_domains: str = ""
+    factory_profiles: dict[str, ReferenceProfile] = Field(default_factory=dict)
     host: str = Field(default="127.0.0.1", description="Interface the HTTP server binds to.")
     port: int = Field(default=8001, ge=1, le=65535, description="Port the HTTP server binds to.")
     llm_provider: str = Field(
@@ -250,7 +265,9 @@ class ButlerLLMResolved:
             if base != default:
                 raise ValueError("Unexpected provider endpoint")
         elif self.provider not in ("openai", "custom"):
-            raise ValueError("Unsupported provider endpoint; custom providers must set BUTLER_LLM_BASE_URL")
+            raise ValueError(
+                "Unsupported provider endpoint; custom providers must set BUTLER_LLM_BASE_URL"
+            )
         else:
             parts = urlsplit(base)
             if (

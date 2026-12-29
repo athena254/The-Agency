@@ -549,6 +549,12 @@ async def test_real_loopback_http_server_stops_cleanly(
                         "stores": True,
                         "provider_configured": True,
                     }
+                    token = (private_dir / "owner.token").read_text().strip()
+                    for path in ("/api/pilot/ide/options", "/api/pilot/ide/sessions"):
+                        assert (await client.get(path)).status_code == 401
+                        assert (
+                            await client.get(path, headers={"Authorization": f"Bearer {token}"})
+                        ).status_code == 200
                     assert (private_dir / "planning-calendar.db").is_file()
                     assert (await client.get("/api/pilot/capabilities")).status_code == 401
                     monkeypatch.setattr(launcher, "_required_stores_ready", lambda _path: False)

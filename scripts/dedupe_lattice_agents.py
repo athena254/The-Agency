@@ -279,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    db_path = Path(args.db)
+    db_path = Path(args.db).resolve()
     if not db_path.is_file():
         print(f"error: --db not found: {db_path}", file=sys.stderr)
         return 2

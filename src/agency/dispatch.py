@@ -81,6 +81,7 @@ class TaskDispatcher:
         self._heartbeat_interval = self._resolve_heartbeat_interval(heartbeat_interval)
         self._running = False
         self._stop_poll = asyncio.Event()
+        self._claim_lock = asyncio.Lock()
         self._loop_task: asyncio.Task[None] | None = None
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._in_flight: dict[str, asyncio.Task[None]] = {}
@@ -143,7 +144,8 @@ class TaskDispatcher:
             # transaction can strand both the claim and later heartbeats.
             self._stop_poll.set()
             await asyncio.gather(loop_task, return_exceptions=True)
-        in_flight = list(self._in_flight.values())
+        async with self._claim_lock:
+            in_flight = list(self._in_flight.values())
         if in_flight:
             log.info("dispatcher.draining", count=len(in_flight))
             _, pending = await asyncio.wait(in_flight, timeout=drain_timeout)
@@ -189,19 +191,24 @@ class TaskDispatcher:
                     await store.requeue_running(note="recovered expired lease", expired_only=True)
                 if not self._running:
                     break
-                if len(self._in_flight) >= self._max_concurrency:
+                if not await self._dispatch_next():
                     await self._pause_poll()
-                    continue
-                task = await self._task_manager.take_next_pending()
-                if task is None:
-                    await self._pause_poll()
-                    continue
-                self._spawn(task)
             except asyncio.CancelledError:
                 raise
             except Exception:  # the loop must survive bad tasks
                 log.exception("dispatcher.poll_failed")
                 await self._pause_poll()
+
+    async def _dispatch_next(self) -> bool:
+        """Serialize capacity checks with queue claims, including local wakeups."""
+        async with self._claim_lock:
+            if not self._running or len(self._in_flight) >= self._max_concurrency:
+                return False
+            task = await self._task_manager.take_next_pending()
+            if task is None:
+                return False
+            self._spawn(task)
+            return True
 
     def _spawn(self, task: Task) -> None:
         """Claim bookkeeping + background execution for one claimed task."""
@@ -402,6 +409,16 @@ class TaskDispatcher:
                 task = await self._task_manager.get_task(task_id)
                 if task is not None and task.status in _TERMINAL:
                     return task
+                store = self._task_manager.store
+                if (
+                    task is not None
+                    and task.status is TaskStatus.PENDING
+                    and store is not None
+                    and task.lease_owner == store.owner_id
+                ):
+                    # A local reservation cannot be picked up by another worker.
+                    # Wake this dispatcher immediately, retaining priority order.
+                    await asyncio.shield(self._dispatch_next())
                 done = self._done_events.get(task_id)
                 if done is None:
                     done = asyncio.Event()

@@ -37,6 +37,7 @@ class ToolLoopStep(BaseModel):
     tool: str
     args: dict[str, Any] = Field(default_factory=dict)
     ok: bool
+    evidence: dict[str, str] = Field(default_factory=dict)
     duration_ms: int = 0
     error: str | None = None
 
@@ -449,6 +450,13 @@ class ToolDriver:
                         tool=tool_name,
                         args=args,
                         ok=bool(getattr(result, "ok", False)),
+                        evidence={
+                            key: value
+                            for key, value in (getattr(result, "evidence", None) or {}).items()
+                            if key in {"skill_id", "version"} and isinstance(value, str)
+                        }
+                        if tool_name == "agency_skill"
+                        else {},
                         duration_ms=int(getattr(result, "duration_ms", 0) or 0),
                         error=getattr(result, "error", None),
                     )

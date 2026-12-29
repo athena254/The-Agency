@@ -180,3 +180,26 @@ def test_cli_dry_run_then_apply_with_backup(tmp_path: Path) -> None:
     )
     assert again.returncode == 0, again.stderr
     assert '"duplicates_removable": 0' in again.stdout
+
+
+@pytest.mark.asyncio
+async def test_concurrent_agent_registration_across_connections(lattice, tmp_path):
+    import asyncio
+
+    other = Lattice(
+        config=LatticeConfig(backend="sqlite", sqlite_path=str(tmp_path / "lattice.db"))
+    )
+    await other.initialize()
+    try:
+        ids = await asyncio.gather(
+            *[
+                client.create_node(NodeType.AGENT, {"agent_id": "shared", key: True})
+                for client, key in [(lattice, "first"), (other, "second")]
+            ]
+        )
+        assert ids[0] == ids[1]
+        assert await lattice.get_agent_count() == 1
+        props = (await lattice.get_node(ids[0]))["properties"]
+        assert props["first"] and props["second"]
+    finally:
+        await other.close()

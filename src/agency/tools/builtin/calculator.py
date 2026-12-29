@@ -78,7 +78,16 @@ class CalculatorTool:
 
     async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         """Reject unsupported or expensive syntax before computing anything."""
-        _ = ctx
+        return self.evaluate(args)
+
+    def operation(self, args: dict[str, Any]) -> Any:
+        """Use the identical bounded evaluator for a reviewed skill binding."""
+        result = self.evaluate(args)
+        if not result.ok:
+            raise ValueError(result.error)
+        return result.output
+
+    def evaluate(self, args: dict[str, Any]) -> ToolResult:
         if not isinstance(args, dict) or set(args) != {"expression"}:
             return ToolResult(tool=self.spec.name, ok=False, error="calculator: invalid request")
         expression = args["expression"]

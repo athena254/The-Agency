@@ -116,14 +116,8 @@ async def test_read_timeout_is_not_provider_throttle(tmp_path, monkeypatch):
     monkeypatch.setattr(BoardReader, "context", flaky)
     requeue = WorkQueue.requeue_with_backoff
 
-    def immediate(self, *, task_id, lease_owner, lease_gen, delay_seconds):
-        return requeue(
-            self,
-            task_id=task_id,
-            lease_owner=lease_owner,
-            lease_gen=lease_gen,
-            delay_seconds=0,
-        )
+    def immediate(self, *, delay_seconds, **kwargs):
+        return requeue(self, delay_seconds=0, **kwargs)
 
     monkeypatch.setattr(WorkQueue, "requeue_with_backoff", immediate)
     report = await run(tmp_path, 1, 1, 1, 1)
@@ -143,14 +137,8 @@ async def test_fault_throttle_is_retried_and_completes(tmp_path, monkeypatch):
 
     requeue = WorkQueue.requeue_with_backoff
 
-    def immediate(self, *, task_id, lease_owner, lease_gen, delay_seconds):
-        return requeue(
-            self,
-            task_id=task_id,
-            lease_owner=lease_owner,
-            lease_gen=lease_gen,
-            delay_seconds=0,
-        )
+    def immediate(self, *, delay_seconds, **kwargs):
+        return requeue(self, delay_seconds=0, **kwargs)
 
     monkeypatch.setattr(WorkQueue, "requeue_with_backoff", immediate)
     report = await asyncio.wait_for(

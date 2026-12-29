@@ -645,18 +645,54 @@ class SQLiteLattice:
         properties: dict[str, Any],
         actor: str = "system",
     ) -> str:
-        """Create a node; returns its ID and logs a ``node_created`` event."""
+        return await self._insert_node(node_type, properties, actor, canonical=False)
+
+    async def upsert_agent(self, properties: dict[str, Any], actor: str) -> str:
+        return await self._insert_node(NodeType.AGENT, properties, actor, canonical=True)
+
+    async def _insert_node(
+        self, node_type: NodeType, properties: dict[str, Any], actor: str, *, canonical: bool
+    ) -> str:
+        """Keep raw graph imports separate from canonical agent registration."""
 
         try:
             async with self._lock:
                 db = self._require_db()
                 node_id = _new_id()
                 now = _now_iso()
-                await db.execute(
-                    "INSERT INTO nodes (id, node_type, properties, created_at, updated_at)"
-                    " VALUES (?, ?, ?, ?, ?)",
-                    (node_id, _as_value(node_type), json.dumps(dict(properties)), now, now),
-                )
+                agent_id = properties.get("agent_id")
+                if canonical and (not isinstance(agent_id, str) or not agent_id.strip()):
+                    raise ValueError("canonical agent id required")
+                # The predicate and insert share SQLite's write lock across processes.
+                sql = "INSERT INTO nodes (id, node_type, properties, created_at, updated_at) SELECT ?, ?, ?, ?, ?"
+                params = [node_id, _as_value(node_type), json.dumps(dict(properties)), now, now]
+                if canonical:
+                    sql += """ WHERE NOT EXISTS (
+                        SELECT 1 FROM nodes WHERE node_type='agent'
+                        AND json_extract(properties, '$.agent_id')=?)"""
+                    params.append(str(agent_id))
+                cursor = await db.execute(sql, params)
+                if cursor.rowcount == 0:
+                    existing = await db.execute(
+                        """SELECT id, properties FROM nodes WHERE node_type='agent'
+                           AND json_extract(properties, '$.agent_id')=? ORDER BY created_at, id LIMIT 1""",
+                        (agent_id,),
+                    )
+                    row = await existing.fetchone()
+                    if row is None:
+                        raise RuntimeError("canonical agent missing after conflict")
+                    node_id = str(row["id"])
+                    prior = json.loads(row["properties"])
+                    merged = {**prior, **properties}
+                    await db.execute(
+                        "UPDATE nodes SET properties=?, updated_at=? WHERE id=?",
+                        (json.dumps(merged), now, node_id),
+                    )
+                    await self._append_event(
+                        "node_updated", actor, node_id, {"properties": dict(properties)}, prior
+                    )
+                    await db.commit()
+                    return node_id
                 await self._append_event(
                     "node_created",
                     actor,

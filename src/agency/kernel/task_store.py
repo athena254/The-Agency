@@ -261,7 +261,7 @@ class TaskStore:
             seq = int(row[0]) if row is not None else 1
             await conn.execute(
                 f"INSERT INTO tasks ({_TASK_COLUMNS}, lease_expires_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     task.task_id,
                     task.title,
@@ -277,6 +277,11 @@ class TaskStore:
                     _iso(task.updated_at),
                     task.lease_owner,
                     int(task.lease_gen or 0),
+                    # Fresh specialist identities exist only in the issuing process.
+                    # Bound its first claim preference so a crash cannot strand work.
+                    _iso(utcnow() + timedelta(seconds=self._lease_seconds))
+                    if task.status is TaskStatus.PENDING and task.lease_owner
+                    else None,
                 ),
             )
 
@@ -495,8 +500,9 @@ class TaskStore:
             try:
                 cursor = await conn.execute(
                     f"SELECT {_TASK_COLUMNS} FROM tasks WHERE status = ? "
+                    "AND (lease_owner IS NULL OR lease_owner = ? OR lease_expires_at IS NULL OR lease_expires_at <= ?) "
                     "ORDER BY priority DESC, seq ASC LIMIT 1",
-                    (TaskStatus.PENDING.value,),
+                    (TaskStatus.PENDING.value, self._owner_id, _iso(utcnow())),
                 )
                 row = await cursor.fetchone()
                 if row is None:
@@ -548,8 +554,9 @@ class TaskStore:
             await conn.execute("BEGIN IMMEDIATE")
             try:
                 cursor = await conn.execute(
-                    f"SELECT {_TASK_COLUMNS} FROM tasks WHERE task_id = ? AND status = ?",
-                    (task_id, TaskStatus.PENDING.value),
+                    f"SELECT {_TASK_COLUMNS} FROM tasks WHERE task_id = ? AND status = ? "
+                    "AND (lease_owner IS NULL OR lease_owner = ? OR lease_expires_at IS NULL OR lease_expires_at <= ?)",
+                    (task_id, TaskStatus.PENDING.value, self._owner_id, _iso(utcnow())),
                 )
                 row = await cursor.fetchone()
                 if row is None:

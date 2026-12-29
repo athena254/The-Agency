@@ -112,6 +112,29 @@ async def test_single_tool_call_then_final() -> None:
     assert result.llm_calls == 2
 
 
+async def test_skill_steps_keep_only_result_identity():
+    registry = FakeRegistry()
+    registry.add_spec(
+        "agency_skill",
+        handler=lambda _: ToolResult(
+            tool="agency_skill",
+            ok=True,
+            evidence={"skill_id": "count", "version": "1.0.0", "private": "omit"},
+        ),
+    )
+    driver = ToolDriver(
+        registry,
+        FakeLLM(
+            [
+                '{"action":{"name":"agency_skill","args":{"skill_id":"other"}}}',
+                '{"final":"done"}',
+            ]
+        ),
+    )
+    result = await driver.run("count", "system", make_ctx())
+    assert result.steps[0].evidence == {"skill_id": "count", "version": "1.0.0"}
+
+
 async def test_json_in_code_fences_parsed() -> None:
     registry = make_registry_with_search()
     llm = FakeLLM(

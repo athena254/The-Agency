@@ -194,6 +194,25 @@ def test_evolve_creates_immutable_successor_draft_with_new_evidence(tmp_path) ->
         registry.close()
 
 
+def test_evolution_uses_invoked_pin_once_even_when_a_newer_version_exists(tmp_path):
+    registry = _registry(tmp_path)
+    try:
+        for version in ("1.0.0", "2.0.0"):
+            registry.register(_spec("search", version))
+            _publish(registry, "search", version)
+        loop = SelfImprovementLoop(registry)
+        trace = TaskTrace("receipt-1", "Search", "x" * 500, subtask_outputs=["found"])
+        assert loop.evolve("search", trace, source_version="3.0.0") is None
+        draft = loop.evolve("search", trace, source_version="1.0.0")
+        assert draft is not None
+        assert draft.provenance == "evolved:search@1.0.0:task:receipt-1"
+        assert "Observed outcome: found" in draft.description
+        assert loop.evolve("search", trace, source_version="1.0.0") is None
+        assert len(registry.list_versions("search")) == 3
+    finally:
+        registry.close()
+
+
 def test_distilled_skills_are_documentation_only_and_executor_reports_it(tmp_path) -> None:
     registry = _registry(tmp_path)
     try:
@@ -268,5 +287,32 @@ def test_unregistered_learned_names_keep_unknown_operation_behavior(tmp_path) ->
 
         assert result.success is False
         assert result.error == "unknown operation: 'learned.legacy_name'"
+    finally:
+        registry.close()
+
+
+def test_completed_arithmetic_can_bind_only_a_bounded_draft(tmp_path):
+    from agency.tools.builtin.calculator import CalculatorTool
+
+    registry = _registry(tmp_path)
+    try:
+        loop = SelfImprovementLoop(registry)
+        trace = TaskTrace(
+            task_id="calc", title="Check totals", tool_steps=[{"tool": "calculator", "ok": True}]
+        )
+        doc = loop.distill(trace)
+        ops = OperationRegistry()
+        assert loop.bind_operation(doc, trace, ops) is None
+        ops.register("builtin.calculator", CalculatorTool().operation)
+        mixed = replace(trace, tool_steps=[*trace.tool_steps, {"tool": "utc_time", "ok": True}])
+        assert loop.bind_operation(doc, mixed, ops) is None
+        bound = loop.bind_operation(doc, trace, ops)
+        assert bound.status is SkillStatus.DRAFT
+        assert loop.bind_operation(doc, trace, ops) is None
+        _publish(registry, bound.skill_id, bound.version)
+        published = registry.get(bound.skill_id, bound.version)
+        executor = SkillExecutor(ops)
+        assert executor.run(published, {"expression": "(17+25)*2"}).output["result"] == 84
+        assert not executor.run(published, {"expression": "open('file')"}).success
     finally:
         registry.close()

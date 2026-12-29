@@ -278,6 +278,116 @@ def test_unapproved_suggestion_is_not_a_pin(tmp_path: Path) -> None:
         skills.close()
 
 
+@pytest.mark.asyncio
+async def test_job_issues_specialist_dispatches_and_learns(tmp_path, monkeypatch):
+    profiles = _profiles()
+    _, factory, prompts, skills, _ = _service(tmp_path, profiles)
+    digest = _publish(skills, "text-count")
+    _approved_profile(
+        profiles,
+        pins=(SkillPin(skill_id="text-count", version="1.2.3", digest=digest, form="executable"),),
+    )
+    calls = []
+    ops = OperationRegistry()
+    ops.register("text.count", lambda args: calls.append(args) or {"count": len(args["text"])})
+    orch = AgencyOrchestrator(
+        config={
+            "agent_factory": factory,
+            "prompt_registry": prompts,
+            "profile_registry": profiles,
+            "attestation_store": _attestations,
+        },
+        memory_db_path=str(tmp_path / "memory.db"),
+        skill_db_path=str(tmp_path / "skills.db"),
+        skill_operations=ops,
+    )
+    action = '{"action":{"name":"agency_skill","args":{"skill_id":"text-count","version":"1.2.3","inputs":{"text":"a b"}}}}'
+    replies = iter([action, action, '{"final":"Three characters, including the space."}'])
+    sent = []
+
+    async def generate(prompt, context=None):
+        sent.append(prompt)
+        return next(replies)
+
+    monkeypatch.setattr(orch.llm_adapter, "generate", generate)
+    await orch.start()
+    try:
+        with pytest.raises(ValueError, match="dispatcher"):
+            await orch.submit_autonomous_task("Count", requested_agent=_request())
+        await orch.start_dispatcher()
+        with pytest.raises(ValueError, match="budget"):
+            await orch.submit_autonomous_task("Count", requested_agent=_request(), budget=0)
+        with pytest.raises(ProfileResolutionError):
+            await orch.submit_autonomous_task(
+                "Count", requested_agent=_request(profile_id="missing")
+            )
+        assert not factory.list_versions("scout")
+        assert not calls
+        result = await orch.submit_autonomous_task(
+            "Count a b twice", requested_agent=_request(profile_id="frontend-profile")
+        )
+        assert len(result.dispatches) == 1
+        dispatch = result.dispatches[0]
+        assert dispatch["status"] == "completed", dispatch
+        child = await orch.get_task(dispatch["child_task_id"])
+        assert child.created_by == factory.get("scout", "1.0.0").runtime_agent_id
+        assert result.assignments[0]["agent_id"] == child.created_by
+        assert (await orch.get_task(child.parent_id)).created_by == factory.get(
+            "research-agent", "1.0.0"
+        ).runtime_agent_id
+        assert calls == [{"text": "a b"}] * 2
+        assert "Count text for accessibility." in sent[0] and "text-count" in sent[0]
+        original, successor = skills.list_versions("text-count")
+        assert original.status is SkillStatus.PUBLISHED
+        assert successor.status is SkillStatus.DRAFT
+        assert successor.provenance == f"evolved:text-count@1.2.3:task:{child.task_id}"
+        assert "Three characters" in successor.description
+        from agency.skills.executor import SkillExecutor
+
+        doc, executable = skills.list_versions("learned-scout")
+        assert doc.implementation == "documentation-only"
+        assert executable.implementation == original.implementation
+        assert executable.permissions == original.permissions
+        assert executable.status is SkillStatus.DRAFT
+        executor = SkillExecutor(ops, frozenset(original.permissions))
+        assert not executor.run(executable, {"text": "test"}).success
+        key = (executable.skill_id, executable.version)
+        skills.transition(*key, SkillStatus.TESTING)
+        skills.transition(*key, SkillStatus.APPROVED, "verified")
+        published = skills.publish(*key, "verified")
+        assert executor.run(published, {"text": "test"}).output == {"count": 4}
+
+        from agency.agents.staffing import StaffingPolicy
+
+        orch.configure_staffing(StaffingPolicy(frozenset({"owner"}), ("research",), {}))
+        msg = "Create a new research agent using profile frontend-profile to "
+        before = factory.list_ids()
+        with pytest.raises(PermissionError):
+            await orch.submit_staffing_request(msg + "private job", actor="outsider")
+        with pytest.raises(PermissionError):
+            await orch.submit_staffing_request(
+                "Create a new coding agent to check tests", actor="owner"
+            )
+        assert before == factory.list_ids()
+        replies = iter(['{"final":"First"}', '{"final":"Second"}'])
+        first = await orch.submit_staffing_request(msg + "check ALPHA", actor="owner")
+        second = await orch.submit_staffing_request(msg + "check BRAVO", actor="owner")
+        assert first.status.value == second.status.value == "completed"
+        assert first.created_by == second.created_by and first.task_id != second.task_id
+        assert len(factory.list_ids()) == len(before) + 1
+        assert "BRAVO" in sent[-1] and "ALPHA" not in sent[-1]
+        factory.kernel_registry.revoke(first.created_by)
+        with pytest.raises(ValueError):
+            await orch.submit_staffing_request(msg + "check CHARLIE", actor="owner")
+        assert len(factory.list_ids()) == len(before) + 1
+    finally:
+        await orch.stop()
+        orch.skill_registry.close()
+        skills.close()
+        prompts.close()
+        factory.close()
+
+
 def test_missing_required_pin_fails_at_approval(tmp_path: Path) -> None:
     profiles = _profiles()
     _approved_profile(
@@ -476,3 +586,79 @@ def test_direct_evaluate_skill_call_is_distinguishable() -> None:
         == "skill_retired"
     )
     assert isinstance(ProfileError(), ValueError)
+
+
+def test_reference_selection_prefers_specific_phrase_and_rejects_ambiguity():
+    from agency.agents.staffing import select_profile
+    from agency.butler.config import ReferenceProfile
+
+    policy = ReferenceProfile(
+        skill_id="guide",
+        version="1.0.0",
+        digest="sha256:" + "a" * 64,
+        domains=("research",),
+        phrases=("research",),
+    )
+    specific = policy.model_copy(update={"phrases": ("market research",)})
+    profiles = {"general": policy, "market": specific}
+    job = _request(purpose="Do MARKET-research on packaging")
+    assert select_profile(job, profiles).profile_id == "market"
+    assert select_profile(_request(purpose="researcher"), profiles).profile_id == ""
+    assert select_profile(_request(purpose="research", domain="coding"), profiles).profile_id == ""
+    with pytest.raises(ValueError, match="outside domain"):
+        select_profile(_request(profile_id="market", domain="coding"), profiles)
+    with pytest.raises(ValueError, match="ambiguous"):
+        select_profile(job, {**profiles, "another": specific})
+    explicit = _request(profile_id="general", profile_version="1.0.0", purpose=job.purpose)
+    assert select_profile(explicit, profiles) is explicit
+
+
+def test_reference_registry_requires_published_attested_instruction(tmp_path):
+    from agency.agents.staffing import reference_registry
+    from agency.butler.config import ReferenceProfile
+
+    skills = SkillRegistry(str(tmp_path / "refs.db"))
+    try:
+        sid, v = "guide", "1.0.0"
+        skills.register(
+            SkillSpec(
+                skill_id=sid,
+                version=v,
+                name="Guide",
+                description="Reference",
+                implementation="documentation-only",
+                provenance="test",
+            )
+        )
+        skills.transition(sid, v, SkillStatus.TESTING)
+        skills.transition(sid, v, SkillStatus.APPROVED, "review")
+        skills.publish(sid, v, "review")
+        digest = SkillCapabilityAdapter(skills).get(sid, v).content_digest
+        policy = ReferenceProfile(
+            skill_id=sid, version=v, digest=digest, domains=("research",), phrases=("research",)
+        )
+        executable = policy.model_copy(
+            update={"skill_id": "counter", "digest": _publish(skills, "counter", v)}
+        )
+        reg = reference_registry(
+            {"guide": policy, "counter": executable},
+            skills,
+            "lead",
+            lambda a, p: a == "lead" and p == "agent.approve",
+        )
+        with pytest.raises(ProfileResolutionError):
+            reg.get("counter", v)
+        with pytest.raises(ProfileResolutionError):
+            reg.resolve("guide", v, resolver=_resolver(skills))
+        _attestations.issue(
+            CapabilityRef(CapabilityType.SKILL, sid, v),
+            digest,
+            approver="lead",
+            decision_ref="test",
+            evidence_ref="test",
+        )
+        resolved = reg.resolve("guide", v, resolver=_resolver(skills))
+        assert resolved.attached_skills == ((sid, v),)
+        assert resolved.pins[0].form == "instructions"
+    finally:
+        skills.close()

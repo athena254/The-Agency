@@ -1,0 +1,104 @@
+{
+  "answer_excerpt_limit": 350,
+  "validation_port_8301": [
+    {
+      "message": "Create a new coding agent to review this code and state the bug briefly. def subtract(a,b): return a+b",
+      "request": "staff-680800df9d5149a5846be9bbb9fc2a98",
+      "task": "delegation-cf5bcbadd6c3f07946d9e8a615f8b807",
+      "state": "completed",
+      "agent": "fe511afe-1128-42d9-af90-eb87d73201a4",
+      "blueprint": "staff-3a1059e0e67a6ccd2df1b1aa772a4ffb",
+      "role": "specialized",
+      "pins": [
+        [
+          "ext-code-review-and-quality-4699e7a1b4",
+          "1.0.0"
+        ]
+      ],
+      "new_blueprints": 0,
+      "answer": "CONFIRMED: In `def subtract(a,b): return a+b` (inline snippet, line 1), the function named `subtract` returns `a+b` \u2014 it performs addition instead of subtraction. Fix: `return a - b`. Note: no test output was provided, so this is a static reading of the pasted code only (UNKNOWN: actual runtime behavior/call sites)."
+    },
+    {
+      "message": "Please create a new coding agent to review this code and state the bug briefly. def multiply(a,b): return a+b",
+      "request": "staff-27c61a663656489e8793395180d4538f",
+      "task": "delegation-3429e0e43b7b8294fb4b8e58a7572112",
+      "state": "completed",
+      "agent": "fe511afe-1128-42d9-af90-eb87d73201a4",
+      "blueprint": "staff-3a1059e0e67a6ccd2df1b1aa772a4ffb",
+      "role": "specialized",
+      "pins": [
+        [
+          "ext-code-review-and-quality-4699e7a1b4",
+          "1.0.0"
+        ]
+      ],
+      "new_blueprints": 0,
+      "answer": "BUG: operator mismatch \u2014 the function is named `multiply` but its body computes addition, not multiplication.\n\nCONFIRMED (observed in the pasted code): `def multiply(a,b): return a+b` \u2014 the return expression uses `+`.\n\nINFERRED: callers expecting a product (e.g. `multiply(3, 4)` \u2192 7 instead of 12) get silently wrong arithmetic; no exception is rais"
+    },
+    {
+      "message": "Request a new work agent to give a two-step project plan for indexing a bookshelf. Keep it brief.",
+      "request": "staff-f506f27c58374a37b4421e21004e89b2",
+      "task": "delegation-f5423db97c30996115ba0e98e8ff8398",
+      "state": "completed",
+      "agent": "aae546ea-fa3f-4904-bc7e-de707c386ca4",
+      "blueprint": "staff-14e176f9e958ca8e7f00b60bcf21c99a",
+      "role": "specialized",
+      "pins": [
+        [
+          "ext-planning-and-task-breakdown-b38e35d4f6",
+          "1.0.0"
+        ]
+      ],
+      "new_blueprints": 1,
+      "answer": "Two-step plan for indexing a bookshelf:\n\n1. **Inventory** \u2014 Walk the shelves left-to-right, top-to-bottom, and record each book's title, author, and shelf/position in a list (or spreadsheet).\n2. **Label and file** \u2014 Assign each book a call number or tag from that list, apply the label, and shelve them in the recorded order so the index and the shel"
+    }
+  ],
+  "installed_port_8001": [
+    {
+      "message": "Please create a new work specialist to give a two-step project plan for packing a desk. Keep it brief.",
+      "request": "staff-d36c137da7674c7ab91caae2d5262a37",
+      "task": "delegation-7de91064cc2dbba0fd156487d898dd4d",
+      "state": "completed",
+      "agent": "aae546ea-fa3f-4904-bc7e-de707c386ca4",
+      "blueprint": "staff-14e176f9e958ca8e7f00b60bcf21c99a",
+      "role": "specialized",
+      "pins": [
+        [
+          "ext-planning-and-task-breakdown-b38e35d4f6",
+          "1.0.0"
+        ]
+      ],
+      "new_blueprints": 0,
+      "answer": "Two-step plan for packing a desk:\n\n1. Clear and sort: remove everything from the desk, grouping items into keep / move-elsewhere / discard, and set aside anything fragile.\n2. Disassemble and pack: empty and label the drawers, detach removable parts (legs, monitor arm, cable tray), bag hardware with labels, then wrap surfaces and pack flat panels up"
+    },
+    {
+      "message": "Can you request a new coding agent to review this code and state the bug briefly. def square(n): return n+n",
+      "request": "staff-1ceba280b0e44d318e03dfa32f189877",
+      "task": "delegation-a757b0f3bcbb4d17e128a4f9b4f25844",
+      "state": "completed",
+      "agent": "fe511afe-1128-42d9-af90-eb87d73201a4",
+      "blueprint": "staff-3a1059e0e67a6ccd2df1b1aa772a4ffb",
+      "role": "specialized",
+      "pins": [
+        [
+          "ext-code-review-and-quality-4699e7a1b4",
+          "1.0.0"
+        ]
+      ],
+      "new_blueprints": 0,
+      "answer": "Bug: `square` computes `n + n` (doubling) instead of `n * n` (squaring). Evidence: the function body is literally `return n+n`, so `square(3)` returns 6 rather than 9. Fix: `return n * n`. (Note: no arithmetic overflow/type handling is shown, so behavior for non-numeric input is UNKNOWN from the snippet alone.)"
+    },
+    {
+      "message": "Create a new research agent to reply with exactly SAGE27",
+      "request": "staff-876e14779adf4c8494259ee1b70eaa88",
+      "task": "b8e8af4c-dec6-4f5e-a946-9d195375d1a2",
+      "state": "completed",
+      "agent": "d2cdcb7e-4241-46bd-9b12-328e038f2252",
+      "blueprint": "research-agent",
+      "role": "domain",
+      "pins": [],
+      "new_blueprints": 0,
+      "answer": "SAGE27"
+    }
+  ]
+}

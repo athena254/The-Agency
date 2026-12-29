@@ -47,6 +47,7 @@ OPTIONAL_DBS = (
     "factory.db",
     "prompts.db",
     "workflows.db",
+    "ide.db",
 )
 ALL_DBS = REQUIRED_DBS + OPTIONAL_DBS
 MANIFEST_NAME = "manifest.json"

@@ -1128,6 +1128,9 @@ class Lattice:
         if coerced is NodeType.AGENT:
             agent_id = properties.get("agent_id")
             if isinstance(agent_id, str) and agent_id.strip():
+                upsert = getattr(self.backend, "upsert_agent", None)
+                if upsert is not None:
+                    return str(await upsert(properties, actor))
                 existing = await self.find_nodes(coerced, {"agent_id": agent_id}, limit=1)
                 if existing:
                     node_id = str(existing[0]["id"])
