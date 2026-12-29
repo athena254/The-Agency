@@ -177,6 +177,19 @@ async def stop_session(
     return JSONResponse(status_code=200 if replayed else 202, content=body)
 
 
+@router.post("/sessions/{session_id}/close")
+@_translate
+async def close_session(
+    request: Request, principal: Owner, session_id: str, workspace_id: str = "default"
+) -> JSONResponse:
+    payload = _model(StopSession, await _read_body(request))
+    assert isinstance(payload, StopSession)
+    body, _replayed = _service(request).close_session(
+        _scope(principal, workspace_id), session_id, payload.request_id
+    )
+    return JSONResponse(status_code=200, content=body)
+
+
 @router.get("/sessions/{session_id}/events")
 @_translate
 async def session_events(
@@ -200,6 +213,20 @@ async def session_changes(
 ) -> JSONResponse:
     return JSONResponse(
         content=_service(request).changes(_scope(principal, workspace_id), session_id)
+    )
+
+
+@router.get("/sessions/{session_id}/diff")
+@_translate
+async def session_diff(
+    request: Request,
+    principal: Owner,
+    session_id: str,
+    workspace_id: str = "default",
+    path: str = "",
+) -> JSONResponse:
+    return JSONResponse(
+        content=_service(request).diff(_scope(principal, workspace_id), session_id, path)
     )
 
 

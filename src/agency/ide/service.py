@@ -33,7 +33,12 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from agency.admission.models import PilotError
-from agency.forge.worktree import WorktreeError, create_worktree, snapshot_changes
+from agency.forge.worktree import (
+    WorktreeError,
+    create_worktree,
+    remove_worktree,
+    snapshot_changes,
+)
 from agency.ide.store import (
     IdeStore,
     RequestReplay,
@@ -210,7 +215,7 @@ class IdeService:
                 }
                 for spec in self._profiles
             ],
-            "actions": ["create_session", "turns", "stop", "events", "changes"],
+            "actions": ["create_session", "turns", "stop", "close", "events", "changes", "diff"],
             "reason": None if self._repositories else "no_approved_repository",
         }
 
@@ -406,6 +411,34 @@ class IdeService:
             self._store.remember_request(scope_key, "stop", request_id, digest, body)
             return body, False
 
+    def close_session(
+        self, scope: SessionScope, session_id: str, request_id: str
+    ) -> tuple[dict[str, Any], bool]:
+        """Stop any active worker, remove the isolated worktree and mark exited."""
+        _check_request_id(request_id)
+        digest = _digest({})
+        scope_key = f"{scope.key}|{session_id}|close"
+        with self._lock:
+            session = self._session(scope, session_id)
+            replay = self._store.find_request(scope_key, "close", request_id)
+            if replay is not None:
+                return self._replay(replay, digest)
+            if session.connection != "exited":
+                session = self._store.bump_generation(session_id, connection="stopping")
+                worker = self._workers.pop(session_id, None)
+                if worker is not None:
+                    worker.stop(session.view())
+                worktree = Path(session.worktree_ref)
+                if worktree.is_dir():
+                    try:
+                        remove_worktree(session.repository_root, worktree)
+                    except WorktreeError:
+                        pass
+                session = self._store.update_session(session_id, connection="exited")
+            body = {"session": session.view()}
+            self._store.remember_request(scope_key, "close", request_id, digest, body)
+            return body, False
+
     # ------------------------------------------------------------------ #
     # Output and evidence
     # ------------------------------------------------------------------ #
@@ -473,6 +506,46 @@ class IdeService:
             "session_id": session_id,
             "generation": session.generation,
             "files": sorted(changed),
+        }
+
+    def diff(self, scope: SessionScope, session_id: str, path: str = "") -> dict[str, Any]:
+        """Bounded, path-confined diff (or untracked text preview) in the worktree."""
+        session = self._session(scope, session_id)
+        worktree = Path(session.worktree_ref)
+        if not worktree.is_dir():
+            raise PilotError("not_found")
+        rel = path.strip()
+        if rel:
+            if "\x00" in rel:
+                raise PilotError("invalid_request")
+            candidate = Path(rel)
+            if candidate.is_absolute() or ".." in candidate.parts:
+                raise PilotError("invalid_request")
+            resolved_root = worktree.resolve()
+            resolved_target = (resolved_root / candidate).resolve()
+            if not resolved_target.is_relative_to(resolved_root):
+                raise PilotError("invalid_request")
+        cmd = ["git", "-C", str(worktree), "diff", "HEAD"]
+        if rel:
+            cmd.extend(["--", rel])
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        text = proc.stdout or ""
+        if not text and rel:
+            target = worktree / rel
+            if target.is_file():
+                raw = target.read_bytes()[:32769]
+                try:
+                    text = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    text = "[binary file]"
+        max_chars = 32768
+        truncated = len(text) > max_chars
+        return {
+            "session_id": session_id,
+            "generation": session.generation,
+            "path": rel,
+            "diff": text[:max_chars],
+            "truncated": truncated,
         }
 
     # ------------------------------------------------------------------ #

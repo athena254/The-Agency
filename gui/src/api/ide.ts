@@ -79,6 +79,25 @@ export interface IdeChanges {
   files: string[]
 }
 
+export interface IdeDiff {
+  session_id: string
+  generation: number
+  path: string
+  diff: string
+  truncated: boolean
+}
+
+export interface IdeTurn {
+  id: string
+  session_id: string
+  generation: number
+  state: string
+  outcome: string
+  terminal_reason: string
+  created_at: string
+  settled_at: string
+}
+
 export interface IdeProblem {
   state: 'unmounted' | 'unauthorized' | 'unavailable' | 'error'
   message: string
@@ -135,6 +154,86 @@ export function fetchIdeChanges(
   return pilotRequest<IdeChanges>(
     `/api/pilot/ide/sessions/${encodeURIComponent(sessionId)}/changes?${workspaceQuery(workspaceId)}`,
     { signal },
+  )
+}
+
+export function fetchIdeDiff(
+  workspaceId: string | null,
+  sessionId: string,
+  path = '',
+  signal?: AbortSignal,
+): Promise<IdeDiff> {
+  const pathQuery = path ? `&path=${encodeURIComponent(path)}` : ''
+  return pilotRequest<IdeDiff>(
+    `/api/pilot/ide/sessions/${encodeURIComponent(sessionId)}/diff?${workspaceQuery(workspaceId)}${pathQuery}`,
+    { signal },
+  )
+}
+
+function nextRequestId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+export function createIdeSession(
+  workspaceId: string | null,
+  repositoryId: string,
+  profileId: string,
+): Promise<{ session: IdeSession }> {
+  return pilotRequest<{ session: IdeSession }>('/api/pilot/ide/sessions', {
+    method: 'POST',
+    body: JSON.stringify({
+      request_id: nextRequestId('ide-create'),
+      repository_id: repositoryId,
+      profile_id: profileId,
+      workspace_id: workspaceId ?? 'default',
+    }),
+  })
+}
+
+export function submitIdeTurn(
+  workspaceId: string | null,
+  sessionId: string,
+  prompt: string,
+): Promise<{ turn: IdeTurn }> {
+  return pilotRequest<{ turn: IdeTurn }>(
+    `/api/pilot/ide/sessions/${encodeURIComponent(sessionId)}/turns?${workspaceQuery(workspaceId)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        request_id: nextRequestId('ide-turn'),
+        prompt,
+      }),
+    },
+  )
+}
+
+export function stopIdeSession(
+  workspaceId: string | null,
+  sessionId: string,
+): Promise<{ session: IdeSession }> {
+  return pilotRequest<{ session: IdeSession }>(
+    `/api/pilot/ide/sessions/${encodeURIComponent(sessionId)}/stop?${workspaceQuery(workspaceId)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        request_id: nextRequestId('ide-stop'),
+      }),
+    },
+  )
+}
+
+export function closeIdeSession(
+  workspaceId: string | null,
+  sessionId: string,
+): Promise<{ session: IdeSession }> {
+  return pilotRequest<{ session: IdeSession }>(
+    `/api/pilot/ide/sessions/${encodeURIComponent(sessionId)}/close?${workspaceQuery(workspaceId)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        request_id: nextRequestId('ide-close'),
+      }),
+    },
   )
 }
 

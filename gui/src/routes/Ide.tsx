@@ -1,14 +1,19 @@
 import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
 import {
+  closeIdeSession,
+  createIdeSession,
   fetchIdeChanges,
+  fetchIdeDiff,
   fetchIdeEvents,
   fetchIdeOptions,
   fetchIdeSession,
   fetchIdeSessions,
   ideProblem,
+  stopIdeSession,
+  submitIdeTurn,
   type IdeEvent,
 } from '../api/ide'
 import { scopeKey, useScope } from '../components/Butler/queries'
@@ -75,6 +80,10 @@ export function IdePage() {
   const [renderedScope, setRenderedScope] = useState(scopeId)
   const [outputOpen, setOutputOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const [selectedRepo, setSelectedRepo] = useState('')
+  const [selectedProfile, setSelectedProfile] = useState('')
+  const [turnPrompt, setTurnPrompt] = useState('')
+  const [actionError, setActionError] = useState<string | null>(null)
   const outputToggle = useRef<HTMLButtonElement>(null)
 
   // A new owner generation drops page-local panels before the next paint.
@@ -112,12 +121,17 @@ export function IdePage() {
     queryFn: ({ signal }) =>
       fetchIdeSession(scope.workspaceId, requestedSessionId as string, signal),
     enabled: Boolean(token && requestedSessionId),
+    refetchInterval: (query) => {
+      const conn = query.state.data?.connection
+      return conn === 'running' || conn === 'starting' || conn === 'stopping' ? 2000 : false
+    },
     retry: false,
   })
   const changes = useQuery({
     queryKey: [...scopeKey(scope, 'ide-changes', requestedSessionId), session.data?.generation ?? 0],
     queryFn: ({ signal }) => fetchIdeChanges(scope.workspaceId, requestedSessionId as string, signal),
     enabled: Boolean(token && requestedSessionId && session.isSuccess),
+    refetchInterval: session.data?.connection === 'running' ? 2000 : false,
     retry: false,
   })
   const events = useQuery({
@@ -125,7 +139,71 @@ export function IdePage() {
     queryFn: ({ signal }) =>
       fetchIdeEvents(scope.workspaceId, requestedSessionId as string, 0, 200, signal),
     enabled: Boolean(token && requestedSessionId && session.isSuccess),
+    refetchInterval:
+      session.data?.connection === 'running' || session.data?.connection === 'stopping'
+        ? 2000
+        : false,
     retry: false,
+  })
+  const fileDiff = useQuery({
+    queryKey: [
+      ...scopeKey(scope, 'ide-diff', requestedSessionId),
+      requestedFile,
+      session.data?.generation ?? 0,
+    ],
+    queryFn: ({ signal }) =>
+      fetchIdeDiff(scope.workspaceId, requestedSessionId as string, requestedFile ?? '', signal),
+    enabled: Boolean(token && requestedSessionId && requestedFile && session.isSuccess),
+    retry: false,
+  })
+
+  const availableRepos = (options.data?.repositories ?? []).filter((r) => r.available)
+  const profileChoices = options.data?.profiles ?? []
+  const activeRepo = selectedRepo || availableRepos[0]?.id || ''
+  const activeProfile = selectedProfile || profileChoices[0]?.id || ''
+
+  const createSessionMutation = useMutation({
+    mutationFn: () => createIdeSession(scope.workspaceId, activeRepo, activeProfile),
+    onSuccess: (res) => {
+      setActionError(null)
+      void sessions.refetch()
+      update({ session: res.session.id, file: null })
+    },
+    onError: (err) => setActionError(ideProblem(err).message),
+  })
+
+  const submitTurnMutation = useMutation({
+    mutationFn: (prompt: string) =>
+      submitIdeTurn(scope.workspaceId, requestedSessionId as string, prompt),
+    onSuccess: () => {
+      setActionError(null)
+      setTurnPrompt('')
+      setOutputOpen(true)
+      void session.refetch()
+      void events.refetch()
+      void changes.refetch()
+    },
+    onError: (err) => setActionError(ideProblem(err).message),
+  })
+
+  const stopSessionMutation = useMutation({
+    mutationFn: () => stopIdeSession(scope.workspaceId, requestedSessionId as string),
+    onSuccess: () => {
+      setActionError(null)
+      void session.refetch()
+      void events.refetch()
+    },
+    onError: (err) => setActionError(ideProblem(err).message),
+  })
+
+  const closeSessionMutation = useMutation({
+    mutationFn: () => closeIdeSession(scope.workspaceId, requestedSessionId as string),
+    onSuccess: () => {
+      setActionError(null)
+      void sessions.refetch()
+      void session.refetch()
+    },
+    onError: (err) => setActionError(ideProblem(err).message),
   })
 
   const sessionRows = sessions.data?.sessions ?? []
@@ -378,6 +456,60 @@ export function IdePage() {
                       <p className="mc-caption">No launch profile is registered.</p>
                     )}
                   </div>
+                  {availableRepos.length > 0 && profileChoices.length > 0 ? (
+                    <form
+                      className="mt-4 rounded-control border border-line bg-ink-2 p-3"
+                      data-testid="ide-create-form"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        createSessionMutation.mutate()
+                      }}
+                    >
+                      <div className="mc-meta mb-2">Start coding session</div>
+                      <div className="flex flex-wrap items-end gap-2">
+                        <label className="flex min-w-36 flex-1 flex-col gap-1 text-xs text-text-2">
+                          Repository
+                          <select
+                            aria-label="IDE repository"
+                            className="mc-input"
+                            value={activeRepo}
+                            onChange={(e) => setSelectedRepo(e.target.value)}
+                          >
+                            {availableRepos.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.id}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex min-w-36 flex-1 flex-col gap-1 text-xs text-text-2">
+                          Profile
+                          <select
+                            aria-label="IDE profile"
+                            className="mc-input"
+                            value={activeProfile}
+                            onChange={(e) => setSelectedProfile(e.target.value)}
+                          >
+                            {profileChoices.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.id} ({p.executor})
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <button
+                          type="submit"
+                          className="mc-btn"
+                          disabled={createSessionMutation.isPending}
+                        >
+                          {createSessionMutation.isPending ? 'Starting…' : 'Start session'}
+                        </button>
+                      </div>
+                      {actionError ? (
+                        <p className="mt-2 text-xs text-rose-400">{label(actionError, 200)}</p>
+                      ) : null}
+                    </form>
+                  ) : null}
                 </div>
               )}
 
@@ -518,13 +650,72 @@ export function IdePage() {
                   type="button"
                   className="mc-btn"
                   onClick={() => {
+                    void session.refetch()
                     void changes.refetch()
                     void events.refetch()
                   }}
                 >
                   <RefreshCw size={13} aria-hidden="true" /> Refresh files and output
                 </button>
+                {session.data.connection !== 'exited' && session.data.connection !== 'stopping' ? (
+                  <button
+                    type="button"
+                    className="mc-btn"
+                    disabled={stopSessionMutation.isPending}
+                    onClick={() => stopSessionMutation.mutate()}
+                  >
+                    {stopSessionMutation.isPending ? 'Stopping…' : 'Stop session'}
+                  </button>
+                ) : null}
+                {session.data.connection !== 'exited' ? (
+                  <button
+                    type="button"
+                    className="mc-btn"
+                    disabled={closeSessionMutation.isPending}
+                    onClick={() => closeSessionMutation.mutate()}
+                  >
+                    {closeSessionMutation.isPending ? 'Closing…' : 'Close & clean worktree'}
+                  </button>
+                ) : null}
               </div>
+
+              {session.data.connection !== 'exited' ? (
+                <form
+                  className="mt-4 rounded-control border border-line bg-ink-2 p-3"
+                  data-testid="ide-turn-form"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    const trimmed = turnPrompt.trim()
+                    if (trimmed) submitTurnMutation.mutate(trimmed)
+                  }}
+                >
+                  <label className="flex flex-col gap-1 text-xs text-text-2">
+                    Coding turn prompt
+                    <textarea
+                      aria-label="Coding turn prompt"
+                      className="mc-input min-h-20 w-full resize-y"
+                      placeholder="Describe the change or command to run in this session's worktree…"
+                      value={turnPrompt}
+                      onChange={(e) => setTurnPrompt(e.target.value)}
+                    />
+                  </label>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <span className="mc-caption">
+                      Runs in the isolated worktree; output streams to Checks / Output.
+                    </span>
+                    <button
+                      type="submit"
+                      className="mc-btn"
+                      disabled={submitTurnMutation.isPending || !turnPrompt.trim()}
+                    >
+                      {submitTurnMutation.isPending ? 'Sending…' : 'Send turn'}
+                    </button>
+                  </div>
+                  {actionError ? (
+                    <p className="mt-2 text-xs text-rose-400">{label(actionError, 200)}</p>
+                  ) : null}
+                </form>
+              ) : null}
 
               {requestedFile ? (
                 <section
@@ -541,9 +732,23 @@ export function IdePage() {
                     </Badge>
                   </div>
                   <p className="mc-caption mt-1">
-                    Changed path reported by the session worktree. File contents are not readable:
-                    the IDE service exposes paths and bounded output only.
+                    Changed path reported by the session worktree.
                   </p>
+                  {fileDiff.isPending ? (
+                    <p className="mc-caption mt-3">Loading diff…</p>
+                  ) : fileDiff.error ? (
+                    <p className="mc-caption mt-3">{label(ideProblem(fileDiff.error).message, 200)}</p>
+                  ) : (
+                    <pre
+                      className="mt-3 max-h-80 overflow-auto rounded-control border border-line bg-ink-1 p-3 font-mono text-xs text-text-1"
+                      data-testid="ide-file-diff"
+                    >
+                      {sanitizeWorkbenchText(fileDiff.data?.diff || 'No diff recorded.', {
+                        maxLines: WORKBENCH_LIMITS.outputLines,
+                        maxChars: WORKBENCH_LIMITS.outputChars,
+                      }).text}
+                    </pre>
+                  )}
                   <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
                     <Row label="Session" value={shortId(session.data.id)} />
                     <Row label="Generation" value={String(changes.data?.generation ?? session.data.generation)} />
