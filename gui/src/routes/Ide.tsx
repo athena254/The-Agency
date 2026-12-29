@@ -214,10 +214,21 @@ export function IdePage() {
       const current = session.data
       if (!current) throw new Error('No active session')
       const files = changedFiles.slice(0, 20)
+      const testPaths = changedFiles.filter((f) => f.startsWith('tests/')).slice(0, 10)
+      const branch = `ide/${current.id}`
       return submitForgeJob(csrf, {
-        request_id: `ide-forge-${current.id}-g${current.generation}-${Date.now()}`,
+        request_id: `ide-forge-${current.id}-g${current.generation}`,
         title: `IDE ${current.repository_id}: ${files[0] ?? current.id}`,
-        task: `Review and gate changes from IDE session ${current.id} (branch ide/${current.id}) in ${current.repository_id}.${files.length ? ` Changed files: ${files.join(', ')}.` : ''}`,
+        task: `Review and gate changes from IDE session ${current.id} (branch ${branch}) in ${current.repository_id}.${files.length ? ` Changed files: ${files.join(', ')}.` : ''}`,
+        scope: 'code',
+        base_ref: branch,
+        ...(testPaths.length
+          ? {
+              authorize_code: true,
+              test_paths: testPaths,
+              acceptance: [`Verify changes on branch ${branch}`],
+            }
+          : {}),
       })
     },
     onSuccess: (res) => {

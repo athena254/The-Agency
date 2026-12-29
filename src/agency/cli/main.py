@@ -1088,6 +1088,21 @@ def governance_vote(
 # --------------------------------------------------------------------------- #
 
 
+def _is_broad_unscoped_task(task: str) -> bool:
+    words = task.strip().split()
+    if len(words) <= 2 or len(words) > 16:
+        return False
+    lowered = task.casefold()
+    # Any concrete file/module/symbol cue means the task is scoped to a codebase target.
+    cues = (".py", ".ts", ".js", ".md", "/", "\\", "_", "agency", "butler", "forge", "pilot", "ide")
+    if any(token in lowered for token in cues):
+        return False
+    broad_verbs = (
+        "build", "create", "make", "write", "implement", "develop", "generate", "design",
+    )
+    return len(words) <= 8 or words[0].strip(".,:;!").casefold() in broad_verbs
+
+
 @forge_app.command("code")
 def forge_code(
     task: str = typer.Argument(..., help="Natural-language coding task."),
@@ -1117,6 +1132,7 @@ def forge_code(
     output_json: bool = typer.Option(False, "--json", help="Emit the full report as JSON."),
 ) -> None:
     """Run a coding agent in an isolated worktree, then Forge gates."""
+    explicit_repo = bool(repo)
     if repo == "":
         repo = "."
     repo_path = Path(repo).resolve()
@@ -1132,6 +1148,12 @@ def forge_code(
             _fail(f"work order not found: {order_path}")
             return
         task = order_path.read_text(encoding="utf-8")
+    elif not explicit_repo and not expect_file and not test_path and _is_broad_unscoped_task(task):
+        _fail(
+            "Broad task without --repo, --expect-file, or --work-order. "
+            "Specify --repo PATH or bounded deliverables (--expect-file PATH)."
+        )
+        return
     # One supported command for every launch path (A03/A04/A05); the runner
     # boundary takes a list, the builder returns an immutable tuple.
     cmd = list(build_worker_command(model=model))

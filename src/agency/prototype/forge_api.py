@@ -86,12 +86,14 @@ _SAFE_JOB_FIELDS = frozenset(
         "lease_owner",
         "apprentice_identity",
         "apprentice_scaffold",
+        "base_ref",
         "created_at",
         "updated_at",
     }
 )
 _RequestId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", max_length=128)]
 _BoundedText = Annotated[str, Field(max_length=1000)]
+_BaseRef = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,120}$", max_length=160)]
 _T = TypeVar("_T")
 
 
@@ -106,6 +108,8 @@ class ForgeJobRequest(BaseModel):
     test_paths: Annotated[list[_BoundedText], Field(max_length=16)] = Field(default_factory=list)
     scope: Literal["docs", "code"] | None = None
     authorize_code: bool = False
+    #: Optional git ref to base the build worktree on (e.g. ``ide/<session>``).
+    base_ref: _BaseRef = ""
     board_snapshot: board_bridge.Snapshot | None = None
 
 
@@ -283,6 +287,7 @@ class ForgeGateway:
                     scope=admitted.effective_scope,
                     acceptance_ids=admitted.criteria or admitted.acceptance_ids,
                     contract_sha256=admitted.contract_digest,
+                    base_ref=payload.base_ref,
                 )
             except ValueError:
                 raise PilotError("conflict") from None

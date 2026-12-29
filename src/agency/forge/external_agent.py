@@ -1041,7 +1041,7 @@ def run_external_agent(
             real_repo, str(branch), base_ref=base_ref, worktree_root=worktree_root
         )
         base_proc = subprocess.run(
-            ["git", "-C", str(real_repo), "rev-parse", "HEAD"],
+            ["git", "-C", str(real_repo), "rev-parse", base_ref],
             check=False,
             capture_output=True,
             text=True,

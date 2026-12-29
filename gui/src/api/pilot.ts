@@ -372,6 +372,8 @@ export interface ForgeJobInput {
   scope?: 'docs' | 'code' | null
   /** Server authorization flag only; the approving owner is derived server-side. */
   authorize_code?: boolean
+  /** Optional git ref for the Forge build worktree (e.g. ide/<session_id>). */
+  base_ref?: string
 }
 
 export function fetchForgeStatus(csrf: string | null): Promise<ForgeStatusResponse> {

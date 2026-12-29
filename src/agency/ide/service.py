@@ -582,6 +582,12 @@ class IdeService:
         with self._lock:
             self._worker_factory = worker_factory
 
+    def record_provider_session(self, session_id: str, provider_session_id: str) -> None:
+        """Persist the provider-side session ID for resumable profiles."""
+        cleaned = provider_session_id.strip()
+        if cleaned:
+            self._store.update_session(session_id, provider_session_id=cleaned)
+
     def _start_worker(
         self, session: SessionRecord, turn: TurnRecord | None, *, prompt: str | None = None
     ) -> None:

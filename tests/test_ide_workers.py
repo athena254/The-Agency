@@ -154,3 +154,43 @@ def test_ide_diff_and_close_session(tmp_path: Path) -> None:
         assert again["session"]["connection"] == "exited"
     finally:
         store.close()
+
+
+def test_ide_worker_captures_and_resumes_provider_session(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    worktree = tmp_path / "wt"
+    repo.mkdir()
+    worktree.mkdir()
+    seen_resumed: list[str] = []
+
+    def resolver(_profile: object, prompt: str, *, provider_session_id: str = "") -> list[str]:
+        seen_resumed.append(provider_session_id)
+        return [
+            sys.executable,
+            "-c",
+            'import json; print(json.dumps({"type": "text", "sessionID": "ses_abc123"}))',
+        ]
+
+    store = IdeStore(":memory:")
+    service = attach_default_workers(
+        IdeService(
+            store,
+            repositories=[RepositorySpec(id="repo", root=repo)],
+            worktree_creator=lambda _r, _b, _ref, _w: WorktreeHandle(path=worktree, base_commit="abc123"),
+        ),
+        command_resolver=resolver,
+    )
+    try:
+        created, _ = service.create_session(
+            SCOPE, "req-1", repository_id="repo", profile_id="opencode"
+        )
+        session_id = created["session"]["id"]
+        turn1, _ = service.submit_turn(SCOPE, session_id, "turn-1", "first")
+        _wait_turn(service, turn1["turn"]["id"])
+        assert service.get_session(SCOPE, session_id)["provider_session_id"] == "ses_abc123"
+
+        turn2, _ = service.submit_turn(SCOPE, session_id, "turn-2", "second")
+        _wait_turn(service, turn2["turn"]["id"])
+        assert seen_resumed == ["", "ses_abc123"]
+    finally:
+        store.close()

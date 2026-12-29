@@ -241,6 +241,8 @@ class ForgeJob(BaseModel):
     # The dispatch gate prefers this over the ops-level identity.
     apprentice_identity: str = Field(default="", max_length=128)
     apprentice_scaffold: bool = False
+    #: Optional git ref the build worktree is based on ("" means default HEAD).
+    base_ref: str = Field(default="", max_length=160)
     route: str = Field(default="standard", max_length=32)
     feature: str = Field(default="", max_length=64)
     spec_required: bool = False
@@ -1001,6 +1003,7 @@ class BlacksmithOps:
         apprentice_scaffold: bool = False,
         role: str = "striker",
         job_class: str = "",
+        base_ref: str = "",
         route: str = "standard",
         tool_budget: int = 40,
         parent_job_id: str = "",
@@ -1054,6 +1057,11 @@ class BlacksmithOps:
                 raise ValueError("task must be a nonblank string.")
             if scope is not None and scope not in ("docs", "code"):
                 raise ValueError("scope must be 'docs' or 'code'.")
+            normalized_base_ref = str(base_ref or "").strip()
+            if normalized_base_ref and re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9._/-]{0,120}", normalized_base_ref
+            ) is None:
+                raise ValueError(f"invalid base ref: {normalized_base_ref!r}")
             effective_scope = scope or derive_intake_scope(
                 title,
                 task,
@@ -1078,6 +1086,7 @@ class BlacksmithOps:
                 acceptance=tuple(str(a) for a in acceptance)[:MAX_ACCEPTANCE],
                 test_paths=normalized_test_paths,
                 language=str(language or "").strip()[:32],
+                base_ref=normalized_base_ref,
                 scope=effective_scope,
                 acceptance_ids=normalized_ids,
                 contract_sha256=normalized_contract,
@@ -1850,6 +1859,7 @@ class BlacksmithOps:
                         task_text,
                         branch=branch,
                         worktree_root=self._worktree_root,
+                        base_ref=job.base_ref or "HEAD",
                         run_tests_flag=bool(job.test_paths),
                         test_paths=list(job.test_paths) or None,
                         **strike_kwargs,
@@ -1865,6 +1875,7 @@ class BlacksmithOps:
                             job.task,
                             branch=branch,
                             worktree_root=self._worktree_root,
+                            base_ref=job.base_ref or "HEAD",
                             run_tests_flag=True,
                             test_paths=list(job.test_paths),
                             language=job.language,
@@ -1884,6 +1895,7 @@ class BlacksmithOps:
                         job.task,
                         branch=branch,
                         worktree_root=self._worktree_root,
+                        base_ref=job.base_ref or "HEAD",
                         run_tests_flag=bool(job.test_paths),
                         test_paths=list(job.test_paths) or None,
                         language=job.language,

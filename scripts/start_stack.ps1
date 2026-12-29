@@ -93,7 +93,20 @@ if ([string]::IsNullOrWhiteSpace($StateDir)) {
 # Make the checkout importable without an installed package.
 $env:PYTHONPATH = Join-Path $RepoRoot 'src'
 if ([string]::IsNullOrWhiteSpace($env:AGENCY_IDE_REPOS)) {
-    $env:AGENCY_IDE_REPOS = $RepoRoot
+    $ideRepo = $RepoRoot
+    $commonDir = (& git -C $RepoRoot rev-parse --git-common-dir 2>$null)
+    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($commonDir)) {
+        $resolvedCommon = if ([System.IO.Path]::IsPathRooted($commonDir.Trim())) {
+            $commonDir.Trim()
+        } else {
+            Join-Path $RepoRoot $commonDir.Trim()
+        }
+        $primary = Split-Path -Parent (Resolve-Path -LiteralPath $resolvedCommon).Path
+        if (Test-Path -LiteralPath $primary -PathType Container) {
+            $ideRepo = $primary
+        }
+    }
+    $env:AGENCY_IDE_REPOS = $ideRepo
 }
 
 if ($Stop) {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -22,7 +23,9 @@ from agency.ide.service import IdeService, ProfileSpec, WorkerFactory
 CommandResolver = Callable[[ProfileSpec, str], list[str]]
 
 
-def resolve_worker_command(profile: ProfileSpec, prompt: str) -> list[str]:
+def resolve_worker_command(
+    profile: ProfileSpec, prompt: str, *, provider_session_id: str = ""
+) -> list[str]:
     """Resolve the argv for one IDE turn according to the approved profile."""
     if profile.executor == "pty":
         if os.name == "nt":
@@ -31,7 +34,11 @@ def resolve_worker_command(profile: ProfileSpec, prompt: str) -> list[str]:
 
     model = os.getenv("AGENCY_IDE_MODEL", "").strip()
     if model != CODEX_WORKER and shutil.which("opencode"):
-        return [*build_worker_command(model=model), prompt]
+        cmd = list(build_worker_command(model=model))
+        if profile.supports_resume and provider_session_id.strip():
+            cmd.extend(("--session", provider_session_id.strip()))
+        cmd.append(prompt)
+        return cmd
 
     if codex_executable():
         return [
@@ -73,9 +80,15 @@ class IdeWorker:
 
         turn_id = str(turn["id"])
         prompt = str(turn.get("prompt") or "")
+        provider_session_id = str(session.get("provider_session_id") or "")
         worktree = Path(str(session["worktree_ref"]))
         try:
-            argv = self._command_resolver(self._profile, prompt)
+            try:
+                argv = self._command_resolver(
+                    self._profile, prompt, provider_session_id=provider_session_id
+                )
+            except TypeError:
+                argv = self._command_resolver(self._profile, prompt)
         except Exception as exc:  # noqa: BLE001 - fail closed and settle the turn
             sink.emit("error", {"message": str(exc)})
             self._service.settle_turn(
@@ -119,7 +132,18 @@ class IdeWorker:
                 self._active_turns[session_id] = turn_id
 
             if proc.stdout is not None:
+                recorded_session = False
                 for line in proc.stdout:
+                    if not recorded_session and self._profile.supports_resume and line.startswith("{"):
+                        try:
+                            event = json.loads(line)
+                        except ValueError:
+                            event = None
+                        if isinstance(event, dict):
+                            sid = event.get("sessionID") or event.get("session_id")
+                            if isinstance(sid, str) and sid.strip():
+                                self._service.record_provider_session(session_id, sid)
+                                recorded_session = True
                     if sink.text("output", line) == 0 and not sink.writable:
                         break
             rc = proc.wait()
