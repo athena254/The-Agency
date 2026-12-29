@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import time
 from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
@@ -1551,6 +1552,11 @@ class OwnerPilotService:
         await self._budget.mark_running(lease)
         if await self._uncertainty(principal):
             raise PilotError("uncertainty", uncertain=True)
+        payload = json.loads(row.input_json)
+        # A split installation assigns private memory only to the owner Butler.
+        memory_enabled = self._enable_memory_tools and (
+            butler_turn or self._butler_dispatch is None
+        )
         allowed_tools = (
             frozenset({"calculator"})
             if expression is not None
@@ -1559,8 +1565,15 @@ class OwnerPilotService:
         if expression is None:
             if self._enable_web_fetch:
                 allowed_tools = allowed_tools | {"web_fetch"}
-            if self._enable_memory_tools:
-                allowed_tools = allowed_tools | {"memory_query", "memory_write"}
+            if memory_enabled:
+                allowed_tools = allowed_tools | {"memory_query"}
+                # Only the current owner's explicit request can authorize a write.
+                if re.match(
+                    r"^\s*(?:please\s+)?(?:remember\b(?!\s+(?:when|what|how|where|who|why)\b)|save (?:this|to memory)\b|memorize\b)",
+                    payload["message"],
+                    re.IGNORECASE,
+                ) and not payload["message"].rstrip().endswith("?"):
+                    allowed_tools = allowed_tools | {"memory_write"}
             if self._enable_external_tools:
                 allowed_tools = allowed_tools | OWNER_EXTERNAL_TOOL_NAMES
         grant = OwnerExecutionGrant(
@@ -1600,7 +1613,7 @@ class OwnerPilotService:
             fallback=None if butler_turn else self._agent_fallback,
         )
         memory_scope = None
-        if self._enable_memory_tools:
+        if "memory_query" in allowed_tools:
             if self._memory_store is None:
                 raise PilotError("disabled")
             principal_scope = PrincipalScope(
@@ -1620,8 +1633,9 @@ class OwnerPilotService:
         registry.register(WebSearchTool())
         if self._enable_web_fetch:
             registry.register(WebFetchTool())
-        if self._enable_memory_tools:
+        if memory_scope is not None:
             registry.register(MemoryQueryTool(scoped=True))
+        if "memory_write" in allowed_tools:
             registry.register(MemoryWriteTool(scoped=True))
         if self._enable_external_tools:
             from agency.tools.external import (
@@ -1631,7 +1645,6 @@ class OwnerPilotService:
 
             for tool in (WebScrapeTool(), Last30DaysTool()):
                 registry.register(tool)
-        payload = json.loads(row.input_json)
         reply = await self._butler.handle_owner_message(
             payload["message"], row.thread_id, grant=grant, model=model, registry=registry
         )

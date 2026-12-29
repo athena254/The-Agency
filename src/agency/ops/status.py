@@ -219,10 +219,10 @@ def check_quota(
         if _RANK[candidate] > _RANK[status]:
             status = candidate
     detail = (
-        f"requests 1h {req_hour}/{caps['requests_per_hour']}"
-        f" 24h {req_day}/{caps['requests_per_day']}; "
-        f"model calls 1h {call_hour}/{caps['model_calls_per_hour']}"
-        f" 24h {call_day}/{caps['model_calls_per_day']} ({source})"
+        f"requests 1h {req_hour}/{caps['requests_per_hour'] or 'unlimited'}"
+        f" 24h {req_day}/{caps['requests_per_day'] or 'unlimited'}; "
+        f"model calls 1h {call_hour}/{caps['model_calls_per_hour'] or 'unlimited'}"
+        f" 24h {call_day}/{caps['model_calls_per_day'] or 'unlimited'} ({source})"
     )
     data = {
         "requests_1h": req_hour,
@@ -580,7 +580,7 @@ def fetch_limits(pilot_url: str, token: str, *, timeout: float) -> dict[str, int
         if key in DEFAULT_LIMITS
         and isinstance(value, int)
         and not isinstance(value, bool)
-        and value > 0
+        and value >= 0
     }
     return parsed or None
 

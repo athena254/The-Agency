@@ -192,6 +192,12 @@ if ($Telegram) {
     }
 }
 
+$services += [ordered]@{
+    name = 'watchdog'
+    command = @($PythonExe, '-m', 'agency.ops.watchdog', $BindHost, "$ApiPort", "$ButlerPort",
+        "$PilotPort", $DataDir, $StateDir)
+}
+
 $specPath = Join-Path $StateDir 'services.json'
 [System.IO.File]::WriteAllText($specPath, (ConvertTo-Json -InputObject $services -Depth 5))
 

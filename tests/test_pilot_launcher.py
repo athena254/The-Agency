@@ -108,6 +108,7 @@ def test_check_is_read_only(
 
     config = config_file(private_dir)
     token_file(private_dir)
+    (private_dir / "memory_markdown").mkdir(mode=0o700)
     before = snapshot(private_dir)
     monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: pytest.fail("--check opened SQLite"))
     assert launcher.main(["--config", str(config), "--data-dir", str(private_dir), "--check"]) == 0

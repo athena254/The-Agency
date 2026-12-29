@@ -120,6 +120,22 @@ def configured_pool(path: str) -> WorkspaceDispatcher:
                     + "\nCurrent request:\n"
                     + message
                 )
+            if any(
+                term in message.lower()
+                for term in ("break-even", "break even", "margin", "revenue")
+            ):
+                messages.insert(
+                    0,
+                    {
+                        "role": "system",
+                        "content": (
+                            "Check units and arithmetic before answering. Revenue requires a selling price. "
+                            "Units times contribution per unit is total contribution, never revenue. "
+                            "Subtract fixed costs once. Round whole-unit break-even up. "
+                            "When reviewing, reject invented prices or mislabeled totals."
+                        ),
+                    },
+                )
             if rotation is not None and name == config.models[0]:
                 data = await rotation.try_chat(messages, timeout=30, max_tokens=16384)
                 if data is not None:

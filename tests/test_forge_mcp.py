@@ -221,6 +221,49 @@ def test_forge_build_dispatch_reaches_the_shared_build(
     assert calls[0]["spec_text"] == "build a sorter"
     assert calls[0]["model"] == "fixture/model"
     assert calls[0]["run_tests_flag"] is True
+    assert body["caveats"] == ["release_not_authorized"]
+
+
+def test_timed_out_pipeline_keeps_its_report_store_until_worker_finishes(tmp_path, monkeypatch):
+    from agency.forge import pipeline
+
+    repo = _git_repo(tmp_path, {"app.py": "x = 1"})
+    db = tmp_path / "reports.db"
+    original = pipeline.run_pipeline
+    release, done = threading.Event(), threading.Event()
+    errors = []
+
+    def delayed(*args, **kwargs):
+        try:
+            assert release.wait(8)
+            return original(*args, **kwargs)
+        except Exception as exc:
+            errors.append(exc)
+            raise
+        finally:
+            done.set()
+
+    monkeypatch.setattr(pipeline, "run_pipeline", delayed)
+    try:
+        result = ForgeMcpServer()._t_forge_pipeline(
+            {
+                "root": str(repo),
+                "changed_paths": ["app.py"],
+                "db": str(db),
+                "run_review": False,
+                "timeout_s": 1,
+            }
+        )
+        assert result["error"] == "pipeline_timeout"
+    finally:
+        release.set()
+    assert done.wait(8)
+    assert not errors
+    store = pipeline.ForgePipelineStore(db)
+    try:
+        assert len(store.list_reports()) == 1
+    finally:
+        store.close()
 
 
 def _capture_build(monkeypatch: pytest.MonkeyPatch, calls: list[dict], result: object = None):

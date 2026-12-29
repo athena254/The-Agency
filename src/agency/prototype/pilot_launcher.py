@@ -121,6 +121,7 @@ _RUNTIME_NAMES = frozenset(
         "owner.token",
         "pilot.db.recover.lock",
         "memory",
+        "memory_markdown",
         *_CODING_FIXTURE_NAMES,
         "coding-fixture-evidence",
     }
@@ -202,7 +203,10 @@ def _private(paths: list[Path]) -> None:
             for path, acl in zip(paths, readback.records, strict=True):
                 if acl.owner not in allowed or not acl.rules:
                     raise LauncherError("private_acl_required")
-                if path.is_dir() and not acl.protected:
+                # This child inherits the verified private parent ACL. Check
+                # its owner, principals and inheritance just like the parent.
+                inherited_memory = path == paths[0] / "memory_markdown"
+                if path.is_dir() and not acl.protected and not inherited_memory:
                     raise LauncherError("private_acl_required")
                 if any(not r.allow or r.sid not in allowed | {"S-1-3-4"} for r in acl.rules):
                     raise LauncherError("private_acl_required")
@@ -265,7 +269,7 @@ def _paths(config_path: Path, data_dir: Path, *, check: bool) -> None:
         for child in data_dir.iterdir():
             if child.name not in _RUNTIME_NAMES | {config_path.name}:
                 raise LauncherError("unexpected_data_file")
-            _plain(child, directory=child.is_dir())
+            _plain(child, directory=child.name == "memory_markdown" or child.is_dir())
             paths.append(child)
         _plain(config_path)
         # Fixture dirs inherit the data dir ACLs but are not ACL-protected
@@ -1042,7 +1046,11 @@ async def serve(settings: Settings) -> None:
         except Exception:  # noqa: BLE001 — inventories degrade, startup never does (H4).
             print("owner_pilot: inventory registries unavailable", file=sys.stderr)
         app.state.memory_db_path = str(settings.data_dir / "memory.db")
-        app.state.memory_markdown_root = str(settings.data_dir.parent / "memory" / "markdown")
+        app.state.memory_markdown_root = str(
+            settings.data_dir / "memory_markdown"
+            if settings.config.memory_tools
+            else settings.data_dir.parent / "memory" / "markdown"
+        )
 
         @app.get("/healthz", include_in_schema=False)
         async def liveness() -> dict[str, str]:

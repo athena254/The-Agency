@@ -706,8 +706,7 @@ class ForgeMcpServer:
         }
 
     def _t_forge_pipeline(self, args: dict[str, Any]) -> dict[str, Any]:
-        from concurrent.futures import ThreadPoolExecutor
-        from concurrent.futures import TimeoutError as FutureTimeout
+        from concurrent.futures import ThreadPoolExecutor, wait
 
         from agency.forge.pipeline import ForgePipelineStore, run_pipeline
 
@@ -715,37 +714,43 @@ class ForgeMcpServer:
         paths = [str(p) for p in args["changed_paths"]]
         db = str(args.get("db") or "")
         timeout_s = int(args.get("timeout_s", 0))
-        store = ForgePipelineStore(db) if db else None
 
         def _run() -> Any:
-            return run_pipeline(
-                root,
-                paths,
-                run_tests_flag=bool(args.get("run_tests", False)),
-                test_paths=[str(p) for p in args.get("test_paths", [])],
-                run_review_flag=bool(args.get("run_review", True)),
-                store=store,
-            )
+            # A caller deadline does not stop a running thread. Keep the store
+            # alive until the worker has finished writing its report.
+            store = ForgePipelineStore(db) if db else None
+            try:
+                return run_pipeline(
+                    root,
+                    paths,
+                    run_tests_flag=bool(args.get("run_tests", False)),
+                    test_paths=[str(p) for p in args.get("test_paths", [])],
+                    run_review_flag=bool(args.get("run_review", True)),
+                    store=store,
+                )
+            finally:
+                if store is not None:
+                    store.close()
 
-        try:
-            if timeout_s > 0:
-                pool = ThreadPoolExecutor(max_workers=1)
+        if timeout_s > 0:
+            pool = ThreadPoolExecutor(max_workers=1)
+            try:
                 future = pool.submit(_run)
-                try:
-                    report = future.result(timeout=timeout_s)
-                except FutureTimeout:
-                    pool.shutdown(wait=False, cancel_futures=True)
+                if not wait([future], timeout=timeout_s).done:
                     return {
                         "ok": False,
                         "error": "pipeline_timeout",
-                        "caveats": ["pipeline_timeout", "release_not_authorized"],
+                        "caveats": [
+                            "pipeline_timeout",
+                            "worker_may_still_be_running",
+                            "release_not_authorized",
+                        ],
                     }
-                pool.shutdown(wait=False)
-            else:
-                report = _run()
-        finally:
-            if store is not None:
-                store.close()
+                report = future.result()
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+        else:
+            report = _run()
         return {
             "ok": report.gate == "PASS",
             "report": report.model_dump(mode="python"),
@@ -793,11 +798,16 @@ class ForgeMcpServer:
             expected_files=tuple(paths),
             **({"staged": args["staged"]} if "staged" in args else {}),
         )
+        caveats = ["release_not_authorized"]
+        if result.tests_gate not in ("PASS", "FAIL"):
+            caveats.insert(0, "tests_not_run")
+        if result.security_gate not in ("PASS", "FAIL"):
+            caveats.insert(0, "security_review_not_run")
         return {
             "ok": result.gate == "PASS",
             "build": result.model_dump(mode="python"),
             "branch": BUILD_BRANCH,
-            "caveats": list(CAVEATS),
+            "caveats": caveats,
         }
 
     def _t_forge_submit_job(self, args: dict[str, Any]) -> dict[str, Any]:

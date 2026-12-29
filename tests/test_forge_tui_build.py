@@ -177,6 +177,7 @@ def test_pipeline_runs_with_tests_enabled_on_worktree(tmp_path):
     )
 
     assert isinstance(result, BuildResult)
+    assert result.worker_model == "opencode/nemotron-3.5-lightning-free"
     assert len(pipeline_calls) == 1
     assert pipeline_calls[0]["run_tests_flag"] is True
     assert pipeline_calls[0]["task"] == VALID_SPEC

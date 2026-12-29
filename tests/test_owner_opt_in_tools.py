@@ -358,3 +358,44 @@ async def test_tool_status_http_read_reports_reasons(concrete):
         assert body["memory_tools"]["reason"] == "opt_in_disabled"
         assert body["web_fetch"]["enabled"] is False
         assert body["web_fetch"]["guard"] == "B-05"
+
+
+async def test_memory_is_explicit_and_private_on_split_routes(concrete):
+    c = concrete
+    service = _make_service(
+        c,
+        memory_db_path=str(c["store"]._db_path + "-memory.db"),
+        enable_memory_tools=True,
+        butler_config=c["config"].model_copy(update={"api_key": SecretStr("BUTLER_TEST_ONLY")}),
+    )
+    try:
+        await service.start()
+        owner = c["owner"]
+
+        async def turn(key, message, *, butler=True):
+            _, thread = await service.create_thread(owner, "t-" + key, "Synthetic")
+            request = OwnerTaskRequest(request_id=key, thread_id=thread.id, message=message)
+            task = await service.submit(owner, request, butler_turn=butler)
+            result = await _terminal(service, owner, task.task_id)
+            assert result.state == "COMPLETED"
+            return result
+
+        c["replies"][:] = [
+            '{"action":{"name":"memory_write","args":{"content":"Project Violet uses saffron"}}}',
+            '{"final":"stored"}',
+            '{"action":{"name":"memory_query","args":{"query":"Violet"}}}',
+            '{"final":"saffron"}',
+            '{"final":"unavailable"}',
+        ]
+        saved = await turn("save", "Please remember Project Violet uses saffron")
+        assert saved.usage.tool_attempts == 1
+        recalled = await turn("recall", "What colour did I save for Violet?")
+        assert recalled.usage.tool_attempts == 1
+        assert b"saffron" in c["requests"][-1].content
+        assert b"memory_write" not in c["requests"][-2].content
+        await turn("agent", "Remember this fact", butler=False)
+        prompt = c["requests"][-1].content
+        assert b"memory_query" not in prompt and b"memory_write" not in prompt
+        assert b"saffron" not in prompt
+    finally:
+        await service.stop()

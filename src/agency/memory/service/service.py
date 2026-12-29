@@ -127,7 +127,7 @@ class MemoryService:
         if database.parent != Path(""):
             database.parent.mkdir(parents=True, exist_ok=True)
         await self._store.initialize()
-        self._root.mkdir(parents=True, exist_ok=True)
+        self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     async def close(self) -> None:
         await self._store.close()

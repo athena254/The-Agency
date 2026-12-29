@@ -494,7 +494,8 @@ async def submit(request: Request) -> JSONResponse:
         OwnerTaskRequest(
             request_id=payload.request_id, thread_id=payload.thread_id, message=payload.message
         ),
-        butler_turn=ext["kind"] == "butler",
+        butler_turn=ext["kind"] == "butler"
+        and _scopes().private_owner_thread(request, payload.thread_id),
     )
     if not view.replayed:
         row = await pilot._store.get(principal, view.task_id)
