@@ -160,6 +160,16 @@ async def test_http_threads_and_switch_threading(env: _HttpEnv) -> None:
 
 
 @pytest.mark.asyncio
+async def test_http_help_lists_commands_without_routing(env: _HttpEnv) -> None:
+    response = await env.post("/help")
+    assert response.status_code == 200
+    text = response.json()["response"]
+    assert "Unknown" not in text
+    assert all(cmd in text for cmd in ("/current", "/threads", "/new", "/switch"))
+    assert env.route_calls == []
+
+
+@pytest.mark.asyncio
 async def test_http_unknown_command_deterministic_zero_route_calls(env: _HttpEnv) -> None:
     response = await env.post("/bogus")
     assert response.status_code == 200, response.text

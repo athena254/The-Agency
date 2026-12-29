@@ -62,7 +62,7 @@ from agency.gateway.channel_ingress import (
     read_channel_request,
 )
 from agency.gateway.channel_jobs import ChannelJobConsumer
-from agency.gateway.contract import AuthorizationError, GatewayStore
+from agency.gateway.contract import AuthorizationError, EventKind, GatewayStore
 from agency.gateway.lease_recovery import LeaseRecoverySweeper
 from agency.gateway.profiles import KNOWN_PROVIDERS
 from agency.kernel.task_store import TaskStore
@@ -537,16 +537,14 @@ async def _admit_gateway_turn(
         gateway_replayed=receipt.replayed,
     )
     response_thread_id = thread_id
-    if ThreadCommands.parse(payload.message) is not None and not receipt.replayed:
+    is_command = ThreadCommands.parse(payload.message) is not None
+    if is_command and not receipt.replayed:
         # A replay returns the original response verbatim: the resulting
         # thread recorded at admission, never today's active thread.
         active_after = service.thread_store.get_active_thread(sender, context_workspace)
         if active_after is not None:
             response_thread_id = active_after.id
-    agent = next(
-        (row for row in service.router.list_agents() if row.id == receipt.agent_id),
-        None,
-    )
+    agent = service.router.get_agent(receipt.agent_id) if receipt.agent_id else None
     executor_id = receipt.agent_id
     if receipt.replayed and receipt.task_id and _factory_owner(request, principal):
         from agency.agents.staffing import is_staffing_request
@@ -566,8 +564,18 @@ async def _admit_gateway_turn(
         project_id = None
     event = receipt.events[-1] if receipt.events else None
     notice = event.assessment_notice if event else None
+    reply = receipt.reply_text
+    if (
+        receipt.replayed
+        and event
+        and (
+            notice
+            or (is_command and receipt.state == "completed" and event.kind is EventKind.RESULT)
+        )
+    ):
+        reply = event.text
     return MessageResponse(
-        response=event.text if receipt.replayed and event and notice else receipt.reply_text,
+        response=reply,
         assessment_notice=notice,
         agent_id=agent.id if agent is not None else executor_id,
         agent_name=agent.name if agent is not None else None,
@@ -638,11 +646,18 @@ def _channel_credential(request: Request) -> InstallationCredential:
         ) from None
 
 
+def _channel_ledger(request: Request) -> GatewayStore:
+    store = getattr(request.app.state, "butler_gateway_store", None)
+    if not isinstance(store, GatewayStore):
+        raise HTTPException(status_code=503, detail="Channel ledger is not initialised.")
+    return store
+
+
 def _channel_context(request: Request) -> tuple[GatewayStore, bytes]:
     """The gateway ledger and key secret the private ingress writes through."""
-    store = getattr(request.app.state, "butler_gateway_store", None)
+    store = _channel_ledger(request)
     secret = getattr(request.app.state, "channel_secret", None)
-    if not isinstance(store, GatewayStore) or not isinstance(secret, bytes) or not secret:
+    if not isinstance(secret, bytes) or not secret:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Channel ingress is not initialised.",
@@ -1106,6 +1121,8 @@ def create_app(
         ) and request.method in ("GET", "POST")
         if is_forge_draft_route and has_bearer_auth:
             return await call_next(request)
+        if request.method == "GET" and path == "/v1/profile" and has_bearer_auth:
+            return await call_next(request)
         if (
             request.method == "GET"
             and path == "/v1/agents"
@@ -1526,7 +1543,7 @@ def create_app(
         principal: Annotated[Principal, Depends(principal_dependency("tasks:read"))],
     ) -> dict[str, Any]:
         """Redacted state of the caller's own installations and routes."""
-        store, _secret = _channel_context(request)
+        store = _channel_ledger(request)
         return {"installations": inspect_installations(store, owner_id=principal.caller_id)}
 
     @application.get(
@@ -1541,7 +1558,7 @@ def create_app(
         principal: Annotated[Principal, Depends(principal_dependency("tasks:read"))],
     ) -> dict[str, Any]:
         """One installation inside the caller's owner scope; foreign is 404."""
-        store, _secret = _channel_context(request)
+        store = _channel_ledger(request)
         return {"installation": _owned_installation(store, principal, provider, installation)}
 
     @application.post(

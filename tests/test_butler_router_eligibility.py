@@ -51,6 +51,14 @@ def _router(*agents: Agent) -> MessageRouter:
     return router
 
 
+def test_agent_lookup_tracks_registration() -> None:
+    agent = _agent("lookup", "coding")
+    router = _router(agent)
+    assert router.get_agent(agent.id) is agent
+    router.unregister_agent(agent.id)
+    assert router.get_agent(agent.id) is None
+
+
 def _standard_router() -> MessageRouter:
     return _router(
         _agent("coding-agent", "coding"),

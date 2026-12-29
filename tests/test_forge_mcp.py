@@ -379,6 +379,24 @@ def test_submit_refuses_relative_repo(tmp_path: Path) -> None:
     assert "failed" in result["structuredContent"] or "failed" in result["content"][0]["text"]
 
 
+@pytest.mark.parametrize("tool", ["forge_status", "forge_metrics"])
+def test_queue_reads_distinguish_missing_database(tmp_path: Path, tool: str) -> None:
+    missing = tmp_path / "missing.db"
+    with pytest.raises(McpError) as exc:
+        _call(ForgeMcpServer(), tool, {})
+    assert "missing required argument(s): db" in exc.value.message
+    result = _call(ForgeMcpServer(), tool, {"db": str(missing)})
+    assert result["isError"] is True
+    assert _structured(result)["error"] == "db_not_found"
+    assert not missing.exists()
+
+
+def test_status_rejects_unsupported_repo_filter() -> None:
+    with pytest.raises(McpError) as exc:
+        _call(ForgeMcpServer(), "forge_status", {"db": "jobs.db", "repo": "ignored"})
+    assert "unexpected argument(s): repo" in exc.value.message
+
+
 def test_status_reads_the_queue(tmp_path: Path) -> None:
     repo = _git_repo(tmp_path)
     db = str(tmp_path / "forge_jobs.db")
@@ -389,6 +407,8 @@ def test_status_reads_the_queue(tmp_path: Path) -> None:
     )
     body = _structured(_call(ForgeMcpServer(), "forge_status", {"db": db}))
     assert body["status"]["total"] == 1
+    metrics = _structured(_call(ForgeMcpServer(), "forge_metrics", {"db": db}))
+    assert metrics["metrics"]["total_jobs"] == 1
 
 
 # ---------------------------------------------------------------- concurrency

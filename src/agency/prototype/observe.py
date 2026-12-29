@@ -566,9 +566,11 @@ async def _evidence_section(service: Any, limit: int) -> dict[str, Any]:
     }
 
 
-async def _audit_section(service: Any, limit: int) -> dict[str, Any]:
+async def _audit_section(service: Any, limit: int, pilot: Any = None) -> dict[str, Any]:
     orchestrator = _orchestrator(service)
-    audit = getattr(orchestrator, "_audit_log", None) if orchestrator else None
+    audit = getattr(pilot, "_audit", None)
+    if audit is None and orchestrator is not None:
+        audit = getattr(orchestrator, "_audit_log", None)
     if audit is None:
         return {
             "available": False,
@@ -805,7 +807,9 @@ async def evidence(request: Request, limit: _LIMIT = 50) -> RiskView:
 @router.get("/audit", response_model=AuditView)
 async def audit(request: Request, limit: _LIMIT = 50) -> AuditView:
     butler, _ = await _boundary(request)
-    section = await _try("audit", _audit_section(butler, int(limit)))
+    section = await _try(
+        "audit", _audit_section(butler, int(limit), getattr(request.app.state, "pilot", None))
+    )
     return _view(AuditView, section, _EMPTY_AUDIT)
 
 
@@ -847,7 +851,7 @@ async def overview(request: Request, limit: _LIMIT = 50) -> OverviewView:
         _try("tasks", _tasks_section(butler)),
         _try("memories", _memories_section(request, principal, capped)),
         _try("evidence", _evidence_section(butler, capped)),
-        _try("audit", _audit_section(butler, capped)),
+        _try("audit", _audit_section(butler, capped, pilot)),
         _try("owner", _owner_section(pilot, principal)),
     )
     risk = {**evidence, "dimensions": _risk_dimensions(evidence)}

@@ -114,11 +114,11 @@ def _calibration_state() -> dict[str, Any]:
     }
 
 
-def _review_caveats() -> list[str]:
+def _review_caveats(calibration: dict[str, Any]) -> list[str]:
     # Owner waived the human-labeling requirement on 2026-11-26 after the
     # two-model quorum agreed. Keep the honest AI-quorum marker, drop the
     # human-pending warning.
-    if _calibration_state()["calibrated"]:
+    if calibration["calibrated"]:
         return ["ai_quorum_calibrated"]
     return ["reviewer_calibration_pending"]
 
@@ -226,7 +226,7 @@ TOOL_DEFS: tuple[ToolDef, ...] = (
             "Read-only queue picture from the Blacksmith Forge job database "
             "(job counts by state, blocked jobs, recent jobs). No authority."
         ),
-        input_schema=_schema({"db": {"type": "string"}, "repo": {"type": "string"}}, []),
+        input_schema=_schema({"db": {"type": "string"}}, ["db"]),
     ),
     ToolDef(
         name="forge_inspect",
@@ -368,14 +368,12 @@ TOOL_DEFS: tuple[ToolDef, ...] = (
     ToolDef(
         name="forge_metrics",
         description="Operational metrics computed from the Forge job database (read-only).",
-        input_schema=_schema({"db": {"type": "string"}}, []),
+        input_schema=_schema({"db": {"type": "string"}}, ["db"]),
     ),
     ToolDef(
         name="forge_capabilities",
         description=(
-            "Report what this MCP server exposes and the honest limits of the "
-            "Forge (no merge authority, no release authority, reviewer "
-            "calibration pending)."
+            "Report available Forge tools, current authority limits and reviewer calibration."
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
     ),
@@ -650,8 +648,10 @@ class ForgeMcpServer:
     def _t_forge_status(self, args: dict[str, Any]) -> dict[str, Any]:
         from agency.forge.orchestration import BlacksmithOps
 
-        db = str(args.get("db") or "")
-        ops = BlacksmithOps(db) if db else BlacksmithOps(":memory:")
+        db = Path(args["db"])
+        if not db.is_file():
+            return {"ok": False, "error": "db_not_found"}
+        ops = BlacksmithOps(db)
         try:
             status = ops.status()
         finally:
@@ -702,7 +702,7 @@ class ForgeMcpServer:
         return {
             "ok": report.gate == "PASS",
             "report": report.model_dump(mode="python"),
-            "caveats": _review_caveats(),
+            "caveats": _review_caveats(_calibration_state()),
         }
 
     def _t_forge_pipeline(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -864,8 +864,10 @@ class ForgeMcpServer:
     def _t_forge_metrics(self, args: dict[str, Any]) -> dict[str, Any]:
         from agency.forge.metrics import compute_metrics
 
-        db = str(args.get("db") or "")
-        metrics = compute_metrics(db) if db else compute_metrics(":memory:")
+        db = Path(args["db"])
+        if not db.is_file():
+            return {"ok": False, "error": "db_not_found"}
+        metrics = compute_metrics(db)
         return {"ok": True, "metrics": metrics.model_dump(mode="python")}
 
     def _t_forge_approvals_list(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -912,6 +914,7 @@ class ForgeMcpServer:
         }
 
     def _t_forge_capabilities(self, args: dict[str, Any]) -> dict[str, Any]:
+        calibration = _calibration_state()
         return {
             "ok": True,
             "server": self.server_info(),
@@ -936,8 +939,8 @@ class ForgeMcpServer:
                 "github_release_exposed": True,
                 "remote_ops_enabled": _remote_ops_enabled(),
             },
-            "calibration": _calibration_state(),
-            "caveats": list(CAVEATS) + _review_caveats(),
+            "calibration": calibration,
+            "caveats": list(CAVEATS) + _review_caveats(calibration),
         }
 
     def _gated_pipeline(

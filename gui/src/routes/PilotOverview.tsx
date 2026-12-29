@@ -81,7 +81,7 @@ export function CapabilitiesPanel() {
             <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
               {Object.entries(data.limits).map(([key, value]) => (
                 <PanelRow key={key} label={key.replace(/_/g, ' ')}>
-                  {value}
+                  {value === 0 ? 'Unlimited' : value}
                 </PanelRow>
               ))}
             </dl>

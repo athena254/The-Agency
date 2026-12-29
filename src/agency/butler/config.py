@@ -347,8 +347,12 @@ def resolve_butler_llm_config(
         pointer = config.api_key_env_var.strip()
         if pointer:
             candidates.append(pointer)
-        candidates.extend(["LLM_API_KEY", "AGENCY_LLM_API_KEY"])
-        candidates.extend(_PROVIDER_KEY_VARS.get(provider, ()))
+        if base_url.rstrip("/") == "https://router.bynara.id/v1":
+            # Never send another provider's credential to Nara if its key is absent.
+            candidates = ["NARA_API_KEY"]
+        else:
+            candidates.extend(["LLM_API_KEY", "AGENCY_LLM_API_KEY"])
+            candidates.extend(_PROVIDER_KEY_VARS.get(provider, ()))
         for name in candidates:
             value = _env_value(mapping, name)
             if value:

@@ -183,7 +183,9 @@ def _scopes() -> Any:
     return workspaces_api
 
 
-def _subsystem_map(request: Request, pilot: OwnerPilotService) -> dict[str, dict[str, Any]]:
+def _subsystem_map(
+    request: Request, pilot: OwnerPilotService, *, blocked: bool = False
+) -> dict[str, dict[str, Any]]:
     def entry(available: bool, reason: str) -> dict[str, Any]:
         from agency.prototype.capability_copy import copy_for
 
@@ -195,6 +197,9 @@ def _subsystem_map(request: Request, pilot: OwnerPilotService) -> dict[str, dict
         registered_paths,
         schedule_feed_state,
     )
+
+    def admission(reason: str) -> dict[str, Any]:
+        return entry(not blocked, "uncertainty_blocked" if blocked else reason)
 
     state = request.app.state
     orchestrator = getattr(getattr(pilot, "_butler", None), "_orchestrator", None)
@@ -219,7 +224,7 @@ def _subsystem_map(request: Request, pilot: OwnerPilotService) -> dict[str, dict
     skills = any(path.startswith("/api/pilot/observe/skills") for path in paths)
     evidence = any(path.startswith("/api/pilot/observe/evidence") for path in paths)
     return {
-        "butler": entry(True, "owner_pilot"),
+        "butler": admission("owner_pilot"),
         "channels": entry(False, "no_verified_channel_owner_mapping"),
         "agents": entry(
             agents_available, "identity_registry" if agents_available else "no_registry"
@@ -229,7 +234,7 @@ def _subsystem_map(request: Request, pilot: OwnerPilotService) -> dict[str, dict
         "tools": entry(True, "owner_tool_policy"),
         "skills": entry(skills, "owner_skill_read" if skills else "owner_skill_read_unavailable"),
         "workflows": inventory_state(request.app, "workflows"),
-        "tasks": entry(True, "owner_admission"),
+        "tasks": admission("owner_admission"),
         "autonomy_loop": entry(False, "owner_loop_read_unavailable"),
         "memory": entry(
             any(path.startswith("/api/pilot/memory") for path in paths),
@@ -266,7 +271,7 @@ async def capabilities(request: Request) -> JSONResponse:
             "direct_chat": True,
             "group_chat": True,
             "collaboration_runs": True,
-            "subsystems": _subsystem_map(request, pilot),
+            "subsystems": _subsystem_map(request, pilot, blocked=base["uncertainty_blocked"]),
         }
     )
     from agency.prototype.agent_capabilities_api import capability_state
@@ -489,6 +494,7 @@ async def submit(request: Request) -> JSONResponse:
         OwnerTaskRequest(
             request_id=payload.request_id, thread_id=payload.thread_id, message=payload.message
         ),
+        butler_turn=ext["kind"] == "butler",
     )
     if not view.replayed:
         row = await pilot._store.get(principal, view.task_id)

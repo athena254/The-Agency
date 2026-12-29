@@ -114,6 +114,7 @@ class BetaBudgetStore:
         db_path: str,
         *,
         limits: BudgetLimits | None = None,
+        unlimited_owner_windows: bool = False,
         clock: Callable[[], float] | None = None,
     ) -> None:
         if type(db_path) is not str:
@@ -128,6 +129,7 @@ class BetaBudgetStore:
             raise TypeError("clock must be a callable returning epoch seconds")
         self._db_path = db_path
         self._limits = limits if limits is not None else BudgetLimits()
+        self.unlimited_owner_windows = unlimited_owner_windows is True
         self._clock: Callable[[], float] = clock if clock is not None else time.time
         self._closed = False
         # Process-local execution ownership. Never persisted or included in repr/logs.
@@ -273,7 +275,7 @@ class BetaBudgetStore:
                     "AND created_at > ?",
                     (bot_id, user_id, now - _DAY_SECONDS),
                 ).fetchone()[0]
-                if (
+                if not (self.unlimited_owner_windows and bot_id == "owner-pilot:v1") and (
                     int(hour) >= self._limits.requests_per_hour
                     or int(day) >= self._limits.requests_per_day
                 ):
@@ -373,10 +375,12 @@ class BetaBudgetStore:
                     "WHERE bot_id = ? AND user_id = ? AND created_at > ?",
                     (bot_id, user_id, now - _DAY_SECONDS),
                 ).fetchone()[0]
-                if (
-                    int(per_request) >= self._limits.model_calls_per_request
-                    or int(hour) >= self._limits.model_calls_per_hour
-                    or int(day) >= self._limits.model_calls_per_day
+                if int(per_request) >= self._limits.model_calls_per_request or (
+                    not (self.unlimited_owner_windows and bot_id == "owner-pilot:v1")
+                    and (
+                        int(hour) >= self._limits.model_calls_per_hour
+                        or int(day) >= self._limits.model_calls_per_day
+                    )
                 ):
                     conn.execute("COMMIT")
                     return False

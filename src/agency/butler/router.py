@@ -420,6 +420,11 @@ class MessageRouter:
         with self._lock:
             return self._agents.pop(agent_id, None) is not None
 
+    def get_agent(self, agent_id: str) -> Agent | None:
+        """Look up an already selected agent without copying the registry."""
+        with self._lock:
+            return self._agents.get(agent_id)
+
     def list_agents(self) -> list[Agent]:
         """Return all registered agents in registration order."""
         with self._lock:

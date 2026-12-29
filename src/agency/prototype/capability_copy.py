@@ -37,6 +37,10 @@ _AVAILABLE: dict[str, str] = {
 }
 
 _UNAVAILABLE: dict[str, tuple[str, str]] = {
+    "uncertainty_blocked": (
+        "New tasks are paused because an earlier action has an unknown outcome.",
+        "Review task history and use offline owner recovery before submitting more work.",
+    ),
     "no_verified_channel_owner_mapping": (
         "No messaging channel is linked to you yet, so external channels are not available.",
         "Link a channel account in the pilot setup, then refresh this page.",
