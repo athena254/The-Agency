@@ -371,7 +371,7 @@ class IdeService:
                 # One mutating turn per session/worktree at a time.
                 raise PilotError("conflict") from None
             try:
-                self._start_worker(session, turn)
+                self._start_worker(session, turn, prompt=prompt)
             except Exception:
                 self._store.settle_turn(
                     turn.id, turn.generation, outcome="failed", terminal_reason="worker_failed"
@@ -504,12 +504,22 @@ class IdeService:
             raise PilotError("not_found")
         return record
 
-    def _start_worker(self, session: SessionRecord, turn: TurnRecord | None) -> None:
+    def set_worker_factory(self, worker_factory: WorkerFactory | None) -> None:
+        """Bind or replace the worker factory after service construction."""
+        with self._lock:
+            self._worker_factory = worker_factory
+
+    def _start_worker(
+        self, session: SessionRecord, turn: TurnRecord | None, *, prompt: str | None = None
+    ) -> None:
         if self._worker_factory is None:
             raise PilotError("disabled")
         worker = self._worker_factory(self._profile(session.profile_id))
         self._workers[session.id] = worker
-        worker.start(session.view(), turn.view() if turn is not None else None)
+        turn_payload = turn.view() if turn is not None else None
+        if turn_payload is not None and prompt is not None:
+            turn_payload["prompt"] = prompt
+        worker.start(session.view(), turn_payload)
 
     def _replay(self, replay: RequestReplay, digest: str) -> tuple[dict[str, Any], bool]:
         if replay.payload_digest != digest:

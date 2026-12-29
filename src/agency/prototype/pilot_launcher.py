@@ -992,10 +992,13 @@ async def serve(settings: Settings) -> None:
         from agency.ide.api import router as ide_router
         from agency.ide.service import IdeService, repositories_from_env
         from agency.ide.store import IdeStore
+        from agency.ide.workers import attach_default_workers
 
         ide_store = IdeStore(settings.data_dir / "ide.db")
         stack.callback(ide_store.close)
-        app.state.ide_service = IdeService(ide_store, repositories=repositories_from_env())
+        app.state.ide_service = attach_default_workers(
+            IdeService(ide_store, repositories=repositories_from_env())
+        )
         app.state.token_registry = TokenRegistry(
             [
                 (

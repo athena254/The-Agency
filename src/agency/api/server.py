@@ -433,9 +433,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         # repository allowlist from host configuration. The owner-only router
         # (mounted in create_app) resolves this service from app.state; worker
         # adapters (native/ACP/PTY) attach in later slices of the IDE plan.
+        from agency.ide.workers import attach_default_workers
+
         ide_store = IdeStore(_database_path("AGENCY_IDE_DB", "data/ide.db"))
         application.state.ide_store = ide_store
-        application.state.ide_service = IdeService(ide_store, repositories=repositories_from_env())
+        application.state.ide_service = attach_default_workers(
+            IdeService(ide_store, repositories=repositories_from_env())
+        )
 
         # Record ownership before exposing the borrowed handle or running hooks.
         lease = await acquire_lattice()

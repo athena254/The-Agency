@@ -92,6 +92,9 @@ if ([string]::IsNullOrWhiteSpace($StateDir)) {
 
 # Make the checkout importable without an installed package.
 $env:PYTHONPATH = Join-Path $RepoRoot 'src'
+if ([string]::IsNullOrWhiteSpace($env:AGENCY_IDE_REPOS)) {
+    $env:AGENCY_IDE_REPOS = $RepoRoot
+}
 
 if ($Stop) {
     & $PythonExe -m agency.ops.supervisor stop --state-dir $StateDir --wait-seconds $StopWaitSeconds
