@@ -65,6 +65,25 @@ def test_resumes_exact_patch(staged_repo):
     assert (repo / "page.py").read_text() == "title = 'old'\n"
 
 
+def test_runtime_repair_preserves_only_verified_preview(staged_repo, monkeypatch):
+    from agency.forge.product_check import ProductCheck
+
+    repo, calls = staged_repo
+    checks = iter(
+        [
+            ProductCheck("FAIL", "static", "Script failed", repairable=True),
+            ProductCheck("PASS", "static", png=b"verified image"),
+        ]
+    )
+    monkeypatch.setattr("agency.forge.staged_build.check_product", lambda *_: next(checks))
+    result = build_from_spec(repo, "Build a website", pipeline_runner=verify)
+    assert result.gate == result.runtime_gate == "PASS"
+    assert result.attempts == 2 and "runtime" in result.stages
+    assert Path(result.preview_path).read_bytes() == b"verified image"
+    assert build_from_spec(repo, "Build a website", pipeline_runner=verify) == result
+    assert calls == ["design", "build", "build"]
+
+
 def test_missing_review_blocks_export(staged_repo):
     repo, calls = staged_repo
 

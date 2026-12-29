@@ -70,6 +70,35 @@ node --test tests/*.test.mjs
 Isolation and security are implemented. They have not been independently
 audited. Do not treat this codebase as production-hardened.
 
+## Forge runtime checks and previews
+
+Install browser support in the same environment that runs Forge.
+
+~~~sh
+python -m pip install -e ".[preview]"
+python -m playwright install chromium --only-shell
+~~~
+
+The Forge TUI and MCP `forge_build` check supported apps after the pipeline passes.
+The build result reports `runtime_gate`, `runtime_kind`, `runtime_issue`, and
+`preview_path`. A `SKIP` means Forge did not run a startup check.
+
+- A changed `index.html` or a JS/CSS change beside a root `index.html` triggers
+  a Chromium check. Forge serves local assets from a temporary copy, blocks
+  external requests, checks for content and script errors, and saves a PNG
+  beside the candidate patch. Missing browser support blocks delivery.
+- For a changed root `app.py`, `main.py` or `server.py` containing `FastAPI`,
+  Forge launches `app` with Uvicorn on loopback and checks `/openapi.json`.
+  The static page takes precedence when both entry points change.
+- With tests enabled, actionable test, review or runtime failures can trigger
+  a fresh build with feedback. The total budget is three attempts. Security
+  failures and missing browser support do not trigger code repair.
+
+Use trusted projects or a disposable host. Temporary copies and separate
+processes protect the checkout but do not sandbox application code. Startup
+checks complement functional tests. A preview is a screenshot, and the
+candidate patch still requires owner approval.
+
 ## Agent memory
 
 AMS runs inside The Agency. From the project root, use these commands with

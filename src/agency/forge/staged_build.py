@@ -23,6 +23,7 @@ from agency.forge.candidate import (
 from agency.forge.checkpoints import CheckpointStore
 from agency.forge.env_config import scrubbed_child_env
 from agency.forge.gold_set import redact_secrets
+from agency.forge.product_check import ProductCheck, check_product
 from agency.forge.protected_paths import is_protected
 from agency.forge.worker_command import build_worker_command
 from agency.forge.worktree import create_worktree
@@ -154,7 +155,7 @@ def staged_build(
 ) -> BuildResult:
     head = _head_commit(str(repo))
     key = hashlib.sha256(
-        json.dumps(["v3", str(repo), head, spec, model, files, str(destination)]).encode()
+        json.dumps(["v4", str(repo), head, spec, model, files, str(destination)]).encode()
     ).hexdigest()
     root = Path.home() / ".agency" / "forge-runs" / key
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -315,11 +316,17 @@ def staged_build(
                     stages = ["design", "build"]
                     if tests == "PASS":
                         stages.append("test")
-                    if (
+                    qualified = (
                         gates.gate == "PASS"
                         and tests == review == "PASS"
                         and _gate_of(gates.security) == _gate_of(gates.inspection) == "PASS"
-                    ):
+                    )
+                    runtime = (
+                        check_product(Path(wt), patch.changed_paths)
+                        if qualified
+                        else ProductCheck()
+                    )
+                    if qualified and runtime.gate != "FAIL":
                         if (
                             _head_commit(str(repo)) != head
                             or worker._tracked_changes(repo)
@@ -330,6 +337,8 @@ def staged_build(
                         if checked.sha256 != patch.sha256 or checked.excluded_paths:
                             return fail("Candidate changed during verification", attempt)
                         stages.append("review")
+                        if runtime.gate == "PASS":
+                            stages.append("runtime")
                         artifact = export(wt, _candidate_output_path(repo, destination))
                         if artifact.sha256 != patch.sha256 or artifact.base_commit != head:
                             return fail("Export mismatch", attempt)
@@ -337,7 +346,9 @@ def staged_build(
                     else:
                         artifact = None
                         if attempt < 3:
-                            feedback = _repair_feedback(gates, patch.changed_paths)
+                            feedback = runtime.feedback or _repair_feedback(
+                                gates, patch.changed_paths
+                            )
                             if feedback:
                                 if _head_commit(str(repo)) != head or worker._tracked_changes(repo):
                                     return fail("Checkout changed before repair", attempt)
@@ -351,6 +362,10 @@ def staged_build(
                         security_gate=_gate_of(gates.security),
                         tests_gate=tests,
                         review_gate=review,
+                        runtime_gate=runtime.gate,
+                        runtime_kind=runtime.kind,
+                        runtime_issue=runtime.issue,
+                        preview_path=runtime.preview(artifact.payload_path) if artifact else "",
                         stages=tuple(stages),
                         attempts=attempt,
                         changed_paths=patch.changed_paths,

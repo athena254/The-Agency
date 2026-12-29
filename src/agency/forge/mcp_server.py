@@ -308,7 +308,8 @@ TOOL_DEFS: tuple[ToolDef, ...] = (
             "Build a spec end to end: run a coding worker in an isolated git "
             "worktree, then verify with the real Forge pipeline. Expensive and "
             "slow (minutes); prefer forge_pipeline on a change set you already "
-            "have. Never merges and never edits the original checkout."
+            "have. Up to three attempts with tests enabled. Returns runtime_gate "
+            "and preview_path for supported apps. Never merges or applies the patch."
         ),
         input_schema=_schema(
             {
