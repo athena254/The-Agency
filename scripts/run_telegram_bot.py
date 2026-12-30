@@ -35,10 +35,10 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Daily stack with signed Lattice lab, tested at 00d48d94.
+# Private roster and conversation checks, tested at ea222176.
 # See docs/operations/agency-local.md for scope and re-pinning.
-VERIFIED_SRC_TREE = "19b1a2d62d00d9bd3e7f322f9f3d7825c64f898a"
-VERIFIED_TESTS_TREE = "9607b8d86140ab072b3a2ab5b3a1dfb32916cbbd"
+VERIFIED_SRC_TREE = "216174f7fa33b4dbbe19bd98d1236b3d7c179b44"
+VERIFIED_TESTS_TREE = "a4060e9d5f58ad7bd43e68c91729a2d695bd8667"
 
 
 def git(*args: str) -> str:
