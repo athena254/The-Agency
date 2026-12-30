@@ -245,6 +245,18 @@ def test_private_agent_questions(monkeypatch, request):
             ("Are you working on anything?", "No tracked work"),
             ("Thanks for that!", "welcome"),
             ("How do I assign a task?", "outcome"),
+            ("How many are idle?", "idle"),
+            ("Which ones are busy?", "confirmed working"),
+            ("How many engineering agents do you have?", "engineering"),
+            ("Do you have any designers?", "design"),
+            ("Who can help me with coding?", "coding"),
+            ("How big is your team?", "registered"),
+            ("Can I see the full roster?", "/agents"),
+            ("How can I check progress?", "updates"),
+            ("How do I cancel a task?", "/cancel"),
+            ("Are any agents currently working?", "confirmed working"),
+            ("How many agents are online right now?", "online"),
+            ("Butler only: don't assign anything", "unchanged"),
         )
     ):
         result = _post(client, question, f"roster-{i}").json()

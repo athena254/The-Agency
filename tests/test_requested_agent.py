@@ -123,6 +123,7 @@ def test_request_agent_activates_and_pins_purpose_prompt(tmp_path) -> None:
         assert agent.metadata["factory"] == "agent-factory-v1"
         assert agent.metadata["blueprint_id"] == "scout"
         assert agent.metadata["blueprint_version"] == "1.0.0"
+        assert service.can_improve_agent(agent.id)
         purpose = prompts.get("purpose-scout", "1.0.0")
         assert purpose.status is PromptStatus.PUBLISHED
         assert "Search documents by keyword." in purpose.body
@@ -640,6 +641,21 @@ def test_requested_specialty_binds_current_domain_parent_after_upgrade(tmp_path)
         assert parent.metadata["blueprint_version"] == "1.0.1"
         assert child.metadata["blueprint_id"] == "specialty-v2"
         restarted_factory.close()
+    finally:
+        factory.close()
+        prompts.close()
+        skills.close()
+
+
+def test_unversioned_coding_identity_cannot_be_improved(tmp_path):
+    from agency.agents.coding_identity import register_coding_agent
+    from agency.agents.registry import AgentRegistry
+
+    service, factory, prompts, skills, kernel = _service(tmp_path)
+    try:
+        coding = register_coding_agent(kernel, AgentRegistry())
+        assert service.is_factory_issued(coding.id)
+        assert not service.can_improve_agent(coding.id)
     finally:
         factory.close()
         prompts.close()

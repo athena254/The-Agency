@@ -714,7 +714,7 @@ class ButlerGateway:
                 from agency.butler.service import ButlerTurn
 
                 if local == "roster":
-                    local = await self._roster(binding, thread_id, destination_id)
+                    local = await self._roster(binding, thread_id, destination_id, intent)
                 elif local == "progress":
                     local = await self._progress(binding, thread_id, destination_id)
                 local = "Butler · No new assignment\n\n" + local
@@ -1083,15 +1083,28 @@ class ButlerGateway:
                 )
         return rows[-1][0] if len(rows) == 32 else 0
 
-    async def _roster(self, binding: PrincipalBinding, thread: str, destination: str) -> str:
+    async def _roster(
+        self, binding: PrincipalBinding, thread: str, destination: str, intent: str
+    ) -> str:
         from collections import Counter
 
         from agency.board_scope import recheck_gateway_scope
         from agency.butler.router import partition_eligible_agents
+        from agency.system_knowledge import roster_domain
 
         agents = self._butler.router.list_agents()
         eligible, _ = partition_eligible_agents(agents)
-        lines = [f"{len(agents)} registered agents. {len(eligible)} eligible for new work."]
+        domain = roster_domain(intent)
+        if domain:
+            matches = [a for a in eligible if a.domain.casefold() == domain]
+            names = ", ".join(a.name for a in matches[:4])
+            return (
+                f"Eligible for routing in {domain}: {len(matches)}. "
+                + (f"Examples include {names}. " if names else "")
+                + "Use /agents for the full roster. Availability is unverified."
+            )
+        lines = [f"{len(agents)} registered agents. {len(eligible)} eligible for routing."]
+        lines.append("I can't verify who is online or idle across the agency.")
         if hasattr(self, "_board"):
             scope = recheck_gateway_scope(
                 self, binding, thread_id=thread, destination_id=destination
@@ -1114,6 +1127,11 @@ class ButlerGateway:
             lines.append(
                 f"In this chat, {len(assigned)} {noun} assigned and {len(running)} confirmed working."
             )
+            if assigned and intent.startswith(("which", "who")) and "idle" not in intent:
+                lines.append(
+                    "Assigned here: "
+                    + ", ".join(agent.name for agent in agents if agent.id in assigned)[:500]
+                )
         else:
             lines.append("Assignment status is unavailable.")
         domains = Counter(a.domain for a in eligible)

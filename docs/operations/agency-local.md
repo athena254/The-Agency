@@ -32,6 +32,8 @@ Private chat can answer "How many agents are active?" and "Who is on your team?"
 
 The December 30 conversation repair reproduced both missed count questions and 11 other misses in a 15-message baseline. The conversation and Telegram suites passed 311 tests. A follow-up run passed 19 conversation, intake and HTTP gateway checks, including a 19-message private chat test and separate coverage for multiple assignments and thread isolation.
 
+The December 30 stabilization suite passed 521 tests across private conversation, factory agents, runtime prompts, operations, pilot restores, board readiness, queue and dispatcher behavior, provider backoff and Telegram. Supervised subprocesses use UTF-8 output. Temporary Windows file locks no longer terminate the watchdog. Unversioned bootstrap identities skip optional blueprint improvement. Roster eligibility refers to routing only. Online and idle capacity are unverified. Department questions show a bounded sample and the matching count. Progress and cancellation instructions never submit work.
+
 ### Optional decision model for private chat
 
 Use the following settings for offline classification on the same machine. Restart Butler after editing the installed checkout's ignored `.env`.

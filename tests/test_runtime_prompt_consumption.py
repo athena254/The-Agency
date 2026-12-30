@@ -11,6 +11,7 @@ import pytest
 from agency.agents.prompts import MAX_ISSUED_PROMPT_CHARS, issued_system_prompt
 from agency.kernel.identity import Agent, TrustLevel
 from agency.orchestrator import AgencyOrchestrator
+from agency.system_knowledge import runtime_context
 
 FACTORY_PROMPT = "# Factory Rules\nEvidence first. Stay in scope."
 
@@ -94,7 +95,7 @@ async def test_tool_agent_uses_factory_prompt(
         )
 
         system_prompt = fake_run.await_args.kwargs["system_prompt"]
-        assert system_prompt == FACTORY_PROMPT
+        assert system_prompt == f"{FACTORY_PROMPT}\n\n{runtime_context(agent)}"
         assert "presentation label" not in system_prompt
     finally:
         await orch.stop()

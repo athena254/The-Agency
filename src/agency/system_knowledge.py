@@ -96,8 +96,40 @@ def butler_intent(message: str) -> str:
     return text or "hello"
 
 
+_DOMAIN_QUESTION = re.compile(
+    r"(?:how many |do (?:you|we) have (?:any |an? )?|who can help me with |"
+    r"(?:show|list)(?: me)? (?:your )?|are there any )"
+    r"(?P<domain>engineering|engineers?|cod(?:ing|ers?)|design(?:ers?)?|marketing|"
+    r"sales|research|testing|security|project management|support|gis|game development|business|finance|personal|healthcare|product|academic|paid media|spatial computing|specialized|forge)"
+    r"(?: agents?| specialists?)?(?: do (?:you|we) have| are there| available)?"
+)
+
+
+def roster_domain(intent: str) -> str | None:
+    match = _DOMAIN_QUESTION.fullmatch(intent)
+    if not match:
+        return None
+    label = match["domain"].replace(" ", "-")
+    return {
+        "engineer": "engineering",
+        "engineers": "engineering",
+        "designer": "design",
+        "designers": "design",
+        "coder": "coding",
+        "coders": "coding",
+        "security": "security-operations",
+    }.get(label, label)
+
+
 def roster_question(intent: str) -> bool:
     """Match whole questions so mixed assignments still reach intake."""
+    if roster_domain(intent) or re.fullmatch(
+        r"(?:how big is (?:your team|the agency)|(?:can i see|show me) (?:the |your )?(?:full )?roster|"
+        r"(?:how many|which)(?: of them| ones| agents)? are (?:currently )?(?:idle|busy|online|running)|"
+        r"are (?:there )?any agents (?:currently )?(?:working|busy|active|online|idle))(?: right now)?",
+        intent,
+    ):
+        return True
     return bool(
         re.fullmatch(
             r"(?:(?:can|could|would) you (?:please )?(?:tell me )?|i (?:want|need) to know |tell me )?"
@@ -203,6 +235,16 @@ def butler_answer(intent: str) -> str | None:
             "Tell me the outcome and any limits. For example, 'Research solar power and "
             "summarize the trade-offs in five bullets.' Ask 'Any updates?' to check progress."
         )
+    if intent in {"don't assign anything", "do not assign anything", "no assignments"}:
+        return "No new assignment. Existing work is unchanged."
+    if re.fullmatch(
+        r"how (?:do|can) i (?:check|see|track) (?:my |task )?(?:progress|status)", intent
+    ):
+        return "Ask 'Any updates?' for recent work here, or use /status <reference> for one task."
+    if re.fullmatch(
+        r"how (?:do|can) i (?:cancel|stop) (?:a |my |the )?(?:task|job|assignment|request)", intent
+    ):
+        return "Use /cancel <reference> from the task receipt to request a stop. Existing work is unchanged."
     if intent in {"what is the workboard", "what is workboard", "what is the board"}:
         return (
             "The Workboard tracks assignments and results. Ask ‘Any updates?’ for recent work here."
