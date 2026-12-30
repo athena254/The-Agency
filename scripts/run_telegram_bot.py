@@ -35,10 +35,10 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Private roster and conversation checks, tested at ea222176.
+# Private stabilization suite, tested at 93d80ca0.
 # See docs/operations/agency-local.md for scope and re-pinning.
-VERIFIED_SRC_TREE = "216174f7fa33b4dbbe19bd98d1236b3d7c179b44"
-VERIFIED_TESTS_TREE = "a4060e9d5f58ad7bd43e68c91729a2d695bd8667"
+VERIFIED_SRC_TREE = "eca0cf55e8a59d5b11f4b7f9e671225caed1ca67"
+VERIFIED_TESTS_TREE = "28b343c38c96a6868b3d9ab91af857e7c2460d40"
 
 
 def git(*args: str) -> str:
