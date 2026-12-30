@@ -282,13 +282,15 @@ class ButlerGatewayClient:
         text = str(data["response"])
         footer_lines: list[str] = []
         agent_labels = _extract_agent_labels(data)
+        task_id = data.get("task_id")
+        has_task = isinstance(task_id, str) and bool(task_id.strip())
         if (
             not agent_labels
-            and data.get("task_id")
+            and has_task
             and isinstance(data.get("agent_id"), str)
-            and data["agent_id"]
+            and data["agent_id"].strip()
         ):
-            agent_labels = [data["agent_id"]]
+            agent_labels = [data["agent_id"].strip()]
         state = data.get("state")
         reports = {
             "queued": "Queued for",
@@ -299,9 +301,18 @@ class ButlerGatewayClient:
             "cancelled": "Task cancelled for",
             "uncertain": "Outcome unconfirmed for",
         }
-        if agent_labels and data.get("task_id") and isinstance(state, str) and state in reports:
-            report = reports[state]
-            text = f"Butler · {report} {', '.join(agent_labels)}\n\n{text}"
+        if isinstance(state, str) and state in reports:
+            if has_task and agent_labels:
+                text = f"Butler · {reports[state]} {', '.join(agent_labels)}\n\n{text}"
+            elif has_task:
+                # Replays can retain the task without retaining the worker's identity.
+                footer_lines.append(f"Butler · Task {state} · Agent unknown")
+            elif state != "completed":
+                text = f"Butler · Request {state} · No confirmed handoff\n\n{text}"
+            elif agent_labels:
+                text = f"Butler · No confirmed handoff\n\n{text}"
+            elif "Butler · " not in text:
+                text = f"Butler · Reply\n\n{text}"
         elif agent_labels:
             footer_lines.append(f"🤖 **Agent:** {', '.join(agent_labels)}")
         reference = data.get("request_id")
@@ -314,7 +325,7 @@ class ButlerGatewayClient:
             reference
             if isinstance(reference, str)
             and _REFERENCE_RE.fullmatch(reference)
-            and data.get("task_id")
+            and has_task
             and data.get("state") in ("queued", "uncertain", "running")
             else None
         )

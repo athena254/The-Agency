@@ -71,7 +71,8 @@ _AUDIT_UNAVAILABLE_NOTICE = (
 # is unreachable/unconfigured the user gets this explicit notice — never a
 # local demo/orchestrator fallback execution.
 GATEWAY_UNAVAILABLE_NOTICE = (
-    "Butler gateway unavailable; your message was not executed. Please try again later."
+    "Butler gateway unavailable. I can't confirm what happened. "
+    "Check task status before resending a request."
 )
 # No Butler gateway endpoint exposes Lattice proposals, so there is no
 # direct-import fallback (plan §1C.1).
@@ -760,44 +761,58 @@ class TelegramHandler:
         ):
             return 0
         rows = self._profiles.pending_replies(self._bot_id, cursor)
-        for _, uid, ref in rows:
-            sender = f"telegram:{uid}"
-            if (
-                uid not in self._config.allowed_user_ids
-                or (self._config.allowed_chat_ids and uid not in self._config.allowed_chat_ids)
-                or not self._butler.has_identity(sender)
-            ):
-                continue
+        # A slow receipt must not block unrelated results for the full
+        # message-submission timeout. Serialize sends so long replies stay intact.
+        reads = asyncio.Semaphore(4)
+        sends = asyncio.Lock()
+
+        async def report(uid: int, ref: str) -> None:
             try:
+                await self._report_reply(uid, ref, reads, sends)
+            except Exception as exc:  # noqa: BLE001 - isolate each receipt, never log content
+                self._log.warning("telegram.reply_unavailable", error_type=type(exc).__name__)
+
+        async with asyncio.TaskGroup() as batch:
+            for _, uid, ref in rows:
+                batch.create_task(report(uid, ref))
+        return rows[-1][0] if len(rows) == 16 else 0
+
+    async def _report_reply(
+        self, uid: int, ref: str, reads: asyncio.Semaphore, sends: asyncio.Lock
+    ) -> None:
+        sender = f"telegram:{uid}"
+        if (
+            not self._bot_id
+            or uid not in self._config.allowed_user_ids
+            or (self._config.allowed_chat_ids and uid not in self._config.allowed_chat_ids)
+            or not self._butler.has_identity(sender)
+        ):
+            return
+        try:
+            async with reads, asyncio.timeout(10):
                 result = await self._butler.task_status(ref, sender=sender)
-            except ButlerTaskNotFound:
-                self._profiles.claim_reply(self._bot_id, uid, ref)
-                continue
-            except ButlerGatewayUnavailable:
-                continue
-            if result.get("request_id") != ref:
-                continue
-            step = result.get("workboard_step")
+        except ButlerTaskNotFound:
+            self._profiles.claim_reply(self._bot_id, uid, ref)
+            return
+        except (ButlerGatewayUnavailable, TimeoutError):
+            return  # Keep the receipt for the next poll. Never resubmit the job.
+        if result.get("request_id") != ref:
+            return
+        state = result.get("state")
+        step = result.get("workboard_step")
+        async with sends:
             if (
-                result.get("state") == "running"
+                state == "running"
                 and isinstance(step, str)
                 and step
                 and not result.get("cancel_requested")
             ):
                 if self._profiles.claim_step(self._bot_id, uid, ref, step):
                     await self._deliver(uid, f"Butler · Workboard · {ref}\n{step[:300]}")
-                continue
-            if result.get("state") not in (
-                "completed",
-                "blocked",
-                "failed",
-                "cancelled",
-            ):
-                continue
-            text = self._render_task("/status", ref, result)
-            if self._profiles.claim_reply(self._bot_id, uid, ref):
-                await self._deliver(uid, text)
-        return rows[-1][0] if len(rows) == 16 else 0
+            elif state in ("completed", "blocked", "failed", "cancelled"):
+                text = self._render_task("/status", ref, result)
+                if self._profiles.claim_reply(self._bot_id, uid, ref):
+                    await self._deliver(uid, text)
 
     async def _task_command(self, command: str, reference: str, sender: str = "") -> str:
         """Task status/cancel through scoped operations; no model, no retry."""

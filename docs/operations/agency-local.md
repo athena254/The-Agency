@@ -26,6 +26,26 @@ In standard private Telegram chat, Butler handles familiar greetings, thanks, ro
 
 For delegated tasks, Telegram shows the agent and task state when the gateway supplies them. A queue receipt confirms submission only. A later report names the worker when a single matching private Workboard reply identifies it. Use the reference to check an uncertain outcome before asking again.
 
+Ask “Who handled that?” for recent assignments in this thread. Butler checks up to three work items and can recover the worker from a completed private reply. A missing identity stays unknown. Delayed Telegram reports check up to four receipts at once with a ten-second limit per read. A failed read remains pending. If delivery is uncertain, use `/status <reference>` to retrieve the result. Resending an assignment can create a second job.
+
+### Optional decision model for private chat
+
+`BUTLER_INTAKE_PROVIDER=none` keeps the existing local rules and routing. The separate `BUTLER_DECISION_PROVIDER` setting chooses specialists later. For private board chat, the optional intake model interprets unfamiliar wording after admission and replay checks. Familiar local replies, “Butler only”, commands and explicit board work skip this call. The provider receives the current eligible message and the category definitions. Keep intake off if private messages must stay on this machine. Enabling a remote model may incur provider fees.
+
+Set these values in the installed checkout's ignored `.env` and restart the stack to enable [HAL-X System One](https://api.hal-x.ai/docs/thx-01/). Supply the secret separately in `HALX_API_KEY`.
+
+```dotenv
+BUTLER_INTAKE_PROVIDER=systemone
+BUTLER_INTAKE_MODEL=thx-01
+BUTLER_INTAKE_ENDPOINT=https://api.hal-x.ai/v1/systemone
+BUTLER_INTAKE_KEY_ENV=HALX_API_KEY
+BUTLER_INTAKE_THRESHOLD=0.85
+```
+
+For a compatible service, set its model, endpoint and dedicated key variable. The HAL-X key is restricted to the HAL-X endpoint. Use HTTPS or HTTP on loopback. For Jev, set the provider to `jev`, choose its model and configure the existing TypeSafe SDK credentials. Other APIs can implement `DecisionModel.choose(message, criteria)` in `agency.butler.intake` and register the adapter in `ChatIntake.configured`.
+
+The model chooses a category. Butler supplies the answer or reads authorized progress. A confident work decision continues through normal agent routing. A timeout after two seconds, invalid response, missing configuration for an enabled provider, message over 2,000 characters or low score asks for clarification on that path. The threshold must be above 0.5 and at most 1. The initial 0.85 is provisional. Measure missed work and unintended delegation on a labeled sample before rollout. No decision can grant access, approve a release or issue a tool call.
+
 For changes like “Make it shorter”, Butler links a new agent request to the single matching work item. With multiple recent items, select one with `For <reference>, <change>`. For an active task, Butler requests a stop first. After confirmation, it sends the original brief plus the revision to the same agent. If the stop cannot be confirmed, Butler reports that no revision was submitted. Stopping a worker cannot undo external actions already taken.
 
 Use “Cancel it” for one recent task or “For <reference>, cancel” to specify one. Telegram also supports `/cancel <reference>`. Only a confirmed worker stop yields a cancelled result. A worker that finishes first retains its terminal state.
