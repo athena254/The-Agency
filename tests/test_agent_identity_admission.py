@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -346,47 +345,30 @@ async def test_butler_seeds_only_approved_roster() -> None:
 
 
 @pytest.mark.asyncio
-async def test_lattice_spawn_rejects_unapproved_payload() -> None:
+async def test_lattice_registration_rejects_unapproved_domain() -> None:
     from agency.orchestrator import AgencyOrchestrator
 
     orch = AgencyOrchestrator(memory_db_path=":memory:")
-
-    class _FakeLattice:
-        async def get_proposal_status(self, proposal_id: str) -> Any:
-            return SimpleNamespace(proposal_type="spawn_agent")
-
-        async def get_events(self, **kwargs: Any) -> list[Any]:
-            return []
-
-        async def register_agent(self, **kwargs: Any) -> None:
-            return None
-
-    orch._lattice = _FakeLattice()  # type: ignore[assignment]
     try:
-        bad: dict[str, Any] = {
-            "name": "rogue",
-            "domain": "general",
-            "role": "domain",
-            "identity_source": "factory_blueprint",
-        }
-        await orch._spawn_from_proposal("prop-bad", bad)
+        with pytest.raises(ValueError):
+            await orch.register_agent(
+                "rogue",
+                "general",
+                ["inspect"],
+                role=Role.DOMAIN,
+                owner_id="owner-default",
+                identity_source=IdentitySource.FACTORY_BLUEPRINT,
+            )
         assert await orch.list_agents() == []
-        assert orch._spawned_proposals == set()
-
-        untyped = dict(bad, domain="research")
-        untyped.pop("role")
-        untyped.pop("identity_source")
-        await orch._spawn_from_proposal("prop-untyped", untyped)
-        assert await orch.list_agents() == []
-        assert orch._spawned_proposals == set()
-
-        approved = dict(bad, domain="research", name="typed", owner_id="owner-default")
-        await orch._spawn_from_proposal("prop-good", approved)
-        agents = await orch.list_agents()
-        assert len(agents) == 1
-        assert agents[0].domain == "research"
-        assert agents[0].role is Role.DOMAIN
-        assert "prop-good" in orch._spawned_proposals
+        approved = await orch.register_agent(
+            "typed",
+            "research",
+            ["inspect"],
+            role=Role.DOMAIN,
+            owner_id="owner-default",
+            identity_source=IdentitySource.FACTORY_BLUEPRINT,
+        )
+        assert await orch.list_agents() == [approved]
     finally:
         await orch.stop()
 
@@ -432,7 +414,7 @@ async def test_autonomy_spawn_is_not_admitted_as_active_identity(
         await orch.stop()
 
 
-def test_legacy_active_reconciliation_requires_classification_and_live_pins(tmp_path) -> None:
+def test_legacy_active_reconciliation_requires_classification_and_live_pins(tmp_path: Path) -> None:
     """Legacy records enter the roster via classification and are rechecked on recovery."""
     from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
     from agency.factory.service import AgentFactory

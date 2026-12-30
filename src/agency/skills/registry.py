@@ -16,7 +16,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from agency.lattice.resource_guard import ResourceGuard
 
 MAX_SERIALIZED_BYTES = 64 * 1024
 
@@ -184,6 +187,8 @@ class SkillRegistry:
         db_path: str,
         allowed_permissions: frozenset[str] | set[str] = frozenset(),
         publish_authorizer: Any = None,
+        *,
+        resource_guard: ResourceGuard | None = None,
     ) -> None:
         self._db_path = db_path
         self._allowed_permissions = frozenset(allowed_permissions)
@@ -192,6 +197,7 @@ class SkillRegistry:
         # behavior; when set, PUBLISHED transitions require an approver that
         # the authorizer accepts for "skill.publish" (fail closed).
         self._publish_authorizer = publish_authorizer
+        self._resource_guard = resource_guard
         if db_path != ":memory:":
             parent = Path(db_path).parent
             if str(parent) and not parent.exists():
@@ -312,18 +318,29 @@ class SkillRegistry:
             raise ValueError(f"illegal transition: {current.status.value} -> {target.value}.")
         if target.value in _EVIDENCE_STATUSES and not _is_nonblank(evidence):
             raise ValueError(f"transition to {target.value} requires nonempty evidence.")
-        # Publication is a governed action: when an authorizer is available
-        # (instance-level or call-level), require an authenticated approver.
-        effective_authorizer = authorizer if authorizer is not None else self._publish_authorizer
-        if target is SkillStatus.PUBLISHED and effective_authorizer is not None:
-            if not _is_nonblank(approver):
-                raise ValueError("transition to PUBLISHED requires a nonblank approver.")
-            try:
-                allowed = effective_authorizer(approver, "skill.publish") is True
-            except Exception:  # noqa: BLE001 - authorization errors deny by default
-                allowed = False
-            if not allowed:
-                raise ValueError("skill publication denied by authorizer.")
+        if target is SkillStatus.PUBLISHED:
+            # Callers may add restrictions but cannot replace registry policy.
+            if authorizer is self._publish_authorizer:
+                authorizer = None
+            for check in (self._publish_authorizer, authorizer):
+                if check is None:
+                    continue
+                if not _is_nonblank(approver):
+                    raise ValueError("transition to PUBLISHED requires a nonblank approver.")
+                try:
+                    allowed = check(approver, "skill.publish") is True
+                except Exception:  # noqa: BLE001 - authorization errors deny by default
+                    allowed = False
+                if not allowed:
+                    raise ValueError("skill publication denied by authorizer.")
+        if self._resource_guard is not None and target in (
+            SkillStatus.APPROVED,
+            SkillStatus.PUBLISHED,
+        ):
+            self._resource_guard(
+                "skill.approve" if target is SkillStatus.APPROVED else "skill.publish",
+                {"skill": current.to_dict(), "evidence": evidence, "approver": approver},
+            )
         with self._conn:
             updated = self._conn.execute(
                 "UPDATE skills SET status = ? WHERE skill_id = ? AND version = ? AND status = ?",

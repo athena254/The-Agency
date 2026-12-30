@@ -26,6 +26,7 @@ from agency.peer_envelope import (
 __all__ = [
     "CONSUMER_ID_RE",
     "HEX64_RE",
+    "MAX_AFFECTED_CONSUMERS",
     "MAX_DEPTH",
     "MAX_I64",
     "MAX_MEMBERS",
@@ -59,6 +60,9 @@ __all__ = [
 # This bound is a *type-level* constraint on membership sets, not a quorum
 # computation and not an authority claim.
 MAX_MEMBERS: Final = 4
+
+# Resource bound for local grant coverage, independent of D-01 validator seats.
+MAX_AFFECTED_CONSUMERS: Final = 1000
 
 MIN_I64: Final = -(1 << 63)
 MAX_I64: Final = (1 << 63) - 1

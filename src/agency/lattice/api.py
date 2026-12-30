@@ -1465,7 +1465,8 @@ class Lattice:
         existing = await self.find_nodes(NodeType.AGENT, {"agent_id": agent_id}, limit=1)
         if existing:
             node_id = str(existing[0]["id"])
-            await self.update_node(node_id, properties, actor=agent_id)
+            if not await self.update_node(node_id, properties, actor=agent_id):
+                raise RuntimeError("Lattice agent disappeared during registration")
             return node_id
         return await self.create_node(NodeType.AGENT, properties, actor=agent_id)
 

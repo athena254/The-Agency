@@ -3,6 +3,10 @@
 Agent rules. Read at the start of every task.
 
 ## Golden rule 1 — KISS and YAGNI (build and review)
+We use the Ponytail skill for implementation and review. Reuse existing
+components, keep changes focused and test the affected paths. Preserve
+authorization checks, audit evidence and recovery behavior.
+
 Always choose the smallest change that fully solves the task. If a feature,
 branch, file, or tool is not needed, remove it or defer it. Apply this on
 build *and* review: a reviewer asks "why was this added?" and rejects
@@ -30,6 +34,25 @@ gates, scopes, or human approval.
    research the relevant code/context first, write a draft plan, refine it
    into a final plan, then execute only the final plan. No first action
    without a plan.
+
+## Deployment and authority
+
+Each installation runs on one machine only, including production. Keep
+validators, workers and state local, with internal traffic on loopback.
+Decentralization divides authority among peers. Never plan a second host
+for scaling or failover. External clients may connect through Butler.
+
+Before changing these boundaries, read the [approved target](docs/SPEC_SINGLE_HOST_LATTICE_MILESTONE.md),
+[owner decisions](docs/OWNER_DECISIONS_D01_D05.md) and
+[migration plan](docs/plans/2026-12-29-lattice-decentralization.md).
+Check [open gaps](gaps.md#lattice-decentralization) before describing
+runtime enforcement. Lab results alone cannot establish production readiness.
+
+For Lattice changes, identify the applicable decision and exit test before
+implementation. Update the migration plan and open gaps with verified evidence
+in the same change. If a draft conflicts with the approved deployment boundary,
+correct the draft. Run `python -m pytest tests/test_single_host_docs.py` and
+the affected runtime tests. Keep current behavior distinct from rollout goals.
 
 ## Known gaps — read `gaps.md`
 `gaps.md` at the repo root records production gaps found during implementation

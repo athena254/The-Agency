@@ -92,7 +92,7 @@ from agency.kernel.identity import (
     parse_role,
     utcnow,
 )
-from agency.kernel.identity_admission import APPROVED_DOMAIN_ROSTER, require_admissible
+from agency.kernel.identity_admission import require_admissible
 from agency.kernel.policies import ActionClass, Permission, PolicyEngine
 from agency.kernel.registry import AgentRegistry
 from agency.kernel.tasks import Task, TaskManager, TaskMessage, TaskStatus
@@ -765,7 +765,7 @@ class AgencyOrchestrator:
         # Lattice
         self._lattice: Lattice | None = None
         self._lattice_lease: LatticeLease | None = None
-        self._spawned_proposals: set[str] = set()
+        self._registration_lock = asyncio.Lock()
 
         self._started = False
         self._lifecycle_lock = asyncio.Lock()
@@ -1528,34 +1528,51 @@ class AgencyOrchestrator:
             task_binding=task_binding,
             metadata=dict(metadata or {}),
         )
-        if typed_role is not Role.UNCLASSIFIED:
-            require_admissible(
-                agent, existing=self._identity_registry.list_agents(include_revoked=True)
-            )
-        self._identity_registry.register(agent)
-        self._runtime_registry.register(agent)
-
-        # Register in Lattice if available
-        if self._lattice is not None:
-            try:
-                await self._lattice.register_agent(
-                    agent_id=agent.id,
-                    agent_type=domain,
-                    capabilities=capabilities,
-                )
-            except Exception:  # noqa: BLE001 — optional Lattice registration.
-                self._log.warning("lattice.agent_register_failed", agent_id=agent.id, exc_info=True)
-
-        # Grant default permission for L0-L1 actions
-        perm = Permission(
+        permission = Permission(
             agent_id=agent.id,
             target_scope="*",
-            capabilities=capabilities,
+            capabilities=[c.name for c in agent.capabilities],
         )
-        self._policy_engine.issue(perm)
+        async with self._registration_lock:
+            if self._runtime_registry.get_agent(agent.id) is not None:
+                raise ValueError(f"agent {agent.id!r} is already registered")
+            await self._register_lattice_identity(agent, typed=typed_role is not Role.UNCLASSIFIED)
+            self._runtime_registry.register(agent)
+            try:
+                self._identity_registry.register(agent)
+            except Exception:
+                self._runtime_registry.deregister(agent.id)
+                raise
+            self._policy_engine.issue(permission)
 
         self._log.info("agent_registered", agent_id=agent.id, name=name, domain=domain)
         return agent
+
+    async def _register_lattice_identity(self, agent: Agent, *, typed: bool) -> None:
+        """Check admission before the write and again after yielding to the Lattice."""
+
+        def check() -> None:
+            if self._identity_registry.get(agent.id) is not None:
+                raise ValueError(f"agent {agent.id!r} is already registered")
+            if typed:
+                require_admissible(
+                    agent, existing=self._identity_registry.list_agents(include_revoked=True)
+                )
+
+        check()
+        lattice = self._lattice
+        if lattice is None:
+            if self._started:
+                raise RuntimeError("Lattice unavailable during registration")
+            return
+        node_id = await lattice.register_agent(
+            agent_id=agent.id,
+            agent_type=agent.domain,
+            capabilities=[c.name for c in agent.capabilities],
+        )
+        if not isinstance(node_id, str) or not node_id.strip() or lattice is not self._lattice:
+            raise RuntimeError("Lattice registration was not confirmed")
+        check()
 
     def _agent_model(self, agent: Agent | None) -> str | None:
         """Per-agent model override from ``Agent.metadata["model"]``, if set."""
@@ -1572,113 +1589,21 @@ class AgencyOrchestrator:
         decision: str,
         evidence: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Cast a vote on a spawn-agent proposal and auto-spawn if quorum reached."""
-        if self._lattice is None:
-            raise RuntimeError("Lattice is not available")
-
-        # Get proposal details before voting so we have the payload
-        try:
-            await self._lattice.get_proposal_status(proposal_id)
-            # Also get payload from events if available
-            events = await self._lattice.get_events(
-                target_id=proposal_id, event_type="proposal_submitted"
-            )
-            proposal_payload = events[-1].payload if events else {}
-        except Exception:  # noqa: BLE001 — voting still proceeds without event metadata.
-            proposal_payload = {}
-
-        result = await self._lattice.cast_vote(
-            voter_id=voter_id,
-            proposal_id=proposal_id,
-            decision=decision,
-            evidence=evidence,
-        )
-
-        # Auto-spawn only once per proposal, and only after the typed proposal
-        # was actually admitted by the issuance adapter.
-        if result.get("status") == "passed" and proposal_id not in self._spawned_proposals:
-            await self._spawn_from_proposal(proposal_id, proposal_payload)
-        return result
-
-    async def _spawn_from_proposal(
-        self, proposal_id: str, proposal_payload: dict[str, Any] | None = None
-    ) -> None:
-        """Spawn an agent from a passed governance proposal."""
+        """Legacy advisory voting cannot issue agents or attest human consent."""
         lattice = self._lattice
         if lattice is None:
-            return
-        try:
-            proposal = await lattice.get_proposal_status(proposal_id)
-        except Exception as exc:  # noqa: BLE001 — failed lookup must not spawn an agent.
-            self._log.warning("lattice.spawn_get_failed", proposal_id=proposal_id, error=str(exc))
-            return
-
-        if proposal.proposal_type != "spawn_agent":
-            return
-
-        # Use the payload we already have; fall back to event lookup only if needed
-        payload = proposal_payload or {}
-        if not payload:
-            try:
-                events = await lattice.get_events(
-                    target_id=proposal_id, event_type="proposal_submitted"
-                )
-                if events:
-                    payload = events[-1].payload
-            except Exception:  # noqa: BLE001 — optional event metadata.
-                self._log.warning(
-                    "lattice.spawn_events_failed", proposal_id=proposal_id, exc_info=True
-                )
-
-        name = payload.get("name", f"agent-{proposal_id[:8]}")
-        if not name:
-            name = f"agent-{proposal_id[:8]}"
-
-        domain = str(payload.get("domain", "")).strip().lower()
-        if domain not in APPROVED_DOMAIN_ROSTER:
-            self._log.warning("lattice.spawn_domain_not_approved", proposal_id=proposal_id)
-            return
-        # A Lattice quorum is a proposal, not issuance. The payload must name
-        # an approved typed role/source; otherwise nothing is spawned.
-        try:
-            role = parse_role(payload.get("role"))
-            source = parse_identity_source(payload.get("identity_source"))
-        except (TypeError, ValueError):
-            self._log.warning("lattice.spawn_untyped_payload", proposal_id=proposal_id)
-            return
-        if role not in {Role.DOMAIN, Role.SPECIALIZED}:
-            self._log.warning("lattice.spawn_role_not_approved", proposal_id=proposal_id)
-            return
-        capabilities = payload.get("capabilities", [domain, "respond"])
-        owner_id = str(payload.get("owner_id") or "owner-default")
-        parent_id = payload.get("parent_id")
-
-        # Validate: Agent requires non-empty name
-        if len(name) < 1:
-            self._log.warning("lattice.spawn_invalid_name", proposal_id=proposal_id)
-            return
-
-        try:
-            agent = await self.register_agent(
-                name=name,
-                domain=domain,
-                capabilities=capabilities,
-                trust_level=TrustLevel.OBSERVED,
-                role=role,
-                owner_id=owner_id,
-                parent_id=parent_id,
-                identity_source=source,
-                metadata={"blueprint_id": payload.get("blueprint_id") or name},
+            raise RuntimeError("Lattice is not available")
+        if voter_id.strip().casefold() in {"", "butler", "user"}:
+            raise PermissionError("a gateway or generic user cannot vote for a peer")
+        proposal = await lattice.get_proposal_status(proposal_id)
+        if proposal.proposal_type == "spawn_agent":
+            raise PermissionError(
+                "agent creation requires signed peer approval and a verified grant"
             )
-        except (ValueError, TypeError) as exc:
-            self._log.warning("lattice.spawn_not_admitted", proposal_id=proposal_id, error=str(exc))
-            return
-        self._spawned_proposals.add(proposal_id)
-        self._log.info(
-            "agent_spawned_via_governance",
-            agent_id=agent.id,
-            proposal_id=proposal_id,
-            name=name,
+        if proposal.eligible_voters and voter_id not in proposal.eligible_voters:
+            raise PermissionError("voter is outside the eligible set")
+        return await lattice.cast_vote(
+            voter_id=voter_id, proposal_id=proposal_id, decision=decision, evidence=evidence
         )
 
     async def list_agents(self) -> list[Agent]:
@@ -1798,31 +1723,21 @@ class AgencyOrchestrator:
         """Mirror one runtime spawn into the identity registry + lattice (idempotent)."""
         if not isinstance(agent_id, str) or self._identity_registry.get(agent_id):
             return
-        record = (registry if registry is not None else self._runtime_registry).get_agent(agent_id)
-        if record is None:
-            return
+        source = registry if registry is not None else self._runtime_registry
         # A runtime spawn is not issuance. Mirror only identities that satisfy
         # the typed admission contract; unknown workers are dropped from the
         # identity directory and Lattice (their runtime evidence remains).
-        try:
-            require_admissible(
-                record.agent,
-                existing=self._identity_registry.list_agents(include_revoked=True),
-            )
-        except (ValueError, TypeError):
-            self._log.warning("lattice.spawn_mirror_refused", agent_id=agent_id)
-            return
-        with suppress(ValueError):
-            self._identity_registry.register(record.agent)
-        if self._lattice is not None:
+        async with self._registration_lock:
+            record = source.get_agent(agent_id)
+            if record is None or self._identity_registry.get(agent_id) is not None:
+                return
             try:
-                await self._lattice.register_agent(
-                    agent_id=agent_id,
-                    agent_type=record.agent.domain,
-                    capabilities=[c.name for c in record.agent.capabilities],
-                )
-            except Exception:  # noqa: BLE001 — optional lattice mirror.
-                self._log.warning("lattice.spawn_register_failed", agent_id=agent_id)
+                await self._register_lattice_identity(record.agent, typed=True)
+                if source.get_agent(agent_id) is not record:
+                    return
+                self._identity_registry.register(record.agent)
+            except Exception:  # noqa: BLE001 - retain runtime evidence without admitting identity
+                self._log.warning("lattice.spawn_mirror_refused", agent_id=agent_id, exc_info=True)
 
     def _autonomy_delegate(self, parent_task_id: str) -> Any:
         """Bind :meth:`delegate_task` as the engine's assignment materialiser.

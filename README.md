@@ -18,6 +18,14 @@ authorization exists. [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) records
 what is implemented, what was verified and at which revision. Treat everything
 else as planned.
 
+Each installation runs on one machine only, including production. The
+[approved design](docs/SPEC_SINGLE_HOST_LATTICE_MILESTONE.md) divides
+authority among four local validators on loopback. Many agents can share
+those validators. If the machine stops, the whole installation stops.
+See the [owner decisions](docs/OWNER_DECISIONS_D01_D05.md) for the rules
+and the [migration plan](docs/plans/2026-12-29-lattice-decentralization.md)
+for what remains before live work follows them.
+
 ## Quick start
 
 Python 3.11 or newer.

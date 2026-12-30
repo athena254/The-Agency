@@ -73,3 +73,75 @@ def test_record_revocation(tmp_path):
     )
     assert ok is True
     assert any(r.kind == "outcome" for r in log.records())
+
+
+def test_rotation_requires_current_quorum_and_durable_record(tmp_path, monkeypatch):
+    import pytest
+
+    from agency.peers.authority import AuthorityError
+    from agency.peers.membership import derive_next_membership
+    from agency.peers.membership_handler import membership_proposal_id
+
+    ids, current, log = setup(tmp_path)
+    auth = PeerAuthority(current)
+    newcomer = PeerIdentity.generate()
+    reason = "b" * 64
+    replacement = derive_next_membership(
+        current,
+        members=[m.to_record() for m in current.members[:3]]
+        + [
+            {
+                "peer_id": newcomer.peer_id,
+                "public_key": newcomer.fingerprint,
+                "roles": ["validator"],
+                "joined_epoch": 2,
+            }
+        ],
+        removed=[{"peer_id": ids[3].peer_id, "removed_epoch": 2, "reason_digest": reason}],
+    )
+    proposal = membership_proposal_id(replacement, reason)
+
+    def apply(ts=1500, why=reason):
+        return apply_membership_update(
+            auth, log, new_membership=replacement, reason_digest=why, epoch=2, ts=ts
+        )
+
+    def vote(peer, seq=1):
+        auth.submit_ballot(
+            auth.make_ballot(
+                peer, proposal, "approve", monotonic_seq=seq, issued_at_ms=1000, expires_at_ms=2000
+            )
+        )
+
+    try:
+        assert not apply()
+        with pytest.raises(AuthorityError):
+            vote(newcomer)
+        vote(ids[0])
+        vote(ids[1])
+        assert not apply()
+        vote(ids[2])
+        assert not apply(ts=2000)
+        assert not apply(why="a" * 64)
+        assert len(log.records()) == 1
+        with monkeypatch.context() as patch:
+
+            def fail(*args, **kwargs):
+                raise OSError("disk full")
+
+            patch.setattr(log, "append", fail)
+            assert not apply()
+        assert auth.membership == current
+        assert apply()
+        assert auth.membership == replacement
+        assert len(log.records()[-1].payload["ballots"]) == 3
+        assert not auth.quorum_met(proposal)
+        with pytest.raises(AuthorityError):
+            vote(ids[3])
+        vote(newcomer)
+        assert auth.tally(proposal)["approve"] == 1
+        assert not apply_membership_update(
+            auth, log, new_membership=current, reason_digest=reason, epoch=1, ts=1500
+        )
+    finally:
+        log.close()

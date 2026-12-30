@@ -1,4 +1,4 @@
-"""Durable, independently derivable peer decisions across three SQLite stores."""
+"""Durable, independently derivable peer decisions across SQLite stores."""
 
 from __future__ import annotations
 
@@ -140,6 +140,74 @@ async def test_restart_preserves_ballots(tmp_path: Path) -> None:
         await reopened.close()
 
 
+@pytest.mark.parametrize(
+    ("votes", "expected"),
+    [
+        (["approve"] * 3 + ["deny"], "passed"),
+        (["approve"] * 2 + ["deny"] * 2, "denied"),
+        (["approve"] * 3, "open"),
+    ],
+)
+async def test_four_stores_recover_decision_without_coordinator(
+    tmp_path: Path, votes: list[str], expected: str
+) -> None:
+    peers = _peers(4)
+    now = utc_now()
+    deadline = now + timedelta(hours=1)
+    history = _history(peers, votes, deadline=deadline, now=now)
+    paths = [str(tmp_path / f"peer-{i}.db") for i in range(4)]
+    stores = [await _open(path) for path in paths]
+    try:
+        result = await replicate(
+            stores, history, DECISION_ID, now=now, ballot_verifier=_verifier(peers)
+        )
+        assert result.outcome.status == expected
+    finally:
+        await _close_all(stores)
+
+    reopened = [await _open(path) for path in paths]
+    try:
+        assert await derive_all(reopened, DECISION_ID, now=now) == result.outcome
+        if expected == "open":
+            expired = await derive_all(reopened, DECISION_ID, now=deadline)
+            assert expired.status == "expired" and not expired.granted
+    finally:
+        await _close_all(reopened)
+
+
+async def test_wrong_decision_is_rejected_before_writing(tmp_path: Path) -> None:
+    peers = _peers()
+    now = utc_now()
+    history = _history(peers, ["approve"] * 3, deadline=now + timedelta(hours=1), now=now)
+    stores = [await _open(str(tmp_path / f"peer-{i}.db")) for i in range(3)]
+    try:
+        with pytest.raises(ValueError, match="requested decision"):
+            await replicate(stores, history, "prop_" + "cd" * 16, ballot_verifier=_verifier(peers))
+        for store in stores:
+            with pytest.raises(KeyError):
+                await store.get_decision_record(DECISION_ID)
+    finally:
+        await _close_all(stores)
+
+
+async def test_matching_tallies_with_different_dissenters_are_rejected(tmp_path: Path) -> None:
+    peers = _peers(4)
+    now = utc_now()
+    deadline = now + timedelta(hours=1)
+    stores = [await _open(str(tmp_path / f"peer-{i}.db")) for i in range(4)]
+    try:
+        for i, store in enumerate(stores):
+            votes = ["approve"] * 4
+            votes[i] = "deny"
+            history = _history(peers, votes, deadline=deadline, now=now)
+            verify_history(history, ballot_verifier=_verifier(peers))
+            await replay(store, history)
+        with pytest.raises(ValueError, match="split-brain"):
+            await derive_all(stores, DECISION_ID, now=now)
+    finally:
+        await _close_all(stores)
+
+
 async def test_replayed_events_fail_closed(tmp_path: Path) -> None:
     peers = _peers()
     now = utc_now()
@@ -173,8 +241,26 @@ async def test_conflicting_ballot_fails_closed(tmp_path: Path) -> None:
     try:
         with pytest.raises(ValueError, match="idempotency"):
             await replay(store, history)
+        # A rejected event must not advance the chain past the last valid ballot.
+        valid = _history(peers, ["approve"] * 3, deadline=deadline, now=now)
+        assert valid[1] == history[1]
+        await replay(store, valid[2:])
+        assert (await store.derive_outcome(DECISION_ID, now=now)).granted
     finally:
         await store.close()
+
+
+def test_valid_signature_for_old_policy_is_rejected() -> None:
+    peers = _peers()
+    history = build_history(
+        DECISION_ID,
+        policy=replace(_policy(), policy_version="lattice-policy/2"),
+        affected=_affected(peers),
+        deadline=utc_now() + timedelta(hours=1),
+        ballots=_ballots(peers, ["approve"] * 3),
+    )
+    with pytest.raises(ValueError, match="outside decision snapshot"):
+        verify_history(history, ballot_verifier=_verifier(peers))
 
 
 def test_tampered_signature_fails_closed() -> None:

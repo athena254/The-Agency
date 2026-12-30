@@ -1,5 +1,19 @@
 # The Agency — current implementation state
 
+## 2026-12-29 local Lattice update
+
+Each installation runs on one machine only, including production. See the
+[approved target](SPEC_SINGLE_HOST_LATTICE_MILESTONE.md), [owner decisions](OWNER_DECISIONS_D01_D05.md)
+and [migration plan](plans/2026-12-29-lattice-decentralization.md).
+The isolated runtime now reuses a four-validator loopback chain and local
+test identities across missions. A live process restart exercise completed
+three fixture missions, including recovery of an already receipted result
+without duplicate publication. Test keys and simulated approvals are still
+controlled by the lab runner. Production services have not switched over.
+See [open gaps](../gaps.md#lattice-decentralization) for the active work.
+
+## Historical status
+
 Updated December 19, 2026 (addendum below; the body is unchanged since November 22). Pre-production prototype; not daily-driver-qualified or a production-ready decentralized runtime. The target remains `SOURCE_CONSOLIDATED_BRIEF.md`. The approved policy inputs are recorded in `OWNER_DECISIONS_D01_D05.md`; the gated engineering plan is `PRODUCTION_READINESS_PLAN.md`. Older status/resume/audit files (including `archive/STATUS_AND_RESUME_20261018.md` and `archive/research-evidence/status-audit-20261018.json`) are historical and are not current acceptance. Dated handoffs, research, qualification and review records now live under `archive/`; see `archive/README.md`.
 
 > **2026-12-19 addendum:** the body below predates a month of work and is not the

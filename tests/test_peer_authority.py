@@ -101,7 +101,7 @@ def test_quorum_requires_3_of_4():
     assert auth.decide(pid2) == "denied"
 
 
-def test_epoch_bump_invalidates_old_epoch_ballots():
+def test_epoch_bump_invalidates_old_epoch_ballots(tmp_path):
     ids, auth = setup4()
     mem2 = derive_next_membership(
         auth.membership,
@@ -115,8 +115,23 @@ def test_epoch_bump_invalidates_old_epoch_ballots():
             for i in ids
         ],
     )
-    old_wire = ballot(auth, ids[0], "prop_" + "f" * 32, "approve", 1)
-    auth.set_membership(mem2)
+    old_wire = ballot(auth, ids[0], "prop_" + "f" * 32, "approve", 2)
+    from agency.peers.log import PeerLog
+    from agency.peers.membership_handler import apply_membership_update, membership_proposal_id
+
+    proposal = membership_proposal_id(mem2, "0" * 64)
+    for voter in ids[:3]:
+        auth.submit_ballot(ballot(auth, voter, proposal, "approve", 1))
+    with PeerLog(
+        tmp_path / "epoch.log",
+        peer_id=ids[0].peer_id,
+        genesis={"epoch": 1, "membership_root": auth.membership.root, "policy_version": POLICY},
+        expected_genesis_root=auth.membership.root,
+    ) as log:
+        assert apply_membership_update(
+            auth, log, new_membership=mem2, reason_digest="0" * 64, epoch=2, ts=1000
+        )
+    assert not auth.quorum_met(proposal)
     assert auth.epoch == 2
     with pytest.raises(AuthorityError):
         auth.submit_ballot(old_wire)

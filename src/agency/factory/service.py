@@ -29,7 +29,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -53,6 +53,9 @@ from agency.kernel.identity import (
 )
 from agency.kernel.identity_admission import require_admissible
 from agency.kernel.policies import ActionClass
+
+if TYPE_CHECKING:
+    from agency.lattice.resource_guard import ResourceGuard
 
 logger = structlog.get_logger(__name__)
 
@@ -403,7 +406,13 @@ class Blueprint:
 
 
 class AgentFactory:
-    """SQLite-backed governed factory for agent identities (bounded v1)."""
+    """SQLite-backed governed factory for agent identities (bounded v1).
+
+    An optional guard checks factory.create, factory.approve and
+    factory.classify before persisting changes. It also checks
+    factory.activate, factory.reversion or factory.recover before registration.
+    Each receives the normalized blueprint without volatile timestamps.
+    """
 
     def __init__(
         self,
@@ -418,8 +427,10 @@ class AgentFactory:
         kernel_registry: Any | None = None,
         runtime_registry: Any | None = None,
         allowed_capabilities: frozenset[str] | set[str] | None = None,
+        resource_guard: ResourceGuard | None = None,
     ) -> None:
         self._db_path = db_path
+        self._resource_guard = resource_guard
         self._authorizer = authorizer
         self._is_skill_published = is_skill_published
         self._is_workflow_published = is_workflow_published
@@ -738,6 +749,12 @@ class AgentFactory:
         """Runtime registry this factory registers activated workers into."""
         return self._runtimes
 
+    def _guard(self, action: str, bp: Blueprint, **context: Any) -> None:
+        if self._resource_guard is not None:
+            payload = bp.to_dict()
+            del payload["created_at"], payload["updated_at"]
+            self._resource_guard(action, {**payload, **context})
+
     def create(
         self,
         blueprint_id: str,
@@ -827,6 +844,7 @@ class AgentFactory:
             capability_manifest_json=manifest_json,
         )
         self._validate_typed_blueprint(candidate)
+        self._guard("factory.create", candidate)
         now = _now_iso()
         try:
             with self._conn:
@@ -981,12 +999,20 @@ class AgentFactory:
         manifest_json = incoming_manifest or bp.capability_manifest_json
         if manifest_json:
             self._revalidate_manifest(replace(bp, capability_manifest_json=manifest_json))
+        self._guard(
+            "factory.approve",
+            bp,
+            approver=approver,
+            evidence=ev,
+            capability_manifest_json=manifest_json,
+        )
         now = _now_iso()
         with self._conn:
+            # A legacy draft may have been classified without a status change.
             cur = self._conn.execute(
                 "UPDATE blueprints SET status = ?, approver = ?, evidence = ?,"
                 " capability_manifest_json = ?, updated_at = ? WHERE blueprint_id = ?"
-                " AND version = ? AND status = ?",
+                " AND version = ? AND status = ? AND role = ?",
                 (
                     BlueprintStatus.APPROVED.value,
                     approver,
@@ -996,6 +1022,7 @@ class AgentFactory:
                     bp.blueprint_id,
                     bp.version,
                     BlueprintStatus.DRAFT.value,
+                    bp.role.value,
                 ),
             )
             if cur.rowcount != 1:
@@ -1084,6 +1111,7 @@ class AgentFactory:
                 self._revalidate_manifest(bp)
                 metadata = self._expected_metadata(bp)
                 agent = self._agent_from_blueprint(bp, metadata=metadata)
+                self._guard("factory.activate", bp)
                 registration_attempted = True
                 try:
                     self._kernels.register(agent)
@@ -1179,6 +1207,7 @@ class AgentFactory:
                     )
 
                 expected_metadata = self._expected_metadata(bp)
+                self._guard("factory.recover", bp, actor=actor, evidence=ev)
 
                 existing = self._kernels.get(bp.runtime_agent_id)
                 runtime_record = self._runtimes.get_agent(bp.runtime_agent_id)
@@ -1347,6 +1376,13 @@ class AgentFactory:
                 self._revalidate_manifest(bp)
                 metadata = self._expected_metadata(bp)
                 agent = self._agent_from_blueprint(bp, metadata=metadata)
+                self._guard(
+                    "factory.reversion",
+                    bp,
+                    old_version=old.version,
+                    old_runtime_id=old.runtime_agent_id,
+                    evidence=ev,
+                )
                 registration_attempted = True
                 try:
                     self._kernels.register(agent)
@@ -1518,8 +1554,10 @@ class AgentFactory:
         )
         binding = self._normalize_binding(task_binding)
         bp = self.get(blueprint_id, version)
-        if bp.status is BlueprintStatus.ACTIVE and bp.role is not Role.UNCLASSIFIED:
-            raise ValueError("ACTIVE typed blueprint cannot be reclassified (fail closed).")
+        if bp.role is not Role.UNCLASSIFIED:
+            raise ValueError(
+                f"{bp.status.value} typed blueprint cannot be reclassified (fail closed)."
+            )
         owner = owner_id.strip() if isinstance(owner_id, str) else ""
         if not owner:
             raise ValueError("classification requires a nonblank owner_id.")
@@ -1553,6 +1591,7 @@ class AgentFactory:
             if parent_identity is not None:
                 require_admissible(parent_identity, existing=existing)
 
+        self._guard("factory.classify", classified, actor=actor, classification_evidence=ev)
         now = _now_iso()
         with self._conn:
             cur = self._conn.execute(

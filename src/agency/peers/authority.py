@@ -108,7 +108,7 @@ class PeerAuthority:
     """Derives governance outcomes only from signed quorum ballots."""
 
     def __init__(self, membership: Membership, registry: PeerRegistry | None = None):
-        self.membership = membership
+        self._membership = membership
         self.registry = registry or PeerRegistry()
         self._ballots: dict[str, dict[str, PeerMessage]] = {}  # proposal -> voter -> msg
         self._ballot_seq: dict[tuple[str, str], int] = {}  # (proposal, voter) -> seq
@@ -119,10 +119,20 @@ class PeerAuthority:
     def epoch(self) -> int:
         return self.membership.epoch
 
-    def set_membership(self, membership: Membership) -> None:
-        # Epoch counter always advances with membership; ballots from older
-        # epoch are rejected by submit_ballot epoch check.
-        self.membership = membership
+    @property
+    def membership(self) -> Membership:
+        return self._membership
+
+    def ballot_wires(self, proposal_id: str) -> tuple[bytes, ...]:
+        """Retained signed inputs, excluding disqualified voters."""
+        return tuple(msg.wire for msg in self._ballots.get(proposal_id, {}).values())
+
+    def _install_membership(self, membership: Membership) -> None:
+        """Only called after membership_handler verifies and logs a transition."""
+        self._membership = membership
+        self._ballots.clear()
+        self._ballot_seq.clear()
+        self._equivocators.clear()
 
     def quorum_required(self) -> int:
         return quorum_approvals_required(self.membership.member_count)
