@@ -178,6 +178,9 @@ class ButlerGateway:
         self._store = store
         self._butler = butler
         self._threads = thread_store
+        from agency.butler.intake import ChatIntake
+
+        self._chat_intake = ChatIntake.configured()
         # The Forge job surface is bound by the same wiring that binds the
         # draft surface; without it a receipt simply stays at its last fact.
         self._forge_jobs: Any = None
@@ -397,18 +400,28 @@ class ButlerGateway:
         # Exact matches keep mixed requests ("Hi, research ...") on the agent path.
         local = None
         defer = False
+        classify_chat = False
         if bridge_chat and audience == "private" and binding.platform == "local":
             from agency.agents.staffing import is_staffing_request
-            from agency.system_knowledge import BUTLER_ANSWERS
+            from agency.orchestrator import _deterministic_arithmetic_output
+            from agency.system_knowledge import (
+                BUTLER_ONLY,
+                NO_HANDOFF,
+                butler_answer,
+                butler_intent,
+            )
 
             specialist = factory_enabled and is_staffing_request(message)
-            intent = " ".join(message.casefold().split()).rstrip("!.?")
             if not record_on_board and not parent_request_id:
-                if intent in {"hi", "hello", "hey", "good morning", "good evening"}:
-                    local = "Hello! What can I help you with?"
-                elif intent in BUTLER_ANSWERS:
-                    local = BUTLER_ANSWERS[intent]
-                elif intent in {
+                direct = BUTLER_ONLY.match(message)
+                question_text = message[direct.end() :] if direct else message
+                intent = butler_intent(question_text)
+                local = butler_answer(intent) or _deterministic_arithmetic_output(intent)
+                if not local and re.fullmatch(
+                    r"(?:(?:what is|calculate|compute) )?-?\d+(?:\.\d+)?\s*/\s*0+(?:\.0+)?", intent
+                ):
+                    local = "Division by zero is undefined."
+                if intent in {
                     "status",
                     "progress",
                     "any updates",
@@ -428,14 +441,45 @@ class ButlerGateway:
                     "are they done",
                     "is it done",
                     "check progress",
+                    "what is happening",
+                    "what is going on",
+                    "how far",
+                    "who handled that",
+                    "who answered that",
+                    "who is working on it",
+                    "who is handling this",
+                    "who did you assign it to",
+                    "who did you send it to",
+                    "did you send it",
+                    "did you pass it on",
+                    "did you delegate it",
+                    "did you assign it",
+                    "did they finish",
+                    "are we done",
+                    "show my tasks",
+                    "what are you working on",
+                    "can you give me an update",
+                    "give me an update",
                 }:
                     local = (
                         "progress"
                         if hasattr(self, "_board")
                         else "Workboard status is unavailable."
                     )
+                elif direct and local is None:
+                    local = (
+                        "I can't answer that myself. I can explain The Agency, check progress "
+                        "or do simple arithmetic. If you want a specialist, ask again without "
+                        "‘Butler only’."
+                    )
+                elif local is None and not intent.startswith("/") and NO_HANDOFF.search(intent):
+                    local = (
+                        "I'll keep this with Butler. Existing work is unchanged. "
+                        "If you want to stop an active task, use /cancel <reference>."
+                    )
                 elif (
-                    hasattr(self, "_board")
+                    local is None
+                    and hasattr(self, "_board")
                     and not specialist
                     and not intent.startswith("/")
                     and not re.fullmatch(r"(?:what is |what's )?[0-9 .+*/()-]+", intent)
@@ -446,6 +490,9 @@ class ButlerGateway:
                     work = re.search(
                         r"\b(research|write|build|implement|create|fix|review|analy[sz]e|compare|draft|design|test|deploy|search|find)\b",
                         intent,
+                    )
+                    classify_chat = not intent.startswith(("@", "for ")) and (
+                        not work or work.start() != 0
                     )
                     if not question or work or intent.startswith("how about "):
                         record_on_board = defer = True
@@ -485,12 +532,38 @@ class ButlerGateway:
                 # cancellation is final: a retry must never execute it.
                 record = self._store.update_request(request_id, state="cancelled")
             events = self._store.events_since(request_id, shared=audience == "shared")
+            reply = render_events(events)
+            worker_id = None
+            if bridge_chat and audience == "private" and binding.platform == "local":
+                if (
+                    events
+                    and events[-1].published
+                    and events[-1].kind
+                    in (
+                        EventKind.RESULT,
+                        EventKind.PROGRESS,
+                        EventKind.BLOCKED,
+                        EventKind.UNCERTAIN,
+                    )
+                ):
+                    reply = events[-1].text
+                if record.task_id and hasattr(self, "_board"):
+                    from agency.board_scope import recheck_gateway_scope
+
+                    scope = recheck_gateway_scope(
+                        self,
+                        binding,
+                        thread_id=thread_id,
+                        destination_id=destination_id,
+                        request_id=request_id,
+                    )
+                    worker_id = self._board_worker(scope, record)
             return TurnReceipt(
                 request_id=request_id,
                 status_link=status_link(request_id),
                 state=record.state,
-                reply_text=render_events(events),
-                agent_id=None,
+                reply_text=reply,
+                agent_id=worker_id,
                 task_id=record.task_id,
                 events=tuple(events),
                 replayed=True,
@@ -602,6 +675,17 @@ class ButlerGateway:
                     local = "Which two agents should collaborate? Please use their exact names."
                     parent_request_id = None
                     record_on_board = defer = False
+            if (
+                classify_chat
+                and local is None
+                and not parent_request_id
+                and not replacement
+                and not pair
+                and self._chat_intake is not None
+            ):
+                local = await self._chat_intake.answer(message)
+                if local is not None:
+                    record_on_board = defer = False
             options: dict[str, Any] = {}
             if (
                 audience == "private"
@@ -623,6 +707,7 @@ class ButlerGateway:
 
                 if local == "progress":
                     local = await self._progress(binding, thread_id, destination_id)
+                local = "Butler · No new assignment\n\n" + local
                 self._threads.append_message(binding.owner_id, thread_id, "user", message)
                 self._threads.append_message(binding.owner_id, thread_id, "assistant", local)
                 turn = ButlerTurn(text=local, status="command", thread_id=thread_id)
@@ -1005,7 +1090,7 @@ class ButlerGateway:
             "ROW_NUMBER() OVER (PARTITION BY w.work_id ORDER BY w.created_at DESC,w.rowid DESC) AS pos "
             "FROM work_bindings w JOIN gateway_requests g "
             "ON g.request_id=w.request_id AND g.task_id=w.task_id AND g.thread_id=w.thread_id "
-            "LEFT JOIN board_pending p ON p.request_id=w.request_id AND p.task=w.task_id "
+            "LEFT JOIN board_pending p ON p.request_id=w.request_id AND p.task=w.task_id AND p.partition=w.partition "
             "WHERE w.partition=? AND w.thread_id=? AND w.operation='admit' AND g.destination=? "
             "AND g.owner_id=? AND g.sender_id=? AND g.platform=? AND g.installation_id=?) "
             "SELECT request_id,agent FROM recent WHERE pos=1 ORDER BY created_at DESC LIMIT 3",
@@ -1020,6 +1105,34 @@ class ButlerGateway:
             ),
         ).fetchall()
         return [(row[0], row[1]) for row in rows]
+
+    def _board_worker(self, scope: WorkScope, record: RequestRecord) -> str | None:
+        """Identify an assignment only within an already authorized private work item."""
+        from agency.butler.board_context import worker_result_source
+
+        key = record.request_id
+        link = self._board.get(scope.partition, key)
+        if (
+            not record.task_id
+            or not link
+            or link.task_id != record.task_id
+            or link.thread_id != scope.thread_id
+            or record.thread_id != scope.thread_id
+        ):
+            return None
+        if record.state in ("queued", "uncertain"):
+            pending = self._store.connection.execute(
+                "SELECT agent FROM board_pending WHERE partition=? AND request_id=? AND task=?",
+                (scope.partition, key, record.task_id),
+            ).fetchone()
+            return pending[0] if pending else None
+        workers = self._store.connection.execute(
+            "SELECT p.actor_id FROM board_posts p JOIN board_topics t "
+            "ON t.owner=p.owner AND t.id=p.topic WHERE p.owner=? AND t.work=? "
+            "AND t.thread=? AND p.source=? AND p.actor_kind='worker' LIMIT 2",
+            (scope.partition, link.work_id, record.thread_id, worker_result_source(key)),
+        ).fetchall()
+        return workers[0][0] if len(workers) == 1 else None
 
     async def _progress(self, binding: PrincipalBinding, thread: str, destination: str) -> str:
         """Report only work in this verified private conversation, without an agent turn."""
@@ -1053,7 +1166,8 @@ class ButlerGateway:
                 state = "awaiting confirmation"
             elif state == "completed":
                 state = "agent responded, delivery unverified"
-            label = f"{row[1]} ({key})" if row[1] else key
+            worker = self._board_worker(scope, record)
+            label = f"{worker} ({key})" if worker else key
             updates.append(f"{label} — {state}")
         return "\n".join(updates) or "No tracked work in this conversation yet."
 
@@ -1327,6 +1441,14 @@ class ButlerGateway:
                         "kind": private[0].kind.value,
                         "text": private[0].text,
                     }
+                    if private[0].kind == EventKind.RESULT:
+                        worker_id = self._board_worker(scope, record)
+                        if worker_id:
+                            status["private_result"]["agent_id"] = worker_id
+                            router = getattr(self._butler, "router", None)
+                            worker = router.get_agent(worker_id) if router else None
+                            if worker:
+                                status["private_result"]["agent_name"] = worker.name
         if projected is not None:
             status["forge"] = projected
         if not status["project_id"]:

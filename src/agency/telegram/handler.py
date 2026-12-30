@@ -12,6 +12,7 @@ import structlog
 
 from agency.agents.assessment import assessed_output
 from agency.gateway.telegram import channel_request_payload
+from agency.system_knowledge import BUTLER_ONLY
 from agency.telegram.adapter import TelegramAdapter
 from agency.telegram.budget_store import BetaBudgetStore, BudgetUnavailable
 from agency.telegram.config import TelegramConfig
@@ -70,7 +71,8 @@ _AUDIT_UNAVAILABLE_NOTICE = (
 # is unreachable/unconfigured the user gets this explicit notice — never a
 # local demo/orchestrator fallback execution.
 GATEWAY_UNAVAILABLE_NOTICE = (
-    "Butler gateway unavailable; your message was not executed. Please try again later."
+    "Butler gateway unavailable. I can't confirm what happened. "
+    "Check task status before resending a request."
 )
 # No Butler gateway endpoint exposes Lattice proposals, so there is no
 # direct-import fallback (plan §1C.1).
@@ -484,6 +486,12 @@ class TelegramHandler:
         command = text.strip().lower()
         command_token = command.split(None, 1)[0] if command else ""
         command_base = command_token.split("@", 1)[0]
+        if self._channel is not None and BUTLER_ONLY.match(text):
+            if chat_id:
+                await self._adapter.send_message(
+                    chat_id, "Butler only is unavailable in this mode. No task submitted."
+                )
+            return {"status": "rejected", "reason": "direct chat unavailable"}
         if command_base in ("/proposals", "/propose-agent", "/propose_agent"):
             if chat_id:
                 await self._adapter.send_message(chat_id, BETA_CREATION_DISABLED)
@@ -540,6 +548,8 @@ class TelegramHandler:
                 return {"status": "ok", "chat_id": chat_id, "command": command_base}
         if effective_command in ("/agents", "/status", "/whoami", "/proposals", "/start", "/help"):
             response = await self._system_answer(effective_command, display_name, sender)
+            if not self._config.beta_mode and response != GATEWAY_UNAVAILABLE_NOTICE:
+                response = "Butler · No agent contacted\n\n" + response
             if chat_id:
                 await self._adapter.send_message(chat_id, response)
             return {"status": "ok", "chat_id": chat_id, "command": effective_command}
@@ -751,44 +761,58 @@ class TelegramHandler:
         ):
             return 0
         rows = self._profiles.pending_replies(self._bot_id, cursor)
-        for _, uid, ref in rows:
-            sender = f"telegram:{uid}"
-            if (
-                uid not in self._config.allowed_user_ids
-                or (self._config.allowed_chat_ids and uid not in self._config.allowed_chat_ids)
-                or not self._butler.has_identity(sender)
-            ):
-                continue
+        # A slow receipt must not block unrelated results for the full
+        # message-submission timeout. Serialize sends so long replies stay intact.
+        reads = asyncio.Semaphore(4)
+        sends = asyncio.Lock()
+
+        async def report(uid: int, ref: str) -> None:
             try:
+                await self._report_reply(uid, ref, reads, sends)
+            except Exception as exc:  # noqa: BLE001 - isolate each receipt, never log content
+                self._log.warning("telegram.reply_unavailable", error_type=type(exc).__name__)
+
+        async with asyncio.TaskGroup() as batch:
+            for _, uid, ref in rows:
+                batch.create_task(report(uid, ref))
+        return rows[-1][0] if len(rows) == 16 else 0
+
+    async def _report_reply(
+        self, uid: int, ref: str, reads: asyncio.Semaphore, sends: asyncio.Lock
+    ) -> None:
+        sender = f"telegram:{uid}"
+        if (
+            not self._bot_id
+            or uid not in self._config.allowed_user_ids
+            or (self._config.allowed_chat_ids and uid not in self._config.allowed_chat_ids)
+            or not self._butler.has_identity(sender)
+        ):
+            return
+        try:
+            async with reads, asyncio.timeout(10):
                 result = await self._butler.task_status(ref, sender=sender)
-            except ButlerTaskNotFound:
-                self._profiles.claim_reply(self._bot_id, uid, ref)
-                continue
-            except ButlerGatewayUnavailable:
-                continue
-            if result.get("request_id") != ref:
-                continue
-            step = result.get("workboard_step")
+        except ButlerTaskNotFound:
+            self._profiles.claim_reply(self._bot_id, uid, ref)
+            return
+        except (ButlerGatewayUnavailable, TimeoutError):
+            return  # Keep the receipt for the next poll. Never resubmit the job.
+        if result.get("request_id") != ref:
+            return
+        state = result.get("state")
+        step = result.get("workboard_step")
+        async with sends:
             if (
-                result.get("state") == "running"
+                state == "running"
                 and isinstance(step, str)
                 and step
                 and not result.get("cancel_requested")
             ):
                 if self._profiles.claim_step(self._bot_id, uid, ref, step):
-                    await self._deliver(uid, f"Workboard · {ref}\n{step[:300]}")
-                continue
-            if result.get("state") not in (
-                "completed",
-                "blocked",
-                "failed",
-                "cancelled",
-            ):
-                continue
-            text = self._render_task("/status", ref, result)
-            if self._profiles.claim_reply(self._bot_id, uid, ref):
-                await self._deliver(uid, text)
-        return rows[-1][0] if len(rows) == 16 else 0
+                    await self._deliver(uid, f"Butler · Workboard · {ref}\n{step[:300]}")
+            elif state in ("completed", "blocked", "failed", "cancelled"):
+                text = self._render_task("/status", ref, result)
+                if self._profiles.claim_reply(self._bot_id, uid, ref):
+                    await self._deliver(uid, text)
 
     async def _task_command(self, command: str, reference: str, sender: str = "") -> str:
         """Task status/cancel through scoped operations; no model, no retry."""
@@ -881,9 +905,11 @@ class TelegramHandler:
             body = private.get("text")
             if isinstance(body, str) and body.strip():
                 if state == "completed" and private.get("kind") == "result":
-                    return f"Agent response · {request_id} (delivery unverified)\n\n{body}"
+                    agent = private.get("agent_name") or private.get("agent_id")
+                    source = f"Result from {agent}" if agent else "Agent response"
+                    return f"Butler · {source} · {request_id} (delivery unverified)\n\n{body}"
                 if state in ("failed", "blocked") and private.get("kind") == "partial":
-                    return f"Work {state} · {request_id} · Partial response\n\n{body}"
+                    return f"Butler · Work {state} · {request_id} · Partial response\n\n{body}"
         lines = [f"📋 **Task** `{request_id}`", f"• **State:** {state}"]
         task_id = result.get("task_id")
         if isinstance(task_id, str) and task_id:
@@ -982,12 +1008,19 @@ class TelegramHandler:
         if command == "/whoami":
             return (
                 f"🤖 I am *{display_name}* — your assistant and the gateway of The Agency, a real "
-                "multi-agent system running on this machine. I route your "
-                "messages to registered agents and report what they actually "
-                "did. Use /agents to see them, /status for system health. "
+                "multi-agent system running on this machine. As Butler, I handle simple "
+                "conversation myself and report who handles delegated work. "
+                "Use /agents to see them, /status for system health. "
                 "The Telegram bot account is shared; this name is private to your conversations."
             )
         if command in ("/start", "/help"):
+            chat_help = (
+                "I handle greetings, system questions and progress checks myself. "
+                "For delegated work, I report the task state and agent when known. "
+                "Start a message with ‘Butler only’ to prevent delegation.\n"
+                if self._channel is None and not self._config.beta_mode
+                else ""
+            )
             thread_lines = (
                 "• /new <title> — Start a thread\n"
                 "• /threads — List your threads\n"
@@ -1006,7 +1039,7 @@ class TelegramHandler:
                 "• /whoami — What this bot is\n"
                 "• /name <nickname> — Your private name for me (/name reset to undo)\n"
                 f"{thread_lines}\n"
-                "Or just chat — plain English routes to the right agent.\n"
+                f"{chat_help}"
                 "The Telegram bot account is shared; this name is private to your conversations."
             )
         return "Unknown command."

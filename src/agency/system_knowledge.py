@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import platform
+import re
 from typing import Any
 
 OVERVIEW = (
@@ -35,6 +36,33 @@ SYSTEM_FACTS = (
     "State what you cannot verify. Never expose credentials or other users' data."
 )
 
+BUTLER_ONLY = re.compile(
+    r"^\s*(?:(?:hi|hey|hello|please)[\s,.!]+)?(?:butler\s+only|"
+    r"(?:butler[\s,:]+)?(?:please\s+)?(?:don['’]?t|do\s+not|never)\s+"
+    r"(?:delegate|forward|assign|pass\s+(?:this|it)\s+(?:on|along))|"
+    r"(?:just|only)\s+(?:you|butler)|answer\s+(?:this\s+)?yourself)\b[\s,:.!-]*",
+    re.IGNORECASE,
+)
+
+# A refusal can come after a brief, a greeting or an agent mention. Check the
+# full normalized message before classification, including with intake disabled.
+NO_HANDOFF = re.compile(
+    r"\b(?:butler only|no (?:delegation|handoff|research|agents?)|"
+    r"(?:don't|dont|do not|never|please avoid|without|stop)\s+(?:ever\s+)?"
+    r"(?:delegat\w*|forward\w*|assign\w*|research\w*|search\w*|"
+    r"hand(?:ing)? (?:this |it )?off|pass(?:ing)? (?:this |it )?(?:on|along)|"
+    r"(?:send|sending|ask|asking|use|using|involve|involving) (?:this |it |that )?"
+    r"(?:to )?(?:(?:an?|the|any|another|other|research) ){0,3}agents?)|"
+    r"keep (?:it|this) between us|i (?:don't|do not) want (?:you to )?"
+    r"(?:research|delegation|delegate|an? agent|any agents?))\b"
+)
+
+_ROLE = (
+    "I'm Butler, your point of contact for The Agency. I can chat, explain the system, "
+    "do simple arithmetic and check progress. When work needs a specialist, I report "
+    "who received it and what happened. I can't grant permissions or approve work."
+)
+
 BUTLER_ANSWERS = {
     "what is the agency": OVERVIEW,
     "tell me about the agency": OVERVIEW,
@@ -42,7 +70,7 @@ BUTLER_ANSWERS = {
     "what is forge": FORGE,
     "what is the forge": FORGE,
     "tell me about the forge": FORGE,
-    "who are you": "I'm Butler, the owner-facing gateway for The Agency. " + OVERVIEW,
+    "who are you": _ROLE,
     "what is butler": "Butler is the owner-facing gateway for The Agency. " + OVERVIEW,
     "what can you do": (
         "I can route research, planning, coding and other assignments to available agents, "
@@ -50,6 +78,106 @@ BUTLER_ANSWERS = {
         "outcome, your limits and how you want the result checked."
     ),
 }
+
+
+def butler_intent(message: str) -> str:
+    """Normalize forms of address solely for whole-message conversation matches."""
+    text = " ".join(message.casefold().split()).replace("’", "'").rstrip("!.?")
+    text = re.sub(
+        r"^(?:hi|hello|hey|greetings|good (?:morning|afternoon|evening))(?: there)?(?:[,.! ]+|$)",
+        "",
+        text,
+    )
+    text = re.sub(r"^(?:butler|remex)(?:[,:.! ]+|$)", "", text)
+    text = re.sub(r"^please[, ]+", "", text)
+    text = re.sub(r"[, ]+(?:butler|remex|please)$", "", text).rstrip("!.?")
+    text = re.sub(r"^what's ", "what is ", text)
+    return text or "hello"
+
+
+def butler_answer(intent: str) -> str | None:
+    """Only answer known conversation. Mixed requests retain the original wording."""
+    if intent in {"hello", "hi", "hey", "👋", "are you there", "you there", "are you online"}:
+        return "Hello! I'm here. What can I help you with?"
+    if re.fullmatch(
+        r"how (?:are you|are you doing|have you been)(?: today| doing today)?|what is up|"
+        r"how(?: is|'s) your day(?: going)?|how are things",
+        intent,
+    ):
+        return "I'm here and ready to help. How are you doing?"
+    if re.fullmatch(
+        r"(?:thanks|thank you)(?: a lot| so much| very much| for your help)?|thx|🙏", intent
+    ):
+        return "You're welcome!"
+    if re.fullmatch(
+        r"(?:ok(?:ay)?|got it|great|cool|nice|👍|sounds good|understood|"
+        r"i(?:'m| am) (?:doing )?(?:well|fine|good|great))"
+        r"(?:[,! ]+(?:thanks|thank you))?",
+        intent,
+    ):
+        return "Glad to hear it. I'm here if you need anything."
+    if intent in {"i'm tired", "i'm sad", "i'm stressed", "i'm not okay", "i had a bad day"}:
+        return "I'm sorry it's been tough. What's going on?"
+    if intent in {"sorry", "never mind", "nevermind", "forget it", "leave it", "no thanks"}:
+        return "Okay. I've left any existing work unchanged."
+    if intent in {"wait", "hold on", "pause", "hang on", "one moment"}:
+        return "Take your time. Existing work is unchanged. Say ‘cancel it’ to request a stop."
+    if intent in {
+        "why",
+        "what",
+        "really",
+        "are you sure",
+        "explain",
+        "tell me more",
+        "what do you mean",
+    }:
+        return "Which part would you like me to explain?"
+    if intent in {"bye", "goodbye", "good night", "see you later"}:
+        return "Take care. I'll be here when you need me."
+    if intent in {"yes", "no", "maybe", "sure", "go ahead", "do it", "please do"}:
+        return "Which task do you mean? Please tell me what you'd like done."
+    if intent in {"i have a question", "can i ask you something", "can i ask a question"}:
+        return "Of course. What's your question?"
+    if intent in {
+        "help",
+        "can you help",
+        "can you help me",
+        "i need help",
+        "can we talk",
+        "let's chat",
+        "can we chat",
+        "i want to talk to you",
+        "i just want to chat",
+        "can i talk to butler",
+        "can i talk to you",
+    }:
+        return "Of course. What's on your mind?"
+    if re.fullmatch(
+        r"(?:what(?: is|'s) your (?:name|role|job)|who am i (?:talking|speaking) to|"
+        r"are you (?:the )?(?:butler|research[- ]agent)|what do you do|how do you work|"
+        r"who is this|who am i chatting with|am i (?:talking|speaking) to (?:the )?"
+        r"(?:butler|research[- ]agent)|what can you (?:do for me|help me with)|"
+        r"what are you allowed to do|how do you (?:route|delegate)(?: (?:work|tasks|requests))?)",
+        intent,
+    ):
+        return _ROLE
+    if re.fullmatch(
+        r"(?:why (?:do you|are you|am i) .*\b(?:research[- ]agent|delegating|delegate)|"
+        r"can you (?:answer|reply) (?:yourself|directly)|how do i talk to you directly)",
+        intent,
+    ):
+        return (
+            "I'm Butler. I answer familiar chat and progress questions here. Other requests "
+            "can go to a specialist, often Research for general questions. Start a message "
+            "with ‘Butler only’ to keep it with me."
+        )
+    if intent in {"what is the workboard", "what is workboard", "what is the board"}:
+        return (
+            "The Workboard tracks assignments and results. Ask ‘Any updates?’ for recent work here."
+        )
+    if intent in {"what is lattice", "what is the lattice"}:
+        return "Lattice coordinates peers on this machine. I relay requests and report results. I have no vote."
+    return BUTLER_ANSWERS.get(intent)
 
 
 def assigned_identity(agent: Any) -> str:
