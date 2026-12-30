@@ -35,10 +35,10 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Private stabilization suite, tested at 93d80ca0.
+# Private routing qualification, tested at d0f86e81.
 # See docs/operations/agency-local.md for scope and re-pinning.
-VERIFIED_SRC_TREE = "eca0cf55e8a59d5b11f4b7f9e671225caed1ca67"
-VERIFIED_TESTS_TREE = "28b343c38c96a6868b3d9ab91af857e7c2460d40"
+VERIFIED_SRC_TREE = "1e7e2b75d3cb2e20b214f9c401479752db3bb104"
+VERIFIED_TESTS_TREE = "0aca91e5f8445073277f7cde549e09ef7cd448f1"
 
 
 def git(*args: str) -> str:
