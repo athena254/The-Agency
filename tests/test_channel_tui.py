@@ -95,12 +95,14 @@ def test_one_admitted_request_is_attributed_and_executed_once(
 ) -> None:
     async def body(app: Any, client: ButlerClient, _http: Any) -> dict[str, Any]:
         await app.state.butler._orchestrator.start_dispatcher()
-        reply = await client.send("hello butler", request_id="req-tui-1", thread_id=None)
+        reply = await client.send(
+            "Research the history of the abacus", request_id="req-tui-1", thread_id=None
+        )
         assert reply.request_id == "req-tui-1"
         assert reply.agent_name, "the reply must name the agent that ran it"
         assert reply.text.strip()
         # A retry of the same request never executes twice.
-        replay = await client.send("hello butler", request_id="req-tui-1")
+        replay = await client.send("Research the history of the abacus", request_id="req-tui-1")
         assert replay.request_id == "req-tui-1"
         return {"executions": _result_events(app, "req-tui-1"), "reply": reply}
 
@@ -199,5 +201,35 @@ def test_zero_local_llm_calls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 
     async def body(_app: Any, client: ButlerClient, _http: Any) -> None:
         await client.send("hello", request_id="req-nobrain-1")
+
+    _run(tmp_path, monkeypatch, body)
+
+
+def test_private_conversation_recall_and_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(app: Any, client: ButlerClient, _http: Any) -> None:
+        await client.send("Hello Butler", request_id="greet")
+        question = "What did I just ask you?"
+        first = await client.send(question, request_id="recall")
+        assert "Hello Butler" in first.text
+        assert not first.agent_name and not first.task_id
+        await client.send("/new Garden", request_id="garden")
+        fresh = await client.send(question, request_id="fresh")
+        assert "Hello Butler" not in fresh.text
+        assert (await client.send(question, request_id="recall")).text == first.text
+        for index, (message, expected) in enumerate(
+            [
+                ("How do I start a new conversation?", "/new"),
+                ("How do I cancel one?", "/cancel"),
+                ("Asante!", "Karibu"),
+                ("What is 21 times 3?", "63"),
+                ("What is 42 minus 8?", "34"),
+                ("Goodnight", "Take care"),
+            ]
+        ):
+            reply = await client.send(message, request_id=f"chat-{index}")
+            assert expected in reply.text
+            assert not reply.task_id
 
     _run(tmp_path, monkeypatch, body)
