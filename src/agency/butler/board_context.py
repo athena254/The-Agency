@@ -190,6 +190,12 @@ class ChannelBoardTurn:
         return await self.reader.context(self.scope, message, purpose="status", remaining=remaining)
 
 
+def worker_result_source(request_id: str) -> str:
+    from hashlib import sha256
+
+    return "channel-result:" + sha256(request_id.encode()).hexdigest()
+
+
 def record_worker_result(
     turn: ChannelBoardTurn,
     request_id: str,
@@ -201,15 +207,13 @@ def record_worker_result(
     transaction: sqlite3.Connection | None = None,
 ) -> None:
     """Append a settled private result to its work topic, with verified attribution."""
-    from hashlib import sha256
-
     from agency.prototype.board import OpenTopic, Reply, open_topic_in_tx, reply_in_tx
     from agency.prototype.board_store import run_sqlite_transaction
 
     scope = turn.scope
     turn.reader.authorize(scope)
     root = "channel-work:" + scope.work_id
-    source = "channel-result:" + sha256(request_id.encode()).hexdigest()
+    source = worker_result_source(request_id)
 
     def write(conn: sqlite3.Connection) -> None:
         row = conn.execute(

@@ -282,7 +282,27 @@ class ButlerGatewayClient:
         text = str(data["response"])
         footer_lines: list[str] = []
         agent_labels = _extract_agent_labels(data)
-        if agent_labels:
+        if (
+            not agent_labels
+            and data.get("task_id")
+            and isinstance(data.get("agent_id"), str)
+            and data["agent_id"]
+        ):
+            agent_labels = [data["agent_id"]]
+        state = data.get("state")
+        reports = {
+            "queued": "Queued for",
+            "running": "In progress with",
+            "completed": "Result from",
+            "blocked": "Work blocked for",
+            "failed": "Task failed for",
+            "cancelled": "Task cancelled for",
+            "uncertain": "Outcome unconfirmed for",
+        }
+        if agent_labels and data.get("task_id") and isinstance(state, str) and state in reports:
+            report = reports[state]
+            text = f"Butler · {report} {', '.join(agent_labels)}\n\n{text}"
+        elif agent_labels:
             footer_lines.append(f"🤖 **Agent:** {', '.join(agent_labels)}")
         reference = data.get("request_id")
         if isinstance(reference, str) and _REFERENCE_RE.fullmatch(reference):

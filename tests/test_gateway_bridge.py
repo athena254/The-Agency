@@ -718,6 +718,7 @@ async def test_delayed_private_result(env, mode):
         assert not results[0].published
         assert restarted.status(binding, "req-1")["state"] == "completed"
         assert restarted.status(binding, "req-1")["private_result"]["text"] == "late result"
+        assert restarted.status(binding, "req-1")["private_result"]["agent_id"] == "worker-1"
         seq = results[0].sequence
         with pytest.raises(AuthorizationError):
             restarted.acknowledge_delivery(binding, "req-1", "local-owner", seq + 1)

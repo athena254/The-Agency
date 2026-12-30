@@ -170,3 +170,40 @@ async def test_butler_gateway_client_appends_agent_attribution_footer() -> None:
     assert "Here is the analysis." in reply
     assert "🤖 **Agent:** Research Advisor (research)" in reply
     assert "Ref: req-99" in reply
+
+
+@pytest.mark.parametrize(
+    "state, label",
+    [
+        ("queued", "Queued for"),
+        ("completed", "Result from"),
+        ("failed", "Task failed for"),
+        ("uncertain", "Outcome unconfirmed for"),
+    ],
+)
+async def test_butler_reports_receipt_state(state, label, monkeypatch):
+    client = ButlerGatewayClient("http://127.0.0.1:8001", token="tok")
+    receipt = {
+        "response": "Worker text",
+        "state": state,
+        "agent_name": "Ada",
+        "task_id": "task-1",
+        "request_id": "ref-1",
+    }
+    monkeypatch.setattr(client, "_request_json", AsyncMock(return_value=receipt))
+    try:
+        text, pending = await client.submit_message("research solar", "telegram:101", {})
+    finally:
+        await client.close()
+    assert text == f"Butler · {label} Ada\n\nWorker text\n\nRef: ref-1"
+    assert pending == ("ref-1" if state in {"queued", "uncertain"} else None)
+
+
+def test_delayed_report_uses_private_worker_record():
+    result = {
+        "state": "completed",
+        "private_result": {"kind": "result", "text": "Answer", "agent_name": "Ada"},
+    }
+    text = TelegramHandler._render_task("/status", "ref-1", result)
+    assert text.startswith("Butler · Result from Ada · ref-1")
+    assert text.endswith("Answer")

@@ -22,6 +22,10 @@ The service checks pending work every two seconds in batches of 32. After rechec
 
 Simple factual questions can still use synchronous agent replies. Explicit board requests, linked continuations, workspace dispatch, Forge approvals and external channel adapters retain their existing flows. Progress questions cover private gateway work only.
 
+In standard private Telegram chat, Butler handles familiar greetings, thanks, role questions, basic arithmetic and progress checks directly. “Butler · No new assignment” means this message created no agent task. “Thanks Butler, research solar power” still requests work. Unrecognized wording can reach a specialist. Start with “Butler only” to prevent delegation for that message. If Butler cannot answer, it says so. The conversation still appears in your private thread.
+
+For delegated tasks, Telegram shows the agent and task state when the gateway supplies them. A queue receipt confirms submission only. A later report names the worker when a single matching private Workboard reply identifies it. Use the reference to check an uncertain outcome before asking again.
+
 For changes like “Make it shorter”, Butler links a new agent request to the single matching work item. With multiple recent items, select one with `For <reference>, <change>`. For an active task, Butler requests a stop first. After confirmation, it sends the original brief plus the revision to the same agent. If the stop cannot be confirmed, Butler reports that no revision was submitted. Stopping a worker cannot undo external actions already taken.
 
 Use “Cancel it” for one recent task or “For <reference>, cancel” to specify one. Telegram also supports `/cancel <reference>`. Only a confirmed worker stop yields a cancelled result. A worker that finishes first retains its terminal state.

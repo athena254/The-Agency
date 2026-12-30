@@ -399,16 +399,16 @@ class ButlerGateway:
         defer = False
         if bridge_chat and audience == "private" and binding.platform == "local":
             from agency.agents.staffing import is_staffing_request
-            from agency.system_knowledge import BUTLER_ANSWERS
+            from agency.orchestrator import _deterministic_arithmetic_output
+            from agency.system_knowledge import BUTLER_ONLY, butler_answer, butler_intent
 
             specialist = factory_enabled and is_staffing_request(message)
-            intent = " ".join(message.casefold().split()).rstrip("!.?")
             if not record_on_board and not parent_request_id:
-                if intent in {"hi", "hello", "hey", "good morning", "good evening"}:
-                    local = "Hello! What can I help you with?"
-                elif intent in BUTLER_ANSWERS:
-                    local = BUTLER_ANSWERS[intent]
-                elif intent in {
+                direct = BUTLER_ONLY.match(message)
+                question_text = message[direct.end() :] if direct else message
+                intent = butler_intent(question_text)
+                local = butler_answer(intent) or _deterministic_arithmetic_output(question_text)
+                if intent in {
                     "status",
                     "progress",
                     "any updates",
@@ -434,8 +434,15 @@ class ButlerGateway:
                         if hasattr(self, "_board")
                         else "Workboard status is unavailable."
                     )
+                elif direct and local is None:
+                    local = (
+                        "I can't answer that myself. I can explain The Agency, check progress "
+                        "or do simple arithmetic. If you want a specialist, ask again without "
+                        "‘Butler only’."
+                    )
                 elif (
-                    hasattr(self, "_board")
+                    local is None
+                    and hasattr(self, "_board")
                     and not specialist
                     and not intent.startswith("/")
                     and not re.fullmatch(r"(?:what is |what's )?[0-9 .+*/()-]+", intent)
@@ -623,6 +630,7 @@ class ButlerGateway:
 
                 if local == "progress":
                     local = await self._progress(binding, thread_id, destination_id)
+                local = "Butler · No new assignment\n\n" + local
                 self._threads.append_message(binding.owner_id, thread_id, "user", message)
                 self._threads.append_message(binding.owner_id, thread_id, "assistant", local)
                 turn = ButlerTurn(text=local, status="command", thread_id=thread_id)
@@ -1327,6 +1335,27 @@ class ButlerGateway:
                         "kind": private[0].kind.value,
                         "text": private[0].text,
                     }
+                    if private[0].kind == EventKind.RESULT:
+                        from agency.butler.board_context import worker_result_source
+
+                        workers = self._store.connection.execute(
+                            "SELECT p.actor_id FROM board_posts p JOIN board_topics t "
+                            "ON t.owner=p.owner AND t.id=p.topic WHERE p.owner=? AND t.work=? "
+                            "AND t.thread=? AND p.source=? AND p.actor_kind='worker' LIMIT 2",
+                            (
+                                scope.partition,
+                                link.work_id,
+                                record.thread_id,
+                                worker_result_source(request_id),
+                            ),
+                        ).fetchall()
+                        if len(workers) == 1 and workers[0][0]:
+                            worker_id = workers[0][0]
+                            status["private_result"]["agent_id"] = worker_id
+                            router = getattr(self._butler, "router", None)
+                            worker = router.get_agent(worker_id) if router else None
+                            if worker:
+                                status["private_result"]["agent_name"] = worker.name
         if projected is not None:
             status["forge"] = projected
         if not status["project_id"]:

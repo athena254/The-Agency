@@ -1199,6 +1199,17 @@ class ButlerService:
             if isinstance(context_workspace, str) and context_workspace.strip()
             else None
         )
+        # The private bridge consumes direct chat before dispatch. A deployment
+        # without that bridge must never send an opt-out to a specialist.
+        from agency.system_knowledge import BUTLER_ONLY
+
+        if BUTLER_ONLY.match(text):
+            return ButlerTurn(
+                text="Butler only is unavailable in this mode. No task submitted.",
+                status="command",
+                thread_id=thread_id,
+                request_id=request_id,
+            )
         parsed = ThreadCommands.parse(text) if commands_enabled else None
         if parsed is not None:
             command, args = parsed

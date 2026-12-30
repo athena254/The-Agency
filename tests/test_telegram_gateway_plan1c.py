@@ -409,6 +409,8 @@ async def test_channel_mode_submits_instead_of_the_message_api() -> None:
     handler._adapter.send_message = AsyncMock()  # type: ignore[method-assign]
     result = await handler.handle_update(_update(101, "hello", update_id=10))
     assert result["status"] == "ok" and result["request_id"] == "ch.abc"
+    direct = await handler.handle_update(_update(101, "Butler only: research solar", update_id=11))
+    assert direct["status"] == "rejected"
     channel.submit_request.assert_awaited_once()
     gateway.handle_message.assert_not_awaited()
     await handler.close()

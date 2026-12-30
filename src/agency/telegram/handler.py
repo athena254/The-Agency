@@ -12,6 +12,7 @@ import structlog
 
 from agency.agents.assessment import assessed_output
 from agency.gateway.telegram import channel_request_payload
+from agency.system_knowledge import BUTLER_ONLY
 from agency.telegram.adapter import TelegramAdapter
 from agency.telegram.budget_store import BetaBudgetStore, BudgetUnavailable
 from agency.telegram.config import TelegramConfig
@@ -484,6 +485,12 @@ class TelegramHandler:
         command = text.strip().lower()
         command_token = command.split(None, 1)[0] if command else ""
         command_base = command_token.split("@", 1)[0]
+        if self._channel is not None and BUTLER_ONLY.match(text):
+            if chat_id:
+                await self._adapter.send_message(
+                    chat_id, "Butler only is unavailable in this mode. No task submitted."
+                )
+            return {"status": "rejected", "reason": "direct chat unavailable"}
         if command_base in ("/proposals", "/propose-agent", "/propose_agent"):
             if chat_id:
                 await self._adapter.send_message(chat_id, BETA_CREATION_DISABLED)
@@ -540,6 +547,8 @@ class TelegramHandler:
                 return {"status": "ok", "chat_id": chat_id, "command": command_base}
         if effective_command in ("/agents", "/status", "/whoami", "/proposals", "/start", "/help"):
             response = await self._system_answer(effective_command, display_name, sender)
+            if not self._config.beta_mode and response != GATEWAY_UNAVAILABLE_NOTICE:
+                response = "Butler · No agent contacted\n\n" + response
             if chat_id:
                 await self._adapter.send_message(chat_id, response)
             return {"status": "ok", "chat_id": chat_id, "command": effective_command}
@@ -776,7 +785,7 @@ class TelegramHandler:
                 and not result.get("cancel_requested")
             ):
                 if self._profiles.claim_step(self._bot_id, uid, ref, step):
-                    await self._deliver(uid, f"Workboard · {ref}\n{step[:300]}")
+                    await self._deliver(uid, f"Butler · Workboard · {ref}\n{step[:300]}")
                 continue
             if result.get("state") not in (
                 "completed",
@@ -881,9 +890,11 @@ class TelegramHandler:
             body = private.get("text")
             if isinstance(body, str) and body.strip():
                 if state == "completed" and private.get("kind") == "result":
-                    return f"Agent response · {request_id} (delivery unverified)\n\n{body}"
+                    agent = private.get("agent_name") or private.get("agent_id")
+                    source = f"Result from {agent}" if agent else "Agent response"
+                    return f"Butler · {source} · {request_id} (delivery unverified)\n\n{body}"
                 if state in ("failed", "blocked") and private.get("kind") == "partial":
-                    return f"Work {state} · {request_id} · Partial response\n\n{body}"
+                    return f"Butler · Work {state} · {request_id} · Partial response\n\n{body}"
         lines = [f"📋 **Task** `{request_id}`", f"• **State:** {state}"]
         task_id = result.get("task_id")
         if isinstance(task_id, str) and task_id:
@@ -982,12 +993,19 @@ class TelegramHandler:
         if command == "/whoami":
             return (
                 f"🤖 I am *{display_name}* — your assistant and the gateway of The Agency, a real "
-                "multi-agent system running on this machine. I route your "
-                "messages to registered agents and report what they actually "
-                "did. Use /agents to see them, /status for system health. "
+                "multi-agent system running on this machine. As Butler, I handle simple "
+                "conversation myself and report who handles delegated work. "
+                "Use /agents to see them, /status for system health. "
                 "The Telegram bot account is shared; this name is private to your conversations."
             )
         if command in ("/start", "/help"):
+            chat_help = (
+                "I handle greetings, system questions and progress checks myself. "
+                "For delegated work, I report the task state and agent when known. "
+                "Start a message with ‘Butler only’ to prevent delegation.\n"
+                if self._channel is None and not self._config.beta_mode
+                else ""
+            )
             thread_lines = (
                 "• /new <title> — Start a thread\n"
                 "• /threads — List your threads\n"
@@ -1006,7 +1024,7 @@ class TelegramHandler:
                 "• /whoami — What this bot is\n"
                 "• /name <nickname> — Your private name for me (/name reset to undo)\n"
                 f"{thread_lines}\n"
-                "Or just chat — plain English routes to the right agent.\n"
+                f"{chat_help}"
                 "The Telegram bot account is shared; this name is private to your conversations."
             )
         return "Unknown command."
