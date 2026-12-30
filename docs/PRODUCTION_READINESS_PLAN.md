@@ -7,7 +7,15 @@ Status: **NOT PRODUCTION READY**. This is a gated engineering plan, not authoriz
 Two distinct deliverables must never be conflated:
 
 - Restricted single-owner read-only pilot: private Telegram or local UI, explicitly disclosed provider data flow, no consequential actions, no agent creation/governance mutations, no hostile code execution, no unrestricted fetch, bounded cost and storage. Useful for operational qualification, but it is NOT the decentralized Agency product or public production approval.
-- Agency production v1: real independently authenticated peers enforce the approved task/decision contract, affected consumers provide attributable input, durable decisions control actuators, and no Butler/orchestrator can grant authority alone. A single host is an accepted first topology; one host/administrator is still a shared compromise/availability domain. The engine-only lab does not meet this product gate.
+- Agency production v1: real independently authenticated peers enforce the approved task/decision contract, affected consumers provide attributable input, durable decisions control actuators, and no Butler/orchestrator can grant authority alone. The engine-only lab does not meet this product gate.
+
+Each installation runs on one machine only, including production. Qualify the
+[single-host target](SPEC_SINGLE_HOST_LATTICE_MILESTONE.md) with four local
+validators, separate keys and stores, loopback communication and bounded
+local workers. A host outage stops all peers and a compromised administrator
+can affect them all. Follow the [migration plan](plans/2026-12-29-lattice-decentralization.md)
+to verify recovery after a full machine restart without lost requests or
+duplicate effects.
 
 Default: qualify the restricted pilot first while building the peer application contract. Do not relabel the pilot as full production. Owner must choose intended audience, deployment host/OS, supported surfaces, data classification, permitted operations, provider privacy/cost terms and named release approver before opening access.
 
@@ -49,7 +57,7 @@ Dependencies: P0; approved consensus/membership/human-attestation policy.
 
 Work: specify deterministic task/proposal/affected-input/assignment/result/grant state machine on the already exercised consensus engine. Pin peer membership/identities/epochs, signatures, durable replay prevention and revocation. Every affected consumer must contribute attributable input; missing input blocks. A negative vote is not an individual veto under the owner's selected policy, but override rules must be explicitly approved. Bind verifiable human consent to the exact request/action; Butler has no validator key or vote. Separate ordering finality from application approval and evidence quality. Actuators verify the final grant themselves; no central checker bypass.
 
-Owner already selected Byzantine/compromised-peer tolerance. Decisions still required: the exact tolerated fault count and validator count, membership changes/key recovery, exact application approval thresholds, human attestation method, required consumer graph semantics and operator recovery powers. Do not invent defaults to bypass these choices.
+Apply the approved [owner decisions](OWNER_DECISIONS_D01_D05.md). D-01 targets tolerance of one Byzantine validator and requires 3-of-4 approval. D-02 governs membership changes. D-03 requires every affected consumer's signed input and explicit human attestation for an override. Validator quorum cannot substitute for consumer input. Verify D-04 grants and finality at each actuator within D-05 limits. Document and test key recovery, consumer discovery and operator recovery powers before release.
 
 Acceptance: real separate peer processes/keys/stores execute one harmless read-only task human -> Butler -> peers -> authorized worker -> durable result -> Butler. Kill Butler after admission and a replaceable coordinator; existing admitted work remains recoverable without unilateral permission. Prove invalid/replayed/stale signatures, foreign grants, missing consumers, rejected/overridden ballots under policy, dishonest peer, durable-boundary crashes, partitions/reconnect, quorum loss, restored convergence and bounded overload. Direct API/orchestrator/tool/bridge calls cannot bypass grant checks. Single-host evidence is labeled as such.
 

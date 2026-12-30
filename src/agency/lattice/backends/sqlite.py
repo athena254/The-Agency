@@ -23,8 +23,11 @@ import logging
 import os
 import sqlite3
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from enum import Enum
+from pathlib import Path
 from typing import Any, TypeVar
 
 import aiosqlite
@@ -244,6 +247,24 @@ class SQLiteLattice:
         self._lock = asyncio.Lock()
 
     # -- lifecycle ---------------------------------------------------- #
+
+    @classmethod
+    @asynccontextmanager
+    async def read_snapshot(cls, path: Path) -> AsyncIterator[SQLiteLattice]:
+        """Read one consistent snapshot without initializing or migrating the source."""
+        # Avoid starting a connection worker for an absent graph. SQLite's
+        # read-only mode also prevents creation if it disappears after this check.
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        store = cls(str(path))
+        async with aiosqlite.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+            db.row_factory = sqlite3.Row
+            await db.execute("BEGIN")
+            store._db = db
+            try:
+                yield store
+            finally:
+                store._db = None
 
     async def initialize(self) -> None:
         """Open the connection, set pragmas, and run migrations (idempotent)."""
@@ -1536,9 +1557,9 @@ class SQLiteLattice:
 
     async def append_signed_event(self, event: LatticeEvent) -> None:
         """Persist one pre-chained signed event; reject breaks and replays."""
-        try:
-            async with self._lock:
-                db = self._require_db()
+        async with self._lock:
+            db = self._require_db()
+            try:
                 duplicate = await db.execute("SELECT 1 FROM events WHERE id = ?", (event.event_id,))
                 if await duplicate.fetchone() is not None:
                     raise ValueError(f"duplicate event id (replay): {event.event_id}")
@@ -1572,13 +1593,16 @@ class SQLiteLattice:
                 elif event.event_type == "ballot_cast":
                     await self._persist_ballot_locked(db, event)
                 await db.commit()
-        except ValueError:
-            raise
-        except sqlite3.IntegrityError as exc:
-            raise ValueError(f"conflicting signed event: {exc}") from exc
-        except Exception as exc:
-            logger.exception("append_signed_event failed for %s", event.event_id)
-            raise RuntimeError(f"append_signed_event failed: {exc}") from exc
+            except sqlite3.IntegrityError as exc:
+                await db.rollback()
+                raise ValueError(f"conflicting signed event: {exc}") from exc
+            except BaseException as exc:
+                # The event and its decision or ballot must advance together.
+                await db.rollback()
+                if isinstance(exc, ValueError) or not isinstance(exc, Exception):
+                    raise
+                logger.exception("append_signed_event failed for %s", event.event_id)
+                raise RuntimeError(f"append_signed_event failed: {exc}") from exc
 
     async def _persist_decision_locked(self, db: aiosqlite.Connection, event: LatticeEvent) -> None:
         payload = dict(event.payload)

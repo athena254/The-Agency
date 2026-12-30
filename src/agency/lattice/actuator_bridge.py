@@ -20,8 +20,15 @@ from typing import Final
 from agency.consensus.fencing import FencingStoreError, FinalityReceipt
 from agency.consensus.fencing_commit import FencingCommitOutcome, GrantFencingCommit
 from agency.consensus.grant_guard import enforce_grant
-from agency.consensus.grants import ExecutionGrant, GrantError, GrantLedger, GrantRejection
+from agency.consensus.grants import (
+    ExecutionGrant,
+    GrantError,
+    GrantLedger,
+    GrantRejection,
+    _derive_nonce,
+)
 from agency.lattice.governance import DecisionOutcome, DecisionPolicy
+from agency.lattice.resource_guard import GuardedEffect
 from agency.peers.canonical import SchemaError, digest_json
 from agency.peers.identities import PeerIdentity, consumer_id_from_ingress
 from agency.peers.log import PeerLog
@@ -73,10 +80,10 @@ def derive_decision_grant(
     policy: DecisionPolicy,
     affected: Mapping[str, str],
     *,
-    issuer: PeerIdentity,
+    issuer: PeerIdentity | ExecutionGrant,
     bft_time_ms: int,
 ) -> ExecutionGrant:
-    """Derive one deterministic task-scoped grant bound to the decision evidence."""
+    """Issue a deterministic grant or match a supplied grant to the same terms."""
     seed = digest_json(
         {
             "domain": _DERIVATION_DOMAIN,
@@ -87,16 +94,40 @@ def derive_decision_grant(
             "affected": sorted(affected.items()),
         }
     )
+    proposal_id = "prop_" + seed[:32]
+    task_id = "decision:" + seed
+    expires = bft_time_ms + GRANT_LIFETIME_MS
+    consumers = tuple(
+        sorted(
+            consumer_id_from_ingress(ingress="lattice-decision", subject=voter)
+            for voter in affected
+        )
+    )
+    if isinstance(issuer, ExecutionGrant):
+        if (
+            issuer.action is not None
+            or issuer.proposal_id != proposal_id
+            or issuer.task_id != task_id
+            or issuer.issued_at_ms != bft_time_ms
+            or issuer.expires_at_ms != expires
+            or issuer.affected_consumers != consumers
+            or issuer.nonce
+            != _derive_nonce(
+                issuer_peer_id=issuer.issuer_peer_id,
+                proposal_id=proposal_id,
+                task_id=task_id,
+                issued_at_ms=bft_time_ms,
+            )
+        ):
+            raise GrantError("supplied grant differs from decision terms")
+        return issuer
     return ledger.issue(
         issuer,
-        proposal_id="prop_" + seed[:32],
-        task_id="decision:" + seed,
+        proposal_id=proposal_id,
+        task_id=task_id,
         issued_at_ms=bft_time_ms,
-        expires_at_ms=bft_time_ms + GRANT_LIFETIME_MS,
-        affected_consumers=tuple(
-            consumer_id_from_ingress(ingress="lattice-decision", subject=voter)
-            for voter in sorted(affected)
-        ),
+        expires_at_ms=expires,
+        affected_consumers=consumers,
     )
 
 
@@ -109,7 +140,7 @@ class DecisionActuatorBridge:
         ledger: GrantLedger,
         fencer: GrantFencingCommit,
         log: PeerLog,
-        issuer: PeerIdentity,
+        issuer: PeerIdentity | ExecutionGrant,
     ) -> None:
         self._ledger = ledger
         self._fencer = fencer
@@ -124,7 +155,7 @@ class DecisionActuatorBridge:
         *,
         bft_time_ms: int,
         resource_id: str,
-        executor: Callable[[], str],
+        executor: Callable[[], str] | GuardedEffect,
         expected_grant_digest: str | None = None,
     ) -> BridgeOutcome:
         """Verify, fence and run the effect once; never claim an unreceipted success."""
@@ -179,6 +210,23 @@ class DecisionActuatorBridge:
                 "intent without durable receipt",
             )
 
+        if isinstance(self._issuer, ExecutionGrant):
+            if grant.issuer_peer_id != self._log.peer_id:
+                return self._refuse(
+                    BridgeRefusal.UNKNOWN_GRANT, decision.decision_id, digest, "wrong grant issuer"
+                )
+            # Preflight does not consume the nonce. Enforce it again at the effect.
+            check = self._ledger.verify(grant, bft_time_ms=bft_time_ms)
+            if not check.ok:
+                refusal = (
+                    BridgeRefusal.REPLAY
+                    if check.reason is GrantRejection.REPLAY
+                    else BridgeRefusal.GRANT_REJECTED
+                )
+                return self._refuse(
+                    refusal, decision.decision_id, digest, "supplied grant rejected"
+                )
+
         fence = self._fencer.begin(grant_digest=digest, resource_id=resource_id)
         if fence.outcome is FencingCommitOutcome.REPLAYED:
             return BridgeOutcome(
@@ -229,7 +277,11 @@ class DecisionActuatorBridge:
 
         effect_outcome: str
         try:
-            effect_outcome = executor()
+            effect_outcome = (
+                executor.run(grant, self._ledger)
+                if isinstance(executor, GuardedEffect)
+                else executor()
+            )
         except Exception as exc:  # noqa: BLE001 - fail closed, keep the intent as UNCERTAIN
             self._append(
                 "outcome",

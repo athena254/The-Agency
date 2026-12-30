@@ -6,7 +6,17 @@ Owner requested parallel free OpenCode, Freebuff and Cline work toward this targ
 
 Butler is the human gateway to the Lattice. It passes authenticated human requests/input and presents results; it has no independent goals, vote, validator key, planning authority or unilateral execution permission. Agent reasoning belongs to Lattice peers. A supervisor can launch/restart processes, not authorize tasks. Scheduling/coordination roles are replaceable. Missing required human/consumer input blocks execution; no fabricated approval.
 
-Run genuinely separate peers with separate identities, keys and stores on one host. Explicit peer interfaces must remain portable to separate hosts. One host/admin remains a shared compromise/availability domain; single-host testing does not prove independent-host Byzantine resilience.
+Each installation runs on one machine, including production. Run four local validator peers with separate identities, keys and stores. Keep explicit peer interfaces and local consensus traffic on loopback. Agent count is independent of validator count. A host outage stops the installation and a compromised administrator can affect all peers. Multi-host deployment and independent-host resilience are outside the product scope.
+
+## Design authority and implementation evidence
+
+This document defines the deployment boundary. The [owner decisions](OWNER_DECISIONS_D01_D05.md)
+define quorum, membership, consent and grants. The [migration plan](plans/2026-12-29-lattice-decentralization.md)
+records implementation order and the [local runtime exercise](plans/2026-12-29-lattice-decentralization.md#persistent-local-runtime).
+[Open gaps](../gaps.md#lattice-decentralization) record where the implementation
+still differs. A historical milestone, a passing lab or a new plan cannot
+expand the deployment scope. Document an explicit owner change here before
+revising that boundary. Keep the claims and tests aligned in the same change.
 
 ## Delivery order (do not skip foundation)
 

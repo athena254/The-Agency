@@ -1,5 +1,11 @@
 # The Agency: Consolidated Architecture, Product Direction, and Implementation Brief
 
+Each installation runs on one machine only, including production. For the
+deployment boundary use the [single-host target](SPEC_SINGLE_HOST_LATTICE_MILESTONE.md).
+For authorization use the [owner decisions](OWNER_DECISIONS_D01_D05.md).
+The [migration plan](plans/2026-12-29-lattice-decentralization.md) separates
+implemented lab behavior from the remaining production gates.
+
 > **Product direction, December 23, 2026.** Read this brief through the
 > [mission](../MISSION.md). The system should operate as an autonomous AI
 > organization across digital domains. Its agents, skills, tools, and workflows

@@ -14,7 +14,12 @@ from datetime import datetime
 
 from agency.lattice.audit_chain import GENESIS_HASH, chain_event, verify_chain
 from agency.lattice.backends.sqlite import SQLiteLattice
-from agency.lattice.governance import DecisionOutcome, DecisionPolicy, SignedBallot
+from agency.lattice.governance import (
+    DecisionOutcome,
+    DecisionPolicy,
+    SignedBallot,
+    evaluate_decision,
+)
 from agency.lattice.models import LatticeEvent, ensure_utc, utc_now
 
 DECISION_OPENED = "decision_opened"
@@ -144,9 +149,7 @@ def _ballot_from_payload(event: LatticeEvent) -> SignedBallot:
     )
 
 
-def verify_history(
-    history: Sequence[LatticeEvent], *, ballot_verifier: BallotVerifier | None = None
-) -> None:
+def verify_history(history: Sequence[LatticeEvent], *, ballot_verifier: BallotVerifier) -> None:
     """Validate the hash chain and every ballot signature; raise on any break."""
     if not history:
         raise ValueError("event history is empty")
@@ -154,15 +157,25 @@ def verify_history(
         raise ValueError("event hash chain is broken")
     if history[0].event_type != DECISION_OPENED:
         raise ValueError("event history must start with a decision")
+    opening = history[0]
     for event in history[1:]:
         if event.event_type != BALLOT_CAST:
             raise ValueError(f"unexpected event type: {event.event_type}")
-        if ballot_verifier is not None and not ballot_verifier(_ballot_from_payload(event)):
+        ballot = _ballot_from_payload(event)
+        if (
+            event.target_id != opening.target_id
+            or ballot.proposal_id != opening.target_id
+            or ballot.policy_version != opening.payload["policy_version"]
+            or ballot.proposal_version != opening.payload["proposal_version"]
+            or ballot.voter_id not in opening.payload["affected"]
+        ):
+            raise ValueError("ballot outside decision snapshot")
+        if not ballot_verifier(ballot):
             raise ValueError("ballot signature rejected")
 
 
 async def replay(store: SQLiteLattice, history: Sequence[LatticeEvent]) -> None:
-    """Append every event to one store; the store rejects breaks and replays."""
+    """Append an already verified history. This storage helper does not verify signatures."""
     for event in history:
         await store.append_signed_event(event)
 
@@ -173,7 +186,15 @@ async def derive_all(
     """Derive from each store independently; refuse a split-brain outcome."""
     if len(stores) < 3:
         raise ValueError("replication requires at least three peer stores")
-    outcomes = [await store.derive_outcome(decision_id, now=now) for store in stores]
+    # Equal counts can hide different voters, evidence or governing policies.
+    records = [await store.get_decision_record(decision_id) for store in stores]
+    if any(record != records[0] for record in records[1:]):
+        raise ValueError("split-brain: peer stores have different decision records")
+    instant = now if now is not None else utc_now()
+    outcomes = [
+        evaluate_decision(policy, affected, ballots, deadline, now=instant, decision_id=decision_id)
+        for policy, affected, deadline, ballots in records
+    ]
     if len(set(outcomes)) != 1:
         raise ValueError("split-brain: peer stores derived different outcomes")
     return outcomes[0]
@@ -185,11 +206,13 @@ async def replicate(
     decision_id: str,
     *,
     now: datetime | None = None,
-    ballot_verifier: BallotVerifier | None = None,
+    ballot_verifier: BallotVerifier,
 ) -> ReplicaOutcome:
     """Replay a signed history into >=3 stores and accept only unanimity."""
     if len(stores) < 3:
         raise ValueError("replication requires at least three peer stores")
+    if history and history[0].target_id != decision_id:
+        raise ValueError("history does not match requested decision")
     verify_history(history, ballot_verifier=ballot_verifier)
     for store in stores:
         await replay(store, history)

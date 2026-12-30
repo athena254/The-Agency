@@ -89,7 +89,7 @@ from agency.lab.comet_smoke import (
 from agency.peer_envelope import decode_envelope
 from agency.peers.canonical import digest_json
 from agency.peers.envelope import build_envelope
-from agency.peers.identities import PeerIdentity
+from agency.peers.identities import PeerIdentity, PeerPublicKey
 from agency.peers.log import PeerLog
 from agency.peers.membership import Membership
 
@@ -187,7 +187,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def agency_members(identities: Sequence[PeerIdentity]) -> list[dict[str, Any]]:
+def agency_members(identities: Sequence[PeerIdentity | PeerPublicKey]) -> list[dict[str, Any]]:
     """Genesis member records for the lab identities (validator role each)."""
     return [
         {
@@ -712,6 +712,10 @@ class AgencyNetRunner:
             self.deadline,
             120.0,
         )
+        self.configure_homes()
+
+    def configure_homes(self) -> None:
+        """Read existing node IDs and assign fresh loopback ports."""
         ports = self.hooks.allocate_ports(PORTS_PER_NODE * VALIDATOR_COUNT)
         node_ids: list[str] = []
         for index in range(VALIDATOR_COUNT):

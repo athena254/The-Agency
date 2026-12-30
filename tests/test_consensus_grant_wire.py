@@ -178,3 +178,35 @@ def test_registry_seeds_public_keys_from_genesis(tmp_path: Path) -> None:
 
     with pytest.raises(AuthorityError, match="mismatch"):
         registry.register_public_key(ids[0].peer_id, ids[1].fingerprint)
+
+
+def test_grant_coverage_bound_is_independent_of_validator_count() -> None:
+    from dataclasses import replace
+
+    from agency.consensus.grants import VoterCertificate, VoterInputRef
+    from agency.peers.canonical import MAX_AFFECTED_CONSUMERS, SchemaError
+    from agency.peers.identities import consumer_id_from_ingress
+
+    ids, membership, ledger = setup4()
+    consumers = tuple(
+        consumer_id_from_ingress(ingress="lattice-decision", subject=str(i))
+        for i in range(MAX_AFFECTED_CONSUMERS + 1)
+    )
+    grant = ledger.issue(
+        ids[0],
+        proposal_id=PROPOSAL_ID,
+        task_id="wide",
+        issued_at_ms=ISSUED_AT_MS,
+        expires_at_ms=EXPIRES_AT_MS,
+        affected_consumers=consumers[:-1],
+    )
+    rebuilt = grant_from_payload(json.loads(json.dumps(wire_payload(grant))))
+    assert membership.member_count == 4
+    assert len(rebuilt.affected_consumers) == 1000
+    assert ledger.verify(rebuilt, bft_time_ms=BFT_TIME_MS).ok
+    refs = tuple(VoterInputRef(peer, "a" * 64) for peer in consumers)
+    assert len(VoterCertificate("b" * 64, refs[:-1]).input_refs) == 1000
+    with pytest.raises(SchemaError, match="exceeds"):
+        replace(grant, affected_consumers=consumers)
+    with pytest.raises(SchemaError, match="exceeds"):
+        VoterCertificate("b" * 64, refs)

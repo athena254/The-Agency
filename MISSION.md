@@ -9,20 +9,28 @@ the team, checks results, and brings consequential decisions back to the owner.
 A domain becomes usable when the team has the knowledge, tools, permissions,
 and means to verify its work.
 
+Each installation runs on one machine only, including production. In the
+[approved design](docs/SPEC_SINGLE_HOST_LATTICE_MILESTONE.md), peers share
+decision-making on that computer. Four local validators use loopback and
+separate keys and stores. Under the [owner decisions](docs/OWNER_DECISIONS_D01_D05.md),
+three validator approvals cannot replace a missing affected consumer's input.
+The [migration plan](docs/plans/2026-12-29-lattice-decentralization.md)
+tracks the transition from current Butler routing and orchestrator tracking.
+
 ## How a mission should run
 
 1. **Agree on the outcome.** Butler captures what success means, the deadline
    or review schedule, spending limits, permitted actions, and when to stop.
-   It resolves ambiguity that would change the outcome or the owner's risk.
-2. **Assemble the team.** Butler routes the request to the appropriate Domain
-   Agent. For work spanning domains, identify one lead and record each
+   It relays questions to the owner and cannot vote or authorize work.
+2. **Assemble the team.** Lattice peers select the appropriate Domain
+   Agent. For work spanning domains, identify one temporary lead and record each
    handoff. Reuse qualified Specialized Agents first. If expertise is missing,
    the Agent Factory can propose a versioned blueprint, test it on representative
    tasks, and seek approval before issuing an identity. A Specialized Agent
    can delegate a bounded assignment to a short-lived Subagent.
 3. **Equip and coordinate.** Give each worker only the approved tools, data,
-   and budget its assignment needs. The orchestrator tracks dependencies and
-   runs independent work in parallel. A missing capability is a reason to
+   and budget its assignment needs. Peers record dependencies so replaceable
+   workers can run independent tasks in parallel. A missing capability is a reason to
    request help or propose a tool, never permission to expand access.
 4. **Keep work moving.** Save progress so work can resume after interruption.
    Check whether an external action took effect before retrying. If the

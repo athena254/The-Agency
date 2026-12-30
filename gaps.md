@@ -14,6 +14,7 @@ resolved records; their full pre-2026-12-27 text remains in git history
 
 | Gap | Where |
 |---|---|
+| Peer governance and removal of central execution authority | [Open gap](#lattice-decentralization) and [migration plan](docs/plans/2026-12-29-lattice-decentralization.md) |
 | Executable skill coverage, provider rate limits and IDE execution | [December 29 verification](#2026-12-29--live-recovery-and-specialist-verification) |
 | Lattice/workboard readiness (latest) | [2026-12-27 Lattice entry](#2026-12-27--lattice-workboard-and-non-coding-readiness) below |
 | Forge job pressure points (concurrency, observability, acceptance gates) | [2026-12-27 Forge pressure points](#2026-12-27--forge-pressure-points-observed-live-website-job-forge-code) below |
@@ -23,6 +24,100 @@ resolved records; their full pre-2026-12-27 text remains in git history
 | Board live qualification 06/07/08/10d/11; 0/300 verified identities | [Plan audit](#2026-12-26--plan-completion-audit-every-plan-in-the-repo) and [Discussion board qualification](#2026-12-21-discussion-board-qualification) |
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
+
+<a id="lattice-decentralization"></a>
+
+## 2026-12-29 — Lattice decentralization and bounded autonomy (OPEN)
+
+[Production runs on one machine](docs/plans/2026-12-29-lattice-decentralization.md#one-machine-production-design).
+The four validators are local services. Agent identities share bounded
+worker capacity. Governance remains distributed among affected agents.
+
+Butler should bridge people and external agents to the Lattice. Peers should
+govern decisions that affect their providers, consumers, creators and shared
+resources. A replaceable coordinator can organize work without granting authority.
+
+The [persistent local runtime](docs/plans/2026-12-29-lattice-decentralization.md#persistent-local-runtime)
+reuses four validator homes. The live lab recovered a lost commit height
+and completion update without duplicate publication. The optional
+[public roster mode](tests/test_lab_signed_runtime.py) accepted five
+separately signed test votes without storing agent private keys, waited for
+missing input and blocked a denied request. Default fixtures still simulate
+votes and keep validator keys in the runner. Signed mode moves startup,
+marker signing and grant issuance into separate local processes. The signed
+count lab now supports [dependency discovery and per-agent policies](docs/plans/2026-12-29-lattice-decentralization.md#discovering-voters-and-applying-agent-policies).
+It freezes reachable consumers before voting and checks again before skill
+execution. In the four-validator lab, adding a sixth consumer after grant
+issuance stopped the count before output. The retained claim still requires
+reconciliation. Expired waiting and pending requests release queue capacity.
+The lab trusts a local graph and operator-pinned decisions. Production still
+needs OS isolation, observed dependencies, consensus over graph changes and
+independently managed policies. Partial commits, abrupt machine loss and load qualification
+remain open. [Documentation checks](tests/test_single_host_docs.py) cover
+the deployment boundary and approved source links.
+
+[Registration and legacy spawn checks](docs/plans/2026-12-29-lattice-decentralization.md#registration-and-unsigned-spawn-votes)
+now prevent a failed Lattice acknowledgement from granting new local
+rights in the connected orchestrator. Unsigned legacy votes cannot trigger
+automatic creation through that adapter. A completed Lattice write can
+still outlive local rejection. Pre-start registration remains local.
+Butler still calls the orchestrator for staffing and it selects local
+workers. Optional factory approval, classification and skill approval
+guards now complement creation, activation and publication checks.
+
+The [signed factory draft](docs/plans/2026-12-29-lattice-decentralization.md#signed-factory-draft)
+passed a four-validator lab test with three affected agents. Denial wrote
+no blueprint. An approved request recovered one draft and one outbox entry
+after the completion update was lost. Each mission has a separate test
+database. Shared-factory uniqueness, separate approval and activation votes,
+mandatory guard wiring and recovery across production stores remain open.
+
+Start with one isolated specialist request. Prove that peers can finish it
+after Butler and the original coordinator stop, and that missing affected
+input, lost quorum or a stale grant prevents unauthorized effects. Close
+only after all protected paths pass the [migration and acceptance plan](docs/plans/2026-12-29-lattice-decentralization.md).
+This entry changes no owner policy or release gate.
+
+First pass underway. The [authority inventory](docs/plans/2026-12-29-authority-inventory.md)
+maps eight paths. Four-store restart tests exposed equal tallies with divergent
+ballots and a rejected event blocking valid replay. Both cases now have fixes
+and regression tests. Live peer authorization and coordinator failover remain open.
+
+Phase 2 lab update. A separate worker now completes the count after the fixture
+coordinator exits. Recovery after lost publication reuses the durable receipt.
+The [lab tests](tests/test_lab_mission.py) cover both voting gates and retries.
+Live Butler handoff remains open. See the [plan](docs/plans/2026-12-29-lattice-decentralization.md).
+
+Phase 3 started in the lab. The specialist and consumers are pinned in ballot
+evidence and checked on recovery. The [comparison baseline](docs/plans/2026-12-29-lattice-decentralization.md#phase-3-start-and-comparison-baseline-2026-12-29)
+records timings and safe stops. The [registration step](docs/plans/2026-12-29-lattice-decentralization.md#mission-roster-registration)
+now requires 3 of 4 validators and local block replay before the worker can
+claim work. The [four-node lab](docs/plans/2026-12-29-lattice-decentralization.md#four-node-mission-and-identity-recovery)
+also checks committed registration and execution votes at the resource, rebuilds
+a per-mission registry, separates historical identities and checks task dependencies.
+In the [signed lab](docs/plans/2026-12-29-lattice-decentralization.md#collecting-signed-inputs-in-the-lab),
+four local processes now check agent votes independently. Three must sign.
+The [signed supervisor](docs/plans/2026-12-29-lattice-decentralization.md#signed-lab-key-handling)
+receives public keys only. One of the approving reviewers issues each grant
+after checking finality. Processes still share OS permissions and trust the journal.
+Independent key custody, a durable cross-mission registry, live discovery
+and recovery with an unavailable validator remain open.
+
+[Phase 4 resource checks](docs/plans/2026-12-29-lattice-decentralization.md#phase-4-resource-checks-2026-12-29)
+are opt-in. The four-node count mission now exercises a pinned skill through
+the fenced executor. Factory activation has a signed-grant fixture. Production
+callers can still omit the guard. Peer decisions for staffing and publication,
+reuse, probation, improvement, delegation, cross-peer revocation and mandatory
+enforcement remain open.
+
+[Dynamic participation and validator rotation](docs/plans/2026-12-29-lattice-decentralization.md#dynamic-participation-and-validator-rotation)
+now separates 2 to 1,000 affected identities from four validator seats in
+the lab. All six live network sizes passed. Local validator replacement
+requires an outgoing quorum and a linked epoch. Open work includes collecting signed input from
+real local agents, isolating validator and worker keys,
+testing resource limits, rotating validators and recovering after a reboot.
+Butler has no governance role in the target design. Its production staffing
+path still calls the orchestrator.
 
 ## 2026-12-29 — Butler staffing handoff and reuse
 

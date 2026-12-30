@@ -9,8 +9,14 @@ skill ever imports or executes arbitrary code.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from agency.skills.registry import SkillSpec
+
+if TYPE_CHECKING:
+    from agency.lattice.resource_guard import ResourceGuard
 
 # Sentinel implementation for skills that are documentation-only metadata
 # (learned/gap skills, GitHub-imported skills): nothing is registered in the
@@ -96,9 +102,12 @@ class SkillExecutor:
         self,
         operations: OperationRegistry,
         granted_permissions: frozenset[str] = frozenset(),
+        *,
+        resource_guard: ResourceGuard | None = None,
     ) -> None:
         self._operations = operations
         self._granted = granted_permissions
+        self._resource_guard = resource_guard
 
     def run(
         self,
@@ -152,6 +161,11 @@ class SkillExecutor:
                 success=False,
                 error=f"unknown operation: {impl!r}",
             )
+        if self._resource_guard is not None:
+            if type(skill) is not SkillSpec:
+                raise PermissionError("guarded execution requires a SkillSpec")
+            payload = deepcopy(payload)
+            self._resource_guard("skill.execute", {"skill": skill.to_dict(), "inputs": payload})
         try:
             output = fn(payload)
             return SkillRunResult(skill_id=skill_id, version=version, success=True, output=output)

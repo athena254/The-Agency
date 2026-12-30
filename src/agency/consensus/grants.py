@@ -26,7 +26,7 @@ from cryptography.exceptions import InvalidSignature
 
 from agency.peer_envelope import PREFIX, EnvelopeError, canonical_json
 from agency.peers.canonical import (
-    MAX_MEMBERS,
+    MAX_AFFECTED_CONSUMERS,
     SchemaError,
     digest_hex,
     digest_json,
@@ -218,7 +218,7 @@ class VoterCertificate:
         validate_digest(self.decision_certificate_digest, "decision_certificate_digest")
         if type(self.input_refs) is not tuple:
             raise SchemaError("input_refs must be a tuple")
-        if len(self.input_refs) > MAX_MEMBERS:
+        if len(self.input_refs) > MAX_AFFECTED_CONSUMERS:
             raise SchemaError("input_refs exceeds its bound")
         seen: set[str] = set()
         for index, ref in enumerate(self.input_refs):
@@ -287,7 +287,7 @@ class ExecutionGrant:
         _validate_lifetime(self.issued_at_ms, self.expires_at_ms)
         if type(self.affected_consumers) is not tuple:
             raise SchemaError("affected_consumers must be a tuple")
-        if len(self.affected_consumers) > MAX_MEMBERS:
+        if len(self.affected_consumers) > MAX_AFFECTED_CONSUMERS:
             raise SchemaError("affected-consumer set exceeds its bound")
         seen: set[str] = set()
         for index, consumer in enumerate(self.affected_consumers):
