@@ -37,8 +37,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Daily stack with signed Lattice lab, tested at 00d48d94.
 # See docs/operations/agency-local.md for scope and re-pinning.
-VERIFIED_SRC_TREE = "f34df2873295eb7761f747a3314d3932241435ba"
-VERIFIED_TESTS_TREE = "161d421886adcf5ecbf5c5c1a793c9ffea95215d"
+VERIFIED_SRC_TREE = "19b1a2d62d00d9bd3e7f322f9f3d7825c64f898a"
+VERIFIED_TESTS_TREE = "9607b8d86140ab072b3a2ab5b3a1dfb32916cbbd"
 
 
 def git(*args: str) -> str:
