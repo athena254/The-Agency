@@ -38,7 +38,7 @@ _RESPONSES = {
 
 
 class DecisionModel(Protocol):
-    """Return one allowed label and its probability."""
+    """Return one allowed label and a confidence score between zero and one."""
 
     async def choose(self, message: str, criteria: Mapping[str, str]) -> tuple[str, float]: ...
 
@@ -126,12 +126,19 @@ class ChatIntake:
         provider = (settings.get("BUTLER_INTAKE_PROVIDER") or "none").strip().lower()
         if provider == "none":
             return None
-        model = settings.get("BUTLER_INTAKE_MODEL") or ""
-        if not model:
-            return cls(None)
         try:
             threshold = float(settings.get("BUTLER_INTAKE_THRESHOLD") or "0.85")
-        except ValueError:
+            if provider == "local":
+                from agency.butler.local_intake import LocalIntake
+
+                return cls(
+                    LocalIntake(settings.get("BUTLER_INTAKE_EXAMPLES") or "{}", _CRITERIA),
+                    threshold,
+                )
+        except (TypeError, ValueError):
+            return cls(None)
+        model = settings.get("BUTLER_INTAKE_MODEL") or ""
+        if not model:
             return cls(None)
         if provider == "jev":
             from agency.butler.decision import TypeSafeJevClient

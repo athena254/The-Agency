@@ -11,6 +11,55 @@ wired_env = wired_env_fixture
 
 
 @pytest.mark.usefixtures("enabled_board")
+def test_offline_private_intake(monkeypatch, request):
+    import httpx
+
+    monkeypatch.setenv("BUTLER_INTAKE_PROVIDER", "local")
+    monkeypatch.setenv("BUTLER_INTAKE_EXAMPLES", '{"progress":["where are we at"]}')
+    client, app, service, _ = request.getfixturevalue("wired_env")
+
+    calls = []
+
+    async def forbidden(*args, **kwargs):
+        calls.append(True)
+        raise httpx.ConnectError("Offline test")
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", forbidden)
+    for i, (message, expected) in enumerate(
+        (
+            ("Hello", "Hello"),
+            ("Any updates?", "No tracked work"),
+            ("Don't research anything", "keep this"),
+            ("Why do you always send me to the research agent?", "specialist"),
+            ("Hey Butler, where are we at?", "No tracked work"),
+            ("Could you look into solar energy but don't delegate", "keep this"),
+            ("Research solar power, but keep this between us", "keep this"),
+            ("A little later perhaps", "Should we"),
+            ("Much obliged", "welcome"),
+        )
+    ):
+        result = _post(client, message, f"offline-{i}").json()
+        assert result["agent_id"] is result["task_id"] is None
+        assert expected in result["response"]
+    db = app.state.butler_gateway_store.connection
+    assert db.execute("SELECT count(*) FROM work_bindings").fetchone()[0] == 0
+    assert not calls
+    client.portal.call(service.orchestrator.start_dispatcher)
+    for i, message in enumerate(
+        (
+            "Research solar energy",
+            "Look into solar energy",
+            "Hello, research solar energy",
+        )
+    ):
+        ref = f"assign-{i}"
+        result = _post(client, message, ref).json()
+        assert result["agent_id"] and result["task_id"]
+        assert _post(client, message, ref).json()["task_id"] == result["task_id"]
+    assert db.execute("SELECT count(*) FROM work_bindings").fetchone()[0] == 3
+
+
+@pytest.mark.usefixtures("enabled_board")
 def test_conversation_never_routes(wired_env, monkeypatch):
     client, app, service, threads = wired_env
 

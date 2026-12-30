@@ -404,7 +404,12 @@ class ButlerGateway:
         if bridge_chat and audience == "private" and binding.platform == "local":
             from agency.agents.staffing import is_staffing_request
             from agency.orchestrator import _deterministic_arithmetic_output
-            from agency.system_knowledge import BUTLER_ONLY, butler_answer, butler_intent
+            from agency.system_knowledge import (
+                BUTLER_ONLY,
+                NO_HANDOFF,
+                butler_answer,
+                butler_intent,
+            )
 
             specialist = factory_enabled and is_staffing_request(message)
             if not record_on_board and not parent_request_id:
@@ -466,6 +471,11 @@ class ButlerGateway:
                         "I can't answer that myself. I can explain The Agency, check progress "
                         "or do simple arithmetic. If you want a specialist, ask again without "
                         "‘Butler only’."
+                    )
+                elif local is None and not intent.startswith("/") and NO_HANDOFF.search(intent):
+                    local = (
+                        "I'll keep this with Butler. Existing work is unchanged. "
+                        "If you want to stop an active task, use /cancel <reference>."
                     )
                 elif (
                     local is None

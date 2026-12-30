@@ -44,6 +44,19 @@ BUTLER_ONLY = re.compile(
     re.IGNORECASE,
 )
 
+# A refusal can come after a brief, a greeting or an agent mention. Check the
+# full normalized message before classification, including with intake disabled.
+NO_HANDOFF = re.compile(
+    r"\b(?:butler only|no (?:delegation|handoff|research|agents?)|"
+    r"(?:don't|dont|do not|never|please avoid|without|stop)\s+(?:ever\s+)?"
+    r"(?:delegat\w*|forward\w*|assign\w*|research\w*|search\w*|"
+    r"hand(?:ing)? (?:this |it )?off|pass(?:ing)? (?:this |it )?(?:on|along)|"
+    r"(?:send|sending|ask|asking|use|using|involve|involving) (?:this |it |that )?"
+    r"(?:to )?(?:(?:an?|the|any|another|other|research) ){0,3}agents?)|"
+    r"keep (?:it|this) between us|i (?:don't|do not) want (?:you to )?"
+    r"(?:research|delegation|delegate|an? agent|any agents?))\b"
+)
+
 _ROLE = (
     "I'm Butler, your point of contact for The Agency. I can chat, explain the system, "
     "do simple arithmetic and check progress. When work needs a specialist, I report "

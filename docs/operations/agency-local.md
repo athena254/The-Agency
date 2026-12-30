@@ -30,6 +30,18 @@ Ask “Who handled that?” for recent assignments in this thread. Butler checks
 
 ### Optional decision model for private chat
 
+Use the following settings for offline classification on the same machine. Restart Butler after editing the installed checkout's ignored `.env`.
+
+```dotenv
+BUTLER_INTAKE_PROVIDER=local
+BUTLER_INTAKE_THRESHOLD=0.85
+BUTLER_INTAKE_EXAMPLES='{"progress":["where are we at"],"thanks":["much appreciated"]}'
+```
+
+Local intake needs no model download, API key or network call. It uses weighted English patterns. The score measures rule strength, not the probability of a correct decision. Weak or tied matches prompt a question. Examples are optional exact matches after normalizing greetings, punctuation and case. Use `{}` to clear them. Categories are `chat`, `thanks`, `role`, `agency`, `forge`, `progress`, `clarify` and `work`. A work example can trigger normal routing, so reserve it for explicit assignments. Conflicting configuration causes clarification on the classification path.
+
+Existing shortcuts run first. Use “Butler only” at the beginning of a private message to prevent handoff. Butler also recognizes common refusals such as “don't research anything” before classification. This leaves existing jobs unchanged. Assigned workers can still use their separately configured services.
+
 `BUTLER_INTAKE_PROVIDER=none` keeps the existing local rules and routing. The separate `BUTLER_DECISION_PROVIDER` setting chooses specialists later. For private board chat, the optional intake model interprets unfamiliar wording after admission and replay checks. Familiar local replies, “Butler only”, commands and explicit board work skip this call. The provider receives the current eligible message and the category definitions. Keep intake off if private messages must stay on this machine. Enabling a remote model may incur provider fees.
 
 Set these values in the installed checkout's ignored `.env` and restart the stack to enable [HAL-X System One](https://api.hal-x.ai/docs/thx-01/). Supply the secret separately in `HALX_API_KEY`.
