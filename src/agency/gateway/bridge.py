@@ -409,6 +409,7 @@ class ButlerGateway:
                 NO_HANDOFF,
                 butler_answer,
                 butler_intent,
+                roster_question,
             )
 
             specialist = factory_enabled and is_staffing_request(message)
@@ -458,6 +459,11 @@ class ButlerGateway:
                     "are we done",
                     "show my tasks",
                     "what are you working on",
+                    "are you working on anything",
+                    "what are my agents working on",
+                    "who is working on my tasks",
+                    "what tasks are running",
+                    "any active tasks",
                     "can you give me an update",
                     "give me an update",
                 }:
@@ -466,6 +472,8 @@ class ButlerGateway:
                         if hasattr(self, "_board")
                         else "Workboard status is unavailable."
                     )
+                elif roster_question(intent):
+                    local = "roster"
                 elif direct and local is None:
                     local = (
                         "I can't answer that myself. I can explain The Agency, check progress "
@@ -705,7 +713,9 @@ class ButlerGateway:
                     raise AuthorizationError("not_found")
                 from agency.butler.service import ButlerTurn
 
-                if local == "progress":
+                if local == "roster":
+                    local = await self._roster(binding, thread_id, destination_id)
+                elif local == "progress":
                     local = await self._progress(binding, thread_id, destination_id)
                 local = "Butler · No new assignment\n\n" + local
                 self._threads.append_message(binding.owner_id, thread_id, "user", message)
@@ -1073,8 +1083,50 @@ class ButlerGateway:
                 )
         return rows[-1][0] if len(rows) == 32 else 0
 
+    async def _roster(self, binding: PrincipalBinding, thread: str, destination: str) -> str:
+        from collections import Counter
+
+        from agency.board_scope import recheck_gateway_scope
+        from agency.butler.router import partition_eligible_agents
+
+        agents = self._butler.router.list_agents()
+        eligible, _ = partition_eligible_agents(agents)
+        lines = [f"{len(agents)} registered agents. {len(eligible)} eligible for new work."]
+        if hasattr(self, "_board"):
+            scope = recheck_gateway_scope(
+                self, binding, thread_id=thread, destination_id=destination
+            )
+            assigned = set()
+            running = set()
+            for key, agent in self._recent_work(binding, thread, destination, open_only=True):
+                await self.refresh_board(binding, key)
+                record = self._scoped_record(binding, key, destination)
+                if (
+                    record.state in ("queued", "uncertain")
+                    and agent
+                    and self._board_worker(scope, record) == agent
+                ):
+                    assigned.add(agent)
+                    link = self._board.get(scope.partition, key)
+                    if link and link.state == "running":
+                        running.add(agent)
+            noun = "agent" if len(assigned) == 1 else "agents"
+            lines.append(
+                f"In this chat, {len(assigned)} {noun} assigned and {len(running)} confirmed working."
+            )
+        else:
+            lines.append("Assignment status is unavailable.")
+        domains = Counter(a.domain for a in eligible)
+        if domains:
+            lines.append(
+                "Domains include "
+                + ", ".join(f"{name} ({count})" for name, count in domains.most_common(5))
+                + ". Use /agents for the full list."
+            )
+        return "\n".join(lines)
+
     def _recent_work(
-        self, binding: PrincipalBinding, thread: str, destination: str
+        self, binding: PrincipalBinding, thread: str, destination: str, *, open_only: bool = False
     ) -> list[tuple[str, str | None]]:
         """One latest request per work item, limited to the same private conversation."""
         from agency.board_scope import recheck_gateway_scope
@@ -1086,14 +1138,19 @@ class ButlerGateway:
         ):
             raise AuthorizationError("not_found")
         rows = self._store.connection.execute(
-            "WITH recent AS (SELECT w.request_id,p.agent,w.created_at, "
+            "WITH recent AS (SELECT w.request_id,p.agent,w.created_at,g.state, "
             "ROW_NUMBER() OVER (PARTITION BY w.work_id ORDER BY w.created_at DESC,w.rowid DESC) AS pos "
             "FROM work_bindings w JOIN gateway_requests g "
             "ON g.request_id=w.request_id AND g.task_id=w.task_id AND g.thread_id=w.thread_id "
             "LEFT JOIN board_pending p ON p.request_id=w.request_id AND p.task=w.task_id AND p.partition=w.partition "
             "WHERE w.partition=? AND w.thread_id=? AND w.operation='admit' AND g.destination=? "
             "AND g.owner_id=? AND g.sender_id=? AND g.platform=? AND g.installation_id=?) "
-            "SELECT request_id,agent FROM recent WHERE pos=1 ORDER BY created_at DESC LIMIT 3",
+            "SELECT request_id,agent FROM recent WHERE pos=1 "
+            + (
+                "AND state IN ('queued','uncertain') AND agent IS NOT NULL"
+                if open_only
+                else "ORDER BY created_at DESC LIMIT 3"
+            ),
             (
                 scope.partition,
                 thread,

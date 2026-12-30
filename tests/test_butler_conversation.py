@@ -216,3 +216,77 @@ def test_dynamic_intake_after_admission_only(monkeypatch, request):
     assert len(calls) == 6
     assert _post(client, "Research solar energy", "explicit-work").json()["task_id"]
     assert len(calls) == 6
+
+
+@pytest.mark.usefixtures("enabled_board")
+def test_private_agent_questions(monkeypatch, request):
+    monkeypatch.setenv("BUTLER_INTAKE_PROVIDER", "local")
+    client, app, service, _ = request.getfixturevalue("wired_env")
+    total = len(service.router.list_agents())
+    failures = []
+    for i, (question, answer) in enumerate(
+        (
+            ("how many agents do you have assigned ?", "0 agents assigned"),
+            ("i want to know how many agents the agency has active", f"{total} registered"),
+            ("How many active agents are there?", "eligible"),
+            ("Butler only: how many agents do you have?", f"{total} registered"),
+            ("Hey Dahlia, who's on your team?", "Domains"),
+            ("What agents are available?", "Domains"),
+            ("Can you list your agents?", "Domains"),
+            ("How many are active?", "eligible"),
+            ("How many agents are active in the agency right now?", "eligible"),
+            ("Thank you, Dahlia!", "welcome"),
+            ("How many of them are working right now?", "confirmed working"),
+            ("Hi, how are you ?", "ready to help"),
+            ("Who is working on my tasks?", "No tracked work"),
+            ("What's your name?", "I'm Butler"),
+            ("Hi Dahlia!", "Hello"),
+            ("What can the agency do?", "Workboard"),
+            ("Are you working on anything?", "No tracked work"),
+            ("Thanks for that!", "welcome"),
+            ("How do I assign a task?", "outcome"),
+        )
+    ):
+        result = _post(client, question, f"roster-{i}").json()
+        if (
+            result.get("task_id")
+            or result.get("agent_id")
+            or answer not in result.get("response", "")
+        ):
+            failures.append((question, result.get("response")))
+    assert not failures, "\n".join(map(str, failures))
+    db = app.state.butler_gateway_store.connection
+    assert db.execute("SELECT count(*) FROM work_bindings").fetchone()[0] == 0
+
+
+def test_roster_does_not_capture_work():
+    from agency.system_knowledge import butler_intent, roster_question
+
+    for message in (
+        "Research how many agents are active",
+        "List your agents and write a report",
+        "How many agents does another company have?",
+    ):
+        assert not roster_question(butler_intent(message))
+
+
+@pytest.mark.usefixtures("enabled_board")
+def test_roster_counts_distinct_open_agents_in_this_thread(wired_env, monkeypatch):
+    client, app, service, _ = wired_env
+    from agency.gateway.bridge import ButlerGateway
+
+    async def hold_projection(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(ButlerGateway, "refresh_board", hold_projection)
+    client.portal.call(service.orchestrator.start_dispatcher)
+    jobs = [_post(client, "Research solar power", f"solar-{i}").json() for i in range(4)]
+    assert all(job["agent_id"] == jobs[0]["agent_id"] and job["state"] == "queued" for job in jobs)
+    db = app.state.butler_gateway_store.connection
+    db.execute("UPDATE work_bindings SET state='running' WHERE request_id='solar-0'")
+    db.commit()
+    question = "How many agents are assigned?"
+    response = _post(client, question, "open-agents").json()["response"]
+    assert "1 agent assigned and 1 confirmed working" in response
+    assert _post(client, "/new Other", "other-thread").status_code == 200
+    assert "0 agents assigned" in _post(client, question, "other-agents").json()["response"]

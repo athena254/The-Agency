@@ -28,6 +28,10 @@ For delegated tasks, Telegram shows the agent and task state when the gateway su
 
 Ask “Who handled that?” for recent assignments in this thread. Butler checks up to three work items and can recover the worker from a completed private reply. A missing identity stays unknown. Delayed Telegram reports check up to four receipts at once with a ten-second limit per read. A failed read remains pending. If delivery is uncertain, use `/status <reference>` to retrieve the result. Resending an assignment can create a second job.
 
+Private chat can answer "How many agents are active?" and "Who is on your team?" from the live router. Registered agents include entries that cannot take new work. Eligibility does not indicate current execution. Assignment counts cover distinct lead agents on open Workboard items in this private conversation. The running count requires a running board state. Use /agents for the full Telegram roster.
+
+The December 30 conversation repair reproduced both missed count questions and 11 other misses in a 15-message baseline. The conversation and Telegram suites passed 311 tests. A follow-up run passed 19 conversation, intake and HTTP gateway checks, including a 19-message private chat test and separate coverage for multiple assignments and thread isolation.
+
 ### Optional decision model for private chat
 
 Use the following settings for offline classification on the same machine. Restart Butler after editing the installed checkout's ignored `.env`.
