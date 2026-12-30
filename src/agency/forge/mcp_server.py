@@ -219,6 +219,63 @@ def _paths_prop() -> dict[str, Any]:
     }
 
 
+def _expand_changed_paths(root: Path, raw_paths: list[str], manifest: str = "") -> list[str]:
+    """Expand bounded repository-relative directories, globs and manifest lines."""
+
+    root = root.resolve()
+    ignored = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache"}
+    expanded: set[str] = set()
+
+    def add(candidate: Path) -> None:
+        resolved = candidate.resolve()
+        if resolved == root or root not in resolved.parents or candidate.is_symlink():
+            return
+        if candidate.is_file():
+            expanded.add(candidate.relative_to(root).as_posix())
+
+    def walk(directory: Path) -> None:
+        for candidate in directory.rglob("*"):
+            if any(part in ignored for part in candidate.relative_to(directory).parts):
+                continue
+            add(candidate)
+            if len(expanded) > 5000:
+                raise _err(-32602, "changed_paths expansion exceeds 5000 files")
+
+    entries = list(raw_paths)
+    if manifest:
+        manifest_path = root / manifest
+        if not manifest_path.is_file() or manifest_path.is_symlink():
+            raise _err(-32602, "path_manifest must name a regular file under root")
+        try:
+            lines = manifest_path.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            raise _err(-32602, "path_manifest is unreadable") from exc
+        entries.extend(
+            line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")
+        )
+    for raw in entries:
+        normalized = raw.replace("\\", "/")
+        if (
+            not normalized
+            or normalized.startswith("/")
+            or ":" in normalized
+            or "\x00" in normalized
+            or any(part in {"", ".", ".."} for part in normalized.split("/"))
+        ):
+            raise _err(-32602, "changed_paths must be repository-relative")
+        candidate = root / normalized
+        if any(char in normalized for char in "*?["):
+            for match in root.glob(normalized):
+                add(match)
+        elif candidate.is_dir():
+            walk(candidate)
+        else:
+            add(candidate)
+    if not expanded:
+        raise _err(-32602, "changed_paths matched no regular files")
+    return sorted(expanded)
+
+
 TOOL_DEFS: tuple[ToolDef, ...] = (
     ToolDef(
         name="forge_status",
@@ -293,6 +350,7 @@ TOOL_DEFS: tuple[ToolDef, ...] = (
             {
                 "root": {"type": "string"},
                 "changed_paths": _paths_prop(),
+                "path_manifest": {"type": "string", "maxLength": 512},
                 "run_tests": {"type": "boolean"},
                 "run_review": {"type": "boolean"},
                 "test_paths": _paths_prop(),
@@ -712,7 +770,11 @@ class ForgeMcpServer:
         from agency.forge.pipeline import ForgePipelineStore, run_pipeline
 
         root = self._abs(str(args["root"]), field="root")
-        paths = [str(p) for p in args["changed_paths"]]
+        paths = _expand_changed_paths(
+            root,
+            [str(p) for p in args["changed_paths"]],
+            str(args.get("path_manifest", "")),
+        )
         db = str(args.get("db") or "")
         timeout_s = int(args.get("timeout_s", 0))
         store = ForgePipelineStore(db) if db else None
@@ -755,6 +817,7 @@ class ForgeMcpServer:
         }
 
     def _t_forge_build(self, args: dict[str, Any]) -> dict[str, Any]:
+        from agency.forge.worker_command import worker_preflight
         from agency.tui.forge_app import BUILD_BRANCH, build_from_spec
 
         repo = self._abs(str(args["repo"]), field="repo")
@@ -784,20 +847,41 @@ class ForgeMcpServer:
             raise _err(-32602, "expected_files must contain repository-relative file paths")
         if "staged" in args and type(args["staged"]) is not bool:
             raise _err(-32602, "staged must be boolean")
+        run_tests = bool(args.get("run_tests", True))
+        staged = args.get("staged")
+        if staged is None:
+            staged = re.search(
+                r"\b(?:landing[- ]page|website|design\s*(?:and|then|→|->)\s*build)\b",
+                spec,
+                re.IGNORECASE,
+            )
+        if staged and not run_tests:
+            return {
+                "ok": False,
+                "error": "invalid_request",
+                "detail": "Staged builds require tests",
+                "caveats": ["call_failed", "release_not_authorized"],
+            }
         result = build_from_spec(
             repo,
             spec,
             model=str(args.get("model", "")) or None,
-            run_tests_flag=bool(args.get("run_tests", True)),
+            run_tests_flag=run_tests,
             agent_timeout_s=agent_timeout_s,
             expected_files=tuple(paths),
             **({"staged": args["staged"]} if "staged" in args else {}),
+            worker_probe=worker_preflight,
         )
+        caveats = ["release_not_authorized"]
+        if result.tests_gate not in ("PASS", "FAIL"):
+            caveats.insert(0, "tests_not_run")
+        if result.security_gate not in ("PASS", "FAIL"):
+            caveats.insert(0, "security_review_not_run")
         return {
             "ok": result.gate == "PASS",
             "build": result.model_dump(mode="python"),
             "branch": BUILD_BRANCH,
-            "caveats": list(CAVEATS),
+            "caveats": caveats,
         }
 
     def _t_forge_submit_job(self, args: dict[str, Any]) -> dict[str, Any]:

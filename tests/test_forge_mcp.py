@@ -188,6 +188,32 @@ def test_pipeline_reports_the_same_gate_as_the_direct_call(tmp_path: Path) -> No
     assert body["checks"]["review"] == "not_run"
 
 
+def test_pipeline_expands_directories_and_aggregates_one_verdict(tmp_path: Path) -> None:
+    repo = _git_repo(tmp_path)
+    source = repo / "src"
+    source.mkdir()
+    for index in range(70):
+        (source / f"module_{index}.py").write_text(f"VALUE = {index}\n", encoding="utf-8")
+
+    result = _call(
+        ForgeMcpServer(),
+        "forge_pipeline",
+        {
+            "root": str(repo),
+            "changed_paths": ["src"],
+            "run_tests": False,
+            "run_review": False,
+        },
+    )
+
+    body = _structured(result)
+    assert body["ok"] is True
+    assert body["report"]["gate"] == "PASS"
+    assert len(body["report"]["inspection"]["files"]) == 70
+    assert body["report"]["security"]["scanned_files"] == 70
+    assert "aggregated_chunks:2" in body["report"]["caveats"]
+
+
 def test_forge_build_dispatch_reaches_the_shared_build(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -250,6 +276,20 @@ def test_forge_build_timeout_defaults_to_600(tmp_path: Path, monkeypatch) -> Non
         _call(ForgeMcpServer(), "forge_build", {"repo": str(tmp_path), "spec": "build a sorter"})
     )
     assert calls[0]["agent_timeout_s"] == 600
+
+
+def test_staged_build_without_tests_returns_guard_message(tmp_path, monkeypatch) -> None:
+    calls: list[dict] = []
+    _capture_build(monkeypatch, calls)
+    result = _call(
+        ForgeMcpServer(),
+        "forge_build",
+        {"repo": str(tmp_path), "spec": "Build a website", "run_tests": False},
+    )
+    body = _structured(result)
+    assert body["ok"] is False
+    assert body["detail"] == "Staged builds require tests"
+    assert calls == []
 
 
 def test_forge_build_timeout_forwarded(tmp_path: Path, monkeypatch) -> None:

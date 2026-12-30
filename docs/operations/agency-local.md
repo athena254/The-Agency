@@ -84,6 +84,12 @@ registry when started with `-OwnerBoard` and `-ApiTokensPath`. An explicit
 `AGENCY_BUTLER_WORKERS` path takes priority. Without either configuration
 the gateway runs without workspace dispatch.
 
+Workspace status responses include the coordinator's per-node states and a
+`blocker` object naming the failed node and finding. The coordinator, queue and
+workspace tables all live in the `database` configured by `butler-workers.json`;
+they are not stored in the Pilot data directory. `start_stack.ps1` does not
+redirect this worker database to central storage.
+
 On the configured PC run `.venv/Scripts/python.exe scripts/studio.py` and
 enter a task. This uses the local owner bearer and a separate workspace
 secret in the private installation directory. Reuse the printed request ID

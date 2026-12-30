@@ -167,6 +167,8 @@ class ExternalAgentReport(BaseModel):
     stdout: str = ""
     stderr: str = ""
     failure_detail: str = ""
+    duration_s: float = Field(default=0.0, ge=0)
+    worker_log_path: str = ""
     token_usage: TokenUsage | None = None
     step_durations_ms: tuple[int, ...] = ()
     inspection: InspectionReport
@@ -346,6 +348,23 @@ def _failure_detail(stdout: str, stderr: str, limit: int = MAX_FAILURE_DETAIL_CH
     if len(source) <= limit:
         return source
     return "...[truncated]...\n" + source[-limit:]
+
+
+def _write_worker_log(report_id: str, stdout: str, stderr: str) -> str:
+    """Persist one bounded, redacted worker log and return its path."""
+
+    root = Path.home() / ".agency" / "forge-logs"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = root / f"{report_id}.log"
+    payload = _redact_secrets(
+        "=== stdout ===\n"
+        + stdout[: 256 * 1024]
+        + "\n=== stderr ===\n"
+        + stderr[: 256 * 1024]
+        + "\n"
+    )
+    path.write_text(payload, encoding="utf-8")
+    return str(path)
 
 
 def _decode_stream(value: bytes | bytearray | str | None) -> str:
@@ -1079,6 +1098,7 @@ def run_external_agent(
             cmd_list, str(worktree_path), timeout_s, env=child_env
         )
         striker_elapsed = monotonic() - striker_start
+        worker_log_path = _write_worker_log(report_id, stdout, stderr)
 
         # Meter the full captured stream; the report keeps only a bounded copy.
         token_usage = parse_token_usage(stdout) or parse_token_usage(stderr)
@@ -1504,6 +1524,8 @@ def run_external_agent(
             stdout=_truncate(stdout),
             stderr=_truncate(stderr),
             failure_detail=failure_detail,
+            duration_s=round(striker_elapsed, 3),
+            worker_log_path=worker_log_path,
             token_usage=token_usage,
             step_durations_ms=step_durations_ms,
             inspection=inspection,

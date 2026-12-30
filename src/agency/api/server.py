@@ -913,6 +913,7 @@ def create_app(*, bind_host: str = "127.0.0.1") -> FastAPI:
             "memory": await memory_store.check_ready() if memory_store is not None else False,
             "risk_engine": getattr(request.app.state, "risk_engine", None) is not None,
             "bridges": getattr(request.app.state, "bridge_coordinator", None) is not None,
+            "peer_authority": getattr(request.app.state, "grant_ledger", None) is not None,
         }
         overall = all(components.values())
         return HealthResponse(status="ok" if overall else "degraded", components=components)

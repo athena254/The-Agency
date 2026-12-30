@@ -56,7 +56,7 @@ _REQUEST_STATES = frozenset(
 # ``cancelled`` is terminal only when it is certain no worker ever started;
 # once work has run the real outcome is recorded instead.
 _TERMINAL_STATES = frozenset({"completed", "failed", "uncertain", "cancelled"})
-_MAX_EVENT_TEXT = 2000
+_MAX_EVENT_TEXT = 65536
 _MAX_TASK_TEXT = 65536
 _MAX_EVIDENCE_IDS = 8
 _MAX_STATUS_EVIDENCE_IDS = 32

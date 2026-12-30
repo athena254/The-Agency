@@ -98,6 +98,29 @@ async def test_exact_ticket_ids_rank_first(service: MemoryService) -> None:
     assert bridge_hits["retrieval_status"] == "ok"
 
 
+@pytest.mark.parametrize(
+    ("marker", "near_matches"),
+    [
+        (
+            "BULK-run-01",
+            [f"BULK-run-{index:02d} shares the bulk run marker" for index in range(2, 7)],
+        ),
+        ("SINGLEMARKER", [f"SINGLEMARKER appears in similar record {index}" for index in range(5)]),
+    ],
+)
+async def test_exact_marker_outranks_shared_token_matches(
+    service: MemoryService, marker: str, near_matches: list[str]
+) -> None:
+    p = principal()
+    exact = await add_active(service, p, "exact-marker", "Exact marker", marker)
+    for index, body in enumerate(near_matches):
+        await add_active(service, p, f"near-{index}", "Similar marker", body)
+
+    hits = await service.search(p, marker)
+
+    assert hits["items"][0]["record_id"] == exact
+
+
 async def test_old_decision_recalled_from_another_thread_same_project(
     service: MemoryService,
 ) -> None:

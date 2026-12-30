@@ -50,8 +50,17 @@ _RULES = (
             r"(?:(?:could|would|can|will) you |i (?:want|need) you to )?(?:please )?"
             r"(?:look (?:into|up)|find out|investigate|research|write|build|implement|create|fix|"
             r"review|analy[sz]e|compare|draft|design|test|deploy|search|find|explain|summari[sz]e|"
-            r"organize|translate|plan|prepare|reply with|return|tell me about|check out|give me a list of)"
+            r"calculate|remember|memorize|organize|translate|plan|prepare|reply with|return|"
+            r"tell me about|check out|give me a list of)"
             r"\s+(?!(?:the )?(?:agency|forge)$)\S"
+        ),
+    ),
+    (
+        "work",
+        4,
+        (
+            r"^(?:what|which)\b.*\b(?:did i (?:just )?(?:tell|say|mention)|"
+            r"have i (?:told|said|mentioned)|in this conversation|earlier in (?:this|our) conversation)\b"
         ),
     ),
     (

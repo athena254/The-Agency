@@ -304,9 +304,25 @@ class MemoryStore:
             return int(row[0])
 
     async def search_fts(
-        self, match: str, where: str, params: list[Any], *, limit: int, offset: int = 0
+        self,
+        match: str,
+        where: str,
+        params: list[Any],
+        *,
+        limit: int,
+        offset: int = 0,
+        query: str | None = None,
     ) -> list[dict[str, Any]]:
         await self.initialize()
+        rank = ""
+        rank_params: list[Any] = []
+        if query:
+            rank = (
+                "CASE WHEN lower(rv.title)=lower(?) OR lower(rv.body_md)=lower(?) THEN 0 "
+                "WHEN instr(lower(rv.title),lower(?))>0 OR instr(lower(rv.body_md),lower(?))>0 "
+                "THEN 1 ELSE 2 END, "
+            )
+            rank_params = [query, query, query, query]
         sql = (
             "SELECT "
             + _CURRENT_COLUMNS
@@ -314,9 +330,11 @@ class MemoryStore:
             + "JOIN memory_record r ON r.id = memory_fts.record_id "
             + "JOIN memory_revision rv ON rv.record_id = r.id AND rv.revision = memory_fts.revision "
             + f"WHERE memory_fts MATCH ? AND {where} "
-            + "ORDER BY bm25(memory_fts) ASC, r.updated_at DESC, r.id ASC LIMIT ? OFFSET ?"
+            + f"ORDER BY {rank}bm25(memory_fts) ASC, r.updated_at DESC, r.id ASC LIMIT ? OFFSET ?"
         )
-        async with self.connection.execute(sql, [match, *params, limit, offset]) as cursor:
+        async with self.connection.execute(
+            sql, [match, *params, *rank_params, limit, offset]
+        ) as cursor:
             return [_as_dict(row) for row in await cursor.fetchall()]
 
     # --------------------------------------------------------------- writes

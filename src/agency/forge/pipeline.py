@@ -6,6 +6,7 @@ its own; caveats are preserved and extended.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agency.core.sqlite_store import open_store
 from agency.forge.analysis_scope import analysis_scope
-from agency.forge.inspection import InspectionReport, inspect_changes
+from agency.forge.inspection import MAX_FILES, InspectionReport, inspect_changes
 from agency.forge.reviewer import ReviewReport, run_review
 from agency.forge.security_scan import SecurityReport, scan_changes
 from agency.forge.test_runner import TestReport, run_tests
@@ -29,6 +30,65 @@ CAVEATS = (
     "security_review_not_run",
     "release_not_authorized",
 )
+
+
+def _aggregate_inspection(root: str, reports: list[InspectionReport]) -> InspectionReport:
+    return InspectionReport(
+        report_id=str(uuid4()),
+        created_at=datetime.now(UTC),
+        root=root,
+        gate="PASS" if all(report.gate == "PASS" for report in reports) else "FAIL",
+        files=tuple(record for report in reports for record in report.files),
+        rejected=tuple(record for report in reports for record in report.rejected),
+        caveats=tuple(dict.fromkeys(caveat for report in reports for caveat in report.caveats)),
+        note=f"Aggregated {len(reports)} inspection chunks; no merge or release authority.",
+    )
+
+
+def _aggregate_security(root: str, reports: list[SecurityReport]) -> SecurityReport:
+    return SecurityReport(
+        report_id=str(uuid4()),
+        created_at=datetime.now(UTC),
+        root=root,
+        gate="PASS" if all(report.gate == "PASS" for report in reports) else "FAIL",
+        findings=tuple(finding for report in reports for finding in report.findings),
+        baselined_findings=tuple(
+            finding for report in reports for finding in report.baselined_findings
+        ),
+        scanned_files=sum(report.scanned_files for report in reports),
+        skipped_files=sum(report.skipped_files for report in reports),
+        note=f"Aggregated {len(reports)} security chunks; heuristic only.",
+    )
+
+
+def _aggregate_review(root: str, reports: list[ReviewReport]) -> ReviewReport:
+    return ReviewReport(
+        report_id=str(uuid4()),
+        created_at=datetime.now(UTC),
+        root=root,
+        gate="PASS" if all(report.gate == "PASS" for report in reports) else "FAIL",
+        score=min(report.score for report in reports),
+        threshold=reports[0].threshold,
+        rounds=max(report.rounds for report in reports),
+        max_rounds=max(report.max_rounds for report in reports),
+        findings=tuple(finding for report in reports for finding in report.findings),
+        unresolved_high=sum(report.unresolved_high for report in reports),
+        reviewed_sha=reports[0].reviewed_sha,
+        delta_base_sha=reports[0].delta_base_sha,
+        diff_sha256=hashlib.sha256(
+            "".join(report.diff_sha256 for report in reports).encode("ascii")
+        ).hexdigest(),
+        shadow_score=(
+            min(report.shadow_score for report in reports if report.shadow_score is not None)
+            if any(report.shadow_score is not None for report in reports)
+            else None
+        ),
+        shadow_gate=("PASS" if all(report.shadow_gate == "PASS" for report in reports) else "FAIL"),
+        shadow_findings=tuple(finding for report in reports for finding in report.shadow_findings),
+        caveats=tuple(dict.fromkeys(caveat for report in reports for caveat in report.caveats)),
+        note=f"Aggregated {len(reports)} review chunks; not a human review.",
+    )
+
 
 PipelineGate = Literal["PASS", "FAIL"]
 
@@ -283,6 +343,65 @@ def run_pipeline(
     real_root = Path(root)
     if not real_root.is_absolute():
         raise ValueError("root must be an absolute path")
+
+    if len(changed_paths) > MAX_FILES:
+        chunks = [
+            changed_paths[index : index + MAX_FILES]
+            for index in range(0, len(changed_paths), MAX_FILES)
+        ]
+        reports = [
+            run_pipeline(
+                real_root,
+                chunk,
+                run_tests_flag=False,
+                run_review_flag=run_review_flag,
+                llm=llm,
+                shadow_llm=shadow_llm,
+                task=task,
+                security_baseline_path=security_baseline_path,
+            )
+            for chunk in chunks
+        ]
+        inspection = _aggregate_inspection(
+            str(real_root), [report.inspection for report in reports]
+        )
+        security = _aggregate_security(str(real_root), [report.security for report in reports])
+        reviews = [report.review for report in reports if report.review is not None]
+        aggregated_review = _aggregate_review(str(real_root), reviews) if reviews else None
+        aggregated_tests = (
+            run_tests(real_root, test_paths or [], timeout_s=test_timeout_s)
+            if run_tests_flag
+            else None
+        )
+        aggregated_overall: PipelineGate = "PASS"
+        if inspection.gate != "PASS" or security.gate != "PASS":
+            aggregated_overall = "FAIL"
+        if aggregated_tests is not None and aggregated_tests.gate != "PASS":
+            aggregated_overall = "FAIL"
+        if aggregated_review is not None and aggregated_review.gate != "PASS":
+            aggregated_overall = "FAIL"
+        caveats = list(CAVEATS)
+        caveats.append(f"aggregated_chunks:{len(chunks)}")
+        if aggregated_tests is not None:
+            caveats.remove("tests_not_run")
+            if aggregated_tests.gate == "SKIP":
+                caveats.append("tests_skipped")
+        caveats.remove("security_review_not_run")
+        aggregated_report = ForgePipelineReport(
+            report_id=str(uuid4()),
+            created_at=datetime.now(UTC),
+            root=str(real_root),
+            gate=aggregated_overall,
+            inspection=inspection,
+            security=security,
+            tests=aggregated_tests,
+            review=aggregated_review,
+            caveats=tuple(caveats),
+            note="Aggregated whole-set Forge verdict; does not authorize merge or deploy.",
+        )
+        if store is not None:
+            store.save(aggregated_report)
+        return aggregated_report
 
     inspection = inspect_changes(real_root, changed_paths)
     security = scan_changes(real_root, changed_paths, baseline_path=security_baseline_path)

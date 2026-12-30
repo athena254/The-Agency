@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -68,6 +69,26 @@ def worker_command(model: str, *, plan: bool = False) -> list[str]:
     if plan:
         return ["opencode", "run", "--format", "json", "--agent", "plan", "--model", model]
     return list(build_worker_command(model=model))
+
+
+def worker_preflight(model: str, timeout_s: int = 10) -> str:
+    """Return a bounded unavailable reason, or an empty string when launchable."""
+
+    try:
+        command = worker_command(model)
+        executable = shutil.which(command[0])
+        if executable is None:
+            return "worker_unavailable: executable not found"
+        proc = subprocess.run(
+            [executable, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        return "worker_unavailable: probe failed"
+    return "" if proc.returncode == 0 else f"worker_unavailable: probe exit {proc.returncode}"
 
 
 def worker_failure(code: int | None, output: str) -> str:

@@ -60,7 +60,9 @@ the affected runtime tests. Keep current behavior distinct from rollout goals.
 learned skills, opt-in attestation, narrow orchestrator hook, and others).
 Read it before touching `agency.capability`, `agency.factory`, `agency.skills`,
 or `agency.selfimprove`. Avoid the patterns it flags — in particular, never add
-module-level `agency.capability.*` imports under `agency/factory/` (import cycle).
+module-level imports from `agency.capability.adapters` or
+`agency.capability.resolver` under `agency/factory/` (import cycle). Contract-only
+`agency.capability.contract` imports are allowed.
 All agents are free to fix any gap in that file; claim one and close it when done.
 
 ## Auto-import of GitHub skills/agents

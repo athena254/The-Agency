@@ -302,7 +302,7 @@ class WorkspaceDispatcher:
 
     def _history(self, binding: WorkBinding) -> str:
         """Only completed ancestors in this exact thread and work branch are evidence."""
-        turns = []
+        turns: list[str] = []
         parent_id = binding.parent_request_id
         remaining = 12000
         seen = {binding.request_id}
@@ -439,12 +439,31 @@ class WorkspaceDispatcher:
     def progress(self, binding: WorkBinding) -> dict[str, Any]:
         if not binding.task_id:
             return {}
+        details: dict[str, Any] = {}
+        try:
+            dag = self.coordinator.dag_status(binding.partition, binding.task_id)
+        except PilotError:
+            dag = None
+        if dag is not None:
+            details["nodes"] = dag["nodes"]
+            blocked = [
+                (node_id, node)
+                for node_id, node in dag["nodes"].items()
+                if node["state"] in {"failed", "blocked", "cancelled"}
+            ]
+            if blocked:
+                node_id, node = blocked[0]
+                details["blocker"] = {
+                    "node_id": node_id,
+                    "state": node["state"],
+                    "finding": node["finding"],
+                }
         if (
             binding.state == "completed"
             and page_requested(binding.message)
             and self.reviewed_page(binding) is not None
         ):
-            return {"artifact": "index.html"}
+            return {**details, "artifact": "index.html"}
         with closing(connect_sqlite(self._db_path)) as c:
             if binding.state == "blocked" and self.team:
                 review = c.execute(
@@ -453,7 +472,7 @@ class WorkspaceDispatcher:
                     (binding.partition, binding.task_id),
                 ).fetchone()
                 if review and str(review[0]).startswith("REVISE: "):
-                    return {"review_feedback": review[0][8:]}
+                    return {**details, "review_feedback": review[0][8:]}
             row = c.execute(
                 """SELECT a.status,o.payload_json FROM wq_assignments a
              LEFT JOIN wq_outbox o ON a.task_id=o.source AND o.partition=a.partition
@@ -461,13 +480,17 @@ class WorkspaceDispatcher:
                 (binding.partition, binding.work_id, binding.task_id),
             ).fetchone()
             if row and binding.state == "completed" and row["payload_json"]:
-                return {"citations": json.loads(row["payload_json"]).get("citations", [])}
+                return {
+                    **details,
+                    "citations": json.loads(row["payload_json"]).get("citations", []),
+                }
             if row and row["status"] in ("pending", "running"):
                 return {
+                    **details,
                     "state": "running" if row["status"] == "running" else "queued",
                     "retry_after": 5,
                 }
-            return {}
+            return details
 
     def reviewed_page(self, binding: WorkBinding) -> str | None:
         if binding.state != "completed" or not binding.task_id:
@@ -705,6 +728,15 @@ class WorkspaceDispatcher:
                         use_fallback=int(item.payload.get("use_fallback", 0)),
                     )
                     return
+            state = "failed"
+            if node == "team.page" and item.payload.get("page_issue"):
+                finding = "page_check_failed"
+            elif node == "team.verify":
+                finding = "verification_rejected"
+            elif isinstance(exc, (Throttled, ReadTimeout)):
+                finding = "provider_unavailable"
+            else:
+                finding = f"node_failed:{type(exc).__name__}"
         try:
             await self.write(
                 self.coordinator.settle_node,
@@ -801,9 +833,9 @@ class WorkspaceDispatcher:
                 if re.search(r"\bcite (?:a |the |your )?sources?\b", message, re.IGNORECASE):
                     raise EvidenceUnavailable
                 if not item.cost_reservation and not binding.parent_request_id and not evidence:
-                    answer = descriptive_answer(message)
-                    if answer is not None:
-                        return answer
+                    descriptive = descriptive_answer(message)
+                    if descriptive is not None:
+                        return descriptive
                 if binding.parent_request_id:
                     evidence += await asyncio.to_thread(self._history, binding)
                     executor = verify(scope)

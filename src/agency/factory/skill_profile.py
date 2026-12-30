@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agency.capability.contract import (
     CapabilityError,
@@ -21,8 +21,10 @@ from agency.capability.contract import (
     CapabilityType,
     canonical_sha256,
 )
-from agency.capability.resolver import CapabilityResolver
 from agency.kernel.identity import Agent, Role, parse_role
+
+if TYPE_CHECKING:
+    from agency.capability.resolver import CapabilityResolver
 
 MAX_PINS = 32
 MAX_EVENTS = 512

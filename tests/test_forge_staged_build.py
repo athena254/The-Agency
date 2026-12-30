@@ -221,6 +221,44 @@ def test_timed_out_verification_reuses_patch(staged_repo):
     assert build_from_spec(repo, "Build a website", pipeline_runner=retry).gate == "FAIL"
 
 
+def test_staged_worker_timeout_preserves_partial_candidate(staged_repo, monkeypatch):
+    from agency.forge.worktree import create_worktree
+
+    repo, _ = staged_repo
+    monkeypatch.setenv("AGENCY_FORGE_WORKER_FALLBACKS", "")
+    preserved: list[str] = []
+
+    def build(repo, command, task, **kwargs):
+        info = create_worktree(repo, kwargs["branch"], base_ref=kwargs["base_ref"])
+        (Path(info.worktree_path) / "page.py").write_text("title = 'partial'\n")
+        preserved.append(info.worktree_path)
+        return SimpleNamespace(
+            worktree_path=info.worktree_path,
+            changed_paths=("page.py",),
+            isolation_violations=(),
+            main_repo_changes=(),
+            protected_paths=(),
+            policy_allowed=True,
+            gate="FAIL",
+            worker_failure="timeout",
+            worker_log_path=str(Path(info.worktree_path) / "worker.log"),
+        )
+
+    result = build_from_spec(
+        repo,
+        "Build a landing page",
+        staged=True,
+        agent_runner=build,
+        pipeline_runner=verify,
+    )
+
+    assert result.gate == "FAIL"
+    assert result.failure_class == "worker_unavailable"
+    assert result.candidate_path
+    assert Path(result.worktree_path).is_dir()
+    assert preserved == [result.worktree_path]
+
+
 def test_native_opencode_preserves_multiline_arguments(tmp_path, monkeypatch):
     shim = tmp_path / "opencode.cmd"
     native = tmp_path / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"

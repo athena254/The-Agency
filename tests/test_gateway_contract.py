@@ -273,6 +273,31 @@ def test_render_events_is_bounded_and_has_no_hidden_trace(store: GatewayStore) -
         render_events(events, limit=100)
 
 
+def test_private_result_event_keeps_full_bounded_text(store: GatewayStore) -> None:
+    store.admit_request(
+        request_id="req-full",
+        fingerprint="fp",
+        owner_id="owner-1",
+        platform="local",
+        sender_id="owner-1",
+        conversation_id="local",
+        thread_id="thread-1",
+        destination_id="local",
+    )
+    text = "<html>" + "x" * 10_000 + "</html>"
+
+    store.append_event(
+        "req-full",
+        kind=EventKind.RESULT,
+        text=text,
+        published=False,
+        task_id="task-1",
+        evidence_ids=("private-board-result",),
+    )
+
+    assert store.events_since("req-full")[0].text == text
+
+
 def test_status_is_factual_and_keeps_structured_evidence(store: GatewayStore) -> None:
     store.admit_request(
         request_id="req-1",

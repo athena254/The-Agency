@@ -239,6 +239,23 @@ def _deterministic_intent(text: str) -> str | None:
     return None
 
 
+_DOMAIN_NEUTRAL = frozenset({"general", "work", "task"})
+
+
+def _explicit_domain(text: str, agents: list[Agent]) -> str | None:
+    """Return an explicitly named specialist domain before generic intent rules."""
+
+    words = set(_TOKEN_RE.findall(text))
+    candidates: list[tuple[int, str]] = []
+    for domain in {agent.domain.strip().lower() for agent in agents}:
+        if not domain or domain in _DOMAIN_NEUTRAL:
+            continue
+        phrase = domain.replace("-", " ")
+        if phrase in text or domain in words:
+            candidates.append((len(phrase), domain))
+    return min(candidates, key=lambda item: (-item[0], item[1]))[1] if candidates else None
+
+
 # --------------------------------------------------------------------------- #
 # Eligibility-filtered, auditable selection (Plan 1B row 1)
 #
@@ -420,6 +437,11 @@ class MessageRouter:
         with self._lock:
             return self._agents.pop(agent_id, None) is not None
 
+    def get_agent(self, agent_id: str) -> Agent | None:
+        """Look up an already selected agent without copying the registry."""
+        with self._lock:
+            return self._agents.get(agent_id)
+
     def list_agents(self) -> list[Agent]:
         """Return all registered agents in registration order."""
         with self._lock:
@@ -443,6 +465,10 @@ class MessageRouter:
             return FORGE_RELEASE_DOMAIN
         if _FORGE_DRAFT_RE.search(text):
             return FORGE_DRAFT_DOMAIN
+        with self._lock:
+            explicit = _explicit_domain(text, list(self._agents.values()))
+        if explicit is not None:
+            return explicit
         # LE-18 deterministic intents next (coding/writing/explanation/
         # greeting), before the blunt keyword scoring below.
         intent = _deterministic_intent(text)

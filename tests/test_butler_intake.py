@@ -2,6 +2,23 @@ import pytest
 
 from agency.butler.decision import FakeJevClient
 from agency.butler.intake import ChatIntake, JevIntake, SystemOne
+from agency.butler.local_intake import LocalIntake
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Calculate the total cost for 12 items at 4 dollars",
+        "Remember that the launch date is Friday",
+        "Summarise the latest project updates",
+        "What favourite colour did I just tell you in this conversation?",
+    ],
+)
+async def test_work_verbs_and_thread_recall_dispatch(message: str) -> None:
+    intake = LocalIntake("{}", {"work": "assignment", "clarify": "question"})
+    label, confidence = await intake.choose(message, {"work": "assignment", "clarify": "question"})
+    assert label == "work"
+    assert confidence >= 0.9
 
 
 @pytest.mark.asyncio

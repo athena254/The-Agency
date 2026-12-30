@@ -51,6 +51,14 @@ def _router(*agents: Agent) -> MessageRouter:
     return router
 
 
+def test_agent_lookup_tracks_registration() -> None:
+    agent = _agent("lookup", "coding")
+    router = _router(agent)
+    assert router.get_agent(agent.id) is agent
+    router.unregister_agent(agent.id)
+    assert router.get_agent(agent.id) is None
+
+
 def _standard_router() -> MessageRouter:
     return _router(
         _agent("coding-agent", "coding"),
@@ -306,6 +314,25 @@ async def test_service_llm_route_reason_and_eligible_domains_in_prompt(eligibili
     assert "research" in eligible_segment
     assert context[ROUTING_REASON_CONTEXT_KEY]["source"] == "llm"
     assert context[ROUTING_REASON_CONTEXT_KEY]["domain"] == "research"
+
+
+@pytest.mark.parametrize(
+    ("message", "domain"),
+    [
+        ("Run the testing tax reconciliation", "testing"),
+        ("Write an engineering Python function", "engineering"),
+        ("Explain the academic evidence in simple terms", "academic"),
+        ("Draft a sales email for the new product", "sales"),
+    ],
+)
+async def test_explicit_domain_outranks_generic_intent(message: str, domain: str) -> None:
+    router = _router(
+        _agent(f"{domain}-agent", domain),
+        _agent("coding-agent", "coding"),
+        _agent("research-agent", "research"),
+    )
+    agent = await router.route(message, {})
+    assert agent.id == f"{domain}-agent"
 
 
 @pytest.mark.asyncio

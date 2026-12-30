@@ -10,6 +10,7 @@ Fail-closed: any gate failure or high finding blocks PASS.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import shutil
@@ -296,6 +297,7 @@ class ReviewReport(BaseModel):
     unresolved_high: int = Field(default=0, ge=0)
     reviewed_sha: str = ""
     delta_base_sha: str = ""
+    diff_sha256: str = ""
     shadow_score: int | None = Field(default=None, ge=0, le=5)
     shadow_gate: str = ""
     shadow_findings: tuple[ReviewFinding, ...] = ()
@@ -905,6 +907,10 @@ def run_review(
             delta_unresolved = True
         else:
             delta_scope = delta_base_sha
+    review_paths = list(delta_paths(real_root, delta_scope) or ()) if delta_scope else changed_paths
+    diff_sha256 = hashlib.sha256(
+        build_diff_bundle(real_root, review_paths).text.encode("utf-8")
+    ).hexdigest()
 
     used_llm = False
     fallback_used = False
@@ -1065,6 +1071,7 @@ def run_review(
         unresolved_high=unresolved_high,
         reviewed_sha=head_sha(real_root),
         delta_base_sha=delta_scope,
+        diff_sha256=diff_sha256,
         shadow_score=shadow_score,
         shadow_gate=shadow_gate,
         shadow_findings=shadow_findings,

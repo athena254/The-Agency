@@ -681,11 +681,19 @@ async def test_delayed_private_result(env, mode):
         context["thread_id"] = "foreign"
 
     async def lookup(task_id):
+        if task_id == "peer-task":
+            return Task(
+                task_id=task_id,
+                created_by="worker-2",
+                status=TaskStatus.COMPLETED,
+                input={"context": context},
+                output={"summary": "peer contribution"},
+            )
         return Task(
             task_id=task_id,
             created_by="worker-1",
             status=TaskStatus.COMPLETED,
-            input={"context": context},
+            input={"context": context, "_peer_task": "peer-task"},
             output={"summary": "late result"},
         )
 
@@ -719,6 +727,9 @@ async def test_delayed_private_result(env, mode):
         assert restarted.status(binding, "req-1")["state"] == "completed"
         assert restarted.status(binding, "req-1")["private_result"]["text"] == "late result"
         assert restarted.status(binding, "req-1")["private_result"]["agent_id"] == "worker-1"
+        assert restarted.status(binding, "req-1")["private_result"]["contributors"] == [
+            {"agent_id": "worker-2", "state": "completed"}
+        ]
         seq = results[0].sequence
         with pytest.raises(AuthorizationError):
             restarted.acknowledge_delivery(binding, "req-1", "local-owner", seq + 1)

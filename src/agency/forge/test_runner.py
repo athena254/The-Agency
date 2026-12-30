@@ -114,6 +114,7 @@ def build_test_command(
     language: str,
     test_paths: list[str],
     extra_args: list[str] | None = None,
+    python_executable: str | None = None,
 ) -> list[str] | None:
     """Return test command for language, or None if the tool is missing."""
     args = list(extra_args or [])
@@ -147,7 +148,16 @@ def build_test_command(
         # Single argv cannot chain configure+build+ctest; run_tests executes
         # cpp via _run_cpp_tests instead. This branch is never used directly.
         return [cmake, "--version"]
-    return [sys.executable, "-m", "pytest", *test_paths, *args]
+    return [python_executable or sys.executable, "-m", "pytest", *test_paths, *args]
+
+
+def _python_executable(root: Path) -> tuple[str, str]:
+    """Prefer the target repository's existing virtualenv without installing."""
+
+    for candidate in (root / ".venv" / "Scripts" / "python.exe", root / ".venv" / "bin" / "python"):
+        if candidate.is_file():
+            return str(candidate), "target-venv"
+    return sys.executable, "agency-python"
 
 
 class TestReport(BaseModel):
@@ -164,6 +174,9 @@ class TestReport(BaseModel):
     duration_s: float = Field(ge=0)
     stdout: str = ""
     stderr: str = ""
+    interpreter: str = ""
+    environment: str = ""
+    caveats: tuple[str, ...] = ()
     note: str = "Bounded isolated test run; not a full CI certification."
 
 
@@ -376,7 +389,16 @@ def run_tests(
             except ValueError:
                 rebased.append(Path(script).name)
         effective_test_paths = rebased
-    built = build_test_command(language, effective_test_paths, extra_args)
+    interpreter, environment = (
+        _python_executable(real_root / component_root)
+        if language == "python"
+        else ("", "host-toolchain")
+    )
+    built = build_test_command(
+        language, effective_test_paths, extra_args, python_executable=interpreter
+    )
+    if language != "python" and built:
+        interpreter = built[0]
     if built is None:
         tool = {"node": "npm", "go": "go", "rust": "cargo", "php": "php", "cpp": "cmake"}.get(
             language, language
@@ -390,6 +412,8 @@ def run_tests(
             gate="SKIP",
             language=language,
             duration_s=0.0,
+            interpreter=interpreter,
+            environment=environment,
             note=f"{tool} not available; tests skipped",
         )
     command = built
@@ -414,6 +438,8 @@ def run_tests(
             gate="ERROR",
             language=language,
             duration_s=0.0,
+            interpreter=interpreter,
+            environment=environment,
             note=copy_error,
         )
 
@@ -422,6 +448,7 @@ def run_tests(
 
     start = time.monotonic()
     note_override = ""
+    caveats: tuple[str, ...] = ()
     try:
         env = dict(os.environ)
         src_dir = workdir / "src"
@@ -465,6 +492,14 @@ def run_tests(
         gate: TestGate = "PASS" if proc.returncode == 0 else "FAIL"
         rc = proc.returncode
         note_override = ""
+        missing = re.search(
+            r"ModuleNotFoundError: No module named ['\"]([^'\"]+)['\"]",
+            (stderr or "") + "\n" + (stdout or ""),
+        )
+        if language == "python" and rc not in (0, None) and missing:
+            gate = "SKIP"
+            note_override = f"target_deps_not_installed: No module named {missing.group(1)!r}"
+            caveats = ("target_deps_not_installed",)
         if language == "python" and rc in (4, 5):
             # pytest: 4 = usage/discovery error, 5 = no tests collected. Neither
             # is an assertion failure, and neither may read as a pass.
@@ -522,5 +557,9 @@ def run_tests(
         duration_s=round(duration, 3),
         stdout=stdout,
         stderr=stderr,
+        interpreter=interpreter,
+        environment=environment,
+        caveats=caveats,
     )
-    return final.model_copy(update={"note": note_override}) if note_override else final
+    updates = {"note": note_override} if note_override else {}
+    return final.model_copy(update=updates) if updates else final

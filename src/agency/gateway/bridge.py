@@ -796,6 +796,10 @@ class ButlerGateway:
                 events=tuple(events),
                 replayed=False,
             )
+        board_turn = options.get("board_turn") if options else None
+        contributor_evidence = await self._contributor_evidence(
+            turn.task_id, getattr(board_turn, "pair", None)
+        )
         event = self._store.append_event(
             request_id,
             kind=kind,
@@ -803,6 +807,9 @@ class ButlerGateway:
             assessment_notice=getattr(turn, "assessment_notice", None),
             published=published,
             task_id=turn.task_id,
+            evidence_ids=(
+                ("private-board-result", *contributor_evidence) if record_on_board else ()
+            ),
         )
         if (
             record_on_board
@@ -1337,6 +1344,7 @@ class ButlerGateway:
         )
         if turn.scope != work.scope():
             raise AuthorizationError("not_found")
+        contributor_evidence = await self._contributor_evidence(record.task_id, None)
         with self._store.transaction() as conn:
             if (
                 self.authorize_thread(
@@ -1392,7 +1400,7 @@ class ButlerGateway:
                 ),
                 published=False,
                 task_id=record.task_id,
-                evidence_ids=("private-board-result",),
+                evidence_ids=("private-board-result", *contributor_evidence),
             )
             conn.execute("DELETE FROM board_steps WHERE request_id=?", (request_id,))
             conn.execute("DELETE FROM board_pending WHERE request_id=?", (request_id,))
@@ -1423,7 +1431,8 @@ class ButlerGateway:
                 if event.kind in (EventKind.PARTIAL, EventKind.RESULT)
                 and not event.published
                 and event.task_id == record.task_id
-                and event.evidence_ids == ("private-board-result",)
+                and event.evidence_ids
+                and event.evidence_ids[0] == "private-board-result"
             ]
             if len(private) == 1 and hasattr(self, "_board"):
                 from agency.board_scope import recheck_gateway_scope
@@ -1441,6 +1450,15 @@ class ButlerGateway:
                         "kind": private[0].kind.value,
                         "text": private[0].text,
                     }
+                    contributors = []
+                    for value in private[0].evidence_ids[1:]:
+                        if value.startswith("contributor:"):
+                            agent_id, contributor_state = value[len("contributor:") :].rsplit(
+                                ":", 1
+                            )
+                            contributors.append({"agent_id": agent_id, "state": contributor_state})
+                    if contributors:
+                        status["private_result"]["contributors"] = contributors
                     if private[0].kind == EventKind.RESULT:
                         worker_id = self._board_worker(scope, record)
                         if worker_id:
@@ -1460,6 +1478,34 @@ class ButlerGateway:
             except KeyError:
                 pass
         return status
+
+    async def _contributor_evidence(
+        self, task_id: str | None, pair: tuple[Any, Any] | None
+    ) -> tuple[str, ...]:
+        """Describe the explicitly assigned peer from durable task state."""
+
+        if not task_id:
+            return ()
+        contributor = pair[1].id if pair else ""
+        state = "unknown"
+        peer_task_id = ""
+        try:
+            manager = self._butler._orchestrator._task_manager
+            lead = await manager.get_task(task_id)
+            peer_task_id = str(lead.input.get("_peer_task") or "") if lead else ""
+            if peer_task_id:
+                peer = await manager.get_task(peer_task_id)
+                if peer:
+                    contributor = contributor or peer.created_by
+                    state = peer.status.value
+        except Exception:  # noqa: BLE001, S110 - attribution must not change the result
+            pass
+        if not contributor and not peer_task_id:
+            return ()
+        evidence = [f"contributor:{contributor or 'unknown'}:{state}"]
+        if peer_task_id:
+            evidence.append(f"contributor-task:{peer_task_id}")
+        return tuple(evidence)
 
     async def cancel_work(self, binding: PrincipalBinding, request_id: str) -> dict[str, Any]:
         """Reconcile first so completed work keeps its result, then forward intent."""

@@ -341,6 +341,20 @@ def test_delta_base_unresolved_falls_back_with_caveat(tmp_path: Path, monkeypatc
     assert '"base.py"' in stub.prompts[0]
 
 
+def test_dirty_review_records_review_input_digest(tmp_path: Path) -> None:
+    from agency.forge.reviewer import run_review
+
+    repo = _git_repo(tmp_path)
+    (repo / "base.py").write_text("VALUE = 2\n", encoding="utf-8")
+
+    first = run_review(repo, ["base.py"], use_llm=False)
+    (repo / "base.py").write_text("VALUE = 3\n", encoding="utf-8")
+    second = run_review(repo, ["base.py"], use_llm=False)
+
+    assert first.diff_sha256 and second.diff_sha256
+    assert first.diff_sha256 != second.diff_sha256
+
+
 # --------------------------------------------------------------------------- #
 # shadow reviewer: same rubric, second model, recorded — never gating
 # --------------------------------------------------------------------------- #

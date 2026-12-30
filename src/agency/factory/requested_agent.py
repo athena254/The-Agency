@@ -14,10 +14,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
-from agency.capability.adapters import PromptCapabilityAdapter, SkillCapabilityAdapter
-from agency.capability.attestation import AttestationError
-from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
-from agency.capability.resolver import CapabilityResolver
 from agency.core.hashing import canonical_sha256
 from agency.factory.prompts import PromptKind, PromptRegistry, PromptSpec, PromptStatus
 from agency.factory.prompts_builtin import ensure_builtin_prompts
@@ -40,6 +36,7 @@ from agency.skills.registry import SkillRegistry, SkillSpec, SkillStatus
 
 if TYPE_CHECKING:
     from agency.capability.attestation import AttestationStore
+    from agency.capability.contract import CapabilityType
 
 MAX_PURPOSE_CHARS = 8000
 MAX_NAME_CHARS = 200
@@ -479,6 +476,9 @@ class RequestedAgentService:
         owner: str,
     ) -> ProfileResolution | None:
         """Resolve an exact approved profile; search results stay advisory."""
+        from agency.capability.adapters import SkillCapabilityAdapter
+        from agency.capability.resolver import CapabilityResolver
+
         if not request.profile_id and not request.profile_version:
             return None
         if self._profile_registry is None:
@@ -625,6 +625,8 @@ class RequestedAgentService:
         owner = request.owner_id.strip() or self._domain_owner
 
         prompt_refs = list(BASE_PROMPT_REFS) + [(pid, prompt_version)]
+        from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
+
         pins = tuple(
             [CapabilityRef(CapabilityType.SKILL, sid, ver) for sid, ver in attached]
             + [
@@ -1003,6 +1005,9 @@ class RequestedAgentService:
         evidence: str,
     ) -> Any:
         """One governed publication path for skills and prompts (gaps.md #5)."""
+        from agency.capability.attestation import AttestationError
+        from agency.capability.contract import CapabilityRef
+
         kind = capability_type.value
         target = (capability_id, version)
         if registry.get(capability_id, version).status is status_cls.PUBLISHED:
@@ -1041,6 +1046,9 @@ class RequestedAgentService:
     def publish_skill(
         self, skill_id: str, version: str, *, approver: str, evidence: str = ""
     ) -> SkillSpec:
+        from agency.capability.adapters import SkillCapabilityAdapter
+        from agency.capability.contract import CapabilityType
+
         return cast(
             "SkillSpec",
             self._publish_with_attestation(
@@ -1058,6 +1066,9 @@ class RequestedAgentService:
     def publish_prompt(
         self, prompt_id: str, version: str, *, approver: str, evidence: str = ""
     ) -> PromptSpec:
+        from agency.capability.adapters import PromptCapabilityAdapter
+        from agency.capability.contract import CapabilityType
+
         return cast(
             "PromptSpec",
             self._publish_with_attestation(

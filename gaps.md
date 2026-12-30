@@ -1,22 +1,20 @@
-# Known gaps — requested-agent / capability / factory / skills
-
-Found while implementing `RequestedAgentService` (`src/agency/factory/requested_agent.py`).
-Ordered by production risk. **Avoid these patterns; all agents are free to fix them.**
-
+# The Agency — release readiness and known gaps
 
 ## Active gaps index (open today)
 
-How to read this file: newest dated entries first, then the numbered gaps
-(#1–#22, cited by number in code and tests — headings are stable), then
-compressed historical assessments. Entries marked CLOSED in their heading are
-resolved records; their full pre-2026-12-27 text remains in git history
-(parent of the cleanup commit). Open today:
+Start with the [daily-use checklist](#daily-use) and [peer governance](#lattice-decentralization).
+Dated entries preserve evidence for specific builds. Code and tests reference
+the numbered gaps (#1–#22). Keep those headings stable when closing an item.
 
 | Gap | Where |
 |---|---|
+| Capability/factory live tests: source routing/import fixes complete; core-API peer authority still needs live genesis/grants | [2026-12-30 capability and factory live tests](#capability-factory-live-tests-2026-12-30) below |
+| Memory search ranking/intake source fixes complete; core-API memory search still needs live peer authority | [2026-12-30 memory service live tests](#memory-live-tests-2026-12-30) below |
+| Butler→Forge/Studio: diagnostics, full results and node status fixed in source; live worker/provider rerun remains | [2026-12-30 Butler→Forge/Studio website build](#butler-website-build-2026-12-30) below |
+| Forge worker/test-runner weaknesses: source remediation complete; live NYX/website rerun remains | [2026-12-30 Forge weaknesses](#forge-weaknesses-2026-12-30) below |
 | Peer governance and removal of central execution authority | [Open gap](#lattice-decentralization) and [migration plan](docs/plans/2026-12-29-lattice-decentralization.md) |
 | Executable skill coverage, provider rate limits and IDE execution | [December 29 verification](#2026-12-29--live-recovery-and-specialist-verification) |
-| Lattice/workboard readiness (latest) | [2026-12-27 Lattice entry](#2026-12-27--lattice-workboard-and-non-coding-readiness) below |
+| Lattice and Workboard baseline | [2026-12-27 Lattice entry](#2026-12-27--lattice-workboard-and-non-coding-readiness) below |
 | Forge job pressure points (concurrency, observability, acceptance gates) | [2026-12-27 Forge pressure points](#2026-12-27--forge-pressure-points-observed-live-website-job-forge-code) below |
 | Provider credential rotation and deployment verification | [2026-12-21 Butler pressure tests](#2026-12-21---live-butler-gateway-pressure-tests---open) and [2026-12-22 blockers](#2026-12-22--blockers-ranked-by-estimated-effort-easiest-first) |
 | #18 external HTTP intake (partial: real PKI, external-result reconciliation) | [Gap 18](#18-external-http-intake--route-swap-live-on-the-authed-intake-routes--partially-closed-8604f8a-11854fa-37095b9-f981282-fada9cb-2566588) |
@@ -25,99 +23,347 @@ resolved records; their full pre-2026-12-27 text remains in git history
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
 
+## 2026-12-30 — Source remediation for the live findings (PARTIAL)
+
+The reproducible source defects behind the four December 30 live entries are
+fixed. This does not close the live qualification items: provider timeouts,
+peer genesis/grants, native delivery and capacity still require an installed
+stack rerun.
+
+- **Routing and intake.** Explicit registered domains now outrank generic
+  coding/writing/explanation intents. `calculate`, `remember`, `memorize` and
+  thread-recall question shapes dispatch instead of clarifying.
+- **Factory import boundary.** `requested_agent.py` no longer imports
+  capability adapters/resolver at module scope, and `skill_profile.py` only
+  imports the resolver for type checking. `AGENTS.md` now forbids the actual
+  cycle-prone modules while allowing contract-only imports.
+- **Memory ranking.** Exact field and substring matches sort before BM25
+  shared-token matches. The documented contract remains: assistant lexical
+  recall sees active records; exact identifier lookup can include proposed
+  records for owner review.
+- **Health honesty.** `/v1/health` reports `peer_authority: false` and a
+  degraded status when no grant ledger is installed. Peer-gated routes remain
+  fail-closed; the fix does not fabricate owner authority or bypass grants.
+- **Forge worker diagnostics.** MCP builds preflight workers before consuming
+  attempts, return `worker_unavailable`, per-attempt durations and redacted log
+  paths, and preserve timed-out worktrees/candidates in staged and direct
+  builds. The staged-tests guard now returns its message over MCP.
+- **Forge test environment.** The runner prefers an existing target `.venv`,
+  reports interpreter/environment provenance, and maps missing target modules
+  to an explicit `target_deps_not_installed` SKIP instead of a test FAIL.
+- **Whole-set pipeline input.** `forge_pipeline` expands repository-relative
+  directories, globs and manifest lines, then aggregates inspection, security
+  and review chunks into one stored verdict.
+- **Review provenance.** Review reports include `diff_sha256`, the digest of
+  the bounded review-input bundle, including dirty-tree changes.
+- **Studio status.** Workspace status includes coordinator node states and a
+  blocker node/finding. Worker failures use fixed blocker codes rather than a
+  generic “Team verification blocked.” The worker database location is
+  documented in `docs/operations/agency-local.md`.
+- **Private board results.** Result events retain up to 64 KiB instead of
+  2,000 chars, and status includes explicitly assigned contributor agent/state
+  evidence alongside the lead.
+
+Fresh focused verification passed 147 tests after the final type fixes. The
+larger 397-test focused run had one order-dependent `followup` failure that
+passed immediately in isolation. Ruff check/format and mypy pass on the changed
+source files. Live provider, peer-authority and deployment checks remain open.
+
+<a id="daily-use"></a>
+
+## 2026-12-30 — Daily-use pilot (OPEN)
+
+**Decision pending.** Start with a proposed 5–10 invited Telegram and web users
+on the current architecture. Expand to 25–50 only after measuring demand,
+delivery and free-model capacity. No public launch date or readiness score
+is established. Track [decentralization](#lattice-decentralization) separately.
+
+**Live baseline** (`c83b9a37`, free NARA route). All 122 turns across eight
+threads completed, but 31 returned generic clarification. A 50-turn chat
+recovered the corrected handoff at turn 49 when explicitly asked. No foreign
+test markers surfaced. Thirty retries stored one copy per request ID and six
+cross-account reads returned 404. The 17 task turns took a median 9.41 s
+and a maximum 26.19 s including polling.
+
+| Open check | Evidence needed before expanding access |
+|---|---|
+| Conversation quality | Stage `bced4223` and rerun the transcripts. Score natural follow-ups, corrections, domain continuity, replay and thread switches separately from HTTP success. The candidate passed two overlapping focused runs (25 and 57). Rerun the full channel suite after fixing its stale greeting assertion (471/472 on the installed build). |
+| Memory and privacy | Verify what the personal agent actually saved, whether the user authorized it, and isolation across users and threads. Remove internal memory IDs and routing commentary from replies. Synthetic QA history remains locally. |
+| Delivery | Verify real Telegram send, reply and reconnect with consenting accounts and test a signed-in browser session. Two Telegram identities used synthetic updates. Web used the HTTP client. WhatsApp and Discord used parsers plus a harness. Qualify native routing and delivery before offering them. Signal is unavailable. |
+| Capacity and operations | Review the full 24-hour monitor for gaps, restarts, stalled jobs and backlog. Exercise concurrent model work, quotas, throttling, recovery and free-only restarts. Verify disk reserve, backup retention, restore and alert delivery. Local health reads alone cannot establish capacity. |
+| Specialist scope | Offer only verified roles. Five runtime agents passed live tasks. Of 303 manifest entries, 301 lacked exact prompt matches and two remained unclassified. Check permissions, published versions and actual output before advertising more. |
+
+Local evidence under `~/agency-live-results/dec30-stable/` includes
+`conversations.md`, `transcripts.md`, `readiness.md` and `final-soak.jsonl`.
+Keep raw conversations private.
+
+<a id="capability-factory-live-tests-2026-12-30"></a>
+
+## 2026-12-30 — Capability layer and agent factory live tests (OPEN)
+
+Live run, 2026-12-30 (log:
+`agency-workspaces/agency-website-build/capability-factory-tests/results-30f4c6.json`):
+
+1. **The whole peer-gated core-API surface is dead live, not just memory
+   search.** All seven agent-registry probes on `:8000` — `GET /v1/agents`,
+   `GET /v1/agents/{id}`, `POST /v1/agents/classify`,
+   `POST /v1/agents` (grants and reserved-metadata refusal paths), and
+   `PATCH /v1/agents/{id}/capabilities` — returned
+   `503 "Peer authorization is unavailable."` with and without the owner
+   bearer, before any principal/refusal logic could run. Capability
+   grant/revoke, agent registration, and Factory blueprint classification
+   are therefore untestable through the documented API in the live stack;
+   combined with the memory-search 503 (previous entry), every
+   peer-authority route appears unprovisioned while `/v1/health` reports
+   the components up. Fix: provision local peer authority or re-scope
+   these routes to the owner boundary; health must reflect route reality.
+
+2. **Factory DB-backed path is unused live; the "never import capability
+   from factory" rule is violated in letter, latent in effect.** Roster
+   census (Butler `/v1/agents`): 308 agents matching health, no duplicate
+   ids or names, 23 domains — but `pilot/factory.db` holds 0 blueprints
+   and 0 factory events; live agents come from in-code factory defaults.
+   Canonical `<domain>-agent` identities exist only for
+   coding/research/personal/work/business; the other 18 domains rely on
+   name scoring. Statically, `factory/default_agents.py` and
+   `factory/requested_agent.py` do module-level `agency.capability.*`
+   imports, which AGENTS.md forbids outright — yet all four fresh-subprocess
+   import orders (`factory.service`, `capability.resolver`,
+   `butler.service`, `api.server`) exit 0, so the historical cycle is
+   currently latent, not active. Fix either the imports or the rule, and
+   record which; an unenforced "never" that the code already breaks trains
+   agents to ignore it.
+
+3. **Domain routing is deterministic-intent-bound: 10/14 domain-exact.**
+   A 14-domain probe matrix through Butler completed 14/14 with on-topic
+   answers, but four landed off-domain by design of the deterministic
+   layer: testing→finance (tax keywords beat the test intent; answer still
+   correct), engineering→coding (Python+function coding intent), academic
+   and sales→research (explain-led and email-writing intents map to
+   general). Separately, "Calculate …" never reached an agent — calculate
+   is not an intake work verb, so it classified clarify (third intake
+   friction instance after the website-build and thread-recall probes).
+   Fix: let explicit domain keywords in the message outrank the
+   coding/writing/explain deterministic intents when both fire, and add
+   common task verbs (calculate, remember, summarize variants) to the
+   intake work rule.
+
+What passed live: roster consistency (308 = health, no duplicates),
+routing completion and answer correctness across all 14 probes,
+`memory_query` persistence across separate runs (exact code word written
+in an earlier session recalled verbatim), and all import orders.
+
+<a id="memory-live-tests-2026-12-30"></a>
+
+## 2026-12-30 — Memory service live tests: lifecycle strong, exact-marker ranking weak, core-API search down (OPEN)
+
+Live black-box run against the running stack (pilot memory API on 47110,
+Butler on 8001, core API on 8000; ~45 checks plus follow-up probes, test
+records withdrawn afterwards; log at
+`agency-workspaces/agency-website-build/memory-tests/results-1af7c75a.json`):
+
+1. **Exact-marker ranking does not promote the exact match.** Pilot search
+   (`POST /api/pilot/memory/search`) returned every similar record for
+   unique-token queries and ranked the exact record first only 1/30 times
+   for hyphenated markers (`BULK-<run>-NN`) and 1/5 for single-token markers
+   among five near-identical records. Plain phrase and partial-word queries
+   ranked correctly (top-1), a 15k-body tail marker was found, no-match
+   queries return empty, and `limit` works (~9ms). Synonym queries miss
+   entirely ("blob repository" → 0 hits): the pilot surface is lexical FTS,
+   even though the core router docstring calls its path "semantic".
+   Fix: exact-token/phrase match must outrank shared-token matches
+   (exact-phrase boost before BM25), or document and test the ranking
+   contract so ID-style recall is not silently arbitrary.
+
+2. **Core-API memory search is unavailable live.** `GET :8000/v1/memory/search`
+   returned `503 {"detail":"Peer authorization is unavailable."}` with and
+   without the owner bearer, while `/v1/health` on the same process reports
+   `memory: true`. The peer-grant authority this route depends on
+   (`agency/api/authority.py`) is not provisioned in the live stack, so the
+   documented FTS5/semantic search surface is dead where clients would
+   actually call it. Fix: provision peer authority for the local stack or
+   degrade the route to the owner boundary with an honest capability flag;
+   health should not claim the component while its only route 503s.
+
+3. **Live proposed-record visibility differs from the hermetic test.**
+   `tests/test_memory_api.py` expects a proposed record to be findable by
+   exact marker before approval; live, proposed records are invisible to
+   search by both exact marker and lexical words until approved. The live
+   behavior is arguably cleaner, but code/tests/docs now disagree — pick
+   one contract and align the fixture. (Relatedly, the live pilot bearer is
+   `pilot/owner.token` via `pilot_launcher._token`, not the Butler registry
+   token or `pilot/config.json` `api_key`; undocumented in the ops doc.)
+
+4. **Thread-recall phrasing dies at intake, not at memory.** A natural
+   follow-up ("What favourite colour did I just tell you in this
+   conversation?") was classified clarify → "Butler · No new assignment";
+   no agent ran, so thread recall was never exercised. The weight-2
+   question rules in `agency/butler/local_intake.py` are zeroed
+   (`scores["work"] == 2` → 0), so question-shaped recall asks cannot
+   dispatch. Agent memory *tools* work end-to-end live (`memory_write`
+   then a separate-turn `memory_query` recalled the exact code word).
+
+What passed live: auth negatives (401 no/wrong token, 403 missing CSRF,
+telegram-human tokens 401 on the pilot surface), propose→approve CAS
+(rev 1→2), revise (→3), stale-revise 409, proposal replay idempotency
+(same `request_id` → same record), withdraw lifecycle, health
+(`db/fts: true`), bulk propose+approve+search p50 45ms / p95 52ms.
+
+<a id="butler-website-build-2026-12-30"></a>
+
+## 2026-12-30 — Butler→Forge/Studio website build: specs collect, coding executors blocked (OPEN)
+
+Live run, 2026-12-30: Butler (port 8001) was asked to build a five-page
+website for The Agency itself, with specialists collecting specifications
+before a coding agent/Forge wrote the files. Spec collection through Butler
+worked; both coding executors then blocked, with no diagnosable surface:
+
+1. **Forge worker timeout reproduced, model override included.** The
+   compiled spec (`agency-workspaces/agency-website-repo/SPEC.md`, 15,419
+   chars, commit `2baab54`) was handed to `forge_build` with the five HTML
+   files as `expected_files`. Both attempts returned `gate: FAIL`,
+   `attempts: 2`, `failover_reasons: ["timeout"]`,
+   `note: "Worker unavailable (timeout)"` and no candidate — first with the
+   default OpenCode model, then with an explicit working model
+   (`opencode/muse-ember-1.1-free`). Same signature as item 1 in
+   [2026-12-30 Forge weaknesses](#forge-weaknesses-2026-12-30) below, now
+   reproduced on a second repo/spec shape. Separately, the first call
+   (spec containing "website", `run_tests=false`) failed as a bare
+   `forge_build failed: ValueError` over MCP — the staged-builds-require-tests
+   guard (`agency/tui/forge_app.py`, `build_from_spec`) loses its message
+   across that boundary. Fix: surface the guard message; preflight-probe
+   workers before consuming attempts (see Forge weaknesses item 1).
+
+2. **Studio coding worker blocks as "Team verification blocked." with no
+   reason in the API answer.** The same spec sent through Butler's Studio
+   workspace started, then settled `blocked` in ~12s with answer exactly
+   `Team verification blocked.` (`agency/work_coordinator.py` team DAG:
+   `team.verify`/`team.page` nodes, one blocked propagates). The status
+   payload carries no node states or findings, and the live coordinator /
+   gateway stores were not under the pilot data dir (`pilot.db` /
+   `butler_gateway.db` there held no rows for the run), so the blocking node
+   and its finding were not recoverable from the documented surfaces. The
+   ops doc notes page checks need Node + the GUI Playwright browser, which
+   is the likely unavailable node — unconfirmed. Fix: include per-node
+   state/finding (or a blocker code naming the missing capability) in the
+   workspace status payload, and document where the live coordinator DB
+   actually lives for `start_stack.ps1` launches.
+
+3. **Butler private-board results truncate at 2,000 chars, forcing
+   miniature pages.** Specialist replies returned via
+   `GET /v1/requests/{id}` carry `private_result.text` capped at exactly
+   2,000 chars (mid-HTML), with no full-text retrieval route: the status
+   payload has no answer field, and the thread/gateway stores under the
+   pilot dir held no copy of these runs. A five-page build through Butler
+   chat therefore had to be re-dispatched at ≤1,700 chars per page —
+   complete but minified one-liner pages. Pairs are deterministic
+   (`requested_pair` runs before intake in `agency/gateway/bridge.py`),
+   but `private_result` names only the lead agent, so contributor
+   execution is not provable from the API payload either. Fix: paginate or
+   attach the full result text (or a content-addressed evidence handle)
+   in the status payload, and expose the pair's contributor agent/state
+   alongside the lead.
+
+Workaround state: specifications and drafts collected via Butler are
+compiled in `agency-workspaces/agency-website-repo/SPEC.md` (commit
+`2baab54`) with no-length-limit build instructions. Once the Forge worker
+environment is fixed, `forge_build` can be re-run on that repo as-is; the
+served pages under `agency-workspaces/agency-website/` remain the compact
+Butler-only versions. No merge, deploy or release authority was exercised.
+
+<a id="forge-weaknesses-2026-12-30"></a>
+
+## 2026-12-30 — Forge build and test-runner weaknesses (NYX live run, OPEN)
+
+Observed through the Forge MCP (server `agency-forge` 0.3.0) while checking
+and improving `athena254/NYX` at `91c5c87`. The inspection, security-scan and
+review gates worked (172 `src/` files PASS in four chunks; later the changed
+files PASS, report `2b2b0d68`, review 5/5). The following weaknesses remain open:
+
+1. **`forge_build` worker timeout produces nothing diagnosable or resumable.**
+   A bounded cleanup spec (`run_tests=true`, `agent_timeout_s=1800`) returned
+   `gate: FAIL`, `agent_gate: FAIL`, `pipeline_gate: SKIPPED` after
+   `attempts: 2`, `failover_reasons: ["timeout"]`, `worker_model: codex-cli`,
+   with `changed_paths: []`, `worktree_path: ""` and
+   `note: "Worker unavailable (timeout)"` — while `forge_capabilities`
+   immediately after reported the server healthy. The result carries no
+   worker log/stderr path, no per-attempt duration, no heartbeat, and no
+   preserved partial candidate to resume from (the staged resume noted for
+   websites on 2026-12-28 did not apply here). A dead/unavailable worker is
+   indistinguishable from a failed spec until the expensive slow path has
+   burned its attempts. Fix: preflight-probe the worker before consuming
+   attempts, persist and return the worker log path plus per-attempt
+   timing, preserve the partial worktree/candidate on timeout, and classify
+   `worker_unavailable` separately from an agent FAIL.
+2. **`forge_run_tests` runs the target repo's tests with the Agency venv and
+   never installs the target's dependencies.** On NYX it ran
+   `The-Agency\.venv\Scripts\python.exe -m pytest` inside a temp copy and
+   ERRORed in 16.9s (exit 4, report `0e8de1c9`):
+   `ModuleNotFoundError: No module named 'alembic'`, reached via
+   `tests/conftest.py` importing `nyx.api.app`. NYX needs its own
+   `uv sync --all-groups --all-extras` (with that sync the local suite is
+   1350 passed, 1 skipped). So `forge_pipeline(run_tests=true)` reports an
+   environment failure with the same ERROR gate as broken tests, and any
+   external repo whose deps are absent from the Agency venv is unverifiable
+   through Forge. Fix: honour the target's `pyproject.toml`/`uv.lock` in the
+   temp copy (e.g. `uv run --frozen pytest`), or emit an explicit SKIP with a
+   `target_deps_not_installed` caveat naming the missing module; always
+   report interpreter/environment provenance in the test report.
+3. **No whole-repo pipeline input.** `changed_paths` accepts regular files
+   only (max 200); a directory is rejected as `nonregular_path` (probed with
+   `src/nyx/critics`). Covering NYX's 172 source files took four manual
+   43-file `forge_pipeline` calls and four separate reports — there is no
+   single whole-repo verdict and no globs/manifest expansion server-side.
+   Fix: accept directories/globs/a manifest, expand under the root
+   server-side, and aggregate chunk results into one gate.
+4. **Review provenance for uncommitted changes is ambiguous.** The review
+   report on dirty-tree changes recorded `reviewed_sha` as HEAD (`91c5c87`)
+   with an empty `delta_base_sha` and no diff/candidate hash, even though
+   inspection hashes each file. Fix: include the dirty-diff digest in the
+   review report so "what was reviewed" is reproducible.
+
+Workaround used for the NYX run: make the changes in the target repo's own
+environment (uv/pytest/ruff/mypy verified locally; NYX commits `237b665`,
+`ab600f4`, left unpushed), then use `forge_pipeline` for inspection,
+security and review on the changed files only — accepting
+`tests_not_run` from Forge rather than its ERRORing test runner. No merge,
+deploy or release authority was exercised or implied.
+
 <a id="lattice-decentralization"></a>
 
 ## 2026-12-29 — Lattice decentralization and bounded autonomy (OPEN)
 
-[Production runs on one machine](docs/plans/2026-12-29-lattice-decentralization.md#one-machine-production-design).
-The four validators are local services. Agent identities share bounded
-worker capacity. Governance remains distributed among affected agents.
+**Current boundary.** [One machine per installation](docs/plans/2026-12-29-lattice-decentralization.md#one-machine-production-design).
+Four local validators and bounded workers share the host. Butler still asks
+the orchestrator to staff work. The target gives affected peers authority
+over decisions and keeps Butler as the human and external-agent interface.
+A replaceable coordinator organizes work without granting rights.
 
-Butler should bridge people and external agents to the Lattice. Peers should
-govern decisions that affect their providers, consumers, creators and shared
-resources. A replaceable coordinator can organize work without granting authority.
+**First exit test.** Finish one authorized specialist mission after both
+Butler and the original coordinator stop. Verify independent owner pause
+and cancellation. Missing affected input, lost quorum or a stale grant must
+block protected effects. Preserve evidence and prevent duplicate publication.
 
-The [persistent local runtime](docs/plans/2026-12-29-lattice-decentralization.md#persistent-local-runtime)
-reuses four validator homes. The live lab recovered a lost commit height
-and completion update without duplicate publication. The optional
-[public roster mode](tests/test_lab_signed_runtime.py) accepted five
-separately signed test votes without storing agent private keys, waited for
-missing input and blocked a denied request. Default fixtures still simulate
-votes and keep validator keys in the runner. Signed mode moves startup,
-marker signing and grant issuance into separate local processes. The signed
-count lab now supports [dependency discovery and per-agent policies](docs/plans/2026-12-29-lattice-decentralization.md#discovering-voters-and-applying-agent-policies).
-It freezes reachable consumers before voting and checks again before skill
-execution. In the four-validator lab, adding a sixth consumer after grant
-issuance stopped the count before output. The retained claim still requires
-reconciliation. Expired waiting and pending requests release queue capacity.
-The lab trusts a local graph and operator-pinned decisions. Production still
-needs OS isolation, observed dependencies, consensus over graph changes and
-independently managed policies. Partial commits, abrupt machine loss and load qualification
-remain open. [Documentation checks](tests/test_single_host_docs.py) cover
-the deployment boundary and approved source links.
+| Area | Demonstrated in isolation | Still open in production |
+|---|---|---|
+| [Authority](docs/plans/2026-12-29-authority-inventory.md) and [handoff](tests/test_lab_mission.py) | Eight paths inventoried. Restart regressions cover divergent ballots and blocked replay. A separate worker finished after coordinator exit and reused the receipt. | Live peer authorization, discovery, team selection, coordinator replacement and recovery after partial commits, reboot or machine loss. |
+| [Voting](docs/plans/2026-12-29-lattice-decentralization.md#collecting-signed-inputs-in-the-lab) and [keys](docs/plans/2026-12-29-lattice-decentralization.md#signed-lab-key-handling) | Five signed test votes, denial and missing-input checks. Signed mode separates local processes and uses a public-key-only supervisor. Default fixtures simulate votes. | Real agent inputs, independent policies and key custody, OS isolation, journal verification and recovery with one validator unavailable. |
+| [Dependencies](docs/plans/2026-12-29-lattice-decentralization.md#discovering-voters-and-applying-agent-policies) and [identity](docs/plans/2026-12-29-lattice-decentralization.md#four-node-mission-and-identity-recovery) | Three of four validators and local replay gate registration. A sixth consumer added after approval blocked output. Expired requests release capacity. | Reconcile the retained claim, observe real dependencies, agree on graph changes and persist identities across missions. |
+| [Registration](docs/plans/2026-12-29-lattice-decentralization.md#registration-and-unsigned-spawn-votes) and [factory](docs/plans/2026-12-29-lattice-decentralization.md#signed-factory-draft) | Failed acknowledgements and unsigned legacy votes cannot confer new rights through the connected adapter. Denial wrote no blueprint. Recovery produced one draft and one outbox entry. | Pre-start registration is local. Reconcile committed writes after local rejection, enforce shared-store uniqueness and separate approval from activation votes. |
+| [Resource enforcement](docs/plans/2026-12-29-lattice-decentralization.md#phase-4-resource-checks-2026-12-29) and [rotation](docs/plans/2026-12-29-lattice-decentralization.md#dynamic-participation-and-validator-rotation) | Guarded count skill and signed activation fixture. Six lab sizes from 2 to 1,000 affected identities with four validator seats. Rotation requires outgoing quorum and linked epochs. | Make guards mandatory for staffing, skills, classification, creation, activation, publication, reuse, probation, improvement, delegation and revocation. Qualify rotation and load. |
 
-[Registration and legacy spawn checks](docs/plans/2026-12-29-lattice-decentralization.md#registration-and-unsigned-spawn-votes)
-now prevent a failed Lattice acknowledgement from granting new local
-rights in the connected orchestrator. Unsigned legacy votes cannot trigger
-automatic creation through that adapter. A completed Lattice write can
-still outlive local rejection. Pre-start registration remains local.
-Butler still calls the orchestrator for staffing and it selects local
-workers. Optional factory approval, classification and skill approval
-guards now complement creation, activation and publication checks.
+**Rollout.** Follow the [qualification and rollback plan](docs/plans/2026-12-29-lattice-decentralization.md#qualification-and-rollback)
+for each domain. Require AC-01 through AC-24, zero unauthorized or duplicate
+protected effects and zero budget breaches. Verify exact-revision CI, isolation,
+independent review and owner authorization. Keep one writer and reconcile
+receipts before rollback. The proposed 30 missions over at least 14 days
+needs owner review and a completion target. Count safe stops separately.
 
-The [signed factory draft](docs/plans/2026-12-29-lattice-decentralization.md#signed-factory-draft)
-passed a four-validator lab test with three affected agents. Denial wrote
-no blueprint. An approved request recovered one draft and one outbox entry
-after the completion update was lost. Each mission has a separate test
-database. Shared-factory uniqueness, separate approval and activation votes,
-mandatory guard wiring and recovery across production stores remain open.
-
-Start with one isolated specialist request. Prove that peers can finish it
-after Butler and the original coordinator stop, and that missing affected
-input, lost quorum or a stale grant prevents unauthorized effects. Close
-only after all protected paths pass the [migration and acceptance plan](docs/plans/2026-12-29-lattice-decentralization.md).
-This entry changes no owner policy or release gate.
-
-First pass underway. The [authority inventory](docs/plans/2026-12-29-authority-inventory.md)
-maps eight paths. Four-store restart tests exposed equal tallies with divergent
-ballots and a rejected event blocking valid replay. Both cases now have fixes
-and regression tests. Live peer authorization and coordinator failover remain open.
-
-Phase 2 lab update. A separate worker now completes the count after the fixture
-coordinator exits. Recovery after lost publication reuses the durable receipt.
-The [lab tests](tests/test_lab_mission.py) cover both voting gates and retries.
-Live Butler handoff remains open. See the [plan](docs/plans/2026-12-29-lattice-decentralization.md).
-
-Phase 3 started in the lab. The specialist and consumers are pinned in ballot
-evidence and checked on recovery. The [comparison baseline](docs/plans/2026-12-29-lattice-decentralization.md#phase-3-start-and-comparison-baseline-2026-12-29)
-records timings and safe stops. The [registration step](docs/plans/2026-12-29-lattice-decentralization.md#mission-roster-registration)
-now requires 3 of 4 validators and local block replay before the worker can
-claim work. The [four-node lab](docs/plans/2026-12-29-lattice-decentralization.md#four-node-mission-and-identity-recovery)
-also checks committed registration and execution votes at the resource, rebuilds
-a per-mission registry, separates historical identities and checks task dependencies.
-In the [signed lab](docs/plans/2026-12-29-lattice-decentralization.md#collecting-signed-inputs-in-the-lab),
-four local processes now check agent votes independently. Three must sign.
-The [signed supervisor](docs/plans/2026-12-29-lattice-decentralization.md#signed-lab-key-handling)
-receives public keys only. One of the approving reviewers issues each grant
-after checking finality. Processes still share OS permissions and trust the journal.
-Independent key custody, a durable cross-mission registry, live discovery
-and recovery with an unavailable validator remain open.
-
-[Phase 4 resource checks](docs/plans/2026-12-29-lattice-decentralization.md#phase-4-resource-checks-2026-12-29)
-are opt-in. The four-node count mission now exercises a pinned skill through
-the fenced executor. Factory activation has a signed-grant fixture. Production
-callers can still omit the guard. Peer decisions for staffing and publication,
-reuse, probation, improvement, delegation, cross-peer revocation and mandatory
-enforcement remain open.
-
-[Dynamic participation and validator rotation](docs/plans/2026-12-29-lattice-decentralization.md#dynamic-participation-and-validator-rotation)
-now separates 2 to 1,000 affected identities from four validator seats in
-the lab. All six live network sizes passed. Local validator replacement
-requires an outgoing quorum and a linked epoch. Open work includes collecting signed input from
-real local agents, isolating validator and worker keys,
-testing resource limits, rotating validators and recovering after a reboot.
-Butler has no governance role in the target design. Its production staffing
-path still calls the orchestrator.
+**Schedule correction.** The [planning ranges](docs/plans/2026-12-29-lattice-decentralization.md#planning-range)
+are cumulative from project start. Phases 1–2 take an estimated 4–7 weeks,
+phases 1–6 take 18–32 weeks for single-host decentralization, and phase 7
+brings the total to 26–48 weeks for one bounded domain. These supersede the
+informal 6–10 week forecast. Remaining time depends on verified phase exits.
 
 ## 2026-12-29 — Butler staffing handoff and reuse
 
@@ -1650,11 +1896,6 @@ MCP wrapper OpenCode-only (A12 proven via Hermes `build_from_spec`);
 The earlier readiness estimate of 269 counted name-matched prompt candidates. The governed installer registered 301 of 303 in isolation. No live execution count is established. Two unclassified identities, 18 missing prompt matches and 14 unpublished prompts remain subject to governed review. Keep the board and live capacity gates disabled. A single workspace authority is required while membership and session caches remain local. No attested external Forge worker identity or human workspace repository binding was available. See [the qualification report](docs/operations/board-capacity.md) for test scope, limitations and rollback.
 
 Requalification (2026-12-23, `board/task2` merged with main): the merged 17-file board matrix passed **364 tests**. The branch had already passed a 564-file full suite (8,475 passed, 1 failed - the AMS `/implements` route classification, an owner workstream - and 103 skipped) and the four Playwright specs (58 passed, 2 skipped). A hardening wave closed the durability/review residuals: board reads moved off the SQLite write lock with a bounded scan, pinned durability pragmas and busy retries; queue budgets now charge failed/uncertain settlements and count pending reservations; delivery uses one `store.lock -> SQLite` order and workspace writes are atomic; spending replay is idempotent and stranded quota rows are terminalized exactly once at startup; stored states decode fail-closed; the work API offloads blocking SQLite work. Synthetic load repeated 300/300 for three rounds, 2,000 items at 300 slots, 600 at 600 slots and a fault run (revocation, restart, throttling, slow users) with zero lost or duplicate deliveries and zero foreign markers. Readiness is unchanged: 269 prompt candidates, **0 verified executable identities**, exit 1 at `--minimum 300`; live qualification still needs grants, health and an approved budget.
-
-
-## 2026-12-21 - Landing-page run: no design→build pipeline, failed attempt not retried - OPEN
-
-**Status:** OPEN.
 
 
 ## 2026-12-27 — Board browser qualification closed

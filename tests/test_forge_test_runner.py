@@ -181,6 +181,36 @@ def test_root_python_unchanged(tmp_path: Path) -> None:
     assert report.gate == "PASS", (report.stdout, report.stderr, report.note)
 
 
+def test_missing_target_dependency_is_skip_with_provenance(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "test_probe.py").write_text(
+        "import missing_target_dependency\n\ndef test_ok():\n    assert True\n",
+        encoding="utf-8",
+    )
+
+    report = test_runner.run_tests(repo, ["test_probe.py"])
+
+    assert report.gate == "SKIP"
+    assert report.returncode not in (0, None)
+    assert "target_deps_not_installed" in report.note
+    assert "missing_target_dependency" in report.note
+    assert report.caveats == ("target_deps_not_installed",)
+    assert report.interpreter == sys.executable
+    assert report.environment == "agency-python"
+
+
+def test_target_virtualenv_is_selected_when_present(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    interpreter = repo / ".venv" / "Scripts" / "python.exe"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.touch()
+
+    selected, environment = test_runner._python_executable(repo)
+
+    assert selected == str(interpreter)
+    assert environment == "target-venv"
+
+
 # --------------------------------------------------------------------------- #
 # C02: adapter selection and distinct failure states
 # --------------------------------------------------------------------------- #

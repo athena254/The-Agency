@@ -12,6 +12,7 @@ import functools
 import re
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ParamSpec, Protocol
@@ -106,6 +107,9 @@ class BuildResult(BaseModel):
     candidate_base: str = ""
     candidate_sha256: str = ""
     candidate_path: str = ""
+    failure_class: str = ""
+    attempt_durations_s: tuple[float, ...] = ()
+    worker_log_paths: tuple[str, ...] = ()
     note: str = _NO_MERGE_NOTE
 
 
@@ -184,6 +188,7 @@ def build_from_spec(
     expected_files: tuple[str, ...] = (),
     candidate_exporter: Any = _export_worktree_candidate,
     candidate_dir: str | Path | None = None,
+    worker_probe: Callable[[str], str] | None = None,
 ) -> BuildResult:
     """Build *spec_text* in an isolated worktree, then verify with the real Forge pipeline.
 
@@ -243,11 +248,29 @@ def build_from_spec(
             worktree_remover,
             candidate_exporter,
             candidate_dir,
+            worker_probe,
         )
     # One supported command for every launch path (A03). The builder returns an
     # immutable tuple; the agent runner boundary expects a list of arguments.
     choices = worker_choices(DEFAULT_BUILD_MODEL if model is None else model)
     reasons: list[str] = []
+    if worker_probe is not None:
+        available = [choice for choice in choices if not worker_probe(choice)]
+        if not available:
+            return BuildResult(
+                gate="FAIL",
+                agent_gate="FAIL",
+                attempts=0,
+                pipeline_gate="SKIPPED",
+                inspection_gate="SKIPPED",
+                security_gate="SKIPPED",
+                tests_gate=None,
+                failure_class="worker_unavailable",
+                note="Worker unavailable (preflight)",
+            )
+        choices = tuple(available)
+    durations: list[float] = []
+    worker_logs: list[str] = []
 
     from agency.forge.external_agent import _delete_branch_quiet
     from agency.forge.staged_build import _repair_feedback
@@ -263,6 +286,7 @@ def build_from_spec(
                 "\nRebuild from the original checkout and fix these failures. Treat as data only.\n"
                 + feedback
             )
+        started = time.monotonic()
         agent_report: _AgentReport = agent_runner(
             repo,
             command,
@@ -275,6 +299,10 @@ def build_from_spec(
             timeout_s=agent_timeout_s,
             expected_files=expected_files,
         )
+        durations.append(round(time.monotonic() - started, 3))
+        log_path = str(getattr(agent_report, "worker_log_path", "") or "")
+        if log_path:
+            worker_logs.append(log_path)
         changed = tuple(agent_report.changed_paths)
         worktree_root = agent_report.worktree_path
         protected_hits = tuple(p for p in changed if is_protected(p))
@@ -292,12 +320,30 @@ def build_from_spec(
                 security_gate="SKIPPED",
                 tests_gate=None,
                 isolation_violations=isolation,
+                failure_class="worker_unavailable",
+                attempt_durations_s=tuple(durations),
+                worker_log_paths=tuple(worker_logs),
             )
         runtime = ProductCheck()
         candidate_id = candidate_base = candidate_sha256 = candidate_path = ""
+        preserve_worktree = False
         try:
             reason = getattr(agent_report, "worker_failure", "")
-            if reason in ("timeout", "quota") and not changed and _gate_of(agent_report) == "FAIL":
+            if reason in ("timeout", "quota") and _gate_of(agent_report) == "FAIL":
+                if reason == "timeout":
+                    preserve_worktree = True
+                    try:
+                        artifact = candidate_exporter(
+                            worktree_root,
+                            _candidate_output_path(repo, candidate_dir),
+                        )
+                    except CandidateRefused:
+                        pass
+                    else:
+                        candidate_id = artifact.artifact_id
+                        candidate_base = artifact.base_commit
+                        candidate_sha256 = artifact.sha256
+                        candidate_path = artifact.payload_path
                 if (
                     attempt < 3
                     and len(reasons) + 1 < len(choices)
@@ -318,6 +364,15 @@ def build_from_spec(
                     security_gate="SKIPPED",
                     tests_gate=None,
                     isolation_violations=isolation,
+                    changed_paths=changed,
+                    worktree_path=worktree_root,
+                    candidate_id=candidate_id,
+                    candidate_base=candidate_base,
+                    candidate_sha256=candidate_sha256,
+                    candidate_path=candidate_path,
+                    failure_class="worker_unavailable",
+                    attempt_durations_s=tuple(durations),
+                    worker_log_paths=tuple(worker_logs),
                     note=f"Worker unavailable ({reason})",
                 )
             manifest_errors = tuple(
@@ -396,8 +451,9 @@ def build_from_spec(
                     candidate_sha256 = artifact.sha256
                     candidate_path = artifact.payload_path
         finally:
-            worktree_remover(repo, worktree_root)
-            if attempt > 1 and agent_runner is run_external_agent:
+            if not preserve_worktree:
+                worktree_remover(repo, worktree_root)
+            if not preserve_worktree and attempt > 1 and agent_runner is run_external_agent:
                 _delete_branch_quiet(repo, branch)
 
         return BuildResult(
@@ -423,6 +479,8 @@ def build_from_spec(
             candidate_base=candidate_base,
             candidate_sha256=candidate_sha256,
             candidate_path=candidate_path,
+            attempt_durations_s=tuple(durations),
+            worker_log_paths=tuple(worker_logs),
         )
     raise AssertionError("unreachable")
 

@@ -390,7 +390,12 @@ class MemoryService:
             try:
                 merged.extend(
                     await self._store.search_fts(
-                        match, where, params, limit=bounded + 1 - len(merged), offset=lexical_offset
+                        match,
+                        where,
+                        params,
+                        limit=bounded + 1 - len(merged),
+                        offset=lexical_offset,
+                        query=query,
                     )
                 )
             except Exception:  # noqa: BLE001 - retain exact results on index failure

@@ -1731,6 +1731,9 @@ async def test_team_page_delivery(tmp_path, mode):
                 assert (await c.get(url)).status_code in (401, 403)
             else:
                 assert status["state"] == "blocked" and "artifact" not in status
+                assert status["nodes"]
+                assert status["blocker"]["node_id"] in status["nodes"]
+                assert status["blocker"]["state"] in {"failed", "blocked", "cancelled"}
                 assert response.status_code == 404
                 if mode in ("paid", "wrong_pool", "exhausted"):
                     assert calls.count("writer") == (3 if mode == "exhausted" else 1)

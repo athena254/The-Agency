@@ -67,6 +67,8 @@ async def test_agency_health_remains_available() -> None:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/v1/health")
     assert response.status_code == 200
+    assert response.json()["components"]["peer_authority"] is False
+    assert response.json()["status"] == "degraded"
 
 
 @pytest.mark.asyncio

@@ -36,6 +36,10 @@ class FakeAgentReport:
     isolation_violations: tuple[str, ...] = ()
     main_repo_changes: tuple[str, ...] = ()
     caveats: tuple[str, ...] = ()
+    worker_failure: str = ""
+    policy_allowed: bool = True
+    worker_log_path: str = ""
+    exit_code: int | None = 0
 
 
 @dataclass(frozen=True)
@@ -184,6 +188,69 @@ def test_pipeline_runs_with_tests_enabled_on_worktree(tmp_path):
     assert pipeline_calls[0]["changed"] == ["new_feature.py"]
     assert result.tests_gate == "PASS"
     assert result.gate == "PASS"
+
+
+def test_worker_timeout_preserves_worktree_candidate_and_diagnostics(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENCY_FORGE_WORKER_FALLBACKS", "")
+    repo = _git_repo(tmp_path)
+    worktree = tmp_path / "timeout-worktree"
+    worktree.mkdir()
+    (worktree / "partial.py").write_text("PARTIAL = True\n", encoding="utf-8")
+    pipeline_calls: list[dict[str, Any]] = []
+    removed: list[str] = []
+    result = build_from_spec(
+        repo,
+        VALID_SPEC,
+        agent_runner=_fake_agent(
+            [],
+            FakeAgentReport(
+                gate="FAIL",
+                changed_paths=("partial.py",),
+                worktree_path=str(worktree),
+                worker_failure="timeout",
+                worker_log_path=str(tmp_path / "worker.log"),
+            ),
+        ),
+        pipeline_runner=_fake_pipeline(pipeline_calls, FakePipelineReport()),
+        candidate_exporter=_fake_exporter,
+        worktree_remover=lambda _repo, path: removed.append(path),
+    )
+
+    assert result.gate == "FAIL"
+    assert result.failure_class == "worker_unavailable"
+    assert result.worktree_path == str(worktree)
+    assert worktree.is_dir()
+    assert result.candidate_path
+    assert result.attempt_durations_s and result.attempt_durations_s[0] >= 0
+    assert len(result.worker_log_paths) == 1
+    assert Path(result.worker_log_paths[0]).name == "worker.log"
+    assert removed == []
+    assert pipeline_calls == []
+
+
+def test_worker_preflight_failure_consumes_no_attempt(tmp_path):
+    calls: list[dict[str, Any]] = []
+    result = build_from_spec(
+        tmp_path,
+        VALID_SPEC,
+        agent_runner=_fake_agent(calls, FakeAgentReport()),
+        worker_probe=lambda _model: "worker_unavailable: fixture",
+    )
+
+    assert result.attempts == 0
+    assert result.failure_class == "worker_unavailable"
+    assert calls == []
+
+
+def test_worker_log_is_redacted(tmp_path, monkeypatch):
+    from agency.forge.external_agent import _write_worker_log
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    path = _write_worker_log("fixture", "token=supersecretvalue", "sk-abcdefghijklmnop123456")
+    text = Path(path).read_text(encoding="utf-8")
+    assert "supersecretvalue" not in text
+    assert "sk-abcdefghijklmnop123456" not in text
+    assert "[redacted]" in text
 
 
 def test_original_checkout_never_written_to(tmp_path):

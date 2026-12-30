@@ -32,7 +32,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
 from agency.factory.prompts_builtin import ensure_builtin_prompts
 from agency.factory.requested_agent import BASE_PROMPT_REFS
 from agency.factory.service import BlueprintStatus
@@ -40,6 +39,7 @@ from agency.kernel.identity import IdentitySource, Role
 from agency.kernel.identity_admission import APPROVED_DOMAIN_ROSTER, RETIRED_DEFAULT_DOMAINS
 
 if TYPE_CHECKING:
+    from agency.capability.contract import CapabilityManifest
     from agency.factory.prompts import PromptRegistry
     from agency.factory.service import AgentFactory
     from agency.kernel.identity import Agent
@@ -80,6 +80,8 @@ def default_agent_manifest(
     domain: str, version: str, capabilities: list[str]
 ) -> CapabilityManifest:
     """Capability manifest binding a default agent to its exact prompt pins."""
+    from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
+
     refs = tuple(
         CapabilityRef(CapabilityType.PROMPT, prompt_id, prompt_version)
         for prompt_id, prompt_version in default_agent_prompt_refs(domain)
