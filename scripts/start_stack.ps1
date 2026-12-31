@@ -198,6 +198,21 @@ $services += [ordered]@{
         "$PilotPort", $DataDir, $StateDir)
 }
 
+# Migrated owner installs keep operational data outside versioned checkouts.
+$storageMarker = Join-Path (Split-Path -Parent $DataDir) 'central-storage.enabled'
+if ((Split-Path -Leaf $DataDir) -eq 'pilot' -and (Test-Path -LiteralPath $storageMarker -PathType Leaf)) {
+    $storage = Join-Path $RepoRoot 'scripts/stack_storage.py'
+    foreach ($service in $services) {
+        if ($service.name -in @('api', 'butler')) {
+            $port = if ($service.name -eq 'api') { $ApiPort } else { $ButlerPort }
+            $service.command = @($PythonExe, $storage, $DataDir, $service.name,
+                '--host', $BindHost, '--port', "$port")
+        } elseif ($service.name -eq 'telegram') {
+            $service.command = @($PythonExe, '-X', 'utf8', '-u', $storage, $DataDir, 'telegram', '--stack')
+        }
+    }
+}
+
 $specPath = Join-Path $StateDir 'services.json'
 [System.IO.File]::WriteAllText($specPath, (ConvertTo-Json -InputObject $services -Depth 5))
 
