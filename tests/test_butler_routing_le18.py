@@ -360,3 +360,17 @@ async def test_thread_followup_inherits_prior_turn_domain(tmp_path) -> None:
     finally:
         await service.stop()
         store.close()
+
+
+@pytest.mark.parametrize(
+    ("message", "domain"),
+    [
+        ("Summarize this personal shopping list in one line: apples and bread.", "personal"),
+        ("Summarize this work handoff: Sam drafts the agenda, Jo takes notes.", "work"),
+        ("Summarise my business update: sold 18 cups.", "business"),
+        ("Summarize this work Python function: def f(): pass", "coding"),
+        ("Summarize this personalisation report", None),
+    ],
+)
+def test_summary_domain_precedes_prior_turn(message, domain):
+    assert _router().deterministic_domain(message) == domain

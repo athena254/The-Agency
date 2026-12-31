@@ -65,6 +65,7 @@ _ROLE = (
 
 BUTLER_ANSWERS = {
     "what is the agency": OVERVIEW,
+    "what can the agency do": OVERVIEW,
     "tell me about the agency": OVERVIEW,
     "how does the agency work": OVERVIEW,
     "what is forge": FORGE,
@@ -82,17 +83,71 @@ BUTLER_ANSWERS = {
 
 def butler_intent(message: str) -> str:
     """Normalize forms of address solely for whole-message conversation matches."""
-    text = " ".join(message.casefold().split()).replace("’", "'").rstrip("!.?")
+    text = " ".join(message.casefold().split()).replace("’", "'").rstrip("!.? ")
     text = re.sub(
         r"^(?:hi|hello|hey|greetings|good (?:morning|afternoon|evening))(?: there)?(?:[,.! ]+|$)",
         "",
         text,
     )
-    text = re.sub(r"^(?:butler|remex)(?:[,:.! ]+|$)", "", text)
+    text = re.sub(r"^(?:butler|remex|dahlia)(?:[,:.! ]+|$)", "", text)
     text = re.sub(r"^please[, ]+", "", text)
-    text = re.sub(r"[, ]+(?:butler|remex|please)$", "", text).rstrip("!.?")
+    text = re.sub(r"[, ]+(?:butler|remex|dahlia|please)$", "", text).rstrip("!.? ")
     text = re.sub(r"^what's ", "what is ", text)
     return text or "hello"
+
+
+_DOMAIN_QUESTION = re.compile(
+    r"(?:how many |do (?:you|we) have (?:any |an? )?|who can help me with |"
+    r"(?:show|list)(?: me)? (?:your )?|are there any )"
+    r"(?P<domain>engineering|engineers?|cod(?:ing|ers?)|design(?:ers?)?|marketing|"
+    r"sales|research|testing|security|project management|support|gis|game development|business|finance|personal|healthcare|product|academic|paid media|spatial computing|specialized|forge)"
+    r"(?: agents?| specialists?)?(?: do (?:you|we) have| are there| available)?"
+)
+
+
+def roster_domain(intent: str) -> str | None:
+    match = _DOMAIN_QUESTION.fullmatch(intent)
+    if not match:
+        return None
+    label = match["domain"].replace(" ", "-")
+    return {
+        "engineer": "engineering",
+        "engineers": "engineering",
+        "designer": "design",
+        "designers": "design",
+        "coder": "coding",
+        "coders": "coding",
+        "security": "security-operations",
+    }.get(label, label)
+
+
+def roster_question(intent: str) -> bool:
+    """Match whole questions so mixed assignments still reach intake."""
+    if roster_domain(intent) or re.fullmatch(
+        r"(?:how big is (?:your team|the agency)|(?:can i see|show me) (?:the |your )?(?:full )?roster|"
+        r"(?:how many|which)(?: of them| ones| agents)? are (?:currently )?(?:idle|busy|online|running)|"
+        r"are (?:there )?any agents (?:currently )?(?:working|busy|active|online|idle))(?: right now)?",
+        intent,
+    ):
+        return True
+    return bool(
+        re.fullmatch(
+            r"(?:(?:can|could|would) you (?:please )?(?:tell me )?|i (?:want|need) to know |tell me )?"
+            r"(?:how many (?:currently )?(?:active |available |registered |assigned |working )?(?:agents|specialists)"
+            r"(?: (?:do (?:you|we) have|does the agency have|the agency has|you have|are there|"
+            r"are in the agency|are|have you assigned|are on your team))?"
+            r"(?: (?:currently )?(?:active|available|assigned|working|online|registered|running))?"
+            r"|how many (?:of (?:them|your agents) )?are (?:currently )?(?:working|active|available|assigned)"
+            r"|(?:do you have|are there) any (?:active |available )?agents"
+            r"|(?:what|which) (?:agents|specialists) (?:are (?:active|available|assigned|working)|do you have)"
+            r"|who(?: is|'s) (?:on your team|available|assigned|working)|who are your agents"
+            r"|(?:list|show|name)(?: me)? (?:all )?(?:(?:the|your|our) )?(?:active |available )?(?:agents|specialists|team)"
+            r"|agent (?:count|roster)|your agents|agents)"
+            r"(?: (?:in the agency|in this chat|on my tasks|for me))?"
+            r"(?: (?:right now|now|currently|at the moment|in total))?",
+            intent,
+        )
+    )
 
 
 def butler_answer(intent: str) -> str | None:
@@ -106,7 +161,8 @@ def butler_answer(intent: str) -> str | None:
     ):
         return "I'm here and ready to help. How are you doing?"
     if re.fullmatch(
-        r"(?:thanks|thank you)(?: a lot| so much| very much| for your help)?|thx|🙏", intent
+        r"(?:thanks|thank you)(?: a lot| so much| very much| for your help| for that)?|thx|🙏",
+        intent,
     ):
         return "You're welcome!"
     if re.fullmatch(
@@ -171,6 +227,24 @@ def butler_answer(intent: str) -> str | None:
             "can go to a specialist, often Research for general questions. Start a message "
             "with ‘Butler only’ to keep it with me."
         )
+    if re.fullmatch(
+        r"how (?:do|can) i (?:assign|give|delegate|submit) (?:you |an agent )?(?:a )?(?:task|job|work)(?: to an agent)?",
+        intent,
+    ):
+        return (
+            "Tell me the outcome and any limits. For example, 'Research solar power and "
+            "summarize the trade-offs in five bullets.' Ask 'Any updates?' to check progress."
+        )
+    if intent in {"don't assign anything", "do not assign anything", "no assignments"}:
+        return "No new assignment. Existing work is unchanged."
+    if re.fullmatch(
+        r"how (?:do|can) i (?:check|see|track) (?:my |task )?(?:progress|status)", intent
+    ):
+        return "Ask 'Any updates?' for recent work here, or use /status <reference> for one task."
+    if re.fullmatch(
+        r"how (?:do|can) i (?:cancel|stop) (?:a |my |the )?(?:task|job|assignment|request)", intent
+    ):
+        return "Use /cancel <reference> from the task receipt to request a stop. Existing work is unchanged."
     if intent in {"what is the workboard", "what is workboard", "what is the board"}:
         return (
             "The Workboard tracks assignments and results. Ask ‘Any updates?’ for recent work here."

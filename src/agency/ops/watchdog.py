@@ -48,6 +48,22 @@ def sample(client: httpx.Client, urls: dict[str, str], data_dir: Path) -> dict[s
     return checks
 
 
+def write_snapshot(path: Path, snapshot: str) -> None:
+    """Windows readers can briefly block replacement. Preserve the last good sample."""
+    tmp = path.with_suffix(".tmp")
+    for attempt in range(3):
+        try:
+            tmp.write_text(snapshot, encoding="utf-8")
+            tmp.replace(path)
+            return
+        except OSError as exc:
+            if isinstance(exc, PermissionError) and attempt < 2:
+                time.sleep(0.1 * (attempt + 1))
+                continue
+            print(f"watchdog: snapshot unavailable ({type(exc).__name__})", flush=True)
+            return
+
+
 def main() -> None:
     host, api, butler, pilot, data_dir, state_dir = sys.argv[1:]
     host = require_loopback_bind_host(host.strip("[]"))
@@ -60,7 +76,6 @@ def main() -> None:
         "admission": f"http://{host}:{int(pilot)}/api/pilot/capabilities",
     }
     path = Path(state_dir) / "watchdog.json"
-    tmp = path.with_suffix(".tmp")
     previous = None
     with httpx.Client(trust_env=False, follow_redirects=False, timeout=4) as client:
         while True:
@@ -69,8 +84,7 @@ def main() -> None:
             if checks != previous:
                 print(snapshot, flush=True)
                 previous = checks
-            tmp.write_text(snapshot, encoding="utf-8")
-            tmp.replace(path)
+            write_snapshot(path, snapshot)
             time.sleep(30)
 
 

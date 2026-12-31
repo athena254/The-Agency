@@ -310,6 +310,8 @@ class Supervisor:
     def _launch(self, service: _Service, log: RotatingLog) -> None:
         env = dict(os.environ)
         env.setdefault("PYTHONUNBUFFERED", "1")
+        # Windows pipes otherwise inherit the ANSI code page, including for tracebacks.
+        env["PYTHONIOENCODING"] = "utf-8:backslashreplace"
         try:
             process = subprocess.Popen(
                 service.spec.command,

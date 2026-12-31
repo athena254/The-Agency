@@ -28,6 +28,12 @@ For delegated tasks, Telegram shows the agent and task state when the gateway su
 
 Ask “Who handled that?” for recent assignments in this thread. Butler checks up to three work items and can recover the worker from a completed private reply. A missing identity stays unknown. Delayed Telegram reports check up to four receipts at once with a ten-second limit per read. A failed read remains pending. If delivery is uncertain, use `/status <reference>` to retrieve the result. Resending an assignment can create a second job.
 
+Private chat can answer "How many agents are active?" and "Who is on your team?" from the live router. Registered agents include entries that cannot take new work. Eligibility does not indicate current execution. Assignment counts cover distinct lead agents on open Workboard items in this private conversation. The running count requires a running board state. Use /agents for the full Telegram roster.
+
+The December 30 conversation repair reproduced both missed count questions and 11 other misses in a 15-message baseline. The conversation and Telegram suites passed 311 tests. A follow-up run passed 19 conversation, intake and HTTP gateway checks, including a 19-message private chat test and separate coverage for multiple assignments and thread isolation.
+
+The December 30 stabilization suite passed 521 tests across private conversation, factory agents, runtime prompts, operations, pilot restores, board readiness, queue and dispatcher behavior, provider backoff and Telegram. Supervised subprocesses use UTF-8 output. Temporary Windows file locks no longer terminate the watchdog. Unversioned bootstrap identities skip optional blueprint improvement. Roster eligibility refers to routing only. Online and idle capacity are unverified. Department questions show a bounded sample and the matching count. Progress and cancellation instructions never submit work.
+
 ### Optional decision model for private chat
 
 Use the following settings for offline classification on the same machine. Restart Butler after editing the installed checkout's ignored `.env`.
@@ -271,3 +277,5 @@ On December 28, the supervised stack started at `30556d75`. The API, Butler and 
 - The original thread received one waiting notice, one contribution notice and one final answer. No test items remained pending.
 - A separate running worker stopped. Two cancellation calls both returned cancelled.
 - Simulated requests under both configured Telegram identities produced different markers. Each identity was denied the other result. The real Telegram sendMessage API acknowledged one test result in each intended private chat. This verified outbound routing. No human-originated Telegram update or read receipt was tested.
+
+The follow-up routing qualification passed 59 tests covering explicit summary domains, coding precedence, eligibility, single routing and private turns. A labeled personal shopping list, work handoff or business update starts a new topic even after code review.

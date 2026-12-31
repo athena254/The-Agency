@@ -3210,46 +3210,53 @@ class AgencyOrchestrator:
         # the blueprint for factory-issued agents that completed this task.
         if (
             self._requested_agent_service is not None
-            and self._requested_agent_service.is_factory_issued(execution_agent_id)
             and all_completed
             and final_status is TaskStatus.COMPLETED
         ):
             try:
-                improve_trace = TaskTrace(
-                    task_id=task.task_id,
-                    title=task.title,
-                    description=description,
-                    status="completed",
-                    agent_id=execution_agent_id,
-                    subtask_outputs=list(outputs),
-                    tool_steps=skill_tool_steps,
-                )
-                # Real evidence only (gaps.md #7): failed heuristic verdicts,
-                # short classic outputs, and failed skill steps. The service's
-                # _normalize_gaps caps and truncates; re-versioning stays
-                # behind the agent.self_improve human gate.
-                prompt_gaps = _assessment_prompt_gaps(
-                    assessments, outputs, task.task_id
-                ) + _derived_gaps(improve_trace)
-                from agency.autonomy.factory_auto import AUTO_APPROVER
+                if self._requested_agent_service.can_improve_agent(execution_agent_id):
+                    improve_trace = TaskTrace(
+                        task_id=task.task_id,
+                        title=task.title,
+                        description=description,
+                        status="completed",
+                        agent_id=execution_agent_id,
+                        subtask_outputs=list(outputs),
+                        tool_steps=skill_tool_steps,
+                    )
+                    # Real evidence only (gaps.md #7): failed heuristic verdicts,
+                    # short classic outputs, and failed skill steps. The service's
+                    # _normalize_gaps caps and truncates; re-versioning stays
+                    # behind the agent.self_improve human gate.
+                    prompt_gaps = _assessment_prompt_gaps(
+                        assessments, outputs, task.task_id
+                    ) + _derived_gaps(improve_trace)
+                    from agency.autonomy.factory_auto import AUTO_APPROVER
 
-                improvement = self._requested_agent_service.improve_agent(
-                    execution_agent_id,
-                    improve_trace,
-                    prompt_gaps=prompt_gaps,
-                    approver=str(self._config.get("factory_self_improve_approver", AUTO_APPROVER)),
-                )
-                self._log.info(
-                    "requested_agent.improved",
-                    task_id=task.task_id,
-                    blueprint_id=improvement.blueprint_id,
-                    blueprint_version=improvement.blueprint_version,
-                    prompt_refined=improvement.prompt_refined,
-                )
-            except Exception:  # noqa: BLE001 - never break a task
-                self._log.warning(
-                    "requested_agent.improve_failed", task_id=task.task_id, exc_info=True
-                )
+                    improvement = self._requested_agent_service.improve_agent(
+                        execution_agent_id,
+                        improve_trace,
+                        prompt_gaps=prompt_gaps,
+                        approver=str(
+                            self._config.get("factory_self_improve_approver", AUTO_APPROVER)
+                        ),
+                    )
+                    self._log.info(
+                        "requested_agent.improved",
+                        task_id=task.task_id,
+                        blueprint_id=improvement.blueprint_id,
+                        blueprint_version=improvement.blueprint_version,
+                        prompt_refined=improvement.prompt_refined,
+                    )
+                elif self._requested_agent_service.is_factory_issued(execution_agent_id):
+                    self._log.info(
+                        "requested_agent.improvement_skipped",
+                        task_id=task.task_id,
+                        reason="unavailable_or_unpinned",
+                    )
+            except Exception:  # noqa: BLE001 - optional work cannot invalidate a result
+                with suppress(OSError, UnicodeError):
+                    self._log.warning("requested_agent.improve_failed", task_id=task.task_id)
 
         result = ExecutionResult(
             task_id=task_id,

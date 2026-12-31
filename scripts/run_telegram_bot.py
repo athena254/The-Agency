@@ -35,10 +35,10 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Workboard bridge and Telegram notifications, tested at 0c384d9a.
+# Private routing qualification, tested at d0f86e81.
 # See docs/operations/agency-local.md for scope and re-pinning.
-VERIFIED_SRC_TREE = "21fe14ad1a722be657e8fea47f54ea471ff97937"
-VERIFIED_TESTS_TREE = "ce5b768190ca73e30ecfd07d0c46ad63578dfdf5"
+VERIFIED_SRC_TREE = "1e7e2b75d3cb2e20b214f9c401479752db3bb104"
+VERIFIED_TESTS_TREE = "0aca91e5f8445073277f7cde549e09ef7cd448f1"
 
 
 def git(*args: str) -> str:

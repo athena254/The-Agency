@@ -230,6 +230,14 @@ def _deterministic_intent(text: str) -> str | None:
     """Map the LE-18 deterministic intents on already-lowercased ``text``."""
     if _CODING_REQUEST_RE.search(text):
         return "coding"
+    # An explicitly labeled brief starts a new topic even after a coding turn.
+    summary = re.match(
+        r"^(?:(?:can|could|would) you )?(?:please )?summari[sz]e (?:this |my |the |our )?"
+        r"(personal|work|business) (?:shopping list|handoff|update|notes?|brief|report|agenda|schedule|plan)\b",
+        text,
+    )
+    if summary:
+        return summary[1]
     if _WRITING_REQUEST_RE.search(text):
         return GENERAL_DOMAIN
     if _EXPLAIN_RE.search(text):

@@ -781,6 +781,19 @@ class RequestedAgentService:
         agent = self._kernel.get(agent_id)
         return bool(agent is not None and agent.metadata.get("factory") == "agent-factory-v1")
 
+    def can_improve_agent(self, agent_id: str) -> bool:
+        """Bootstrap domain identities can lack immutable blueprint pins."""
+        agent = self._kernel.get(agent_id)
+        return bool(
+            agent
+            and not agent.revoked
+            and agent.metadata.get("factory") == "agent-factory-v1"
+            and all(
+                isinstance(agent.metadata.get(k), str) and agent.metadata[k].strip()
+                for k in ("blueprint_id", "blueprint_version")
+            )
+        )
+
     def _require_self_improve_approval(self, approver: str, agent_id: str) -> str:
         """Human gate before self-modification (gaps.md #2); fails closed.
 
@@ -826,6 +839,8 @@ class RequestedAgentService:
         agent = self._kernel.get_required(agent_id)
         if agent.metadata.get("factory") != "agent-factory-v1":
             raise ValueError(f"agent {agent_id!r} is not factory-issued")
+        if not self.can_improve_agent(agent_id):
+            raise ValueError("agent unavailable or missing blueprint pins")
         blueprint_id = str(agent.metadata["blueprint_id"])
         old_version = str(agent.metadata["blueprint_version"])
         bp = self._factory.get(blueprint_id, old_version)
