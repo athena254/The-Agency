@@ -170,10 +170,10 @@ class PilotUsage(_Wire):
 
 
 class PilotLimits(_Wire):
-    requests_per_hour: Annotated[int, Field(ge=1, le=5)]
-    requests_per_day: Annotated[int, Field(ge=1, le=20)]
-    model_calls_per_hour: Annotated[int, Field(ge=1, le=40)]
-    model_calls_per_day: Annotated[int, Field(ge=1, le=160)]
+    requests_per_hour: Annotated[int, Field(ge=0, le=5)]
+    requests_per_day: Annotated[int, Field(ge=0, le=20)]
+    model_calls_per_hour: Annotated[int, Field(ge=0, le=40)]
+    model_calls_per_day: Annotated[int, Field(ge=0, le=160)]
     model_calls_per_request: Annotated[int, Field(ge=1, le=8)]
     tool_calls_per_request: Annotated[int, Field(ge=1, le=4)]
 

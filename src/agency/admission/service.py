@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import time
 from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
@@ -160,6 +161,8 @@ class OwnerPilotService:
         budget: OwnerBudgetAdapter,
         audit: BetaAuditLog,
         provider_config: LLMConfig,
+        butler_config: LLMConfig | None = None,
+        agent_fallback: LLMConfig | None = None,
         owner_id: str,
         workspace_id: str = "",
         spending: SpendingLedger | None = None,
@@ -196,6 +199,19 @@ class OwnerPilotService:
             ).freeze_dispatch()
         except (ValueError, TypeError):
             raise PilotError("invalid_request") from None
+        if spending is not None and (butler_config or agent_fallback):
+            raise PilotError("invalid_request")
+        self._butler_dispatch = (
+            LLMAdapter(config=butler_config).freeze_dispatch() if butler_config else None
+        )
+        self._agent_fallback = (
+            LLMAdapter(config=agent_fallback).freeze_dispatch() if agent_fallback else None
+        )
+        if self._butler_dispatch and any(
+            route and route.api_key == self._butler_dispatch.api_key
+            for route in (self._dispatch, self._agent_fallback)
+        ):
+            raise PilotError("invalid_request")
         if spending is not None and type(spending) is not SpendingLedger:
             raise PilotError("invalid_request")
         if coding is not None:
@@ -260,6 +276,7 @@ class OwnerPilotService:
         self._butler, self._store, self._budget, self._audit = butler, store, budget, audit
         self._owner_id, self._workspace_id = owner_id, workspace_id
         self._config_id = uuid4().hex
+        self._butler_config_id = uuid4().hex
         self._ready = False
         self._closed = False
         self._stopping = False
@@ -301,9 +318,14 @@ class OwnerPilotService:
         self._last_lease = lease
 
     def _spawn_execution(
-        self, principal: OwnerPrincipal, row: AdmissionRecord, *, coding: bool = False
+        self,
+        principal: OwnerPrincipal,
+        row: AdmissionRecord,
+        *,
+        coding: bool = False,
+        butler_turn: bool = False,
     ) -> asyncio.Task[BaseException | None]:
-        task = asyncio.create_task(self._execute(principal, row))
+        task = asyncio.create_task(self._execute(principal, row, butler_turn=butler_turn))
         task_id = row.task_id or ""
         self._executions[task_id] = task
         self._last_execution_task = task
@@ -860,13 +882,18 @@ class OwnerPilotService:
             disabled.remove("memory")
         if self._enable_external_tools:
             tools.extend(["web_scrape", "last30days"])
+        limits = asdict(self._budget.limits)
+        if self._budget.unlimited_windows:
+            for key in limits:
+                if key.endswith(("_per_hour", "_per_day")):
+                    limits[key] = 0
         return PilotCapabilities(
             enabled=True,
             ready=True,
             mode="single_owner_pilot",
             tools=tools,
             disabled=disabled,
-            limits=PilotLimits(**asdict(self._budget.limits), tool_calls_per_request=4),
+            limits=PilotLimits(**limits, tool_calls_per_request=4),
             provider_ready=True,
             uncertainty_blocked=await self._uncertainty(principal),
         )
@@ -1160,15 +1187,19 @@ class OwnerPilotService:
             **outcome_fields,
         }
 
-    async def submit(self, principal: OwnerPrincipal, payload: OwnerTaskRequest) -> OwnerTaskView:
+    async def submit(
+        self, principal: OwnerPrincipal, payload: OwnerTaskRequest, *, butler_turn: bool = False
+    ) -> OwnerTaskView:
         self._owner(principal)
         if type(payload) is not OwnerTaskRequest:
             raise PilotError("invalid_request")
         snapshot = OwnerTaskRequest.model_validate(payload.model_dump())
         principal = OwnerPrincipal(principal.owner_id, principal.transport, principal.subject_id)
-        return await self._retain(self._submit(principal, snapshot))
+        return await self._retain(self._submit(principal, snapshot, butler_turn=butler_turn))
 
-    async def _submit(self, principal: OwnerPrincipal, payload: OwnerTaskRequest) -> OwnerTaskView:
+    async def _submit(
+        self, principal: OwnerPrincipal, payload: OwnerTaskRequest, *, butler_turn: bool
+    ) -> OwnerTaskView:
         values = payload.model_dump()
         async with self._gate:
             await self._scope(principal)
@@ -1239,11 +1270,11 @@ class OwnerPilotService:
                             record.request_id, state="running", task_id=row.task_id
                         )
             if not row.replayed:
-                self._spawn_execution(principal, row)
+                self._spawn_execution(principal, row, butler_turn=butler_turn)
             return self._view(row)
 
     async def _execute(
-        self, principal: OwnerPrincipal, row: AdmissionRecord
+        self, principal: OwnerPrincipal, row: AdmissionRecord, *, butler_turn: bool = False
     ) -> BaseException | None:
         gateway_outcome: tuple[str, str | None] | None = None
         try:
@@ -1254,7 +1285,7 @@ class OwnerPilotService:
                 # execution itself stays serialized while admission queues.
                 thread_lock = self._thread_locks.setdefault(row.thread_id or "", asyncio.Lock())
                 async with thread_lock, self._execution_lock:
-                    text = await self._perform(principal, row)
+                    text = await self._perform(principal, row, butler_turn=butler_turn)
             if text is not None:
                 gateway_outcome = ("completed", text)
         except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 -- retain real outcome
@@ -1502,7 +1533,9 @@ class OwnerPilotService:
             hooks=cast(NativeCodingHooks, hooks),
         )
 
-    async def _perform(self, principal: OwnerPrincipal, row: AdmissionRecord) -> str | None:
+    async def _perform(
+        self, principal: OwnerPrincipal, row: AdmissionRecord, *, butler_turn: bool = False
+    ) -> str | None:
         assert row.task_id is not None and row.thread_id is not None
         coding = await self._store.get_coding_record(principal, row.task_id, self._workspace_id)
         if coding is not None:
@@ -1519,6 +1552,11 @@ class OwnerPilotService:
         await self._budget.mark_running(lease)
         if await self._uncertainty(principal):
             raise PilotError("uncertainty", uncertain=True)
+        payload = json.loads(row.input_json)
+        # A split installation assigns private memory only to the owner Butler.
+        memory_enabled = self._enable_memory_tools and (
+            butler_turn or self._butler_dispatch is None
+        )
         allowed_tools = (
             frozenset({"calculator"})
             if expression is not None
@@ -1527,8 +1565,15 @@ class OwnerPilotService:
         if expression is None:
             if self._enable_web_fetch:
                 allowed_tools = allowed_tools | {"web_fetch"}
-            if self._enable_memory_tools:
-                allowed_tools = allowed_tools | {"memory_query", "memory_write"}
+            if memory_enabled:
+                allowed_tools = allowed_tools | {"memory_query"}
+                # Only the current owner's explicit request can authorize a write.
+                if re.match(
+                    r"^\s*(?:please\s+)?(?:remember\b(?!\s+(?:when|what|how|where|who|why)\b)|save (?:this|to memory)\b|memorize\b)",
+                    payload["message"],
+                    re.IGNORECASE,
+                ) and not payload["message"].rstrip().endswith("?"):
+                    allowed_tools = allowed_tools | {"memory_write"}
             if self._enable_external_tools:
                 allowed_tools = allowed_tools | OWNER_EXTERNAL_TOOL_NAMES
         grant = OwnerExecutionGrant(
@@ -1537,7 +1582,7 @@ class OwnerPilotService:
             max_model_calls=self._budget.limits.model_calls_per_request,
             allowed_tools=allowed_tools,
         )
-        config = self._dispatch
+        config = self._butler_dispatch if butler_turn and self._butler_dispatch else self._dispatch
         recovery = self._owner_recovery(principal)
         if recovery is not None:
             recovery = recovery.for_grant(grant)
@@ -1554,15 +1599,21 @@ class OwnerPilotService:
         )
         model = MeteredModel(
             inner,
-            OwnerMeteredBinding(grant, config.provider, config.model, self._config_id),
+            OwnerMeteredBinding(
+                grant,
+                config.provider,
+                config.model,
+                self._butler_config_id if config is self._butler_dispatch else self._config_id,
+            ),
             self._budget,
             self._audit,
             timeout_s=config.timeout,
             spending=self._spending,
             owner_recovery=recovery,
+            fallback=None if butler_turn else self._agent_fallback,
         )
         memory_scope = None
-        if self._enable_memory_tools:
+        if "memory_query" in allowed_tools:
             if self._memory_store is None:
                 raise PilotError("disabled")
             principal_scope = PrincipalScope(
@@ -1582,8 +1633,9 @@ class OwnerPilotService:
         registry.register(WebSearchTool())
         if self._enable_web_fetch:
             registry.register(WebFetchTool())
-        if self._enable_memory_tools:
+        if memory_scope is not None:
             registry.register(MemoryQueryTool(scoped=True))
+        if "memory_write" in allowed_tools:
             registry.register(MemoryWriteTool(scoped=True))
         if self._enable_external_tools:
             from agency.tools.external import (
@@ -1593,7 +1645,6 @@ class OwnerPilotService:
 
             for tool in (WebScrapeTool(), Last30DaysTool()):
                 registry.register(tool)
-        payload = json.loads(row.input_json)
         reply = await self._butler.handle_owner_message(
             payload["message"], row.thread_id, grant=grant, model=model, registry=registry
         )

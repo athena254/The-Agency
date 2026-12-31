@@ -77,7 +77,10 @@ def token_file(directory: Path) -> Path:
 
 
 def snapshot(directory: Path) -> dict[str, tuple[bytes, int]]:
-    return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in directory.iterdir()}
+    return {
+        p.name: (p.read_bytes() if p.is_file() else b"", p.stat().st_mtime_ns)
+        for p in directory.iterdir()
+    }
 
 
 def test_prototype_import_is_lazy() -> None:
@@ -108,6 +111,7 @@ def test_check_is_read_only(
 
     config = config_file(private_dir)
     token_file(private_dir)
+    (private_dir / "memory_markdown").mkdir(mode=0o700)
     before = snapshot(private_dir)
     monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: pytest.fail("--check opened SQLite"))
     assert launcher.main(["--config", str(config), "--data-dir", str(private_dir), "--check"]) == 0

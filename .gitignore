@@ -104,3 +104,15 @@ pids/
 
 # Local runtime channel binding store (SQLite beside forge_jobs.db)
 /channel_bindings.db
+/forge_jobs.db-shm
+/forge_jobs.db-wal
+/workspaces.db
+/workspaces.db-shm
+/workspaces.db-wal
+
+# Local test transcripts
+/forge_llm_tests.txt
+/forge_qual_tests.txt
+/live_tests.txt
+/test_output.txt
+/test_output2.txt

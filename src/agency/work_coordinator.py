@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -154,6 +154,16 @@ def _validate_dag(nodes: Sequence[WorkNode]) -> None:
 
     for nid in ids:
         visit(nid)
+
+
+def team_blocker(nodes: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Report a failed task before any downstream tasks it blocked."""
+    for state in ("failed", "blocked", "cancelled"):
+        for node_id in sorted(nodes):
+            node = nodes[node_id]
+            if node["state"] == state:
+                return {"node_id": node_id, "state": state, "finding": node["finding"]}
+    return None
 
 
 class WorkCoordinator:
@@ -496,18 +506,22 @@ class WorkCoordinator:
                         (part, dag_id),
                     )
                 )[:16000]
-                if "team.verify" in by_id and "team.page" in by_id:
-                    summary = (
-                        "Team verification blocked."
-                        if any_blocked
-                        else "Reviewed page ready: index.html"
-                    )
-                elif "team.verify" in by_id and "team.synthesis" in by_id:
-                    summary = (
-                        "Team verification blocked."
-                        if any_blocked
-                        else str(by_id["team.synthesis"]["finding"])
-                    )
+                if "team.verify" in by_id and ("team.page" in by_id or "team.synthesis" in by_id):
+                    if any_blocked:
+                        blocker = team_blocker(by_id)
+                        summary = "Team verification blocked."
+                        if blocker:
+                            summary = (
+                                f"Team verification blocked at {blocker['node_id']} "
+                                f"({blocker['state']})"
+                            )
+                            if blocker["finding"]:
+                                summary += f": {blocker['finding']}"
+                            summary = summary[:16000]
+                    elif "team.page" in by_id:
+                        summary = "Reviewed page ready: index.html"
+                    else:
+                        summary = str(by_id["team.synthesis"]["finding"])
                 conn.execute(
                     "UPDATE work_bindings SET state=?,answer=?,updated_at=? WHERE partition=? AND task_id=?",
                     ("blocked" if any_blocked else "completed", summary, now_iso, part, dag_id),

@@ -283,6 +283,20 @@ async def test_tail_cursor_is_scoped_and_parameters_are_strict(harness: Harness)
     assert duplicated.status_code == 422, duplicated.text
 
 
+async def test_blocked_pilot_does_not_advertise_task_submission(
+    harness: Harness, monkeypatch
+) -> None:
+    monkeypatch.setattr(harness.app.state.pilot, "_blocked", True)
+    body = (await harness.client.get("/api/pilot/capabilities")).json()
+    assert body["uncertainty_blocked"]
+    for name in ("butler", "tasks"):
+        entry = body["subsystems"][name]
+        assert entry["available"] is False
+        assert entry["reason"] == "uncertainty_blocked"
+        assert "recovery" in entry["fix"]
+    assert body["subsystems"]["audit"]["available"]
+
+
 async def test_capabilities_additive_and_subsystem_map(harness: Harness) -> None:
     response = await harness.client.get("/api/pilot/capabilities")
     assert response.status_code == 200, response.text

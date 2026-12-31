@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+import httpx
+
 from agency.admission.models import OwnerExecutionGrant, OwnerMeteredBinding, PilotError
 from agency.admission.owner_recovery import OwnerRecovery
 from agency.admission.spending import SpendingError, SpendingLedger
 from agency.kernel.audit import AuditEntry, BetaAuditLog
-from agency.llm.adapter import LLMAdapter, _bounded_dispatch_text
+from agency.llm.adapter import LLMAdapter, LLMDispatchSnapshot, _bounded_dispatch_text
 from agency.telegram.budget_store import BetaBudgetStore
 from agency.tools.base import BetaPrincipal
 
@@ -118,9 +120,17 @@ class MeteredModel:
         *,
         spending: SpendingLedger | None = None,
         owner_recovery: OwnerRecovery | None = None,
+        fallback: LLMDispatchSnapshot | None = None,
     ) -> None:
         from agency.admission.budget import OwnerBudgetAdapter
 
+        if fallback is not None and (
+            type(binding) is not OwnerMeteredBinding
+            or spending is not None
+            or type(fallback) is not LLMDispatchSnapshot
+        ):
+            raise ValueError("Fallback requires an owner route without a spending ledger")
+        self._fallback = fallback
         if type(inner) is not LLMAdapter:
             raise TypeError("MeteredModel requires a concrete LLMAdapter")
         if not (
@@ -284,6 +294,39 @@ class MeteredModel:
             await self._record_outcome(call_id, "unknown", type(exc).__name__)
             raise MeteredError("metered: model unavailable") from exc
         except Exception as exc:
+            # Only a definite rate-limit rejection closes this intent. A timeout,
+            # cancellation or ambiguous provider failure still requires recovery.
+            if (
+                isinstance(exc, httpx.HTTPStatusError)
+                and exc.response.status_code == 429
+                and isinstance(binding, OwnerMeteredBinding)
+                and self._spending is None
+            ):
+                await self._record_outcome(call_id, "rejected", "RateLimited")
+                await self._check_owner(context)
+                route = self._fallback
+                if route is None:
+                    raise MeteredDenied("metered: provider rate limit") from None
+                # The second attempt has its own reservation and audit record.
+                backup = MeteredModel(
+                    LLMAdapter(
+                        provider=route.provider,
+                        model=route.model,
+                        api_key=route.api_key,
+                        base_url=route.base_url,
+                        max_tokens=route.max_tokens,
+                        temperature=route.temperature,
+                        timeout=route.timeout,
+                        proxy=route.proxy,
+                        reasoning_effort=route.reasoning_effort,
+                    ),
+                    OwnerMeteredBinding(binding.grant, route.provider, route.model, uuid4().hex),
+                    self._store,
+                    self._audit,
+                    timeout_s=route.timeout,
+                    owner_recovery=self._owner_recovery,
+                )
+                return await backup.generate(prompt, context)
             await self._record_outcome(call_id, "unknown", type(exc).__name__)
             raise MeteredError("metered: model unavailable") from exc
         if not isinstance(raw, str) or not raw.strip():

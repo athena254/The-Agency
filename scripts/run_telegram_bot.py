@@ -87,7 +87,13 @@ def main() -> None:
     if stacked:
         gateway = os.environ["AGENCY_STACK_BUTLER_URL"]
         registry_path = os.environ["AGENCY_STACK_REGISTRY"]
+    paths = {
+        key: os.environ[key]
+        for key in ("TELEGRAM_POLL_DB_PATH", "REMEX_PROFILE_DB_PATH")
+        if stacked and key in os.environ
+    }
     load_dotenv(ROOT / ".env", override=True)
+    os.environ.update(paths)
     if stacked:
         os.environ["BUTLER_SERVER_URL"] = gateway
         os.environ["TELEGRAM_BUTLER_REGISTRY"] = registry_path

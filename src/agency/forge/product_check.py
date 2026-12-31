@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -9,7 +10,7 @@ import sys
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,7 @@ class ProductCheck:
         return str(path)
 
 
-def _browser(root: Path) -> int:
+def _browser(root: Path, pages: list[str]) -> int:
     from playwright.sync_api import Error, Route, sync_playwright
 
     errors = []
@@ -75,15 +76,20 @@ def _browser(root: Path) -> int:
             page.context.route_web_socket("**/*", lambda ws: ws.close())
             page.on("pageerror", lambda _: errors.append("script"))
             page.set_default_timeout(5000)
-            try:
-                page.goto("https://forge.invalid/index.html")
-                page.wait_for_function("""() => document.body &&
-                    (document.body.innerText.trim() || document.querySelector('canvas,svg,img'))""")
-                image = page.screenshot(timeout=4000)
-            except Error:
-                return 2
-            if errors or page.url.split("#")[0] != "https://forge.invalid/index.html":
-                return 2
+            image = b""
+            for index, name in enumerate(pages):
+                url = "https://forge.invalid/" + quote(name)
+                try:
+                    page.goto(url)
+                    page.wait_for_function("""() => document.body &&
+                        (document.body.innerText.trim() || document.querySelector('canvas,svg,img'))""")
+                    if name == "index.html":
+                        image = page.screenshot(timeout=4000)
+                except Error:
+                    errors.append("render")
+                if errors or page.url.split("#")[0] != url:
+                    print(index)
+                    return 2
             sys.stdout.buffer.write(image)
             return 0
         finally:
@@ -98,7 +104,7 @@ def check_product(root: Path, changed: tuple[str, ...]) -> ProductCheck:
     html = next((p for p in changed if Path(p).name == "index.html"), None)
     if (
         not html
-        and any(p.endswith((".css", ".js")) for p in changed)
+        and any(p.endswith((".css", ".js", ".html")) for p in changed)
         and (root / "index.html").is_file()
     ):
         html = "index.html"
@@ -138,19 +144,32 @@ def check_product(root: Path, changed: tuple[str, ...]) -> ProductCheck:
             site = (copy / html).resolve().parent
             if not site.is_relative_to(copy.resolve()):
                 return ProductCheck("FAIL", kind, "Invalid site path")
+            base = Path(html).parent
+            pages = ["index.html"]
+            for path in map(Path, changed):
+                if path.suffix == ".html" and path.is_relative_to(base) and path != Path(html):
+                    relative = path.relative_to(base)
+                    if ".." in relative.parts:
+                        return ProductCheck("FAIL", kind, "Invalid site path")
+                    pages.append(relative.as_posix())
             proc = subprocess.run(
                 [sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(site)],
                 cwd=tmp,
+                input=json.dumps(pages).encode(),
                 env=env,
                 capture_output=True,
                 check=False,
-                timeout=22,
+                # Allow a cold Chromium launch and bounded navigation across the site.
+                timeout=min(120, 60 + 5 * len(pages)),
             )
             if proc.returncode == 2:
+                failed = proc.stdout.strip()
+                page = pages[int(failed)] if failed.isdigit() and int(failed) < len(pages) else html
                 return ProductCheck(
                     "FAIL",
                     kind,
-                    "Page did not render, a local asset failed, or JavaScript raised an error",
+                    f"{page}: Page did not render, "
+                    "a local asset failed, or JavaScript raised an error",
                     repairable=True,
                 )
             if proc.returncode or not proc.stdout.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -193,4 +212,4 @@ def check_product(root: Path, changed: tuple[str, ...]) -> ProductCheck:
 
 
 if __name__ == "__main__":
-    raise SystemExit(_browser(Path(sys.argv[1])))
+    raise SystemExit(_browser(Path(sys.argv[1]), json.load(sys.stdin.buffer)))

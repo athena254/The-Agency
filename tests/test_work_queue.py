@@ -19,6 +19,7 @@ from agency.work_coordinator import (
     WorkCoordinator,
     WorkNode,
     classify_request,
+    team_blocker,
 )
 from agency.work_queue import (
     ClaimedAssignment,
@@ -799,3 +800,51 @@ def test_unknown_outbox_state_fails_closed(tmp_path: Path, payload_json: str) ->
     with pytest.raises(PilotError) as exc_info:
         q.pending_outbox()
     assert exc_info.value.code == "store"
+
+
+def test_team_failure_answer_preserves_blocker_reason(tmp_path: Path) -> None:
+    db = tmp_path / "team.db"
+    q = WorkQueue(db)
+    q.initialize()
+    coord = WorkCoordinator(q)
+    coord.initialize()
+    bindings = WorkBindingStore(db)
+    bindings.initialize()
+    binding, _ = bindings.admit(
+        _scope("alice"), request_id="team-request", thread_id="thr-alice", message="build a page"
+    )
+    dag_id, _ = coord.submit_dag(
+        binding.scope(),
+        request_id="team-request",
+        session_id="session-team",
+        nodes=[
+            WorkNode(node_id="team.page", agent_id="coder", goal="Write the page"),
+            WorkNode(
+                node_id="team.verify",
+                agent_id="reviewer",
+                goal="Verify the page",
+                depends_on=("team.page",),
+            ),
+        ],
+    )
+    claimed = q.claim_next(worker_id="coder-worker")
+    assert claimed is not None
+    assert coord.settle_node(claimed, status="failed", finding="Node.js is unavailable")
+
+    result = bindings.get(binding.partition, "team-request")
+    assert result is not None
+    assert result.state == "blocked"
+    assert result.answer == (
+        "Team verification blocked at team.page (failed): Node.js is unavailable"
+    )
+    assert coord.dag_status(binding.partition, dag_id)["nodes"]["team.page"]["finding"] == (
+        "Node.js is unavailable"
+    )
+
+
+def test_team_blocker_prefers_cause_over_alphabetically_first_node():
+    nodes = {
+        "team.page": {"state": "blocked", "finding": None},
+        "team.research": {"state": "failed", "finding": "provider unavailable"},
+    }
+    assert team_blocker(nodes) == {"node_id": "team.research", **nodes["team.research"]}

@@ -34,7 +34,7 @@ class WorkerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     database: FilePath
     workspace: str = Field(min_length=1)
-    provider: Literal["local", "tokenrouter-free"] = "local"
+    provider: Literal["local", "tokenrouter-free", "google-flash"] = "local"
     port: int = Field(default=11434, ge=1, le=65535)
     models: list[str] = Field(min_length=1, max_length=3)
     public_queries: dict[str, str] = Field(default_factory=dict)
@@ -47,11 +47,24 @@ def _transport_config(config: WorkerConfig) -> tuple[str, dict[str, str]]:
     env_file = resolve_env_file()
     env = {k: v for k, v in dotenv_values(env_file, encoding="utf-8-sig").items() if v}
     env.update(os.environ)
+    if config.provider == "google-flash":
+        key = env.get("GOOGLE_API_KEY", "").strip()
+        if (
+            not key
+            or key == env.get("NARA_API_KEY")
+            or not set(config.models)
+            <= {"gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-flash-lite-latest"}
+        ):
+            raise ValueError("Workers require a separate Google key and approved Flash models")
+        return "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+            "Authorization": "Bearer " + key
+        }
     resolved = resolve_butler_llm_config(ButlerConfig(_env_file=env_file), env)
     if (
         resolved.base_url.rstrip("/") != _TOKENROUTER
         or resolved.provider != "openai"
         or not resolved.api_key
+        or resolved.api_key == env.get("NARA_API_KEY")
         or resolved.source_var_name not in {"AGENCY_LLM_API_KEY", "BUTLER_LLM_API_KEY"}
         or not set(config.models) <= _FREE_MODELS
     ):
@@ -106,6 +119,22 @@ def configured_pool(path: str) -> WorkspaceDispatcher:
                     + evidence
                     + "\nCurrent request:\n"
                     + message
+                )
+            if any(
+                term in message.lower()
+                for term in ("break-even", "break even", "margin", "revenue")
+            ):
+                messages.insert(
+                    0,
+                    {
+                        "role": "system",
+                        "content": (
+                            "Check units and arithmetic before answering. Revenue requires a selling price. "
+                            "Units times contribution per unit is total contribution, never revenue. "
+                            "Subtract fixed costs once. Round whole-unit break-even up. "
+                            "When reviewing, reject invented prices or mislabeled totals."
+                        ),
+                    },
                 )
             if rotation is not None and name == config.models[0]:
                 data = await rotation.try_chat(messages, timeout=30, max_tokens=16384)

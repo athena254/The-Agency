@@ -42,6 +42,17 @@ def test_browser_checks_scripts_and_publishes_preview(tmp_path, broken):
         assert Path(destination).read_bytes().startswith(b"\x89PNG")
 
 
+@pytest.mark.parametrize("home_changed", [True, False])
+def test_secondary_page_error_blocks_preview(tmp_path, home_changed):
+    pytest.importorskip("playwright")
+    (tmp_path / "index.html").write_text("<h1>Home</h1>")
+    (tmp_path / "about us.html").write_text("<h1>About</h1><script>throw Error()</script>")
+    changed = ("about us.html", "index.html") if home_changed else ("about us.html",)
+    result = check_product(tmp_path, changed)
+    assert result.gate == "FAIL" and "about us.html" in result.feedback
+    assert not result.png
+
+
 @pytest.mark.parametrize("failure", ["runtime", "test", "security", "persistent"])
 def test_direct_build_repairs_then_exports_once(tmp_path, monkeypatch, failure):
     tasks, removed, exports = [], [], []

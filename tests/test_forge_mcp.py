@@ -247,6 +247,49 @@ def test_forge_build_dispatch_reaches_the_shared_build(
     assert calls[0]["spec_text"] == "build a sorter"
     assert calls[0]["model"] == "fixture/model"
     assert calls[0]["run_tests_flag"] is True
+    assert body["caveats"] == ["release_not_authorized"]
+
+
+def test_timed_out_pipeline_keeps_its_report_store_until_worker_finishes(tmp_path, monkeypatch):
+    from agency.forge import pipeline
+
+    repo = _git_repo(tmp_path, {"app.py": "x = 1"})
+    db = tmp_path / "reports.db"
+    original = pipeline.run_pipeline
+    release, done = threading.Event(), threading.Event()
+    errors = []
+
+    def delayed(*args, **kwargs):
+        try:
+            assert release.wait(8)
+            return original(*args, **kwargs)
+        except Exception as exc:
+            errors.append(exc)
+            raise
+        finally:
+            done.set()
+
+    monkeypatch.setattr(pipeline, "run_pipeline", delayed)
+    try:
+        result = ForgeMcpServer()._t_forge_pipeline(
+            {
+                "root": str(repo),
+                "changed_paths": ["app.py"],
+                "db": str(db),
+                "run_review": False,
+                "timeout_s": 1,
+            }
+        )
+        assert result["error"] == "pipeline_timeout"
+    finally:
+        release.set()
+    assert done.wait(8)
+    assert not errors
+    store = pipeline.ForgePipelineStore(db)
+    try:
+        assert len(store.list_reports()) == 1
+    finally:
+        store.close()
 
 
 def _capture_build(monkeypatch: pytest.MonkeyPatch, calls: list[dict], result: object = None):
@@ -419,6 +462,24 @@ def test_submit_refuses_relative_repo(tmp_path: Path) -> None:
     assert "failed" in result["structuredContent"] or "failed" in result["content"][0]["text"]
 
 
+@pytest.mark.parametrize("tool", ["forge_status", "forge_metrics"])
+def test_queue_reads_distinguish_missing_database(tmp_path: Path, tool: str) -> None:
+    missing = tmp_path / "missing.db"
+    with pytest.raises(McpError) as exc:
+        _call(ForgeMcpServer(), tool, {})
+    assert "missing required argument(s): db" in exc.value.message
+    result = _call(ForgeMcpServer(), tool, {"db": str(missing)})
+    assert result["isError"] is True
+    assert _structured(result)["error"] == "db_not_found"
+    assert not missing.exists()
+
+
+def test_status_rejects_unsupported_repo_filter() -> None:
+    with pytest.raises(McpError) as exc:
+        _call(ForgeMcpServer(), "forge_status", {"db": "jobs.db", "repo": "ignored"})
+    assert "unexpected argument(s): repo" in exc.value.message
+
+
 def test_status_reads_the_queue(tmp_path: Path) -> None:
     repo = _git_repo(tmp_path)
     db = str(tmp_path / "forge_jobs.db")
@@ -429,6 +490,8 @@ def test_status_reads_the_queue(tmp_path: Path) -> None:
     )
     body = _structured(_call(ForgeMcpServer(), "forge_status", {"db": db}))
     assert body["status"]["total"] == 1
+    metrics = _structured(_call(ForgeMcpServer(), "forge_metrics", {"db": db}))
+    assert metrics["metrics"]["total_jobs"] == 1
 
 
 # ---------------------------------------------------------------- concurrency

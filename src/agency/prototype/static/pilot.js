@@ -1332,7 +1332,7 @@
         var dt = doc.createElement('dt');
         var dd = doc.createElement('dd');
         dt.textContent = row[0];
-        dd.textContent = String(row[1]);
+        dd.textContent = row[1] === 0 ? 'Unlimited' : String(row[1]);
         div.appendChild(dt);
         div.appendChild(dd);
         els.limits.appendChild(div);

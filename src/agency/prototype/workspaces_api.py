@@ -911,6 +911,18 @@ def _pilot_resource(
     return None
 
 
+def private_owner_thread(request: Request, thread_id: str) -> bool:
+    """Workspace-backed threads never receive the local owner's memory tools."""
+    if session_principal(request) is not None:
+        return False
+    store = store_for(request)
+    with store.lock:
+        return not any(
+            resource.kind == "thread" and resource.payload.get("pilot_id") == thread_id
+            for resource in store.resources.values()
+        )
+
+
 def scope_open(request: Request, kind: str, pilot_id: str) -> bool:
     """Re-check visibility on a workspace-scoped open; no-op in owner mode."""
     principal = session_principal(request)

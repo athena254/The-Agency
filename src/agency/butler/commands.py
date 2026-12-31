@@ -17,6 +17,7 @@ Commands
 ``/threads``              list the owner's threads across their workspaces
 ``/switch <n|title>``     set the owner's active thread (persisted)
 ``/current``              show the active thread and its context state
+``/help``                 list the available thread commands
 
 The default workspace is the owner's oldest workspace; one is created
 automatically (titled ``Workspace``) on the first ``/new``.
@@ -43,13 +44,23 @@ class CommandError(Exception):
     """A command failed for a user-visible, deterministic reason."""
 
 
+THREAD_COMMANDS = {
+    "new": ("Create a thread in the owner's workspace", "/new <title>"),
+    "threads": ("List the owner's threads", "/threads"),
+    "switch": ("Switch the active thread", "/switch <n|title>"),
+    "current": ("Show the active thread", "/current"),
+    "help": ("List available thread commands", "/help"),
+}
+COMMAND_HELP = "Available: " + ", ".join(f"/{name}" for name in THREAD_COMMANDS) + "."
+
+
 def unknown_command_text(command: str) -> str:
     """Deterministic reply for an unknown ``/command`` (zero model calls).
 
     Shared with the Telegram handler so private and group transports
     answer unknown slash commands identically without reaching the LLM.
     """
-    return f"Unknown command '/{command}'. Available: /new, /threads, /switch, /current."
+    return f"Unknown command '/{command}'. {COMMAND_HELP}"
 
 
 @dataclass(frozen=True)
@@ -110,6 +121,9 @@ class ThreadCommands:
         ``workspace_id`` scopes reads (and ``/new`` placement) to one of the
         owner's workspaces when the caller supplies a workspace context.
         """
+        if command == "help":
+            text = "\n".join(f"{usage} — {purpose}" for purpose, usage in THREAD_COMMANDS.values())
+            return CommandResult(handled=True, text=text)
         if command == "new":
             return self.cmd_new(owner, args, workspace_id=workspace_id)
         if command == "threads":

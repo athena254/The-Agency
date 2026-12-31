@@ -10,8 +10,8 @@ the numbered gaps (#1–#22). Keep those headings stable when closing an item.
 |---|---|
 | Capability/factory live tests: source routing/import fixes complete; core-API peer authority still needs live genesis/grants | [2026-12-30 capability and factory live tests](#capability-factory-live-tests-2026-12-30) below |
 | Memory search ranking/intake source fixes complete; core-API memory search still needs live peer authority | [2026-12-30 memory service live tests](#memory-live-tests-2026-12-30) below |
-| Butler→Forge/Studio: diagnostics, full results and node status fixed in source; live worker/provider rerun remains | [2026-12-30 Butler→Forge/Studio website build](#butler-website-build-2026-12-30) below |
-| Forge worker/test-runner weaknesses: source remediation complete; live NYX/website rerun remains | [2026-12-30 Forge weaknesses](#forge-weaknesses-2026-12-30) below |
+| Butler→Forge/Studio website delivery remains partial. Forge passed five pages and Studio passed one page in source. Installed routing and delivery remain open. | [December 31 live checks](#website-live-2026-12-31) |
+| Forge worker/test-runner fixes passed a website run. The NYX rerun remains open. | [2026-12-30 Forge weaknesses](#forge-weaknesses-2026-12-30) below |
 | Peer governance and removal of central execution authority | [Open gap](#lattice-decentralization) and [migration plan](docs/plans/2026-12-29-lattice-decentralization.md) |
 | Executable skill coverage, provider rate limits and IDE execution | [December 29 verification](#2026-12-29--live-recovery-and-specialist-verification) |
 | Lattice and Workboard baseline | [2026-12-27 Lattice entry](#2026-12-27--lattice-workboard-and-non-coding-readiness) below |
@@ -22,6 +22,32 @@ the numbered gaps (#1–#22). Keep those headings stable when closing an item.
 | Board live qualification 06/07/08/10d/11; 0/300 verified identities | [Plan audit](#2026-12-26--plan-completion-audit-every-plan-in-the-repo) and [Discussion board qualification](#2026-12-21-discussion-board-qualification) |
 | Landing-page design→build pipeline | [Landing-page run](#2026-12-21---landing-page-run-no-designbuild-pipeline-failed-attempt-not-retried---open) |
 | Forge L2+ qualification (ideal-factory must-close list) | [Forge gap assessment](#forge-gap-assessment-against-the-ideal-software-factory--2026-11-28) |
+
+<a id="website-live-2026-12-31"></a>
+
+## 2026-12-31 — Website delivery live checks (PARTIAL)
+
+Local evidence lives under `~/agency-live-results/website-20261231-072116/`.
+
+- **Forge passed.** An isolated clone of the Butler brief at `2baab54` included
+  five additional acceptance cases in `test_site.py`. The staged build with
+  `opencode/muse-ember-1.1-free` passed design, build, tests, review and runtime
+  on attempt one in 170.2 seconds. The exported patch applied to a fresh checkout
+  of the test baseline. All five tests passed there. See `result.json`, the
+  patch and screenshot in `candidate/`, and `agency-site.zip`.
+- **Installed Studio blocked.** Request `9dfce75fc1bc4e73a108753b99400a11`
+  failed at the designer and developer before page generation. The installed
+  API omitted node details. The worker database recorded generic failures.
+- **Source Studio passed a separate landing-page test.** Isolated workspace
+  runs used the installed Google Flash model configuration. Before the change
+  the two findings measured 4,532 and 2,885 characters against a 2,000-character
+  limit. Shorter role-specific instructions produced 981 and 740 characters.
+  The reviewer approved the page and the preview endpoint returned
+  `source2/index.html`. Oversized findings still block delivery.
+- **Remaining checks.** Repeat through the updated installed service, verify
+  a single Butler request reaches Forge and returns the five-page candidate,
+  and check product claims before publication. The static checks establish
+  structure, navigation and rendering. They do not qualify the agent roster.
 
 ## 2026-12-30 — Source remediation for the live findings (PARTIAL)
 

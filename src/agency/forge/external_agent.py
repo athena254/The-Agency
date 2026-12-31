@@ -82,7 +82,7 @@ from agency.forge.runtime_specs import spec_for
 from agency.forge.runtime_verify import RuntimeReport, verify_runtime
 from agency.forge.security_scan import SecurityReport, scan_changes
 from agency.forge.test_runner import MAX_TEST_TIMEOUT_S, TestReport, run_tests
-from agency.forge.worker_command import worker_failure
+from agency.forge.worker_command import opencode_from_shim, worker_failure
 from agency.forge.worktree import (
     WorktreeError,
     WorktreeInfo,
@@ -567,14 +567,8 @@ def _resolve_executable(exe: str) -> str:
     if not exe or Path(exe).is_absolute():
         return exe
     resolved = shutil.which(exe) or exe
-    # The npm CMD shim reparses multiline specifications through cmd.exe.
-    # Use the bundled native executable when this installation provides it.
     if exe.casefold() == "opencode" and _is_batch_shim(resolved):
-        native = (
-            Path(resolved).parent / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
-        )
-        if native.is_file():
-            return str(native)
+        return opencode_from_shim(resolved)
     return resolved
 
 

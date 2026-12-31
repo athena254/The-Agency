@@ -52,12 +52,6 @@ _WORKSPACE_ID = Annotated[
     str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
 ]
 _WORKSPACE_QUERY = Query(default=None)
-_COMMAND_HELP: dict[str, tuple[str, str]] = {
-    "new": ("Create a thread in the owner's workspace", "/new <title>"),
-    "threads": ("List the owner's threads", "/threads"),
-    "switch": ("Switch the active thread", "/switch <n|title>"),
-    "current": ("Show the active thread", "/current"),
-}
 
 
 class _Wire(BaseModel):
@@ -326,17 +320,6 @@ def _documents(butler: Any) -> list[str]:
     return sorted(
         name for name in documents if isinstance(name, str) and _SECRET_KEY_RE.search(name) is None
     )
-
-
-def _command_catalog() -> list[str]:
-    from agency.butler import commands as command_module
-
-    try:
-        text = command_module.unknown_command_text("x")
-    except Exception:  # noqa: BLE001 — no catalog means the section is unavailable.
-        return []
-    available = text.split("Available:", 1)[-1]
-    return sorted(set(re.findall(r"/([a-z][a-z0-9_-]*)", available)))
 
 
 def _grants(ctx: _Ctx) -> tuple[frozenset[str] | None, _SOURCE]:
@@ -747,17 +730,17 @@ def _skills(ctx: _Ctx) -> dict[str, Any]:
 
 
 def _commands(ctx: _Ctx) -> dict[str, Any]:
-    catalog = _command_catalog()
-    if not catalog:
+    from agency.butler.commands import THREAD_COMMANDS
+
+    if not THREAD_COMMANDS:
         return _section(False, "command_catalog_unavailable", [])
     channel = _text(getattr(ctx.state, "command_channel", None)) or "pilot"
     rows = [_row("Channel", channel, "runtime", READ_ONLY)]
-    for name in catalog:
-        purpose, usage = _COMMAND_HELP.get(name, (None, None))
+    for name, (purpose, usage) in sorted(THREAD_COMMANDS.items()):
         rows.append(
             _row(
                 "Command /" + name,
-                f"{purpose or UNKNOWN}; usage: {usage or UNKNOWN}",
+                f"{usage or UNKNOWN} — {purpose or UNKNOWN}",
                 "inventory",
                 READ_ONLY,
                 None if purpose else "command_documentation_unavailable",

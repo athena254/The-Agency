@@ -27,7 +27,7 @@ from agency.prototype.board import (
 )
 from agency.prototype.board_store import connect_sqlite, run_sqlite_transaction
 from agency.prototype.workspaces_api import SUBMIT_WORK, HumanPrincipal, WorkspaceStore
-from agency.work_coordinator import WorkCoordinator, WorkNode, classify_request
+from agency.work_coordinator import WorkCoordinator, WorkNode, classify_request, team_blocker
 from agency.work_page import PAGE_LIMIT, checked_page, page_requested
 from agency.work_queue import ClaimedAssignment, QueueLimits, WorkAssignment, WorkQueue
 from agency.work_research import EvidenceUnavailable, ResearchPlan, cited_answer
@@ -51,6 +51,10 @@ _PAGE_ROLES = {
         "Identify mobile, keyboard, contrast and clipping risks and concrete fixes.",
     ),
 }
+
+
+class SpecialistFindingTooLong(ValueError):
+    """The specialist exceeded the limit for a dependency finding."""
 
 
 class Throttled(Exception):
@@ -446,18 +450,8 @@ class WorkspaceDispatcher:
             dag = None
         if dag is not None:
             details["nodes"] = dag["nodes"]
-            blocked = [
-                (node_id, node)
-                for node_id, node in dag["nodes"].items()
-                if node["state"] in {"failed", "blocked", "cancelled"}
-            ]
-            if blocked:
-                node_id, node = blocked[0]
-                details["blocker"] = {
-                    "node_id": node_id,
-                    "state": node["state"],
-                    "finding": node["finding"],
-                }
+            if blocker := team_blocker(dag["nodes"]):
+                details["blocker"] = blocker
         if (
             binding.state == "completed"
             and page_requested(binding.message)
@@ -518,6 +512,7 @@ class WorkspaceDispatcher:
     async def execute_node(self, item: ClaimedAssignment) -> None:
         scope = item.scope
         dag = item.payload["dag_id"]
+        node = item.payload["node_id"]
         state = "failed"
         finding = "No verified result."
         publish = None
@@ -533,7 +528,6 @@ class WorkspaceDispatcher:
             if not binding or scope != binding.scope():
                 raise PilotError("forbidden")
 
-            node = item.payload["node_id"]
             coordinated = node.startswith("team.")
             if item.attempts > 3:
                 raise PilotError("conflict")
@@ -591,6 +585,12 @@ class WorkspaceDispatcher:
                 direction = _page_direction(self.team, node, item.agent_id)
                 if direction:
                     message += "\n" + direction
+                if node.startswith("team.worker."):
+                    message += (
+                        "\nOnly the writer builds the page. Give the writer up to four short "
+                        "plain-text recommendations in 120 words total. No HTML, CSS or code. "
+                        "Stay below 2000 characters including spaces."
+                    )
             elif coordinated and node.startswith("team.worker."):
                 message += (
                     "\nFocus on your domain. Separate supplied facts from assumptions. "
@@ -659,6 +659,8 @@ class WorkspaceDispatcher:
                                 page_issue=issue[:300],
                             )
                             return
+                if node.startswith("team.worker.") and len(answer) > 2000:
+                    raise SpecialistFindingTooLong
                 if len(answer) > (PAGE_LIMIT if node == "team.page" else 2000) or (
                     node.startswith("team.owner.") and answer.strip() != "ADMIT"
                 ):
@@ -729,7 +731,9 @@ class WorkspaceDispatcher:
                     )
                     return
             state = "failed"
-            if node == "team.page" and item.payload.get("page_issue"):
+            if isinstance(exc, SpecialistFindingTooLong):
+                finding = "specialist_finding_too_long"
+            elif node == "team.page" and item.payload.get("page_issue"):
                 finding = "page_check_failed"
             elif node == "team.verify":
                 finding = "verification_rejected"

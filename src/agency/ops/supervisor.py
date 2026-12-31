@@ -284,6 +284,7 @@ class Supervisor:
     # -- supervision loop --
 
     def _loop(self, logs: Mapping[str, RotatingLog]) -> None:
+        previous = None
         while not self._marker.exists():
             for service in self._services:
                 self._reap(service)
@@ -293,6 +294,15 @@ class Supervisor:
                     and (service.next_start_at is None or self._clock() >= service.next_start_at)
                 ):
                     self._launch(service, logs[service.spec.name])
+            current = [
+                (s.starts, s.failed, s.last_exit, s.process is not None) for s in self._services
+            ]
+            if current != previous:
+                try:
+                    self._write_state()
+                    previous = current
+                except OSError as exc:
+                    print(f"supervisor: state unavailable ({type(exc).__name__})", file=sys.stderr)
             if all(service.failed for service in self._services):
                 return
             self._sleep(self._poll)

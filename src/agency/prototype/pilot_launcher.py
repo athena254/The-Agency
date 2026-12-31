@@ -80,6 +80,9 @@ class _Config(BaseModel):
     temperature: float = 0.2
     timeout: float = 45.0
     spending: SpendingConfig | None = None
+    unlimited_owner_windows: bool = False
+    butler_config: LLMConfig | None = None
+    agent_fallback: LLMConfig | None = None
     proxy: str | None = None
     reasoning_effort: Literal["instant", "low", "medium", "high"] | None = None
     coding: _CodingConfig | None = None
@@ -118,6 +121,7 @@ _RUNTIME_NAMES = frozenset(
         "owner.token",
         "pilot.db.recover.lock",
         "memory",
+        "memory_markdown",
         *_CODING_FIXTURE_NAMES,
         "coding-fixture-evidence",
     }
@@ -199,7 +203,10 @@ def _private(paths: list[Path]) -> None:
             for path, acl in zip(paths, readback.records, strict=True):
                 if acl.owner not in allowed or not acl.rules:
                     raise LauncherError("private_acl_required")
-                if path.is_dir() and not acl.protected:
+                # This child inherits the verified private parent ACL. Check
+                # its owner, principals and inheritance just like the parent.
+                inherited_memory = path == paths[0] / "memory_markdown"
+                if path.is_dir() and not acl.protected and not inherited_memory:
                     raise LauncherError("private_acl_required")
                 if any(not r.allow or r.sid not in allowed | {"S-1-3-4"} for r in acl.rules):
                     raise LauncherError("private_acl_required")
@@ -262,7 +269,7 @@ def _paths(config_path: Path, data_dir: Path, *, check: bool) -> None:
         for child in data_dir.iterdir():
             if child.name not in _RUNTIME_NAMES | {config_path.name}:
                 raise LauncherError("unexpected_data_file")
-            _plain(child, directory=child.is_dir())
+            _plain(child, directory=child.name == "memory_markdown" or child.is_dir())
             paths.append(child)
         _plain(config_path)
         # Fixture dirs inherit the data dir ACLs but are not ACL-protected
@@ -542,6 +549,21 @@ def validate(
         config = _Config.model_validate_json(raw)
         if config.spending is None and any(data_dir.glob("spend.db*")):
             raise LauncherError("spending_history_requires_configuration")
+        for route in (config.butler_config, config.agent_fallback):
+            if route is None:
+                continue
+            if config.spending is not None or route.provider != ProviderKind.OPENAI or route.proxy:
+                raise LauncherError("invalid_configuration")
+            LLMDispatchSnapshot(
+                provider="openai",
+                model=route.model,
+                base_url=route.base_url or "",
+                api_key=route.api_key.get_secret_value() if route.api_key else "",
+                max_tokens=route.max_tokens,
+                temperature=route.temperature,
+                timeout=route.timeout,
+                reasoning_effort=route.reasoning_effort,
+            )
         coding = config.coding
         coding_synthesized = coding is None
         if coding is None:
@@ -870,7 +892,10 @@ async def serve(settings: Settings) -> None:
                 threads.close()
             raise
         stack.callback(threads.close)
-        backend = BetaBudgetStore(str(settings.data_dir / "quota.db"))
+        backend = BetaBudgetStore(
+            str(settings.data_dir / "quota.db"),
+            unlimited_owner_windows=settings.config.unlimited_owner_windows,
+        )
         stack.push_async_callback(backend.close)
         budget = OwnerBudgetAdapter(backend, store)
         stack.push_async_callback(budget.close)
@@ -892,6 +917,9 @@ async def serve(settings: Settings) -> None:
         AgencyOrchestrator.__init__(
             orchestrator, llm=inert, memory_db_path=":memory:", skill_db_path=":memory:"
         )
+        # The pilot skips the full orchestrator lifecycle. Start its session
+        # evidence store explicitly for the read-only observation routes.
+        await orchestrator._evidence_store.initialize()
         _seed_pilot_roster(orchestrator)
         butler = ButlerService(
             config=cast(Any, ButlerConfig)(
@@ -945,6 +973,8 @@ async def serve(settings: Settings) -> None:
             budget=budget,
             audit=audit,
             provider_config=settings.provider_config,
+            butler_config=settings.config.butler_config,
+            agent_fallback=settings.config.agent_fallback,
             # Match the offline operator's signing key and supported store layout.
             recovery_key=token if settings.config.spending is None else None,
             owner_id=settings.config.owner_id,
@@ -1016,7 +1046,11 @@ async def serve(settings: Settings) -> None:
         except Exception:  # noqa: BLE001 — inventories degrade, startup never does (H4).
             print("owner_pilot: inventory registries unavailable", file=sys.stderr)
         app.state.memory_db_path = str(settings.data_dir / "memory.db")
-        app.state.memory_markdown_root = str(settings.data_dir.parent / "memory" / "markdown")
+        app.state.memory_markdown_root = str(
+            settings.data_dir / "memory_markdown"
+            if settings.config.memory_tools
+            else settings.data_dir.parent / "memory" / "markdown"
+        )
 
         @app.get("/healthz", include_in_schema=False)
         async def liveness() -> dict[str, str]:

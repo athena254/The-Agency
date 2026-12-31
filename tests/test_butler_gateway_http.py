@@ -138,6 +138,32 @@ def test_first_turn_autoprovisions_binding_and_thread(wired_env: tuple) -> None:
     assert "hello there, status please" in contents
 
 
+def test_profile_requires_bound_bearer(wired_env: tuple) -> None:
+    client, _, _, _ = wired_env
+    headers = {"Authorization": f"Bearer {OWNER_TOKEN}"}
+    assert client.get("/v1/profile").status_code == 503
+    assert client.get("/v1/profile", headers={"Authorization": "Bearer invalid"}).status_code == 401
+    assert client.get("/v1/profile", headers=headers).status_code == 403
+    turn = _post(client, "/current", "profile-turn").json()
+    profile = client.get("/v1/profile", headers=headers)
+    assert profile.status_code == 200, profile.text
+    assert profile.json()["principal"] == "danny"
+    assert profile.json()["workspace"] == turn["project_id"]
+
+
+@pytest.mark.parametrize("command", ["/current", "/threads"])
+def test_command_replay_preserves_reply(wired_env: tuple, command: str) -> None:
+    client, app, _, _ = wired_env
+    first = _post(client, command, "command-replay")
+    retry = _post(client, command, "command-replay")
+    assert first.status_code == retry.status_code == 200
+    assert first.json()["state"] == "completed"
+    for key in ("response", "request_id", "thread_id"):
+        assert retry.json()[key] == first.json()[key]
+    events = app.state.butler_gateway_store.events_since("command-replay")
+    assert sum(e.kind is EventKind.RESULT for e in events) == 1
+
+
 def test_replay_same_request_id_returns_one_receipt(wired_env: tuple) -> None:
     client, app, _service_obj, _threads = wired_env
     first = _post(client, "build me a weather tool", "req-replay-1")

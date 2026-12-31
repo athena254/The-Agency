@@ -21,7 +21,6 @@ from agency.factory.service import AgentFactory, Blueprint, BlueprintStatus
 from agency.factory.skill_profile import ProfileResolution, ResolvedSkillPin
 from agency.kernel.identity import Agent, Capability, IdentitySource, Role, TrustLevel
 from agency.prototype.agent_capabilities_api import (
-    _COMMAND_HELP,
     CAPABILITY_KEY,
     capability_state,
     router,
@@ -356,7 +355,7 @@ async def test_all_sections_unavailable_when_inventories_are_absent(
     c["orch"]._config.pop("agent_factory", None)
     c["orch"]._factory = None
     c["butler"]._persona = None
-    monkeypatch.setattr(command_module, "unknown_command_text", lambda _command: "")
+    monkeypatch.setattr(command_module, "THREAD_COMMANDS", {})
     app.state.mcp_config_path = str(tmp_path / "missing.json")
 
     response = await client.get("/api/pilot/agents/bare/capabilities")
@@ -405,7 +404,7 @@ async def test_unknown_values_are_labelled(
     mcp_path = tmp_path / "mcp.json"
     write_mcp_config(mcp_path)
     app.state.mcp_config_path = str(mcp_path)
-    monkeypatch.setitem(_COMMAND_HELP, "new", (None, None))
+    monkeypatch.setitem(command_module.THREAD_COMMANDS, "new", (None, None))
 
     response = await client.get("/api/pilot/agents/partial/capabilities")
     assert response.status_code == 200, response.text

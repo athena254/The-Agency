@@ -1580,6 +1580,7 @@ async def test_domain_team_one_request_restart_and_verdict(tmp_path, approve):
         "wrong_pool",
         "paid",
         "exhausted",
+        "oversized_specialist",
     ],
 )
 async def test_team_page_delivery(tmp_path, mode):
@@ -1632,6 +1633,9 @@ async def test_team_page_delivery(tmp_path, mode):
                 assert "placeholder artwork" in message
                 assert doc in context
                 return "REJECT" if mode == "reject" else "APPROVE"
+            assert "Only the writer builds the page" in message
+            if mode == "oversized_specialist":
+                return "x" * 2001
             return "Accessible text"
 
         if mode == "paid" and agent == "writer":
@@ -1734,6 +1738,9 @@ async def test_team_page_delivery(tmp_path, mode):
                 assert status["nodes"]
                 assert status["blocker"]["node_id"] in status["nodes"]
                 assert status["blocker"]["state"] in {"failed", "blocked", "cancelled"}
+                if mode == "oversized_specialist":
+                    assert status["blocker"]["finding"] == "specialist_finding_too_long"
+                    assert "writer" not in calls
                 assert response.status_code == 404
                 if mode in ("paid", "wrong_pool", "exhausted"):
                     assert calls.count("writer") == (3 if mode == "exhausted" else 1)

@@ -8,8 +8,11 @@ boundaries and mode rejection without spawning any process.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
+from agency.forge import worker_command as worker_command_module
 from agency.forge.worker_command import (
     DEFAULT_MODE,
     OPENCODE_PRESET,
@@ -94,3 +97,23 @@ def test_a03_non_string_override_rejected() -> None:
     # A caller that bypasses the annotation (bytes) must not be silently coerced.
     with pytest.raises(TypeError, match="strings"):
         build_worker_command(command=[b"abc"])
+
+
+def test_worker_preflight_prefers_native_over_windows_shim(monkeypatch, tmp_path) -> None:
+    calls = []
+    shim = tmp_path / "opencode.cmd"
+    monkeypatch.setattr(worker_command_module, "worker_command", lambda _model: ["opencode"])
+    monkeypatch.setattr(worker_command_module.shutil, "which", lambda _name: str(shim))
+    monkeypatch.setattr(
+        worker_command_module.subprocess,
+        "run",
+        lambda command, **kwargs: calls.append((command, kwargs)) or SimpleNamespace(returncode=0),
+    )
+
+    assert worker_command_module.worker_preflight("opencode/test") == ""
+    assert calls[0][0] == ["cmd", "/c", "call", str(shim), "--version"]
+    native = tmp_path / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
+    native.parent.mkdir(parents=True)
+    native.touch()
+    assert worker_command_module.worker_preflight("opencode/test") == ""
+    assert calls[1][0] == [str(native), "--version"]

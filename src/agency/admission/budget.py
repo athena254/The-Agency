@@ -70,6 +70,10 @@ class OwnerBudgetAdapter:
         self._gate = asyncio.Lock()
 
     @property
+    def unlimited_windows(self) -> bool:
+        return self._backend.unlimited_owner_windows and self._namespace == "owner-pilot:v1"
+
+    @property
     def limits(self) -> BudgetLimits:
         try:
             actual = self._backend._limits

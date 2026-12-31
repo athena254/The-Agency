@@ -71,6 +71,12 @@ def worker_command(model: str, *, plan: bool = False) -> list[str]:
     return list(build_worker_command(model=model))
 
 
+def opencode_from_shim(shim: str) -> str:
+    # The npm shim reparses multiline specifications through cmd.exe.
+    native = Path(shim).parent / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
+    return str(native) if native.is_file() else shim
+
+
 def worker_preflight(model: str, timeout_s: int = 10) -> str:
     """Return a bounded unavailable reason, or an empty string when launchable."""
 
@@ -79,8 +85,13 @@ def worker_preflight(model: str, timeout_s: int = 10) -> str:
         executable = shutil.which(command[0])
         if executable is None:
             return "worker_unavailable: executable not found"
+        if command[0] == "opencode" and executable.lower().endswith((".cmd", ".bat")):
+            executable = opencode_from_shim(executable)
+        probe = [executable, "--version"]
+        if executable.lower().endswith((".cmd", ".bat")):
+            probe = ["cmd", "/c", "call", executable, "--version"]
         proc = subprocess.run(
-            [executable, "--version"],
+            probe,
             capture_output=True,
             text=True,
             timeout=timeout_s,
