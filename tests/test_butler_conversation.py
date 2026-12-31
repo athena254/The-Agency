@@ -302,3 +302,23 @@ def test_roster_counts_distinct_open_agents_in_this_thread(wired_env, monkeypatc
     assert "1 agent assigned and 1 confirmed working" in response
     assert _post(client, "/new Other", "other-thread").status_code == 200
     assert "0 agents assigned" in _post(client, question, "other-agents").json()["response"]
+
+
+@pytest.mark.parametrize(
+    ("question", "domain"),
+    [
+        ("Who can help with research?", "research"),
+        ("Can you list the designers?", "design"),
+        ("How many engineering agents are available?", "engineering"),
+        ("Which ones are available?", None),
+        ("How many are actually working?", None),
+        ("What about idle agents?", None),
+    ],
+)
+def test_roster_followups(question: str, domain: str | None) -> None:
+    from agency.system_knowledge import butler_intent, roster_domain, roster_question
+
+    intent = butler_intent(question)
+    assert roster_question(intent)
+    assert roster_domain(intent) == domain
+    assert not roster_question(intent + " and write a proposal")

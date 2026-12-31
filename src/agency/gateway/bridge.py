@@ -417,7 +417,18 @@ class ButlerGateway:
                 direct = BUTLER_ONLY.match(message)
                 question_text = message[direct.end() :] if direct else message
                 intent = butler_intent(question_text)
-                local = butler_answer(intent) or _deterministic_arithmetic_output(intent)
+                arithmetic = (
+                    intent.replace(" times ", " * ")
+                    .replace(" minus ", " - ")
+                    .replace(" plus ", " + ")
+                )
+                local = butler_answer(intent) or _deterministic_arithmetic_output(arithmetic)
+                if intent in {
+                    "what did i just ask",
+                    "what did i just ask you",
+                    "what did i just ask you to summarize",
+                }:
+                    local = "previous_message"
                 if not local and re.fullmatch(
                     r"(?:(?:what is|calculate|compute) )?-?\d+(?:\.\d+)?\s*/\s*0+(?:\.0+)?", intent
                 ):
@@ -442,6 +453,7 @@ class ButlerGateway:
                     "are they done",
                     "is it done",
                     "check progress",
+                    "can you check progress",
                     "what is happening",
                     "what is going on",
                     "how far",
@@ -713,7 +725,17 @@ class ButlerGateway:
                     raise AuthorizationError("not_found")
                 from agency.butler.service import ButlerTurn
 
-                if local == "roster":
+                if local == "previous_message":
+                    messages = self._threads.list_messages(binding.owner_id, thread_id)
+                    previous = next(
+                        (m.content for m in reversed(messages) if m.role == "user"), None
+                    )
+                    local = (
+                        f"Your previous message here was “{previous[:500]}”"
+                        if previous
+                        else "There are no earlier messages from you in this thread."
+                    )
+                elif local == "roster":
                     local = await self._roster(binding, thread_id, destination_id, intent)
                 elif local == "progress":
                     local = await self._progress(binding, thread_id, destination_id)

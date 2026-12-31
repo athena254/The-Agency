@@ -97,11 +97,11 @@ def butler_intent(message: str) -> str:
 
 
 _DOMAIN_QUESTION = re.compile(
-    r"(?:how many |do (?:you|we) have (?:any |an? )?|who can help me with |"
-    r"(?:show|list)(?: me)? (?:your )?|are there any )"
+    r"(?:how many |do (?:you|we) have (?:any |an? )?|who can help (?:me )?with |"
+    r"(?:can you )?(?:show|list)(?: me)? (?:(?:your|the) )?|are there any )"
     r"(?P<domain>engineering|engineers?|cod(?:ing|ers?)|design(?:ers?)?|marketing|"
     r"sales|research|testing|security|project management|support|gis|game development|business|finance|personal|healthcare|product|academic|paid media|spatial computing|specialized|forge)"
-    r"(?: agents?| specialists?)?(?: do (?:you|we) have| are there| available)?"
+    r"(?: agents?| specialists?)?(?: do (?:you|we) have| are there| (?:are )?available)?"
 )
 
 
@@ -125,7 +125,8 @@ def roster_question(intent: str) -> bool:
     """Match whole questions so mixed assignments still reach intake."""
     if roster_domain(intent) or re.fullmatch(
         r"(?:how big is (?:your team|the agency)|(?:can i see|show me) (?:the |your )?(?:full )?roster|"
-        r"(?:how many|which)(?: of them| ones| agents)? are (?:currently )?(?:idle|busy|online|running)|"
+        r"(?:how many|which)(?: of them| ones| agents)? are (?:currently |actually )?(?:idle|busy|online|running|working|available)|"
+        r"what about (?:idle|busy|online|working|available) agents|"
         r"are (?:there )?any agents (?:currently )?(?:working|busy|active|online|idle))(?: right now)?",
         intent,
     ):
@@ -152,6 +153,16 @@ def roster_question(intent: str) -> bool:
 
 def butler_answer(intent: str) -> str | None:
     """Only answer known conversation. Mixed requests retain the original wording."""
+    if intent in {"habari", "habari yako", "habari gani", "jambo"}:
+        return "Nzuri, asante! Naweza kukusaidiaje?"
+    if intent in {"asante", "asante sana"}:
+        return "Karibu!"
+    if intent in {"can you speak swahili", "do you speak swahili"}:
+        return "I understand basic Swahili greetings. For longer requests, please use English."
+    if re.fullmatch(
+        r"how (?:do|can) i (?:start|create|open) a new (?:conversation|chat|thread)", intent
+    ):
+        return "Use /new <title> to start a separate conversation. Use /threads to list them and /switch <title> to return."
     if intent in {"hello", "hi", "hey", "👋", "are you there", "you there", "are you online"}:
         return "Hello! I'm here. What can I help you with?"
     if re.fullmatch(
@@ -188,7 +199,7 @@ def butler_answer(intent: str) -> str | None:
         "what do you mean",
     }:
         return "Which part would you like me to explain?"
-    if intent in {"bye", "goodbye", "good night", "see you later"}:
+    if intent in {"bye", "goodnight", "goodbye", "good night", "see you later"}:
         return "Take care. I'll be here when you need me."
     if intent in {"yes", "no", "maybe", "sure", "go ahead", "do it", "please do"}:
         return "Which task do you mean? Please tell me what you'd like done."
@@ -242,7 +253,8 @@ def butler_answer(intent: str) -> str | None:
     ):
         return "Ask 'Any updates?' for recent work here, or use /status <reference> for one task."
     if re.fullmatch(
-        r"how (?:do|can) i (?:cancel|stop) (?:a |my |the )?(?:task|job|assignment|request)", intent
+        r"how (?:do|can) i (?:cancel|stop) (?:one|(?:a |my |the )?(?:task|job|assignment|request))",
+        intent,
     ):
         return "Use /cancel <reference> from the task receipt to request a stop. Existing work is unchanged."
     if intent in {"what is the workboard", "what is workboard", "what is the board"}:
