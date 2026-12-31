@@ -4,6 +4,7 @@ docs/PLAN_FACTORY_MANAGED_DEFAULT_AGENTS.md)."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 import pytest
@@ -17,6 +18,9 @@ from agency.agents.registry import AgentRegistry as RuntimeAgentRegistry
 from agency.agents.research.agent import RESEARCH_SYSTEM_PROMPT
 from agency.agents.security.agent import SECURITY_SYSTEM_PROMPT
 from agency.agents.work.agent import WORK_SYSTEM_PROMPT
+from agency.capability.adapters import AgentBlueprintCapabilityAdapter, PromptCapabilityAdapter
+from agency.capability.attestation import AttestationStore
+from agency.capability.contract import CapabilityManifest, CapabilityType, verify_digest
 from agency.factory.compose import compose_system_prompt
 from agency.factory.default_agents import (
     APPROVED_DOMAIN_ROSTER,
@@ -34,11 +38,17 @@ from agency.factory.prompts import (
     PromptStatus,
 )
 from agency.factory.prompts_builtin import ensure_builtin_prompts
-from agency.factory.requested_agent import BASE_PROMPT_REFS
+from agency.factory.requested_agent import (
+    BASE_PROMPT_REFS,
+    RequestedAgentRequest,
+    RequestedAgentService,
+)
 from agency.factory.service import AgentFactory, BlueprintStatus
 from agency.kernel.identity import IdentitySource, Role
 from agency.kernel.identity_admission import audit_active_identities
 from agency.kernel.registry import AgentRegistry as KernelRegistry
+from agency.selfimprove.distiller import TaskTrace
+from agency.skills.registry import SkillRegistry
 
 DEFAULT_DOMAIN_PROMPTS: dict[str, str] = {
     "personal": PERSONAL_SYSTEM_PROMPT,
@@ -438,5 +448,229 @@ def test_each_issued_identity_resolves_in_all_three_directories(tmp_path) -> Non
             assert routed.identity_source is agent.identity_source
             assert routed.metadata["blueprint_id"] == default_agent_blueprint_id(domain)
     finally:
+        factory.close()
+        prompts.close()
+
+
+# ------------------------------------------------------------------ #
+# Slice 4 — default-agent prompt refinement creates drafts only
+# ------------------------------------------------------------------ #
+
+
+@pytest.mark.parametrize("auto_promote", [False, True])
+def test_improve_default_agent_creates_draft_successors_without_changing_active(
+    tmp_path, auto_promote
+) -> None:
+    factory, prompts = _default_factory(tmp_path)
+    skills = SkillRegistry(str(tmp_path / "skills.db"))
+    authorizer_calls: list[tuple[str, str]] = []
+
+    def _self_improve_authorizer(actor: str, permission: str) -> bool:
+        authorizer_calls.append((actor, permission))
+        return True
+
+    service = RequestedAgentService(
+        factory=factory,
+        prompt_registry=prompts,
+        skill_registry=skills,
+        auto_promote=auto_promote,
+        self_improve_authorizer=_self_improve_authorizer,
+    )
+    try:
+        agent = seed_default_agent_blueprints(
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
+        )["coding"]
+        bid = default_agent_blueprint_id("coding")
+        active_before = factory.get(bid, "1.0.0")
+        prompt_before = prompts.get("default-agent-coding", "1.0.0")
+        trace = TaskTrace(task_id="task-default-1", title="Fix parser", status="failed")
+
+        first = service.improve_agent(
+            agent.id,
+            trace,
+            prompt_gaps=["Always include a minimal reproduction."],
+        )
+
+        assert first.agent_id == agent.id
+        assert first.blueprint_version == "1.0.1"
+        assert first.prompt_refined is True
+        assert first.prompt_version == "1.0.1"
+        refined_prompt = prompts.get("default-agent-coding", "1.0.1")
+        assert refined_prompt.status is PromptStatus.DRAFT
+        assert refined_prompt.body.startswith(prompt_before.body)
+        assert "Always include a minimal reproduction." in refined_prompt.body
+
+        successor = factory.get(bid, "1.0.1")
+        assert successor.status is BlueprintStatus.DRAFT
+        assert successor.runtime_agent_id is None
+        assert successor.prompt_refs == BASE_PROMPT_REFS + (("default-agent-coding", "1.0.1"),)
+        assert [event["to_status"] for event in factory.list_events(bid, "1.0.1")] == ["DRAFT"]
+        manifest = CapabilityManifest.from_dict(json.loads(successor.capability_manifest_json))
+        assert manifest.profile_ref == "coding-agent@1.0.1"
+        for refs in (manifest.direct_refs, manifest.resolved_refs):
+            assert (
+                CapabilityType.PROMPT,
+                "default-agent-coding",
+                "1.0.1",
+            ) in {(ref.capability_type, ref.capability_id, ref.version) for ref in refs}
+
+        assert factory.get(bid, "1.0.0").status is BlueprintStatus.ACTIVE
+        assert factory.get(bid, "1.0.0").runtime_agent_id == active_before.runtime_agent_id
+        assert factory.kernel_registry.get_required(agent.id).revoked is False
+        assert (
+            issued_system_prompt(agent)
+            == compose_system_prompt(active_before.prompt_refs, resolver=prompts).text
+        )
+        assert authorizer_calls == []
+
+        second = service.improve_agent(
+            agent.id,
+            TaskTrace(task_id="task-default-2", title="Fix parser", status="failed"),
+            prompt_gaps=["Report the failing command."],
+        )
+        assert second.blueprint_version == "1.0.2"
+        assert second.prompt_version == "1.0.2"
+        assert prompts.get("default-agent-coding", "1.0.2").status is PromptStatus.DRAFT
+        assert (
+            "Always include a minimal reproduction."
+            in prompts.get("default-agent-coding", "1.0.2").body
+        )
+        assert "Report the failing command." in prompts.get("default-agent-coding", "1.0.2").body
+        assert factory.get(bid, "1.0.2").status is BlueprintStatus.DRAFT
+        assert factory.get(bid, "1.0.0").status is BlueprintStatus.ACTIVE
+        assert authorizer_calls == []
+    finally:
+        factory.close()
+        prompts.close()
+        skills.close()
+
+
+def test_requested_specialist_without_auto_promote_still_only_handles_skills(tmp_path) -> None:
+    factory, prompts = _default_factory(tmp_path)
+    skills = SkillRegistry(str(tmp_path / "skills.db"))
+    service = RequestedAgentService(
+        factory=factory,
+        prompt_registry=prompts,
+        skill_registry=skills,
+        auto_promote=False,
+    )
+    try:
+        seed_default_agent_blueprints(
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
+        )
+        issued = service.request_agent(
+            RequestedAgentRequest(
+                blueprint_id="draft-specialist",
+                name="Draft Specialist",
+                purpose="Research a topic without changing its prompt.",
+                creator="owner",
+                domain="research",
+            )
+        )
+        report = service.improve_agent(
+            issued.agent_id,
+            TaskTrace(task_id="task-specialist-1", title="Research", status="completed"),
+            prompt_gaps=["This must remain a skill-only gap."],
+        )
+        assert report.prompt_refined is False
+        assert report.blueprint_version == issued.version
+        assert report.agent_id == issued.agent_id
+        assert report.new_skills
+        assert report.distilled_skills
+        assert [spec.version for spec in prompts.list_versions("purpose-draft-specialist")] == [
+            "1.0.0"
+        ]
+        assert [bp.version for bp in factory.list_versions("draft-specialist")] == [issued.version]
+        assert factory.get("draft-specialist", issued.version).status is BlueprintStatus.ACTIVE
+    finally:
+        factory.close()
+        prompts.close()
+        skills.close()
+
+
+def test_requested_specialist_refinement_preserves_updated_manifest_pins(tmp_path) -> None:
+    factory, prompts = _default_factory(tmp_path)
+    skills = SkillRegistry(str(tmp_path / "skills.db"))
+    service = RequestedAgentService(
+        factory=factory,
+        prompt_registry=prompts,
+        skill_registry=skills,
+        self_improve_authorizer=lambda actor, permission: permission == "agent.self_improve",
+    )
+    try:
+        seed_default_agent_blueprints(
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
+        )
+        issued = service.request_agent(
+            RequestedAgentRequest(
+                blueprint_id="manifest-specialist",
+                name="Manifest Specialist",
+                purpose="Research with an auditable prompt pin.",
+                creator="owner",
+                domain="research",
+            )
+        )
+        service.improve_agent(
+            issued.agent_id,
+            TaskTrace(task_id="task-specialist-2", title="Research", status="failed"),
+            prompt_gaps=["Cite the source for each claim."],
+            approver="human-lead",
+        )
+        successor = factory.get("manifest-specialist", "1.0.1")
+        manifest = CapabilityManifest.from_dict(json.loads(successor.capability_manifest_json))
+        assert manifest.profile_ref == "manifest-specialist@1.0.1"
+        for refs in (manifest.direct_refs, manifest.resolved_refs):
+            assert (
+                CapabilityType.PROMPT,
+                "purpose-manifest-specialist",
+                "1.0.1",
+            ) in {(ref.capability_type, ref.capability_id, ref.version) for ref in refs}
+    finally:
+        factory.close()
+        prompts.close()
+        skills.close()
+
+
+def test_default_agent_blueprint_projects_to_capability_contract_with_attested_prompts(
+    tmp_path,
+) -> None:
+    factory, prompts = _default_factory(tmp_path)
+    attestations = AttestationStore(
+        authorizer=lambda actor, permission: permission == "capability.publish"
+    )
+    try:
+        seed_default_agent_blueprints(
+            factory, prompts, _allow_governor_permissions, approver="human-lead"
+        )
+        adapter = AgentBlueprintCapabilityAdapter(factory, list_ids=factory.list_ids)
+        contract = adapter.get(default_agent_blueprint_id("coding"), "1.0.0")
+        assert contract.native_state == "ACTIVE"
+        assert contract.lifecycle_state == "ACTIVE"
+        assert {
+            (edge.target.capability_type, edge.target.capability_id, edge.target.version)
+            for edge in contract.dependencies
+        } >= {
+            (CapabilityType.PROMPT, prompt_id, version)
+            for prompt_id, version in default_agent_prompt_refs("coding")
+        }
+        verify_digest(contract)
+
+        prompt_adapter = PromptCapabilityAdapter(prompts)
+        prompt = prompt_adapter.get("default-agent-coding", "1.0.0")
+        assert prompt.native_state == "PUBLISHED"
+        assert prompt.lifecycle_state == "PUBLISHED_UNATTESTED"
+        attestations.issue(
+            prompt.ref,
+            prompt.content_digest,
+            approver="human-lead",
+            decision_ref="default-agent-prompt",
+            evidence_ref="factory-default-agents",
+        )
+        attested = PromptCapabilityAdapter(prompts, attestations.lookup).get(
+            "default-agent-coding", "1.0.0"
+        )
+        assert attested.lifecycle_state == "PUBLISHED"
+    finally:
+        attestations.close()
         factory.close()
         prompts.close()

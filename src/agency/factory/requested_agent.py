@@ -9,15 +9,16 @@ registries so lifecycle transitions and audit events are preserved.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, cast
 
 from agency.core.hashing import canonical_sha256
 from agency.factory.prompts import PromptKind, PromptRegistry, PromptSpec, PromptStatus
 from agency.factory.prompts_builtin import ensure_builtin_prompts
-from agency.factory.service import AgentFactory, BlueprintStatus
+from agency.factory.service import AgentFactory, Blueprint, BlueprintStatus
 from agency.factory.skill_profile import (
     ProfileRegistry,
     ProfileResolution,
@@ -36,7 +37,7 @@ from agency.skills.registry import SkillRegistry, SkillSpec, SkillStatus
 
 if TYPE_CHECKING:
     from agency.capability.attestation import AttestationStore
-    from agency.capability.contract import CapabilityType
+    from agency.capability.contract import CapabilityManifest, CapabilityType
 
 MAX_PURPOSE_CHARS = 8000
 MAX_NAME_CHARS = 200
@@ -129,6 +130,42 @@ def _next_version(versions: list[str]) -> str:
 
 def _purpose_prompt_id(blueprint_id: str) -> str:
     return f"purpose-{blueprint_id}"
+
+
+def _successor_manifest(
+    bp: Blueprint,
+    *,
+    prompt_id: str,
+    prompt_version: str,
+    blueprint_version: str,
+) -> CapabilityManifest | None:
+    if not bp.capability_manifest_json:
+        return None
+    from agency.capability.contract import CapabilityManifest, CapabilityRef, CapabilityType
+
+    manifest = CapabilityManifest.from_dict(json.loads(bp.capability_manifest_json))
+
+    def updated(refs: tuple[CapabilityRef, ...]) -> tuple[CapabilityRef, ...]:
+        return tuple(
+            CapabilityRef(ref.capability_type, ref.capability_id, prompt_version)
+            if ref.capability_type is CapabilityType.PROMPT and ref.capability_id == prompt_id
+            else ref
+            for ref in refs
+        )
+
+    own_profile_ref = f"{bp.blueprint_id}@{bp.version}"
+    profile_ref = (
+        f"{bp.blueprint_id}@{blueprint_version}"
+        if manifest.profile_ref == own_profile_ref
+        else manifest.profile_ref
+    )
+    return replace(
+        manifest,
+        profile_ref=profile_ref,
+        direct_refs=updated(manifest.direct_refs),
+        resolved_refs=updated(manifest.resolved_refs),
+        digest="",
+    )
 
 
 def _canonical_domain(value: str) -> str:
@@ -832,9 +869,9 @@ class RequestedAgentService:
     ) -> ImprovementReport:
         """Refine skills/prompt for a factory-issued agent, re-version its blueprint.
 
-        Prompt refinement and blueprint re-versioning are human-gated
-        (gaps.md #2): ``approver`` must be a distinct actor authorized for
-        ``agent.self_improve`` by the configured ``self_improve_authorizer``.
+        Requested-specialist prompt refinement and blueprint re-versioning are
+        human-gated (gaps.md #2). Default domain agents receive DRAFT successors
+        only, so their active identity and blueprint remain unchanged.
         """
         agent = self._kernel.get_required(agent_id)
         if agent.metadata.get("factory") != "agent-factory-v1":
@@ -846,9 +883,10 @@ class RequestedAgentService:
         bp = self._factory.get(blueprint_id, old_version)
         if bp.status is not BlueprintStatus.ACTIVE:
             raise ValueError(f"blueprint {(blueprint_id, old_version)!r} is not ACTIVE")
+        is_default_agent = bp.role is Role.DOMAIN and blueprint_id == f"{bp.domain}-agent"
 
         gaps = _normalize_gaps(prompt_gaps) if prompt_gaps is not None else _derived_gaps(trace)
-        if gaps and self._auto_promote:
+        if gaps and self._auto_promote and not is_default_agent:
             approver = self._require_self_improve_approval(approver, agent_id)
 
         targets = list(_failed_skill_steps(trace))
@@ -894,51 +932,69 @@ class RequestedAgentService:
         prompt_version = ""
         new_bp_version = ""
         new_agent_id = agent_id
-        if gaps and self._auto_promote:
-            pid = _purpose_prompt_id(blueprint_id)
+        if gaps and (is_default_agent or self._auto_promote):
+            pid = (
+                f"default-agent-{bp.domain}"
+                if is_default_agent
+                else _purpose_prompt_id(blueprint_id)
+            )
             versions = [s.version for s in self._prompt_registry.list_versions(pid)]
+            if is_default_agent and not versions:
+                raise ValueError(f"default agent prompt {pid!r} not found")
             new_prompt_version = _next_version(versions)
             prev = self._prompt_registry.get(pid, versions[-1]) if versions else None
             gaps_text = "\n".join(f"- {gap}" for gap in gaps)
+            refinement_label = "default agent" if is_default_agent else "requested agent"
             body = (
                 f"{prev.body if prev is not None else ''}"
-                f"\n\n## Refinements (requested agent improvement)\n{gaps_text}\n"
+                f"\n\n## Refinements ({refinement_label} improvement)\n{gaps_text}\n"
             )
             self._prompt_registry.register(
                 PromptSpec(
                     prompt_id=pid,
                     version=new_prompt_version,
-                    name=f"Purpose: {bp.name}"[:200],
+                    name=(
+                        prev.name
+                        if is_default_agent and prev is not None
+                        else f"Purpose: {bp.name}"
+                    )[:200],
                     description=(prev.description if prev is not None else bp.name)[:2000],
                     domain=bp.domain,
-                    kind=PromptKind.BASE,
+                    kind=prev.kind if is_default_agent and prev is not None else PromptKind.BASE,
                     body=body,
-                    provenance=f"requested-agent:refined:{blueprint_id}",
+                    provenance=(
+                        f"default-agent:refined:{bp.domain}"
+                        if is_default_agent
+                        else f"requested-agent:refined:{blueprint_id}"
+                    ),
                     status=PromptStatus.DRAFT,
                 )
             )
-            self._prompt_registry.transition(
-                pid,
-                new_prompt_version,
-                PromptStatus.TESTING,
-                evidence="Refined by self-improvement loop",
-            )
-            self._prompt_registry.transition(
-                pid,
-                new_prompt_version,
-                PromptStatus.APPROVED,
-                evidence="Validated by self-improvement loop",
-            )
-            self._prompt_registry.publish(
-                pid,
-                new_prompt_version,
-                evidence="Published for blueprint re-activation",
-                approver=approver,
-            )
+            if not is_default_agent:
+                self._prompt_registry.transition(
+                    pid,
+                    new_prompt_version,
+                    PromptStatus.TESTING,
+                    evidence="Refined by self-improvement loop",
+                )
+                self._prompt_registry.transition(
+                    pid,
+                    new_prompt_version,
+                    PromptStatus.APPROVED,
+                    evidence="Validated by self-improvement loop",
+                )
+                self._prompt_registry.publish(
+                    pid,
+                    new_prompt_version,
+                    evidence="Published for blueprint re-activation",
+                    approver=approver,
+                )
             prompt_refined = True
             prompt_version = new_prompt_version
 
-            new_bp_version = _next_version([bp.version])
+            new_bp_version = _next_version(
+                [candidate.version for candidate in self._factory.list_versions(blueprint_id)]
+            )
             new_refs = [ref for ref in bp.prompt_refs if ref[0] != pid] + [
                 (pid, new_prompt_version)
             ]
@@ -959,23 +1015,30 @@ class RequestedAgentService:
                 identity_source=bp.identity_source,
                 task_binding=bp.task_binding,
                 skill_profile=bp.skill_profile_json,
+                capability_manifest=_successor_manifest(
+                    bp,
+                    prompt_id=pid,
+                    prompt_version=new_prompt_version,
+                    blueprint_version=new_bp_version,
+                ),
                 creator=bp.creator,
             )
-            self._factory.approve(
-                blueprint_id,
-                new_bp_version,
-                approver=approver,
-                evidence=f"Blueprint re-version for self-improvement: {gaps[0][:200]}",
-            )
-            # One SQLite transaction: a crash can never leave two ACTIVE
-            # blueprints or strand the superseded identity (gaps.md #3).
-            new_agent = self._factory.reversion(
-                blueprint_id,
-                new_bp_version,
-                old_version,
-                evidence=f"Superseded by {new_bp_version}",
-            )
-            new_agent_id = new_agent.id
+            if not is_default_agent:
+                self._factory.approve(
+                    blueprint_id,
+                    new_bp_version,
+                    approver=approver,
+                    evidence=f"Blueprint re-version for self-improvement: {gaps[0][:200]}",
+                )
+                # One SQLite transaction: a crash can never leave two ACTIVE
+                # blueprints or strand the superseded identity (gaps.md #3).
+                new_agent = self._factory.reversion(
+                    blueprint_id,
+                    new_bp_version,
+                    old_version,
+                    evidence=f"Superseded by {new_bp_version}",
+                )
+                new_agent_id = new_agent.id
 
         pending = tuple(evolved + distilled + new_skills)
         note = (

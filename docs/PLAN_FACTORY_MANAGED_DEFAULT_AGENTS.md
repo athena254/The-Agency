@@ -1,7 +1,10 @@
 # Plan: Factory-managed default agents
 
-Status: slices 1–3 landed (`cb3ffe1d`, `093d3415`, `adfd9098`); slices 4–6
-(refinement loop, Blacksmith prompt record, capability projection) remain open.
+Status: slices 1–6 landed. Slice 4 creates DRAFT prompt/blueprint successors for
+default agents without changing the active identity or bypassing the later
+human/evaluator promotion gate. Slice 5 pins the Blacksmith role prompt and
+activates it at startup. Slice 6 projects default blueprints through the
+capability adapter and keeps published prompt pins attestation-gated.
 Updated 2026-12-27 per the plan audit in `gaps.md` (the earlier DRAFT status
 predated those landings). Builds on `SPEC_AGENT_FACTORY_V1.md`, `SPEC_PROMPT_LIBRARY_V1.md`, and `SPEC_CAPABILITY_CONTRACT_V1.md`.
 

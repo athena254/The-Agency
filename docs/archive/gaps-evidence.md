@@ -1746,6 +1746,7 @@ remains OPEN.
 - Add `--acceptance` flag alternative when review is not appropriate
 
 **Verification.** Re-run `agency forge code` with a specific, bounded Minecraft-related task (e.g., "Create a Python pygame with block placement and player movement, 100 lines max") and verify the deliverable matches the task scope.
+
 ## 2026-12-31 — Forge repository-map study defects closed
 
 **Status:** code defects CLOSED; the repository-map plan remains PARTIAL.
@@ -1765,3 +1766,45 @@ Verification: all five repository-map test files passed **157 tests, 1 skipped**
 in 25.16 seconds. Ruff check passed on the changed Python files; Ruff format
 check passed for the ranking implementation and its tests. `git diff --check`
 passed. The comparative work-order study and real Forge release proof remain open.
+
+## 2026-12-31 — Factory default-agent refinement creates drafts only
+
+**Status:** slice 4 of `docs/PLAN_FACTORY_MANAGED_DEFAULT_AGENTS.md` CLOSED;
+slices 5–6 remain open.
+
+Factory-seeded default domain agents now accept improvement evidence through
+`RequestedAgentService.improve_agent`. A prompt gap creates a new DRAFT version
+of `default-agent-<domain>` and a DRAFT blueprint successor. The successor's
+prompt refs and capability manifest pin the new draft prompt. The active default
+identity and blueprint remain unchanged; no publish, approve, activate, revoke
+or self-improve authorizer call occurs on this draft-only path.
+
+Requested specialists keep their existing behavior: `auto_promote=True` still
+uses the human-gated publish/approve/reversion flow, while `auto_promote=False`
+continues to handle skills only. Successor creation now preserves and updates
+capability manifests for both paths.
+
+Verification: **143 tests passed** across the Factory, default-agent, requested-
+agent, end-to-end and attestation suites in 37.05 seconds. Strict mypy passed on
+`src/agency/factory/requested_agent.py`; Ruff check and format check passed on the
+changed Python files. No live provider call or promotion was performed.
+
+## 2026-12-31 — Factory default-agent plan slices 5–6 closed
+
+**Status:** `docs/PLAN_FACTORY_MANAGED_DEFAULT_AGENTS.md` COMPLETE for its
+current scope.
+
+- Slice 5 was already wired: the published `agency-forge-orchestrator` prompt
+  record pins the Blacksmith role, and both API and Butler startup call
+  `activate_blacksmith`. Existing prompt tests prove the composed identity is
+  non-empty, idempotent and fails closed without prompt callbacks.
+- Slice 6 was already wired: default blueprints carry capability manifests and
+  `build_capability_index` includes `AgentBlueprintCapabilityAdapter`. A new
+  regression proves a default blueprint projects to an ACTIVE agent contract
+  with exact prompt dependencies, while the published default prompt remains
+  `PUBLISHED_UNATTESTED` until a matching attestation is issued.
+
+Verification: **93 tests passed** across default-agent, requested-agent,
+Blacksmith and capability suites in 43.86 seconds. Strict mypy passed on
+`src/agency/factory/requested_agent.py`; Ruff check passed on the changed Python
+files. No live provider call, promotion or release was performed.
