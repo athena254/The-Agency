@@ -61,11 +61,11 @@ _SCOPE = tuple[str, str, str]
 
 def _summary_tokens(query: str) -> frozenset[str]:
     """Bounded, case-folded words of the work-order text used only for ranking."""
-    return frozenset(
-        token
+    tokens = (
+        token.rstrip(".:")
         for token in _MATCH_SPLIT_RE.split(query[:MAX_SUMMARY_QUERY_CHARS].casefold())
-        if token
     )
+    return frozenset(token for token in tokens if token)
 
 
 def _rank_nodes(nodes: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:

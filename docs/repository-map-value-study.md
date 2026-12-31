@@ -5,6 +5,14 @@ release proof are not run.** This document records plan section 6 of
 [2026-11-29-forge-repository-map.md](plans/2026-11-29-forge-repository-map.md) honestly:
 what was measured, with which commands, and what remains unmeasured.
 
+**Code follow-up 2026-12-31.** Study findings 4.1–4.4 are closed: same-attempt
+rebuilds preserve the ready map, summaries rank exact matches before path order
+(including punctuated work-order prose), publication prunes old snapshots, and
+summary reads honour the configured graph cap. The comparative work-order study
+and real release proof remain open. The plan's opt-in requirement still conflicts
+with the deliberate default-on implementation; that deviation needs an explicit
+owner decision. The stale orchestration docstring was corrected.
+
 * Date: 2026-12-20
 * Revision measured: branch `fm-value-study` at `df1d2d7` plus this slice's study script only
   (no production code changed).
@@ -139,7 +147,7 @@ extractor, a store and configuration.
 
 ## 4. Omissions and findings
 
-### 4.1 A rebuild for the same attempt can downgrade a ready map
+### 4.1 A rebuild for the same attempt can downgrade a ready map — CLOSED 2026-12-31
 
 Measured twice: the second pipeline request for the same job/attempt returned
 `status=failed, reason=storage_failed`. Reproduced directly against the store: the
@@ -149,7 +157,7 @@ then calls `set_status(failed)` (`repository_map_store.py:47` allows `ready -> f
 after which `get()` returns `None` although the graph file is intact. A retry of the
 same attempt therefore re-extracts (wasted work) and can hide a previously good map.
 
-### 4.2 The injected worker summary is not relevance-ranked
+### 4.2 The injected worker summary is not relevance-ranked — CLOSED 2026-12-31
 
 `RepositoryMapJobs.summary` takes the first 8 normalized nodes in canonical path order
 (`repository_map_jobs.py:361`). On this repo all 8 nodes in the measured summary came
@@ -157,13 +165,13 @@ from `gui/e2e/a11y.spec.ts` (480 chars, 206 tokens), unrelated to any typical wo
 order. The summary is added to every rendered work order (`work_order.py:106`) whether
 or not the worker queries the map.
 
-### 4.3 No retention
+### 4.3 No retention — CLOSED 2026-12-31
 
 Graph files are named by idempotency key and never pruned (`repository_map_store.py` has
 no delete path). Each published base or candidate snapshot keeps its graph bytes
 indefinitely; on this repo that is 6.33 MB per snapshot with the stand-in extractor.
 
-### 4.4 The read path ignores a raised graph cap
+### 4.4 The read path ignores a raised graph cap — CLOSED 2026-12-31
 
 `summary()` re-normalizes stored bytes without the configured cap
 (`repository_map_jobs.py:351`). When the study published a 15.7 MB graph under a 64 MiB
@@ -195,8 +203,13 @@ default**:
   `tests/test_owner_pilot_forge_api.py:183`
   (`test_repository_map_app_state_follows_default_and_explicit_opt_out` asserts
   `forge_repository_map_enabled is True` with the variable unset).
-* Contradiction: `src/agency/forge/orchestration.py:1298` still says "The feature is a
-  no-op unless explicitly enabled", which is only true when no extractor is resolvable.
+* The original study found a contradictory orchestration docstring claiming the
+  feature was a no-op unless explicitly enabled. That docstring was corrected on
+  2026-12-31; the default-on policy deviation remains open below.
+
+**2026-12-31:** the orchestration docstring now describes default-on behavior with
+explicit opt-out. The policy deviation itself remains open for owner confirmation;
+this follow-up did not change the default.
 
 **What ON costs when an extractor is present.** See section 2 above: every Forge attempt
 stages the tree, extracts, normalizes, stores and injects the summary, base and candidate,
@@ -216,15 +229,13 @@ comparative work-order run exists:
    document); DEPLOYMENT.md itself says not to treat the output as measured value until
    the comparison is recorded (`docs/DEPLOYMENT.md:96,143`).
 2. Default-on silently activates whenever `graphify` is on `PATH` - for any reason, in
-   any environment - and then charges every attempt the measured build cost plus
-   unbounded graph storage (no retention exists; see 2.3 and 4.3).
-3. The failure modes measured here (replay conflicts that can downgrade a ready map,
-   summary irrelevance) are exactly what an opt-in period should surface before a
-   default-on rollout.
+   any environment - and then charges every attempt the measured build cost. Storage
+   is now bounded by the retention fix in 4.3, but the per-attempt extraction cost remains.
+3. The original replay and ranking failure modes motivated an opt-in period. Those code
+   defects are now closed, but the comparative work-order value study is still absent.
 
-If the default stays ON, the minimum honest changes are: record the deviation and its
-owner in DEPLOYMENT.md, fix the orchestration docstring, and honour the configured graph
-cap on every read path.
+If the default stays ON, the remaining honest change is to record the deviation and its
+owner in DEPLOYMENT.md. The orchestration docstring and configured graph cap are fixed.
 
 ## 6. Release proof (plan 6.3) - NOT RUN
 

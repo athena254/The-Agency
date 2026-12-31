@@ -692,8 +692,16 @@ def _labelled_extractor(nodes: list[tuple[str, str]]) -> Callable[..., bytes]:
     return extract
 
 
+@pytest.mark.parametrize(
+    "query",
+    ["target_symbol", "Please inspect target_symbol.", "Please inspect `target_symbol`."],
+)
 def test_summary_ranks_exact_matches_before_path_order(
-    store: RepositoryMapStore, private: Path, enabled_config: RepositoryMapConfig, tmp_path: Path
+    store: RepositoryMapStore,
+    private: Path,
+    enabled_config: RepositoryMapConfig,
+    tmp_path: Path,
+    query: str,
 ) -> None:
     """One file must not monopolize the eight summary slots (study 4.2)."""
     repo = tmp_path / "repo"
@@ -719,7 +727,7 @@ def test_summary_ranks_exact_matches_before_path_order(
     assert "zzz/target.py" not in unranked
 
     ranked = service.summary(
-        WORKSPACE, REPO_ID, JOB, 1, 1, kind="base", config=enabled_config, query="target_symbol"
+        WORKSPACE, REPO_ID, JOB, 1, 1, kind="base", config=enabled_config, query=query
     )
     assert ranked.splitlines()[1] == "node target_symbol @ zzz/target.py:1"
     assert len(ranked) <= MAX_SUMMARY_CHARS
@@ -731,6 +739,12 @@ def test_summary_ranks_exact_matches_before_path_order(
     assert node_lines == [
         f"node ordinary_{index} @ aaa/mod{index}.py:1" for index in range(MAX_SUMMARY_NODES)
     ]
+
+
+def test_summary_tokens_preserve_paths_and_hyphenated_symbols() -> None:
+    assert jobs_mod._summary_tokens("Inspect pkg/mod.py and target-symbol.") == frozenset(
+        {"inspect", "pkg/mod.py", "and", "target-symbol"}
+    )
 
 
 def test_summary_honours_the_configured_graph_cap(

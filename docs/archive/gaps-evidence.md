@@ -1746,3 +1746,22 @@ remains OPEN.
 - Add `--acceptance` flag alternative when review is not appropriate
 
 **Verification.** Re-run `agency forge code` with a specific, bounded Minecraft-related task (e.g., "Create a Python pygame with block placement and player movement, 100 lines max") and verify the deliverable matches the task scope.
+## 2026-12-31 — Forge repository-map study defects closed
+
+**Status:** code defects CLOSED; the repository-map plan remains PARTIAL.
+
+- Same-attempt rebuild replay preserves the ready map and accepted lease instead
+  of downgrading it to failed.
+- Summary ranking promotes exact label/path matches before canonical path order,
+  including work-order prose with trailing periods or backticks. Path tokens such
+  as `pkg/mod.py` and hyphenated symbols remain intact.
+- Publication retains the newest eight snapshots per job plus every active map.
+- Summary reads use the configured graph cap, including an explicitly raised cap.
+- The orchestration docstring now states the real default-on/explicit-opt-out
+  behavior. The default-on deviation from the plan's opt-in requirement remains
+  an owner decision; no runtime default was changed.
+
+Verification: all five repository-map test files passed **157 tests, 1 skipped**
+in 25.16 seconds. Ruff check passed on the changed Python files; Ruff format
+check passed for the ranking implementation and its tests. `git diff --check`
+passed. The comparative work-order study and real Forge release proof remain open.

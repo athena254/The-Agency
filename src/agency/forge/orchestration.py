@@ -1497,8 +1497,9 @@ class BlacksmithOps:
     ) -> tuple[RepositoryMapResult, str]:
         """Attach a bounded map context without changing any gate or verdict.
 
-        The feature is a no-op unless explicitly enabled. Every failure returns
-        an empty context and an honest status; it never enters the job lifecycle.
+        The feature is enabled by default and is a no-op only when explicitly
+        disabled. Every failure returns an empty context and an honest status;
+        it never enters the job lifecycle.
         """
         disabled = RepositoryMapResult(kind=kind, status="unavailable", reason="disabled")
         try:

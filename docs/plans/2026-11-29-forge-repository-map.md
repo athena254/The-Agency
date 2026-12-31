@@ -1,5 +1,11 @@
 # Forge Repository Map implementation plan
 
+**Status update 2026-12-31 — PARTIAL.** The implementation and the four code
+defects recorded in the [value study](../repository-map-value-study.md) are
+closed. The comparative work-order study and real release proof remain open.
+The plan's opt-in requirement still differs from the deliberate default-on
+implementation and needs an explicit owner decision.
+
 Goal: Give Blacksmith, assigned workers and reviewers a source-linked view of the code around a work order. Make the map part of Forge's job lifecycle and available in Mission Control.
 
 Decision: Integrate the upstream Graphify CLI as a pinned local extractor. Build the Forge snapshot, evidence, authorization and UI layers in this repository. Keep a fork as a fallback if a measured blocking issue requires a lasting upstream change. A native parser is a fallback for a very narrow language scope if the upstream qualification fails.
