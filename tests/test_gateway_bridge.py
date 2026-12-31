@@ -754,9 +754,11 @@ async def test_bridge_notifies_original_thread_once(env, outcome):
     binding = gateway.resolve("local", "owner-1", "local")
     butler.status = "queued"
     args = _admit_kwargs(thread.id)
+    args["message"] = "Research tea"
     args["destination_id"] = "owner-1"
     store.allow_destination("owner-1", thread.id, "local", "owner-1")
-    await gateway.admit_turn(binding=binding, bridge_chat=True, **args)
+    receipt = await gateway.admit_turn(binding=binding, bridge_chat=True, **args)
+    assert receipt.task_id == "task-1"
     context = dict(butler.calls[-1]["context"])
 
     running = True
@@ -855,9 +857,9 @@ async def test_private_cancel_checks_worker_and_settles(env, mode):
     gateway.enable_board(explicit_only=True)
     binding = gateway.resolve("local", "owner-1", "local")
     butler.status = "queued"
-    receipt = await gateway.admit_turn(
-        binding=binding, bridge_chat=True, **_admit_kwargs(thread.id)
-    )
+    args = dict(_admit_kwargs(thread.id), message="Research tea")
+    receipt = await gateway.admit_turn(binding=binding, bridge_chat=True, **args)
+    assert receipt.task_id == "task-1"
     context = dict(butler.calls[-1]["context"])
     if mode == "foreign":
         context["sender"] = "other"
