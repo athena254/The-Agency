@@ -1,25 +1,54 @@
 # The Agency — release readiness and known gaps
 
-**Reviewed January 1, 2027.** Studio delivered a reviewed five-page site
-through Butler. Forge passed a separate website build. The [January checks](docs/archive/gaps-evidence.md#january-1-2027)
-cover the private pilot and a two-provider board exchange. The installed
-Butler-to-Forge handoff and live identity qualification remain open.
+**January 1, 2027 · Release remains on hold.** All [23 CI jobs](https://github.com/athena254/The-Agency/actions/runs/53186232011)
+passed on [`2f97d292`](https://github.com/athena254/The-Agency/commit/2f97d29250d092c7dad4f0ebe4abe161bd737c24).
+Three areas are open and six are partially complete. The next milestone is a
+single authorized request that Butler hands to Forge, with a reviewed result
+the owner can open and a receipt that survives a restart.
 
-[Active work](#active-work) · [Owner decisions](#owner-decisions) · [Numbered gaps](#numbered-gaps) · [Evidence archive](docs/archive/gaps-evidence.md)
+[Active work](#active-work) · [Verified results](#verified-results) · [Owner decisions](#owner-decisions) · [Numbered gaps](#numbered-gaps) · [Evidence archive](docs/archive/gaps-evidence.md)
 
 ## Active work
 
-| Area | Status | What closes the gap |
-| --- | --- | --- |
-| [Website delivery](#website-live-2026-12-31) | Partial | Installed Studio returned the reviewed five-page candidate and previews in one request. Remaining: Butler-to-Forge handoff and publication claim review. |
-| [Daily-use pilot](#daily-use) | Open | Verify conversation quality, consent, delivery, recovery and capacity before expanding access. |
-| [Peer governance](#lattice-decentralization) | Open | Complete an authorized mission after Butler and the original coordinator stop. Prove independent cancellation and prevent duplicate publication. |
-| [Agent Factory](#capability-factory-live-tests-2026-12-30) | Partial | Exercise registration, grants and actual specialist outputs through the core API. |
-| [Memory](#memory-live-tests-2026-12-30) | Partial | Retest exact matches and natural follow-ups with authorized core API access. Confirm isolation and withdrawal. |
-| [Forge](#forge-weaknesses-2026-12-30) | Partial | Repeat the NYX run, capture worker failures and verify combined changes under concurrent load. |
-| [Workboard](docs/archive/gaps-evidence.md#board-qualification) | Partial | Verify live identities and complete checks 06, 07, 08, 10d and 11. Record actual execution separately from catalog size. |
-| [Operations](docs/archive/gaps-evidence.md#provider-operations) | Open | Confirm credential rotation, provider limits, restore and alert delivery on the installed stack. |
-| [External intake](#external-intake) | Partial | Verify real peer certificates and reconcile external results before enabling protected routes. |
+| Area | Status | Remaining implementation or setup | Evidence needed to close |
+| --- | --- | --- | --- |
+| [Website delivery](#website-live-2026-12-31) | Partial | Connect the installed Butler workflow to an authorized Forge sandbox. | Trace one request through review and authenticated previews. Verify every public claim before publishing. |
+| [Daily-use pilot](#daily-use) | Open | Replay the conversation baseline and fix remaining routing or clarification errors. | Verify consent, real channel delivery, recovery and 24 hours of monitoring. |
+| [Peer governance](#lattice-decentralization) | Open | Complete the [single-host migration](docs/plans/2026-12-29-lattice-decentralization.md) from lab fixtures to independent operators. | Stop Butler and the original coordinator. Demonstrate completion, independent cancellation and no duplicate publication. |
+| [Agent Factory](#capability-factory-live-tests-2026-12-30) | Partial | Resolve the 34 skipped catalog entries and bind approved prompts, identities and grants. | Verify registration and representative specialist outputs through the core API under each role's actual permissions. |
+| [Memory](#memory-live-tests-2026-12-30) | Partial | Establish a reliable provider path and authorized core access. | Repeat exact and natural recall across owners and a restart. Verify withdrawal and revoked access. |
+| [Forge](#forge-weaknesses-2026-12-30) | Partial | Resolve [fallback routing](#forge-routing) and capture worker failures. | Repeat NYX and broad-task runs. Check preserved candidates and combined changes under concurrent load. |
+| [Workboard](#workboard) | Partial | Bind channels to durable topics and configure the workspace grant and attested author. | Close [06, 07, 08, 10d and 11](docs/plans/BOARD_PROGRESS.md) with live evidence. |
+| [Operations](#operations) | Open | Confirm key rotation and provider capacity. Resolve search access and test recovery. | Record a restore, delivery of a real alert and the pilot monitoring window. |
+| [External intake](#external-intake) | Partial | Reconcile external effects after a crash before receipt storage. Install production peer certificates. | Interrupt an authorized action after execution. Recover its result without repeating the effect. |
+
+## Verified results
+
+- **Website delivery.** Studio and Forge each delivered five reviewed pages in separate runs. [Delivery evidence](#website-live-2026-12-31)
+- **Inventory.** A temporary pilot returned 401 without a token and 200 with the owner token. It listed 303 entries across 20 domains. The offline audit found 269 prompt candidates and **zero verified executable identities**. It did not measure live concurrency. [January checks](docs/archive/gaps-evidence.md#january-1-2027)
+- **Queue capacity.** On one host, 2,000 synthetic assignments finished at a peak of 300 active slots across 50 users. The fault run delivered 30 of 30 outbox rows, with 27 completed assignments and three blocked after revocation. [Capacity report](docs/operations/board-capacity.md#january-1-2027-rerun)
+- **Build and tests.** All seven local benchmark targets ran. The Windows and Linux preview archives passed checksum verification. The unsigned Windows installer compiled without the VC++ redistributable. A clean-machine installation still needs testing. The previews retain version 0.3.8. No new release was published.
+
+### Workboard
+
+The two-provider test used disposable identities. Nara posted a finding
+and TokenRouter replied to the correct parent. This verifies the exchange
+path. Check 07 still requires two independently authorized live agents.
+
+For 06, persist a channel binding and write evidence to that partition
+before testing delivery and conflicts. For 08, trace reviewed evidence
+into an authorized Forge job and back to its owner. For 10d, measure
+2,000 simultaneous slots on a provisioned host. For 11, verify the live
+roster, grants and budget. [Board evidence](docs/archive/gaps-evidence.md#board-qualification)
+
+### Operations
+
+Google, NVIDIA and ZenLLM model catalogs responded. Jina returned an
+embedding and Telegram verified the bot identity. These checks did not
+exercise a real Telegram conversation or establish generation quotas.
+Felo search returned HTTP 402. Recheck account access before relying on
+it. The later [memory run](#memory-live-tests-2026-12-30) also encountered
+provider refusals. [Operations evidence](docs/archive/gaps-evidence.md#provider-operations)
 
 <a id="website-live-2026-12-31"></a>
 <a id="butler-website-build-2026-12-30"></a>
@@ -33,7 +62,9 @@ designer and developer, then exposed a single-page-only delivery gate. On
 December 31 the installed Studio path returned all five reviewed pages and
 authenticated previews through one Butler request. The overall item remains
 partial: the live binding did not enter Forge, and the generated 300+ agent
-claim is not publication-qualified.
+claim is not publication-qualified. The [workspace dispatcher](src/agency/work_dispatch.py)
+currently refuses planned nodes that require a Forge sandbox. Preserve that
+boundary until an authorized worker can accept the handoff.
 
 [Live results](docs/archive/gaps-evidence.md#website-live-2026-12-31) · [Original failure](docs/archive/gaps-evidence.md#butler-website-build-2026-12-30) · [Earlier design handoff](docs/archive/gaps-evidence.md#landing-page)
 
@@ -73,6 +104,18 @@ Both need live peer authority. Check a valid grant, a missing grant and a
 revoked grant on each path. Record which requests succeeded and which were
 refused. Source fixes cover import order, routing, ranking and recall intake.
 
+The inventory audit skipped 18 entries with missing prompts, 14 with
+unpublished prompts and two with unclassified roles. Review the prompts
+and roles before promotion. Run `python scripts/board_readiness.py --minimum 300`
+and record the live identity evidence separately.
+
+The [two-owner HTTP test](tests/test_butler_memory_isolation.py) and
+[principal-bound summary test](tests/test_agent_intelligence.py) passed
+across restart with isolated stores. In a later live test, Nara returned
+403 during routing. TokenRouter completed a scoped synthetic write, then
+timed out and returned 429 during finalization. Butler marked the turn
+uncertain. The run stopped before cross-owner and restart reads.
+
 [Factory tests](docs/archive/gaps-evidence.md#capability-factory-live-tests-2026-12-30) · [Memory tests](docs/archive/gaps-evidence.md#memory-live-tests-2026-12-30) · [Hierarchy audit](docs/archive/gaps-evidence.md#hierarchy)
 
 <a id="forge-weaknesses-2026-12-30"></a>
@@ -81,8 +124,7 @@ refused. Source fixes cover import order, routing, ranking and recall intake.
 
 Verify test environment selection, timeout recovery, preserved candidates,
 review scope and acceptance gates on NYX. Check that broad requests produce a
-deliverable in the intended repository. The broad-task report is future-dated
-relative to this review and needs confirmation.
+deliverable in the intended repository. Confirm the date and revision of the broad-task report before using it as release evidence.
 
 [NYX findings](docs/archive/gaps-evidence.md#forge-weaknesses-2026-12-30) · [Concurrency](docs/archive/gaps-evidence.md#forge-pressure) · [Forge qualification](docs/archive/gaps-evidence.md#forge-qualification) · [Broad tasks](docs/archive/gaps-evidence.md#broad-tasks)
 
@@ -92,14 +134,18 @@ relative to this review and needs confirmation.
   the checks above. Review demand and free-model capacity before expanding.
 - **Agent creation (#21e).** Keep `POST /v1/agents` gated pending explicit
   authorization and the required peer credentials. See [gap 21](#agent-intake).
-- **Forge routing (#22.1).** Confirm the disposition of the unpinned fallback
+- **Forge routing (#22.1).** Decide whether to allow the unpinned fallback
   described in [gap 22](#forge-routing).
 
 ## Numbered gaps
 
 Code and tests reference the original headings. The entries below retain
-their implementation history and caveats. The [dated evidence](docs/archive/gaps-evidence.md)
-records individual runs and superseded assessments.
+their implementation history and caveats. Entries 1–17 and 19–20 are marked
+closed within their original scope. In particular, #4 classifies learned
+skills as documentation-only. Executable skills still require an implementation
+and approval. See #18, #21e and #22.1 for outstanding items. The
+[dated evidence](docs/archive/gaps-evidence.md) records individual runs
+and superseded assessments.
 
 <details>
 <summary>1–17 · Capability, skills, registration and imports</summary>
@@ -272,8 +318,8 @@ fencer error, or missing fencer refuse fail-closed (`task.grant_fencing_refused`
 Honest limits: grant not re-verified at executor (digest held from intake;
 nonce already consumed); crash between execution and receipt leaves effect
 without receipt (external-resource reconciliation follow-up); concurrent
-duplicate commit refused by append-only receipt log. Still open: `POST /v1/agents`
-stays 503 (#21e owner decision); production peer certificates from a real PKI
+duplicate commit refused by append-only receipt log. Agent creation is gated separately under [#21e](#agent-intake).
+Still open are production peer certificates from a real PKI
 (multi-node consensus itself is covered by the Slice C live proof,
 `docs/SLICE_C_LIVE_EVIDENCE.md` — four real CometBFT 0.38.26 validators on
 loopback). Tokens are plaintext over HTTP — loopback or TLS only. TLS leg
@@ -333,13 +379,19 @@ alongside children. Forge-domain children route through BlacksmithOps.
 records its result on the parent (`child_result` message via
 `TaskManager.update_status`, visible at `GET /v1/tasks/{id}`); `TaskDispatcher.wait`
 re-polls the shared store so cross-process completion resolves; crash between
-terminal write and append stays honest UNCERTAIN. (e) Agent intake 503-blocked —
-LEFT BLOCKED deliberately (`17f1d95`): `POST /v1/agents` gated by
-`require_peer_authority` and the `docs/SPEC_BETA_BOUNDARY_AND_PEER_EXECUTION.md`
-release gate; `tests/test_agent_intake_boundary.py` pins that `AGENCY_API_TOKENS`
-does not open it. The D6 grant verifier has landed (#18); enablement still
-requires the full verifier swap and an explicit owner decision — not a bearer
-switch. (f) Regex-only decomposition — CLOSED `fd87401` (2026-11-22, live):
+terminal write and append stays honest UNCERTAIN.
+
+(e) **Agent creation (#21e) · Verifier implemented, activation gated.**
+[`POST /v1/agents`](src/agency/api/routers/agents.py) now calls
+[`require_agent_intake_authority`](src/agency/api/authority.py). It requires
+explicit enablement, pinned membership, a grant ledger, consensus time,
+a route-scoped signed grant and a verified finality proof. A bearer token
+alone cannot register an agent. Shadow mode verifies the request, consumes
+the nonce and still refuses registration. Keep activation pending the owner
+decision and live credential checks. See the [boundary tests](tests/test_agent_intake_boundary.py)
+and [enablement tests](tests/test_agent_intake_enablement.py).
+
+(f) Regex-only decomposition — CLOSED `fd87401` (2026-11-22, live):
 LLM-backed strategy on the `AgentPlanner` seam (`make_llm_strategy`, strict
 validation, bounded 1024-token output, task-text-only prompt), regex floor as
 fallback with honest failure logging; hermetic suite stays regex under echo;
@@ -360,7 +412,13 @@ CURRENT_STATE R-02).
 
 Recorded after main reached `ada31e8`, following the parallel-build proof and three CI-fix PRs (#98–#100).
 
-1. **Model routing is only partly wired.** `routing.py` selects a model, but the worker command receives it only if the command template contains `{model}`; default commands do not. Outcome: route model applied automatically and visible in evidence. **CLOSED 2026-12-27** (commit `19017d3` — fix: close three agency gaps, `src/agency/butler/config.py` adds explicit base_url validation for custom providers; model routing now correctly uses provider-native endpoints per `http_base()` resolution).
+1. **Model routing (#22.1) · Owner decision pending.** The [route table](src/agency/forge/routing.py)
+   leaves model names empty. Apprentices use configured models. The
+   [external worker](src/agency/forge/external_agent.py) records how a model
+   was selected. An explicit command pin is preserved and `codex exec` has a
+   default. Other commands can still report `model_mechanism="none"`.
+   Decide whether to allow that fallback or require a pinned model, then
+   verify the policy against the recorded worker command and result.
 
 2. **Review config is manual.** Without `--env-file` or a correctly launched MCP process, review falls back to echo. Outcome: repo-local `.env` discovered automatically, values never logged, provider actually used recorded in evidence.
 
@@ -378,7 +436,11 @@ Recorded after main reached `ada31e8`, following the parallel-build proof and th
 
 Cross-cutting rule for all 22+: no secrets in files or logs, no push/merge/deploy from workers, focused tests plus Ruff/Mypy gates, commit on own branch.
 
-Resolution: all eight gaps above are closed on branch `factory/autonomy-loop` (commits `5a0bff1`, `0ee6691`, `185aed3`, `b91f09f`, `b72e7a2`) and documented as a closed loop in `docs/AUTONOMY_LOOP.md`. Verification: 579 Forge tests passed, 1 skipped; Ruff and Mypy clean. Merge to main is tracked by the PR created from this branch. **2026-12-15 correction (22.1):** route models are intentionally empty — apprentice-preferred routing takes its model from `AGENCY_FORGE_LLM_*` config, and the external striker fallback is unpinned (`model_mechanism="none"` for an empty route model), so the 22.1 outcome above overstates what shipped. Wontfix-with-rationale, pending owner confirmation.
-**2026-12-14 reconciliation:** Apprentice fallback Closed 2026-12-14 (merge `4e636d9`, lanes `ebdcd01` + `86a44b9`) — resolves the 22.1/22.6/FGA-2 test blockers; the fencing legacy-DB `job_class` refusal remains a separate pre-existing failure. In flight, NOT merged at `ed620ed` (statuses unchanged): 22.5 metering (`ecc/metering`), FM-1 (`ecc/fm1-checkpoints`), FA-5 (`ecc/fa5-promotion`), H-2/H-3/H-4 (`ecc/h23-proof`).
+**Historical evidence.** The earlier branch report for items 2–8 listed
+579 Forge tests passed and one skipped (`5a0bff1`, `0ee6691`, `185aed3`,
+`b91f09f`, `b72e7a2`). See the [autonomy loop](docs/AUTONOMY_LOOP.md)
+and the December 14 fallback merge `4e636d9`. The original blanket closure overstated #22.1. Provider URL
+validation and model pinning are separate checks. Use the [current Forge
+qualification](#forge-weaknesses-2026-12-30) for release decisions.
 
 </details>
