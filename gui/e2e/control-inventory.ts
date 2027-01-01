@@ -168,6 +168,7 @@ export const CONTROL_INVENTORY: readonly ControlEntry[] = [
     evidence: 'new-year.spec.ts',
   }),
   control({ id: 'build-mode', route: 'build', role: 'tab', name: /^(IDE \(Interactive\)|Forge \(Pipeline\))$/, evidence: 'unified-build.spec.ts' }),
+  control({ id: 'build-ide-breadcrumb', route: 'build', device: 'mobile', role: 'link', name: 'IDE', within: /navigation "Breadcrumb"/, evidence: 'unified-build.spec.ts', disposition: 'unverified', gap: 'The mobile breadcrumb renders, but the tab-switch journey does not follow it.' }),
   control({ id: 'build-session-links', route: 'build', role: 'link', name: /^(Unlock sessions in Settings|Open Coding|Open Forge|Open Threads)$/, evidence: 'unified-build.spec.ts' }),
   control({ id: 'build-session-buttons', route: 'build', role: 'button', name: /^(Refresh sessions|Checks \/ Output)$/, evidence: 'unified-build.spec.ts' }),
   /* ---------------------------------------------------------------- */
