@@ -48,7 +48,8 @@ async def test_beta_audit_append_failure_has_no_success_status_or_memory(
         assert "audit" in (result.error or "").lower()
         stored = await orch.get_task(task.task_id)
         assert stored.status.value == "failed"
-        assert "completed" not in str(stored.output).lower()
+        assert stored.output["execution_status"] == "failed"
+        assert stored.output["error"] == "beta_audit_unavailable"
         recalled = await orch.search_memory("Beta task", agent_id=agent.id)
         assert all("execution=completed" not in item.content for item in recalled)
     finally:
