@@ -361,7 +361,9 @@ async def run(root, users, items, agents, slots, *, faults=None):
                 "elapsed_seconds": round(perf_counter() - started, 2),
                 "process_cpu_seconds": round(process_time() - cpu, 2),
                 "cost": 0,
-                "failures": len(errors),
+                # Revoked assignments can emit a failed event but end blocked.
+                "failures": tally["failed"] if plan else sum(count for _, count in errors),
+                "failed_outbox_events": sum(count for _, count in errors),
                 "per_user_queue_ms": {
                     u: percentiles([w for (user, _), w in waits.items() if u == user])
                     for u in delays

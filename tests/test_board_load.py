@@ -169,6 +169,7 @@ async def test_fault_revocation_terminates_blocked_without_stranded_outbox(tmp_p
     outcomes = report["item_outcomes"]
     assert outcomes["user1/item0"] == outcomes["user1/item1"] == "completed"
     assert outcomes["user0/item0"] == outcomes["user0/item1"] == "blocked"
+    assert report["failures"] == 0
     assert report["terminal_outcomes"] == {
         "completed": 2,
         "blocked": 2,
