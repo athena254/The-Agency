@@ -117,7 +117,7 @@ function surface(entry: Omit<DataSurfaceEntry, 'disposition' | 'phase'> & {
 }
 
 const NAV_LABELS =
-  /^(Dashboard|Board|Threads|Agents|Tasks|Calendar|Calculator|Forge|Coding|IDE|Skills|Inventories|Memories|Evidence|Lattice|Observability|Settings)$/
+  /^(Dashboard|Board|Threads|Agents|Tasks|Calendar|Calculator|Build|Forge|Coding|IDE|Skills|Inventories|Memories|Evidence|Lattice|Observability|Settings)$/
 
 /*
   Named scenes are additional rendered states of a route, opened by URL after
@@ -162,6 +162,14 @@ export const SCENES: readonly Scene[] = [
 ]
 
 export const CONTROL_INVENTORY: readonly ControlEntry[] = [
+  control({
+    id: 'new-year-surprises', route: '*', role: 'button', name: 'New Year surprises',
+    optional: true, gap: 'Shown December 31 through January 7 in the expanded navigation.',
+    evidence: 'new-year.spec.ts',
+  }),
+  control({ id: 'build-mode', route: 'build', role: 'tab', name: /^(IDE \(Interactive\)|Forge \(Pipeline\))$/, evidence: 'unified-build.spec.ts' }),
+  control({ id: 'build-session-links', route: 'build', role: 'link', name: /^(Unlock sessions in Settings|Open Coding|Open Forge|Open Threads)$/, evidence: 'unified-build.spec.ts' }),
+  control({ id: 'build-session-buttons', route: 'build', role: 'button', name: /^(Refresh sessions|Checks \/ Output)$/, evidence: 'unified-build.spec.ts' }),
   /* ---------------------------------------------------------------- */
   /* Shell - rendered on every surface                                 */
   /* ---------------------------------------------------------------- */
@@ -885,6 +893,10 @@ export const CONTROL_INVENTORY: readonly ControlEntry[] = [
 ]
 
 export const DATA_SURFACES: readonly DataSurfaceEntry[] = [
+  surface({ id: 'data-build-sessions', route: 'build', method: 'GET', resource: /^\/api\/pilot\/ide\/sessions$/, evidence: 'unified-build.spec.ts' }),
+  surface({ id: 'data-build-options', route: 'build', method: 'GET', resource: /^\/api\/pilot\/ide\/options$/, evidence: 'unified-build.spec.ts' }),
+  surface({ id: 'data-ide-diff', route: 'ide', method: 'GET', resource: /^\/api\/pilot\/ide\/sessions\/[^/]+\/diff$/, phase: 'interaction', evidence: 'ide.spec.ts' }),
+  surface({ id: 'data-ide-close', route: 'ide', method: 'POST', resource: /^\/api\/pilot\/ide\/sessions\/[^/]+\/close$/, phase: 'interaction', disposition: 'unverified', evidence: 'ide.spec.ts', gap: 'No browser journey closes a live session.' }),
   /* ---------------------------------------------------------------- */
   /* Shell - fired on every route after unlock (or on every load)      */
   /* ---------------------------------------------------------------- */

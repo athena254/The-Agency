@@ -164,7 +164,7 @@ jobs:
   browser-tests:
     name: Mission Control browser tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v7

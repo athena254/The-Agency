@@ -391,3 +391,17 @@ test('a disabled executor offers an available next action and the IDE offers no 
     'terminal control sequences are removed',
   )
 })
+
+test('Build switches between interactive sessions and the Forge pipeline', async ({ page }) => {
+  await gotoMC(page, '/build')
+  const ide = page.getByRole('tab', { name: 'IDE (Interactive)' })
+  const forge = page.getByRole('tab', { name: 'Forge (Pipeline)' })
+  await expect(ide).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('link', { name: 'Unlock sessions in Settings' })).toBeVisible()
+  await forge.click()
+  await expect(forge).toHaveAttribute('aria-selected', 'true')
+  await expect(page).toHaveURL(/build\?tab=forge/)
+  await ide.click()
+  await expect(ide).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('button', { name: 'Checks / Output' })).toBeVisible()
+})

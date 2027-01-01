@@ -197,17 +197,10 @@ function SidebarContent({
           compact ? 'justify-center px-2 wide:justify-start wide:px-4' : 'px-4'
         }`}
       >
-        <ConsoleMark />
-        <div className={`min-w-0 flex-1${compact ? ' hidden wide:block' : ''}`}>
-          <div className="truncate mc-text-base font-semibold tracking-tight text-text-1">
-            Mission Control
-          </div>
-          <div className="mc-meta">Agency Console</div>
-        </div>
         {onClose ? (
           <button
             type="button"
-            className="mc-icon-btn"
+            className="mc-icon-btn order-last"
             onClick={onClose}
             aria-label="Close navigation"
             data-autofocus
@@ -215,6 +208,13 @@ function SidebarContent({
             <X size={15} aria-hidden="true" />
           </button>
         ) : null}
+        <ConsoleMark />
+        <div className={`min-w-0 flex-1${compact ? ' hidden wide:block' : ''}`}>
+          <div className="truncate mc-text-base font-semibold tracking-tight text-text-1">
+            Mission Control
+          </div>
+          <div className="mc-meta">Agency Console</div>
+        </div>
       </div>
 
       <nav aria-label="Primary" className="flex-1 overflow-y-auto px-2 py-3">

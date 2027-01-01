@@ -16,10 +16,12 @@ import {
   Brain,
   Calculator,
   CalendarDays,
+  Code,
   FolderKanban,
   Gauge,
   Layers,
   MessageSquareText,
+  MessagesSquare,
   ScrollText,
   Settings,
   Shield,
@@ -31,6 +33,9 @@ import { CalculatorPage } from '../routes/Calculator'
 import { CalendarPage } from '../routes/Calendar'
 import { DashboardPage } from '../routes/Dashboard'
 import { EvidencePage } from '../routes/Evidence'
+import { CodingPage } from '../routes/Coding'
+import { ForgePage } from '../routes/Forge'
+import { IdePage } from '../routes/Ide'
 import { InventoriesPage } from '../routes/Inventories'
 import { LatticePage } from '../routes/Lattice'
 import { MemoriesPage } from '../routes/Memories'
@@ -207,6 +212,40 @@ export const SURFACES: readonly UiSurface[] = [
     availability: { state: 'available' },
     selection: [{ key: 'job', kind: 'forge-job', label: 'Forge job' }],
     component: BuildPage,
+  },
+  {
+    id: 'forge',
+    label: 'Forge',
+    path: '/forge',
+    group: 'build',
+    icon: Shield,
+    description: 'Governed coding agent',
+    availability: { state: 'available' },
+    selection: [{ key: 'job', kind: 'forge-job', label: 'Forge job' }],
+    component: ForgePage,
+  },
+  {
+    id: 'coding',
+    label: 'Coding',
+    path: '/coding',
+    group: 'build',
+    icon: Code,
+    description: 'Bounded factory coding task',
+    availability: OWNER_TOKEN_REQUIRED,
+    // A coding task is an owner-pilot admission row, so its link uses the
+    // same `task` record parameter as Tasks (same kind, same validation).
+    selection: [{ key: 'task', kind: 'task', label: 'coding task' }],
+    component: CodingPage,
+  },
+  {
+    id: 'ide',
+    label: 'IDE',
+    path: '/ide',
+    group: 'build',
+    icon: MessagesSquare,
+    description: 'IDE sessions, changed files and bounded output · read-only',
+    availability: { state: 'available' },
+    component: IdePage,
   },
   {
     id: 'skills',
