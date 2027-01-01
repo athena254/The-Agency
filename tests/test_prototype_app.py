@@ -589,8 +589,18 @@ def test_chat_returns_504_when_isolated_status_timeout() -> None:
 # --------------------------------------------------------------------------- #
 
 
+class _RegistrationOnlyLattice:
+    """Hermetic Lattice double for tests that need typed agent registration."""
+
+    async def register_agent(
+        self, *, agent_id: str, agent_type: str, capabilities: list[str]
+    ) -> str:
+        _ = (agent_type, capabilities)
+        return agent_id
+
+
 class _NoLatticeLease:
-    lattice = None
+    lattice = _RegistrationOnlyLattice()
 
     async def release(self) -> None:
         pass
