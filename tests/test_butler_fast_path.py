@@ -72,10 +72,7 @@ class _Counters:
 
 
 @pytest_asyncio.fixture
-async def fast_service(
-    monkeypatch: pytest.MonkeyPatch,
-) -> AsyncIterator[tuple[ButlerService, _Counters]]:
-    monkeypatch.setattr("agency.orchestrator.acquire_lattice", _no_lattice)
+async def fast_service() -> AsyncIterator[tuple[ButlerService, _Counters]]:
     orchestrator = AgencyOrchestrator(
         memory_db_path=":memory:",
         llm=LLMAdapter(provider="echo", model="echo"),
@@ -180,11 +177,8 @@ async def test_keyword_miss_still_routes_via_llm_router(
 
 
 @pytest_asyncio.fixture
-async def fast_orchestrator(
-    monkeypatch: pytest.MonkeyPatch,
-) -> AsyncIterator[tuple[AgencyOrchestrator, _Counters]]:
+async def fast_orchestrator() -> AsyncIterator[tuple[AgencyOrchestrator, _Counters]]:
     """Orchestrator alone (no Butler routing) for fast-direct execution tests."""
-    monkeypatch.setattr("agency.orchestrator.acquire_lattice", _no_lattice)
     orchestrator = AgencyOrchestrator(
         memory_db_path=":memory:",
         llm=LLMAdapter(provider="echo", model="echo"),
