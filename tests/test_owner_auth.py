@@ -104,7 +104,13 @@ def test_closed_wire_models_preserve_ids_and_bound_counts():
     }
     m.PilotLimits(**limits)
     for key, ceiling in limits.items():
-        for bad in (True, 0, -1, ceiling + 1):
+        # Zero denotes an unlimited owner window. Per-request caps remain mandatory.
+        if key.endswith("_per_request"):
+            with pytest.raises(ValidationError):
+                m.PilotLimits(**(limits | {key: 0}))
+        else:
+            assert getattr(m.PilotLimits(**(limits | {key: 0})), key) == 0
+        for bad in (True, -1, ceiling + 1):
             with pytest.raises(ValidationError):
                 m.PilotLimits(**(limits | {key: bad}))
     for model, body in (

@@ -50,7 +50,7 @@ jobs:
       - name: Install uv
         run: pip install "uv==${{ env.UV_VERSION }}"
       - name: Install dependencies
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --extra preview
       - name: Run Mypy
         run: uv run --no-sync mypy src/
 
@@ -121,7 +121,10 @@ jobs:
           TEST_SHARD: ${{ matrix.shard }}
           TEST_SUBSHARD: ${{ matrix.subshard || '0' }}
         run: |
-          mapfile -t ALL_TEST_FILES < <(find tests -type f -name 'test_*.py' -print | LC_ALL=C sort)
+          # Keep the browser journey on shard 1, where Chromium is installed.
+          journey=tests/test_forge_browser_journey.py
+          mapfile -t ALL_TEST_FILES < <(find tests -type f -name 'test_*.py' ! -path "$journey" -print | LC_ALL=C sort)
+          ALL_TEST_FILES=("$journey" "${ALL_TEST_FILES[@]}")
           if [[ "$TEST_OS" == "ubuntu-24.04" && "$TEST_SHARD" == "3" ]]; then
             mapfile -t SHARD_FILES < <(printf '%s\n' "${ALL_TEST_FILES[@]}" | awk 'NR % 4 == 2')
             mapfile -t TEST_FILES < <(printf '%s\n' "${SHARD_FILES[@]}" | awk -v s="$TEST_SUBSHARD" 'NR % 2 == s - 1')

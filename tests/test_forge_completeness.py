@@ -110,6 +110,7 @@ def test_mcp_pipeline_timeout_is_explicit(tmp_path: Path, monkeypatch) -> None:
         time.sleep(5)
         raise AssertionError("should not complete")
 
+    (tmp_path / "README.md").write_text("pipeline timeout fixture", encoding="utf-8")
     monkeypatch.setattr(pipeline_module, "run_pipeline", slow)
     payload = {
         "jsonrpc": "2.0",

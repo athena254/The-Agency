@@ -928,6 +928,15 @@
  },
  {
   "method": "GET",
+  "normalized_path": "/api/pilot/ide/sessions/{session_id}/diff",
+  "access": "owner_bearer",
+  "ui_destination": "IDE workbench (/ide)",
+  "exclusion_reason": null,
+  "client": "gui/src/api/ide.ts",
+  "test": "gui/e2e/ide.spec.ts"
+ },
+ {
+  "method": "GET",
   "normalized_path": "/api/pilot/ide/sessions/{session_id}/events",
   "access": "owner_bearer",
   "ui_destination": "IDE workbench (/ide)",
@@ -938,6 +947,15 @@
  {
   "method": "POST",
   "normalized_path": "/api/pilot/ide/sessions/{session_id}/stop",
+  "access": "owner_bearer",
+  "ui_destination": "IDE workbench (/ide)",
+  "exclusion_reason": null,
+  "client": "gui/src/api/ide.ts",
+  "test": "gui/e2e/ide.spec.ts"
+ },
+ {
+  "method": "POST",
+  "normalized_path": "/api/pilot/ide/sessions/{session_id}/close",
   "access": "owner_bearer",
   "ui_destination": "IDE workbench (/ide)",
   "exclusion_reason": null,
@@ -1009,7 +1027,7 @@
  },
  {
   "method": "GET",
-  "normalized_path": "/api/workspaces/{workspace_id}/work/{request_id}/index.html",
+  "normalized_path": "/api/workspaces/{workspace_id}/work/{request_id}/{page_name}",
   "access": "human_workspace",
   "ui_destination": "Board",
   "exclusion_reason": null,
