@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>The Agency</title>
+  <rect width="64" height="64" rx="15" fill="#0f1722"/>
+  <path fill="#6ee7d8" d="M6 53 27 10h10L16 53zm34-32 18 32H47L35 31z"/>
+  <path fill="#f8d180" d="m31 36 3 7 7 3-7 3-3 7-3-7-7-3 7-3z"/>
+</svg>

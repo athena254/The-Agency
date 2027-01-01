@@ -1,4 +1,6 @@
-# The Agency
+# <img src="gui/public/agency.svg" width="44" height="44" align="absmiddle" alt=""> The Agency
+
+[Quick start](#quick-start) | [Releases](https://github.com/athena254/The-Agency/releases) | [Changelog](CHANGELOG.md) | [Open gaps](gaps.md)
 
 The Agency is a prototype for an autonomous AI organization. You give Butler
 an outcome, a budget, and limits on what the team may do. The goal is for
@@ -26,15 +28,26 @@ See the [owner decisions](docs/OWNER_DECISIONS_D01_D05.md) for the rules
 and the [migration plan](docs/plans/2026-12-29-lattice-decentralization.md)
 for what remains before live work follows them.
 
+## What works today
+
+On December 31, 2026, a single Butler request returned a reviewed five-page
+website with authenticated previews through Studio. Forge also built a
+five-page site in a separate test. The installed Butler-to-Forge handoff
+still needs verification. See the [delivery results](gaps.md#website-live-2026-12-31)
+for the scope of both checks.
+
 ## Quick start
 
 Python 3.11 or newer.
 
 ```bash
 pip install -e ".[dev]"
-cp .env.example .env    # then set your LLM provider, model and key
+cp -n .env.example .env
 agency --help
 ```
+
+In PowerShell, replace the `cp` line with `if (!(Test-Path .env)) { Copy-Item .env.example .env }`
+to preserve any existing configuration.
 
 The LLM backend can be a local Ollama or any OpenAI-compatible endpoint. Set
 `AGENCY_LLM_PROVIDER`, `AGENCY_LLM_MODEL` and the matching key in `.env`. Keep

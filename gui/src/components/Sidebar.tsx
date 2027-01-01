@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Crosshair, Lock, Menu, X, type LucideIcon } from 'lucide-react'
+import { Lock, Menu, Sparkles, X, type LucideIcon } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 import { api, isAuthRequired, type HealthResponse } from '../api/client'
 import { SURFACE_GROUPS, surfaceLock, surfacesForGroup, type UiSurface } from '../lib/surfaces'
@@ -97,6 +97,62 @@ function NavGroups({ onNavigate, compact = false }: { onNavigate?: () => void; c
   )
 }
 
+const wishes = [
+  'Butler saved you the first slice of cake.',
+  'Forge made a sparkler. The anvil is still glittering.',
+  'Memory kept the good bits. Especially the cake.',
+  'Studio designed five pages and hid a star on each.',
+  'Mission Control has one resolution. More room for your wild ideas.',
+]
+
+function ConsoleMark() {
+  const [index, setIndex] = useState(-1)
+  const expanded = index >= 0
+  useEffect(() => {
+    if (!expanded) return
+    // Dismiss the card before the drawer's document-level Escape handler.
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setIndex(-1)
+      }
+    }
+    window.addEventListener('keydown', dismiss, true)
+    return () => window.removeEventListener('keydown', dismiss, true)
+  }, [expanded])
+  const logo = <img src={import.meta.env.BASE_URL + 'agency.svg'} width="32" height="32" alt="" />
+  const [today] = useState(() => new Date())
+  const eve = today.getMonth() === 11 && today.getDate() === 31
+  const style = 'flex h-8 w-8 flex-none items-center justify-center rounded-panel border border-signal/40 bg-signal-dim'
+  if (!eve && (today.getMonth() !== 0 || today.getDate() > 7)) {
+    return <div className="flex-none">{logo}</div>
+  }
+  return (
+    <div className="relative flex-none">
+      <button
+        type="button"
+        className={style}
+        aria-label="New Year surprises"
+        aria-expanded={expanded}
+        onClick={() => setIndex(index === wishes.length - 1 ? -1 : index + 1)}
+        onBlur={() => setIndex(-1)}
+      >
+        {logo}
+        <Sparkles size={14} className="absolute -right-1 -top-1 text-amber" aria-hidden="true" />
+      </button>
+      <div role="status" aria-atomic="true">
+        {expanded && (
+          <div className="absolute left-0 top-full z-50 mt-2 w-52 rounded-panel border border-signal/40 bg-ink-1 p-3 text-sm text-text-1 shadow-xl">
+            <strong className="text-signal-strong">Happy New Year {today.getFullYear() + Number(eve)}!</strong>
+            <p className="my-2">{wishes[index]}</p>
+            <span className="mc-meta">{index + 1}/{wishes.length} · {index === wishes.length - 1 ? 'Tap star to close' : 'Tap star for more'}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function SidebarContent({
   onNavigate,
   onClose,
@@ -141,9 +197,7 @@ function SidebarContent({
           compact ? 'justify-center px-2 wide:justify-start wide:px-4' : 'px-4'
         }`}
       >
-        <div className="flex h-8 w-8 flex-none items-center justify-center rounded-panel border border-signal/40 bg-signal-dim">
-          <Crosshair size={16} className="text-signal-strong" aria-hidden="true" />
-        </div>
+        <ConsoleMark />
         <div className={`min-w-0 flex-1${compact ? ' hidden wide:block' : ''}`}>
           <div className="truncate mc-text-base font-semibold tracking-tight text-text-1">
             Mission Control
@@ -156,6 +210,7 @@ function SidebarContent({
             className="mc-icon-btn"
             onClick={onClose}
             aria-label="Close navigation"
+            data-autofocus
           >
             <X size={15} aria-hidden="true" />
           </button>
