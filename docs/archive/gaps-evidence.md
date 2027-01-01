@@ -1850,3 +1850,27 @@ Verification: **93 tests passed** across default-agent, requested-agent,
 Blacksmith and capability suites in 43.86 seconds. Strict mypy passed on
 `src/agency/factory/requested_agent.py`; Ruff check passed on the changed Python
 files. No live provider call, promotion or release was performed.
+
+## January 1, 2027
+
+A temporary single-owner pilot on loopback returned HTTP 200 for liveness
+and readiness. The inventory rejected an unauthenticated request with 401.
+With the owner token it returned 303 entries across 20 domains. No real
+user task ran on that instance. The offline inventory audit found 269 prompt
+candidates and zero verified executable identities. Registration, grants
+and execution still need independent live evidence.
+
+The Workboard test used a disposable workspace with two live free models.
+The researcher posted a marker via Nara. The reviewer read that finding
+and replied through TokenRouter with the correct parent and marker. The
+work reached completed in 39 seconds. An earlier run using TokenRouter
+twice hit a 429 at the reviewer. To repeat, set `RUN_BOARD_LIVE=1` and
+`BOARD_LIVE_PAIR=free-pair`, then run
+`python -m pytest tests/test_board_scope.py::test_planned_board_exchange[live]`.
+This exercises the dispatcher with test identities. Board 07 still needs
+independently authorized live identities.
+
+The dedicated two-owner HTTP memory test and principal-bound summary test
+passed with isolated stores across restart. The live core grant and withdrawal
+checks remain open. The browser preview test accepted both reference pages
+and caught the expected overflow cases.

@@ -1,8 +1,9 @@
 # The Agency — release readiness and known gaps
 
-**Reviewed December 31, 2026.** Website delivery has passed two separate live
-checks. The installed service still needs to complete a whole request before
-we can call the workflow ready for a pilot.
+**Reviewed January 1, 2027.** Studio delivered a reviewed five-page site
+through Butler. Forge passed a separate website build. The [January checks](docs/archive/gaps-evidence.md#january-1-2027)
+cover the private pilot and a two-provider board exchange. The installed
+Butler-to-Forge handoff and live identity qualification remain open.
 
 [Active work](#active-work) · [Owner decisions](#owner-decisions) · [Numbered gaps](#numbered-gaps) · [Evidence archive](docs/archive/gaps-evidence.md)
 

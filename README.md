@@ -1,10 +1,11 @@
-# <img src="gui/public/agency.svg" width="44" height="44" align="absmiddle" alt=""> The Agency
+# <img src="gui/public/agency.svg" width="44" height="44" align="absmiddle" alt=""> The Agency | Self-hosted AI agents
 
 [Quick start](#quick-start) | [Releases](https://github.com/athena254/The-Agency/releases) | [Changelog](CHANGELOG.md) | [Open gaps](gaps.md)
 
-The Agency runs a team of AI agents on your own machine. Give Butler a brief
-and set a budget. You can follow the work in Mission Control, inspect what
-the team made and decide when to ship.
+The Agency is an open-source platform for running a team of AI agents on
+your own machine. Give Butler a brief and set a budget. Follow the work in
+Mission Control, open a website preview or review a code patch, and decide
+when to ship.
 
 ## From a brief to a working website
 
@@ -29,12 +30,37 @@ Connecting the two workflows through Butler is still in progress.
 - **Decide what agents can do.** Set [tool permissions](#agent-tool-permissions)
   for each role. Forge needs human approval to merge or release changes.
 
+## Is The Agency a good fit for my project?
+
+### Can I use local models with Ollama?
+
+Yes. Connect [Ollama](https://ollama.com/) or an OpenAI-compatible endpoint.
+The application runs on your machine. If you choose a hosted model, requests
+go to that provider. [Local memory search](#agent-memory) works without an
+embedding service.
+
+### What can I check before merging an AI-generated code change?
+
+Forge records its inspections, static security scan, isolated test results
+and review in SQLite. You can inspect the patch and see which checks ran.
+For supported projects, [runtime checks](#forge-runtime-checks-and-previews)
+also open a page in Chromium or start a FastAPI app on loopback.
+
+### How many agents are available?
+
+The January 1, 2027 pilot inventory listed 303 entries across 20 domains.
+A catalog entry describes a role. To run a task, an agent still needs an
+approved prompt or blueprint, permissions and a working model. Check
+[Workboard readiness](gaps.md#active-work) before planning a workload.
+
 ## Quick start
 
 Python 3.11 or newer.
 
 ```bash
-pip install -e ".[dev]"
+git clone https://github.com/athena254/The-Agency.git
+cd The-Agency
+pip install -e ".[dev,preview]"
 cp -n .env.example .env
 agency --help
 ```

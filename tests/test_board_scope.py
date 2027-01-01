@@ -1346,10 +1346,21 @@ async def test_planned_board_exchange(tmp_path, mode):
 
         env = dotenv_values(Path(__file__).resolve().parents[1] / ".env", interpolate=False)
         pair = os.getenv("BOARD_LIVE_PAIR", "agency")
-        if pair not in {"agency", "google-agency", "google-forge", "google"}:
+        if pair not in {"agency", "google-agency", "google-forge", "google", "free-pair"}:
             pytest.fail("unknown live provider pair", pytrace=False)
         prefix = "AGENCY_FORGE_LLM" if pair == "google-forge" else "AGENCY_LLM"
-        if (
+        if pair == "free-pair":
+            for name, url in (
+                ("NARA", "https://router.bynara.id/v1"),
+                ("TOKENROUTER", "https://api.tokenrouter.com/v1"),
+            ):
+                if (
+                    env.get(name + "_BASE_URL") != url
+                    or not (env.get(name + "_MODEL") or "").endswith("-free")
+                    or not env.get(name + "_API_KEY")
+                ):
+                    pytest.fail("expected configured free provider pair", pytrace=False)
+        elif (
             pair != "google"
             and (env.get(prefix + "_BASE_URL") or "").rstrip("/")
             != "https://api.tokenrouter.com/v1"
@@ -1403,11 +1414,21 @@ async def test_planned_board_exchange(tmp_path, mode):
                                 "text"
                             ].strip()
                         else:
+                            key_prefix = (
+                                ("NARA" if first else "TOKENROUTER")
+                                if pair == "free-pair"
+                                else prefix
+                            )
+                            origin = (
+                                "https://router.bynara.id"
+                                if key_prefix == "NARA"
+                                else "https://api.tokenrouter.com"
+                            )
                             response = await provider.post(
-                                "https://api.tokenrouter.com/v1/chat/completions",
-                                headers={"Authorization": "Bearer " + env[prefix + "_API_KEY"]},
+                                origin + "/v1/chat/completions",
+                                headers={"Authorization": "Bearer " + env[key_prefix + "_API_KEY"]},
                                 json={
-                                    "model": env[prefix + "_MODEL"],
+                                    "model": env[key_prefix + "_MODEL"],
                                     "max_tokens": 128,
                                     "messages": [{"role": "user", "content": text}],
                                 },

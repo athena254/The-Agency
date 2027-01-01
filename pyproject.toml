@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "theagency"
 version = "0.3.8"
-description = "Security-first autonomous agent system"
+description = "Self-hosted AI agent orchestration with scoped memory, website previews and human-reviewed code changes"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
