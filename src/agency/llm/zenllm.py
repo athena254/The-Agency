@@ -46,6 +46,8 @@ class FreeRotation:
                         break
                     response.raise_for_status()
                     data = response.json()
+                    if not isinstance(data, dict):
+                        raise TypeError("Invalid completion response")
                     answer = data["choices"][0]["message"]["content"]
                     if not isinstance(answer, str) or not answer.strip():
                         raise ValueError("Empty completion")

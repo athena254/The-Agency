@@ -618,7 +618,10 @@ def create_app(
     application.include_router(forge_router)
     application.include_router(forge_records_router)
     application.include_router(channels_router)
-    application.state.board_enabled = os.getenv("AGENCY_BOARD_ENABLED", "").strip() != "" and os.getenv("AGENCY_BOARD_ENABLED", "").strip() == "1"
+    application.state.board_enabled = (
+        os.getenv("AGENCY_BOARD_ENABLED", "").strip() != ""
+        and os.getenv("AGENCY_BOARD_ENABLED", "").strip() == "1"
+    )
     application.state.board_forge_enabled = os.getenv("AGENCY_BOARD_FORGE") == "1"
     if pilot is not None and application.state.board_enabled:
         pilot._butler.board_enabled = True

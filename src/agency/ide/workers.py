@@ -20,7 +20,7 @@ from agency.forge.worker_command import (
 from agency.ide.adapters import GenerationOutput
 from agency.ide.service import IdeService, ProfileSpec, WorkerFactory
 
-CommandResolver = Callable[[ProfileSpec, str], list[str]]
+CommandResolver = Callable[..., list[str]]
 
 
 def resolve_worker_command(
@@ -134,7 +134,11 @@ class IdeWorker:
             if proc.stdout is not None:
                 recorded_session = False
                 for line in proc.stdout:
-                    if not recorded_session and self._profile.supports_resume and line.startswith("{"):
+                    if (
+                        not recorded_session
+                        and self._profile.supports_resume
+                        and line.startswith("{")
+                    ):
                         try:
                             event = json.loads(line)
                         except ValueError:

@@ -528,7 +528,9 @@ class IdeService:
         cmd = ["git", "-C", str(worktree), "diff", "HEAD"]
         if rel:
             cmd.extend(["--", rel])
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+        )
         text = proc.stdout or ""
         if not text and rel:
             target = worktree / rel

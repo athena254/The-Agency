@@ -1058,9 +1058,10 @@ class BlacksmithOps:
             if scope is not None and scope not in ("docs", "code"):
                 raise ValueError("scope must be 'docs' or 'code'.")
             normalized_base_ref = str(base_ref or "").strip()
-            if normalized_base_ref and re.fullmatch(
-                r"[A-Za-z0-9][A-Za-z0-9._/-]{0,120}", normalized_base_ref
-            ) is None:
+            if (
+                normalized_base_ref
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,120}", normalized_base_ref) is None
+            ):
                 raise ValueError(f"invalid base ref: {normalized_base_ref!r}")
             effective_scope = scope or derive_intake_scope(
                 title,

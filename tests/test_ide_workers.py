@@ -42,7 +42,9 @@ def test_ide_worker_streams_output_and_completes_turn(tmp_path: Path) -> None:
         IdeService(
             store,
             repositories=[RepositorySpec(id="repo", root=repo)],
-            worktree_creator=lambda _r, _b, _ref, _w: WorktreeHandle(path=worktree, base_commit="abc123"),
+            worktree_creator=lambda _r, _b, _ref, _w: WorktreeHandle(
+                path=worktree, base_commit="abc123"
+            ),
         ),
         command_resolver=lambda _profile, prompt: [
             sys.executable,
@@ -59,9 +61,7 @@ def test_ide_worker_streams_output_and_completes_turn(tmp_path: Path) -> None:
         settled = _wait_turn(service, submitted["turn"]["id"])
         assert settled["outcome"] == "completed"
         events = service.events(SCOPE, session_id)["events"]
-        output = "".join(
-            ev["payload"]["text"] for ev in events if ev["kind"] == "output"
-        )
+        output = "".join(ev["payload"]["text"] for ev in events if ev["kind"] == "output")
         assert "hello ide" in output
         assert "wt" in output
     finally:
@@ -78,7 +78,9 @@ def test_ide_worker_stop_terminates_and_settles_interrupted(tmp_path: Path) -> N
         IdeService(
             store,
             repositories=[RepositorySpec(id="repo", root=repo)],
-            worktree_creator=lambda _r, _b, _ref, _w: WorktreeHandle(path=worktree, base_commit="abc123"),
+            worktree_creator=lambda _r, _b, _ref, _w: WorktreeHandle(
+                path=worktree, base_commit="abc123"
+            ),
         ),
         command_resolver=lambda _profile, _prompt: [
             sys.executable,
@@ -128,7 +130,9 @@ def test_ide_diff_and_close_session(tmp_path: Path) -> None:
         IdeService(
             store,
             repositories=[RepositorySpec(id="repo", root=repo)],
-            worktree_creator=lambda _r, _b, _ref, _w: WorktreeHandle(path=worktree, base_commit="abc123"),
+            worktree_creator=lambda _r, _b, _ref, _w: WorktreeHandle(
+                path=worktree, base_commit="abc123"
+            ),
         )
     )
     try:
@@ -176,7 +180,9 @@ def test_ide_worker_captures_and_resumes_provider_session(tmp_path: Path) -> Non
         IdeService(
             store,
             repositories=[RepositorySpec(id="repo", root=repo)],
-            worktree_creator=lambda _r, _b, _ref, _w: WorktreeHandle(path=worktree, base_commit="abc123"),
+            worktree_creator=lambda _r, _b, _ref, _w: WorktreeHandle(
+                path=worktree, base_commit="abc123"
+            ),
         ),
         command_resolver=resolver,
     )

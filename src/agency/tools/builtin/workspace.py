@@ -17,7 +17,11 @@ _DEFAULT_LINES = 20
 
 
 def _resolve_positive_bytes(configured: int | None, env_var: str, default: int) -> int:
-    if isinstance(configured, int) and not isinstance(configured, bool) and configured >= _MIN_LIMIT:
+    if (
+        isinstance(configured, int)
+        and not isinstance(configured, bool)
+        and configured >= _MIN_LIMIT
+    ):
         return configured
     raw_env = os.environ.get(env_var, "").strip()
     if raw_env:
@@ -260,7 +264,11 @@ def _run_shell(
             dst = _target(root, agent_id, dst_name)
             if not src.is_file():
                 raise ValueError
-            return _write_bounded(root, dst, _read_bounded(src, limit), limit, quota, ws_root), "", {}
+            return (
+                _write_bounded(root, dst, _read_bounded(src, limit), limit, quota, ws_root),
+                "",
+                {},
+            )
         case ["mv", src_name, dst_name]:
             src = _target(root, agent_id, src_name)
             dst = _target(root, agent_id, dst_name)
@@ -294,7 +302,9 @@ def _run_shell(
             target = _target(root, agent_id, name)
             existing = _read_bounded(target, limit) if target.exists() else ""
             return (
-                _write_bounded(root, target, existing + " ".join(text) + "\n", limit, quota, ws_root),
+                _write_bounded(
+                    root, target, existing + " ".join(text) + "\n", limit, quota, ws_root
+                ),
                 "",
                 {},
             )
@@ -354,7 +364,11 @@ def _edit_bounded(
     count = existing.count(target)
     if count == 0 or (not replace_all and count != 1):
         raise ValueError
-    updated = existing.replace(target, replacement) if replace_all else existing.replace(target, replacement, 1)
+    updated = (
+        existing.replace(target, replacement)
+        if replace_all
+        else existing.replace(target, replacement, 1)
+    )
     wrote = _write_bounded(root, path, updated, limit, quota, ws_root)
     return f"edited {count} occurrence(s); {wrote}"
 
@@ -429,7 +443,9 @@ class WorkspaceTool:
         override = ctx.metadata.get("workspace_limit_bytes")
         limit = resolve_workspace_limit(override) if override is not None else self.limit
         quota_override = ctx.metadata.get("workspace_quota_bytes")
-        quota = resolve_workspace_quota(quota_override) if quota_override is not None else self.quota
+        quota = (
+            resolve_workspace_quota(quota_override) if quota_override is not None else self.quota
+        )
         try:
             output = _execute(self.root, ctx.agent_id, name, args, limit, quota)
         except (OSError, ValueError, KeyError, TypeError):
@@ -474,4 +490,6 @@ def register_workspace_tools(
             quota=resolved_quota,
         )
     )
-    registry.register(WorkspaceTool(root, "shell", ["command"], limit=resolved, quota=resolved_quota))
+    registry.register(
+        WorkspaceTool(root, "shell", ["command"], limit=resolved, quota=resolved_quota)
+    )

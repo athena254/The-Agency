@@ -182,7 +182,8 @@ async def _retrieve(
             final = page.get("url")
             text = page.get("text")
             if (
-                not _safe_link(final)
+                not isinstance(final, str)
+                or not _safe_link(final)
                 or (final != url and final in seen)
                 or not isinstance(text, str)
             ):

@@ -59,7 +59,9 @@ def _transport_config(config: WorkerConfig) -> tuple[str, dict[str, str]]:
         return "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
             "Authorization": "Bearer " + key
         }
-    resolved = resolve_butler_llm_config(ButlerConfig(_env_file=env_file), env)
+    # BaseSettings accepts _env_file at runtime outside the generated field signature.
+    settings = ButlerConfig(_env_file=env_file)  # type: ignore[call-arg]
+    resolved = resolve_butler_llm_config(settings, env)
     if (
         resolved.base_url.rstrip("/") != _TOKENROUTER
         or resolved.provider != "openai"

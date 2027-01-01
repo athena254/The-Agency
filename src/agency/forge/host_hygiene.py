@@ -60,7 +60,9 @@ def _normalize_stem(name: str) -> str:
     return stem
 
 
-def _parse_tasklist_csv(output: str, targets: frozenset[str], excluded_pids: frozenset[int]) -> list[StaleProcess]:
+def _parse_tasklist_csv(
+    output: str, targets: frozenset[str], excluded_pids: frozenset[int]
+) -> list[StaleProcess]:
     found: list[StaleProcess] = []
     reader = csv.reader(io.StringIO(output))
     for row in reader:
@@ -78,7 +80,9 @@ def _parse_tasklist_csv(output: str, targets: frozenset[str], excluded_pids: fro
     return found
 
 
-def _parse_ps_output(output: str, targets: frozenset[str], excluded_pids: frozenset[int]) -> list[StaleProcess]:
+def _parse_ps_output(
+    output: str, targets: frozenset[str], excluded_pids: frozenset[int]
+) -> list[StaleProcess]:
     found: list[StaleProcess] = []
     for line in output.splitlines():
         parts = line.strip().split(None, 1)
@@ -148,11 +152,7 @@ def format_hygiene_warning(
     summary = ", ".join(f"{p.name}(pid={p.pid})" for p in shown)
     extra = f" (+{len(processes) - len(shown)} more)" if len(processes) > len(shown) else ""
     plat = platform or sys.platform
-    reap_hint = (
-        "taskkill /PID <pid> /F"
-        if plat == "win32"
-        else "kill <pid>"
-    )
+    reap_hint = "taskkill /PID <pid> /F" if plat == "win32" else "kill <pid>"
     return (
         f"host hygiene: {len(processes)} lingering process(es) detected "
         f"[{summary}{extra}]; may compete for CPU during Forge build "

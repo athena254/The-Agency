@@ -15,7 +15,11 @@ def registry(tmp_path: Path):
 
 
 def _ctx(agent_id: str = "alice") -> ToolContext:
-    return ToolContext(agent_id=agent_id, task_id="1", metadata={"allowed_tools": {"read_file", "write_file", "shell"}})
+    return ToolContext(
+        agent_id=agent_id,
+        task_id="1",
+        metadata={"allowed_tools": {"read_file", "write_file", "shell"}},
+    )
 
 
 @pytest.mark.asyncio
@@ -29,7 +33,9 @@ async def test_extended_shell_commands_and_size_limit(registry):
     assert (await reg.call("shell", {"command": "echo second >> notes/todo.txt"}, ctx)).ok
     assert (await reg.call("shell", {"command": "echo third >> notes/todo.txt"}, ctx)).ok
 
-    assert (await reg.call("shell", {"command": "head -n 2 notes/todo.txt"}, ctx)).output == "first\nsecond"
+    assert (
+        await reg.call("shell", {"command": "head -n 2 notes/todo.txt"}, ctx)
+    ).output == "first\nsecond"
     assert (await reg.call("shell", {"command": "tail -n 1 notes/todo.txt"}, ctx)).output == "third"
     wc_out = (await reg.call("shell", {"command": "wc notes/todo.txt"}, ctx)).output
     assert wc_out.startswith("3 3 ")
@@ -45,7 +51,9 @@ async def test_extended_shell_commands_and_size_limit(registry):
     # cp, mv, rm, rmdir, rm -r
     assert (await reg.call("shell", {"command": "cp notes/todo.txt notes/copy.txt"}, ctx)).ok
     assert (await reg.call("shell", {"command": "mv notes/copy.txt archive/moved.txt"}, ctx)).ok
-    assert (await reg.call("read_file", {"path": "archive/moved.txt"}, ctx)).output == "first\nsecond\nthird\n"
+    assert (
+        await reg.call("read_file", {"path": "archive/moved.txt"}, ctx)
+    ).output == "first\nsecond\nthird\n"
     assert (await reg.call("shell", {"command": "rm archive/moved.txt"}, ctx)).ok
     assert (await reg.call("shell", {"command": "rmdir archive"}, ctx)).ok
     assert (await reg.call("shell", {"command": "rm -r notes"}, ctx)).ok
@@ -80,8 +88,12 @@ async def test_dynamic_workspace_limit(tmp_path: Path, monkeypatch):
         task_id="2",
         metadata={"allowed_tools": {"write_file"}, "workspace_limit_bytes": 1024},
     )
-    assert (await reg_cfg.call("write_file", {"path": "ctx_ok.txt", "content": "x" * 1024}, small_ctx)).ok
-    assert not (await reg_cfg.call("write_file", {"path": "ctx_no.txt", "content": "x" * 1025}, small_ctx)).ok
+    assert (
+        await reg_cfg.call("write_file", {"path": "ctx_ok.txt", "content": "x" * 1024}, small_ctx)
+    ).ok
+    assert not (
+        await reg_cfg.call("write_file", {"path": "ctx_no.txt", "content": "x" * 1025}, small_ctx)
+    ).ok
 
 
 @pytest.mark.asyncio
@@ -95,10 +107,18 @@ async def test_line_range_read_and_edit_file(tmp_path: Path):
     )
 
     # Create a file larger than 2048 bytes directly in alice's workspace to test chunked reading
-    assert (await reg.call("write_file", {"path": "code.py", "content": "line 1\nline 2\nline 3\nline 2\n"}, ctx)).ok
-    slice_res = await reg.call("read_file", {"path": "code.py", "start_line": 2, "end_line": 3}, ctx)
+    assert (
+        await reg.call(
+            "write_file", {"path": "code.py", "content": "line 1\nline 2\nline 3\nline 2\n"}, ctx
+        )
+    ).ok
+    slice_res = await reg.call(
+        "read_file", {"path": "code.py", "start_line": 2, "end_line": 3}, ctx
+    )
     assert slice_res.ok and slice_res.output == "line 2\nline 3\n"
-    assert not (await reg.call("read_file", {"path": "code.py", "start_line": 3, "end_line": 2}, ctx)).ok
+    assert not (
+        await reg.call("read_file", {"path": "code.py", "start_line": 3, "end_line": 2}, ctx)
+    ).ok
     assert not (await reg.call("read_file", {"path": "code.py", "start_line": 0}, ctx)).ok
 
     # edit_file rejects ambiguous multi-match when replace_all is False
@@ -133,7 +153,9 @@ async def test_line_range_read_and_edit_file(tmp_path: Path):
         await reg.call("edit_file", {"path": "code.py", "target": "nope", "replacement": "x"}, ctx)
     ).ok
     assert not (
-        await reg.call("edit_file", {"path": "../outside.py", "target": "a", "replacement": "b"}, ctx)
+        await reg.call(
+            "edit_file", {"path": "../outside.py", "target": "a", "replacement": "b"}, ctx
+        )
     ).ok
 
     # Line-range read works even on a file larger than the 2048-byte limit
@@ -161,7 +183,9 @@ async def test_workspace_quota_and_case_insensitive_grep(tmp_path: Path):
     )
 
     # Case-insensitive grep
-    assert (await reg.call("write_file", {"path": "log.txt", "content": "Error: boom\nok\n"}, ctx)).ok
+    assert (
+        await reg.call("write_file", {"path": "log.txt", "content": "Error: boom\nok\n"}, ctx)
+    ).ok
     assert (await reg.call("shell", {"command": "grep error log.txt"}, ctx)).output == ""
     assert (
         await reg.call("shell", {"command": "grep -i error log.txt"}, ctx)

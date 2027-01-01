@@ -23,10 +23,11 @@ def test_scoped_tasks_allowed() -> None:
     assert _is_broad_unscoped_task("Update tests/test_ide_workers.py") is False
     assert _is_broad_unscoped_task("Fix pilot_launcher timeout on startup") is False
     assert (
-        _is_broad_unscoped_task("Build a dashboard component in src/agency/ide/service.py")
-        is False
+        _is_broad_unscoped_task("Build a dashboard component in src/agency/ide/service.py") is False
     )
-    assert _is_broad_unscoped_task("Refactor the task dispatcher with a bounded retry policy") is False
+    assert (
+        _is_broad_unscoped_task("Refactor the task dispatcher with a bounded retry policy") is False
+    )
 
 
 def test_short_tasks_allowed() -> None:

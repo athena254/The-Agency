@@ -19,7 +19,6 @@ _STRIKE_RE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~")
 _TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$")
 _ALLOWED_SCHEMES = ("http://", "https://", "tg://")
 _OPEN_TAG_RE = re.compile(r"<(/?)(b|i|s|u|code|pre|blockquote|a)(\s[^>]*)?>", re.IGNORECASE)
-_SELF_CLOSING_VOID = frozenset()
 
 
 def _utf16_len(text: str) -> int:

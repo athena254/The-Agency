@@ -1098,7 +1098,14 @@ def _is_broad_unscoped_task(task: str) -> bool:
     if any(token in lowered for token in cues):
         return False
     broad_verbs = (
-        "build", "create", "make", "write", "implement", "develop", "generate", "design",
+        "build",
+        "create",
+        "make",
+        "write",
+        "implement",
+        "develop",
+        "generate",
+        "design",
     )
     return len(words) <= 8 or words[0].strip(".,:;!").casefold() in broad_verbs
 

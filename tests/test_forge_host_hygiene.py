@@ -38,12 +38,7 @@ def test_windows_tasklist_detects_stale_worker_and_excludes_self():
 
 
 def test_posix_ps_detects_multiple_watched_processes():
-    ps_out = (
-        f"  {os.getpid()} agency\n"
-        "  2001 agency\n"
-        "  2002 codex\n"
-        "  3000 bash\n"
-    )
+    ps_out = f"  {os.getpid()} agency\n  2001 agency\n  2002 codex\n  3000 bash\n"
 
     report = check_host_hygiene(
         platform="linux",
@@ -98,7 +93,9 @@ def test_run_external_agent_logs_host_hygiene_warning_without_blocking(tmp_path,
     subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
     (repo / "README.md").write_text("hello\n")
     subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True
+    )
 
     agent = tmp_path / "agent.py"
     agent.write_text(
