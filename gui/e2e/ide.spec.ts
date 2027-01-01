@@ -122,17 +122,19 @@ test('a real session opens changed paths, sanitized bounded output and the share
   await expect(preview).toContainText('e2e-repository')
   await expect(preview).toContainText('read-only')
 
-  // Changed paths come from the real session worktree; selecting one opens a
-  // file panel that is explicit about having no contents to show.
+  // Changed paths and their bounded diff come from the real session worktree.
+  // The diff endpoint is available, while direct file reads and an editor are not.
   const fileRow = page.getByTestId('ide-changes').locator(`[data-file-path="${seeded.file}"]`)
   await expect(fileRow).toBeVisible()
   await fileRow.click()
   await expect(page).toHaveURL(/file=/)
   const filePreview = page.getByTestId('ide-file-preview')
   await expect(filePreview).toContainText(seeded.file)
-  await expect(filePreview).toContainText('File contents are not readable')
   await expect(filePreview).toContainText('In change set')
-  await expect(page.getByTestId('ide-workbench').getByRole('textbox')).toHaveCount(0)
+  const diff = page.getByTestId('ide-file-diff')
+  await expect(diff).toContainText('-value = 1')
+  await expect(diff).toContainText('+value = 2')
+  await expect(filePreview.getByRole('textbox')).toHaveCount(0)
 
   // Bounded event output: real text is shown, terminal control sequences are not.
   await page.getByRole('button', { name: 'Checks / Output' }).click()
