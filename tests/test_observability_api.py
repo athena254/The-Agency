@@ -332,8 +332,13 @@ async def test_observe_evidence_computes_local_heuristic_risk(api):
 
 
 async def test_observe_audit_reads_the_real_audit_log(api):
-    client, c, _ = api
+    client, c, _app = api
     await _seed_local_state(c)
+    # The observe route projects the owner pilot's durable audit log. Seed the
+    # same store the route reads, rather than the orchestrator's separate log.
+    await c["audit"].append(
+        AuditEntry(agent="observer-agent", action=ActionClass.L1_SAFE_ANALYSIS, result="allowed")
+    )
     body = (await client.get("/api/pilot/observe/audit")).json()
     assert body["total"] == 1, body
     assert body["entries"][0]["agent"] == "observer-agent"
@@ -371,6 +376,9 @@ async def test_observe_skills_and_tools_report_shape_honestly(api):
 async def test_observe_overview_merges_every_section(api):
     client, c, app = api
     await _seed_local_state(c)
+    await c["audit"].append(
+        AuditEntry(agent="observer-agent", action=ActionClass.L1_SAFE_ANALYSIS, result="allowed")
+    )
     record_id = await _seed_ams(app)
     body = (await client.get("/api/pilot/observe/overview")).json()
     assert body["runtime"]["status"] == "started"

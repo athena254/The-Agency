@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import pytest
 
@@ -49,8 +49,17 @@ class _CaptureAdapter:
 
     captured: ClassVar[dict[str, object]] = {}
 
-    def __init__(self, config: object = None, **kwargs: object) -> None:
+    def __init__(self, config: Any = None, **kwargs: Any) -> None:
+        self.config = config
         _CaptureAdapter.captured["config"] = config
+
+    @property
+    def model(self) -> str:
+        return str(self.config.model)
+
+    @property
+    def provider(self) -> str:
+        return str(self.config.provider)
 
 
 def test_build_review_llm_echo_returns_none() -> None:
@@ -65,12 +74,13 @@ def test_build_review_llm_google_uses_serious_model(monkeypatch: pytest.MonkeyPa
     monkeypatch.delenv(SERIOUS_MODEL_ENV, raising=False)
     monkeypatch.setattr("agency.llm.adapter.LLMAdapter", _CaptureAdapter)
     _CaptureAdapter.captured = {}
-    assert reviewer.build_review_llm() is not None
-    config = _CaptureAdapter.captured["config"]
-    assert config.model == "gemini-4-hydrogen"  # type: ignore[attr-defined]
+    llm = reviewer.build_review_llm()
+    assert llm is not None
+    assert llm.model == "gemini-4-hydrogen"
     monkeypatch.setenv(SERIOUS_MODEL_ENV, "gemini-4-carbon")
-    assert reviewer.build_review_llm() is not None
-    assert _CaptureAdapter.captured["config"].model == "gemini-4-carbon"  # type: ignore[attr-defined]
+    llm = reviewer.build_review_llm()
+    assert llm is not None
+    assert llm.model == "gemini-4-carbon"
 
 
 def test_build_review_llm_keeps_model_for_non_google_provider(
