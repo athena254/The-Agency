@@ -94,7 +94,7 @@ export function SessionList({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+      <div role="group" aria-label="Session results" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto p-2">
         {loading ? (
           <p role="status" className="mc-caption px-2 py-6 text-center">
             Loading sessions…

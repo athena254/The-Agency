@@ -13,15 +13,15 @@ product cannot perform it), `unverified` (no proof yet - reason in the entry and
 
 | Disposition | Controls | Data surfaces |
 |---|---|---|
-| exercised | 93 | 95 |
+| exercised | 97 | 98 |
 | disabled-by-design | 0 | 0 |
 | unsupported | 0 | 0 |
-| unverified | 39 | 7 |
-| **declared** | **132** | **102** |
-| reached in this run | 130 | 46 |
+| unverified | 40 | 8 |
+| **declared** | **137** | **106** |
+| reached in this run | 135 | 48 |
 
-Rendered control observations: 603; mapped: 603; unmapped/ambiguous: 0.
-Observed API requests: 178; mapped: 178; unmapped/ambiguous: 0.
+Rendered control observations: 653; mapped: 653; unmapped/ambiguous: 0.
+Observed API requests: 188; mapped: 188; unmapped/ambiguous: 0.
 
 ## Per route and scene
 
@@ -84,6 +84,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Close navigation | enabled | dialog "Navigation" | shell-close-navigation | unverified | operate.spec.ts | no spec closes the drawer with its own close control (Escape is asserted) |  |
+| button | New Year surprises | enabled | dialog "Navigation" | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -91,6 +92,7 @@ Controls:
 | link | Tasks | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -234,6 +236,7 @@ Controls:
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
 | button | Close navigation | enabled | dialog "Navigation" | shell-close-navigation | unverified | operate.spec.ts | no spec closes the drawer with its own close control (Escape is asserted) |  |
+| button | New Year surprises | enabled | dialog "Navigation" | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -241,6 +244,7 @@ Controls:
 | link | Tasks | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | dialog "Navigation" / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -293,9 +297,32 @@ Controls:
 | combobox | Runtime freshness filter | enabled | main | agents-freshness | exercised | unified-agents.spec.ts |  |  |
 | combobox | Message eligibility filter | enabled | main | agents-eligibility | exercised | unified-agents.spec.ts |  |  |
 | button | Refresh agents | enabled | main | agents-refresh | unverified | unified-agents.spec.ts | no spec clicks Refresh agents; the 30 s refetch shares the read path that unified-agents.spec.ts proves |  |
+| button | Ops | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
 | button | Research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
 | button | Coding | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
-| button | Ops | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Coding Agent | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | blacksmith | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | academic department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | design department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | engineering department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | finance department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | game-development department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | gis department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | healthcare department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | marketing department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | paid-media department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | product department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | project-management department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | research department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | sales department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | security-operations department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | spatial-computing department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | specialized department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | support department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | testing department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Anthropologist | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Geographer | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Load more (281 remaining) | enabled | main | agents-load-more | exercised | supporting-screens.spec.ts | renders only when the roster window reports remaining rows after the query settles; the mobile inventory walk can snapshot before rows land |  |
 
 Data surfaces:
 
@@ -326,9 +353,9 @@ Controls:
 | combobox | Runtime freshness filter | enabled | main | agents-freshness | exercised | unified-agents.spec.ts |  |  |
 | combobox | Message eligibility filter | enabled | main | agents-eligibility | exercised | unified-agents.spec.ts |  |  |
 | button | Refresh agents | enabled | main | agents-refresh | unverified | unified-agents.spec.ts | no spec clicks Refresh agents; the 30 s refetch shares the read path that unified-agents.spec.ts proves |  |
+| button | Ops | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
 | button | Research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
 | button | Coding | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
-| button | Ops | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
 | button | Coding Agent | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
 | button | blacksmith | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
 | button | academic department | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
@@ -591,6 +618,63 @@ Data surfaces:
 | GET | /api/pilot/tool-status | - | data-tool-status | exercised | supporting-screens.spec.ts |  |  |
 | GET | /api/pilot/observe/runtime | - | data-runtime | exercised | supporting-screens.spec.ts |  |  |
 | GET | /api/pilot/threads | - | data-calculator-threads | exercised | calculator.spec.ts |  |  |
+
+### build · locked
+
+Controls:
+
+| Role | Accessible name | State | Context | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|---|
+| link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
+| button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| link | Unlock in Settings ×2 | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
+| tab | IDE (Interactive) | enabled | main | build-mode | exercised | unified-build.spec.ts |  |  |
+| tab | Forge (Pipeline) | enabled | main | build-mode | exercised | unified-build.spec.ts |  |  |
+| link | IDE | enabled | main / tabpanel / navigation "Breadcrumb" | build-ide-breadcrumb | unverified | unified-build.spec.ts | The mobile breadcrumb renders, but the tab-switch journey does not follow it. |  |
+| link | Unlock sessions in Settings | enabled | main / tabpanel / complementary "Explorer" / region "Sessions" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| link | Open Forge | enabled | main / tabpanel / region "Repository overview" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| link | Open Coding | enabled | main / tabpanel / region "Repository overview" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| link | Open Threads | enabled | main / tabpanel / region "Repository overview" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| button | Checks / Output | enabled | main / tabpanel / region "Checks and output" | build-session-buttons | exercised | unified-build.spec.ts |  |  |
+
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/session | - | data-session | exercised | workspaces.spec.ts |  |  |
+
+### build · default
+
+Controls:
+
+| Role | Accessible name | State | Context | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|---|
+| link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
+| button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | Open navigation | enabled | banner | shell-open-navigation | exercised | operate.spec.ts, shell.spec.ts |  |  |
+| tab | IDE (Interactive) | enabled | main | build-mode | exercised | unified-build.spec.ts |  |  |
+| tab | Forge (Pipeline) | enabled | main | build-mode | exercised | unified-build.spec.ts |  |  |
+| link | IDE | enabled | main / tabpanel / navigation "Breadcrumb" | build-ide-breadcrumb | unverified | unified-build.spec.ts | The mobile breadcrumb renders, but the tab-switch journey does not follow it. |  |
+| button | Refresh sessions | enabled | main / tabpanel / complementary "Explorer" | build-session-buttons | exercised | unified-build.spec.ts |  |  |
+| link | Open Forge | enabled | main / tabpanel / region "Repository overview" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| link | Open Coding | enabled | main / tabpanel / region "Repository overview" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| link | Open Threads | enabled | main / tabpanel / region "Repository overview" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| button | Checks / Output | enabled | main / tabpanel / region "Checks and output" | build-session-buttons | exercised | unified-build.spec.ts |  |  |
+
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/session | - | data-session | exercised | workspaces.spec.ts |  |  |
+| GET | /api/pilot/capabilities | - | data-capabilities | exercised | operate.spec.ts |  |  |
+| GET | /api/health | - | data-health | exercised | shell.spec.ts |  |  |
+| GET | /api/pilot/agent-connections | - | data-agent-connections | exercised | unified-workspace.spec.ts |  |  |
+| GET | /api/pilot/channels/threads | - | data-channel-directory | exercised | unified-workspace.spec.ts |  |  |
+| GET | /api/pilot/tool-status | - | data-tool-status | exercised | supporting-screens.spec.ts |  |  |
+| GET | /api/pilot/observe/runtime | - | data-runtime | exercised | supporting-screens.spec.ts |  |  |
+| GET | /api/pilot/ide/sessions | workspace_id | data-build-sessions | exercised | unified-build.spec.ts |  |  |
+| GET | /api/pilot/ide/options | - | data-build-options | exercised | unified-build.spec.ts |  |  |
 
 ### forge · locked
 
@@ -1341,6 +1425,8 @@ Data surfaces:
 |---|---|---|---|
 | calculator-thread | calculator | exercised | renders only when the fixture already has a conversation; the inventory pair starts empty, and the calculator spec reaches it after starting one |
 | calculator-threads-retry | calculator | unverified | renders only while the conversation read has failed; the inventory fixture answers it |
+| data-ide-diff | ide | exercised | fires only on interaction; proof: ide.spec.ts |
+| data-ide-close | ide | unverified | No browser journey closes a live session. |
 | data-calculator-submit | * | exercised | fires only on interaction; proof: unified-pilot.spec.ts |
 | data-thread-send | threads | exercised | fires only on interaction; proof: unified-core.spec.ts |
 | data-thread-create | threads | exercised | fires only on interaction; proof: butler.spec.ts |

@@ -13,15 +13,15 @@ product cannot perform it), `unverified` (no proof yet - reason in the entry and
 
 | Disposition | Controls | Data surfaces |
 |---|---|---|
-| exercised | 93 | 95 |
+| exercised | 97 | 98 |
 | disabled-by-design | 0 | 0 |
 | unsupported | 0 | 0 |
-| unverified | 39 | 7 |
-| **declared** | **132** | **102** |
-| reached in this run | 126 | 46 |
+| unverified | 39 | 8 |
+| **declared** | **136** | **106** |
+| reached in this run | 130 | 48 |
 
-Rendered control observations: 1153; mapped: 1153; unmapped/ambiguous: 0.
-Observed API requests: 177; mapped: 177; unmapped/ambiguous: 0.
+Rendered control observations: 1292; mapped: 1292; unmapped/ambiguous: 0.
+Observed API requests: 188; mapped: 188; unmapped/ambiguous: 0.
 
 ## Per route and scene
 
@@ -33,11 +33,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -60,6 +62,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -67,6 +70,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -107,11 +111,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -132,6 +138,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -139,6 +146,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -177,11 +185,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -205,6 +215,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -212,6 +223,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -252,6 +264,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -259,6 +272,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -293,11 +307,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -323,6 +339,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -330,6 +347,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -345,32 +363,32 @@ Controls:
 | combobox | Runtime freshness filter | enabled | main | agents-freshness | exercised | unified-agents.spec.ts |  |  |
 | combobox | Message eligibility filter | enabled | main | agents-eligibility | exercised | unified-agents.spec.ts |  |  |
 | button | Refresh agents | enabled | main | agents-refresh | unverified | unified-agents.spec.ts | no spec clicks Refresh agents; the 30 s refetch shares the read path that unified-agents.spec.ts proves |  |
-| button | Coding engineering | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | Ops operations | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | Research research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | Coding Agent coding | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | blacksmith forge | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | academic department academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | design department design | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | engineering department engineering | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | finance department finance | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | game-development department game-development | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | gis department gis | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | healthcare department healthcare | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | marketing department marketing | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | paid-media department paid-media | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | product department product | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | project-management department project-management | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | research department research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | sales department sales | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | security-operations department security-operations | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | spatial-computing department spatial-computing | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | specialized department specialized | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | support department support | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | testing department testing | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | Anthropologist academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | Geographer academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | Load more (281 remaining) | enabled | main | agents-load-more | exercised | supporting-screens.spec.ts |  |  |
+| button | Research research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Coding engineering | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Ops operations | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Coding Agent coding | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | blacksmith forge | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | academic department academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | design department design | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | engineering department engineering | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | finance department finance | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | game-development department game-development | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | gis department gis | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | healthcare department healthcare | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | marketing department marketing | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | paid-media department paid-media | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | product department product | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | project-management department project-management | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | research department research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | sales department sales | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | security-operations department security-operations | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | spatial-computing department spatial-computing | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | specialized department specialized | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | support department support | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | testing department testing | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Anthropologist academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Geographer academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Load more (281 remaining) | enabled | main | agents-load-more | exercised | supporting-screens.spec.ts | renders only when the roster window reports remaining rows after the query settles; the mobile inventory walk can snapshot before rows land |  |
 
 Data surfaces:
 
@@ -395,6 +413,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -402,6 +421,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -417,32 +437,32 @@ Controls:
 | combobox | Runtime freshness filter | enabled | main | agents-freshness | exercised | unified-agents.spec.ts |  |  |
 | combobox | Message eligibility filter | enabled | main | agents-eligibility | exercised | unified-agents.spec.ts |  |  |
 | button | Refresh agents | enabled | main | agents-refresh | unverified | unified-agents.spec.ts | no spec clicks Refresh agents; the 30 s refetch shares the read path that unified-agents.spec.ts proves |  |
-| button | Coding engineering | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | Ops operations | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | Research research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | Coding Agent coding | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | blacksmith forge | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | academic department academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | design department design | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | engineering department engineering | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | finance department finance | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | game-development department game-development | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | gis department gis | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | healthcare department healthcare | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | marketing department marketing | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | paid-media department paid-media | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | product department product | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | project-management department project-management | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | research department research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | sales department sales | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | security-operations department security-operations | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | spatial-computing department spatial-computing | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | specialized department specialized | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | support department support | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | testing department testing | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | Anthropologist academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | Geographer academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts |  |  |
-| button | Load more (281 remaining) | enabled | main | agents-load-more | exercised | supporting-screens.spec.ts |  |  |
+| button | Research research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Coding engineering | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Ops operations | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Coding Agent coding | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | blacksmith forge | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | academic department academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | design department design | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | engineering department engineering | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | finance department finance | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | game-development department game-development | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | gis department gis | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | healthcare department healthcare | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | marketing department marketing | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | paid-media department paid-media | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | product department product | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | project-management department project-management | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | research department research | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | sales department sales | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | security-operations department security-operations | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | spatial-computing department spatial-computing | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | specialized department specialized | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | support department support | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | testing department testing | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Anthropologist academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Geographer academic | enabled | main / region "Agent directory" / table "Agent directory with lifecycle and activity" | agents-row | exercised | unified-agents.spec.ts | renders only once the roster query settles with rows; the mobile inventory walk can snapshot before rows land (unified-agents.spec.ts proves the rows on its own server) |  |
+| button | Load more (281 remaining) | enabled | main | agents-load-more | exercised | supporting-screens.spec.ts | renders only when the roster window reports remaining rows after the query settles; the mobile inventory walk can snapshot before rows land |  |
 
 ### tasks · locked
 
@@ -452,11 +472,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -488,6 +510,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -495,6 +518,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -541,6 +565,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -548,6 +573,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -585,6 +611,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -592,6 +619,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -622,6 +650,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -629,6 +658,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -656,11 +686,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -691,6 +723,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -698,6 +731,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -740,11 +774,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -768,6 +804,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -775,6 +812,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -802,6 +840,89 @@ Data surfaces:
 | GET | /api/pilot/observe/runtime | - | data-runtime | exercised | supporting-screens.spec.ts |  |  |
 | GET | /api/pilot/threads | - | data-calculator-threads | exercised | calculator.spec.ts |  |  |
 
+### build · locked
+
+Controls:
+
+| Role | Accessible name | State | Context | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|---|
+| link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
+| button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
+| link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | IDE ×2 | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Unlock in Settings ×2 | enabled | main | shell-unlock-link | exercised | dashboard-hero.spec.ts |  |  |
+| tab | IDE (Interactive) | enabled | main | build-mode | exercised | unified-build.spec.ts |  |  |
+| tab | Forge (Pipeline) | enabled | main | build-mode | exercised | unified-build.spec.ts |  |  |
+| link | Unlock sessions in Settings | enabled | main / tabpanel / complementary "Explorer" / region "Sessions" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| link | Open Forge | enabled | main / tabpanel / region "Repository overview" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| link | Open Coding | enabled | main / tabpanel / region "Repository overview" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| link | Open Threads | enabled | main / tabpanel / region "Repository overview" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| button | Checks / Output | enabled | main / tabpanel / region "Checks and output" | build-session-buttons | exercised | unified-build.spec.ts |  |  |
+
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/session | - | data-session | exercised | workspaces.spec.ts |  |  |
+
+### build · default
+
+Controls:
+
+| Role | Accessible name | State | Context | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|---|
+| link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
+| button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
+| link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | IDE ×2 | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Skills | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Inventories | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Memories | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Evidence | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Observability | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Settings | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| tab | IDE (Interactive) | enabled | main | build-mode | exercised | unified-build.spec.ts |  |  |
+| tab | Forge (Pipeline) | enabled | main | build-mode | exercised | unified-build.spec.ts |  |  |
+| button | Refresh sessions | enabled | main / tabpanel / complementary "Explorer" | build-session-buttons | exercised | unified-build.spec.ts |  |  |
+| link | Open Forge | enabled | main / tabpanel / region "Repository overview" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| link | Open Coding | enabled | main / tabpanel / region "Repository overview" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| link | Open Threads | enabled | main / tabpanel / region "Repository overview" | build-session-links | exercised | unified-build.spec.ts |  |  |
+| button | Checks / Output | enabled | main / tabpanel / region "Checks and output" | build-session-buttons | exercised | unified-build.spec.ts |  |  |
+
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/session | - | data-session | exercised | workspaces.spec.ts |  |  |
+| GET | /api/pilot/capabilities | - | data-capabilities | exercised | operate.spec.ts |  |  |
+| GET | /api/health | - | data-health | exercised | shell.spec.ts |  |  |
+| GET | /api/pilot/agent-connections | - | data-agent-connections | exercised | unified-workspace.spec.ts |  |  |
+| GET | /api/pilot/channels/threads | - | data-channel-directory | exercised | unified-workspace.spec.ts |  |  |
+| GET | /api/pilot/tool-status | - | data-tool-status | exercised | supporting-screens.spec.ts |  |  |
+| GET | /api/pilot/observe/runtime | - | data-runtime | exercised | supporting-screens.spec.ts |  |  |
+| GET | /api/pilot/ide/sessions | workspace_id | data-build-sessions | exercised | unified-build.spec.ts |  |  |
+| GET | /api/pilot/ide/options | - | data-build-options | exercised | unified-build.spec.ts |  |  |
+
 ### forge · locked
 
 Controls:
@@ -810,11 +931,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -853,6 +976,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -860,6 +984,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -913,6 +1038,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -920,6 +1046,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -968,6 +1095,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -975,6 +1103,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1015,6 +1144,12 @@ Controls:
 | button | Submit work order | disabled | main / region "New work order" | forge-work-order-submit | exercised | factory-flow.spec.ts |  |  |
 | disclosure | Metrics and API diagnostics | enabled |  | forge-work-order-diagnostics | unverified | factory-flow.spec.ts | no spec opens the work-order diagnostics disclosure |  |
 
+Data surfaces:
+
+| Method | Resource | Query keys | Entry | Disposition | Evidence | Gap | Problem |
+|---|---|---|---|---|---|---|---|
+| GET | /api/pilot/forge/dispatch | - | data-forge-dispatch-state | exercised | factory-flow.spec.ts |  |  |
+
 ### coding · locked
 
 Controls:
@@ -1023,11 +1158,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1048,6 +1185,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1055,6 +1193,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1093,6 +1232,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1100,6 +1240,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1130,11 +1271,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE ×2 | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1160,6 +1303,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1167,6 +1311,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE ×2 | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1205,11 +1350,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1231,6 +1378,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1238,6 +1386,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1271,11 +1420,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1301,6 +1452,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1308,6 +1460,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1348,11 +1501,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1373,6 +1528,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1380,6 +1536,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1428,6 +1585,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1435,6 +1593,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1477,11 +1636,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1504,6 +1665,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1511,6 +1673,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1546,6 +1709,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1553,6 +1717,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1575,11 +1740,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1604,6 +1771,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1611,6 +1779,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1645,6 +1814,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1652,6 +1822,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1675,11 +1846,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1701,6 +1874,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1708,6 +1882,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1748,11 +1923,13 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Agents | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Lattice | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1802,6 +1979,7 @@ Controls:
 |---|---|---|---|---|---|---|---|---|
 | link | Skip to content | enabled |  | shell-skip-link | exercised | shell.spec.ts |  |  |
 | button | Butler | enabled |  | shell-butler-launcher | exercised | operate.spec.ts |  |  |
+| button | New Year surprises | enabled | complementary | new-year-surprises | exercised | new-year.spec.ts | Shown December 31 through January 7 in the expanded navigation. |  |
 | link | Dashboard | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Board | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Threads | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1809,6 +1987,7 @@ Controls:
 | link | Tasks | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calendar | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Calculator | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
+| link | Build | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Forge | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | Coding | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
 | link | IDE | enabled | complementary / navigation "Primary" | shell-nav-link | exercised | unified-navigation.spec.ts |  |  |
@@ -1872,6 +2051,8 @@ Data surfaces:
 | calculator-thread | calculator | exercised | renders only when the fixture already has a conversation; the inventory pair starts empty, and the calculator spec reaches it after starting one |
 | calculator-threads-retry | calculator | unverified | renders only while the conversation read has failed; the inventory fixture answers it |
 | ide-breadcrumb-root | ide | unverified | the breadcrumb root link is not driven by a spec |
+| data-ide-diff | ide | exercised | fires only on interaction; proof: ide.spec.ts |
+| data-ide-close | ide | unverified | No browser journey closes a live session. |
 | data-calculator-submit | * | exercised | fires only on interaction; proof: unified-pilot.spec.ts |
 | data-thread-send | threads | exercised | fires only on interaction; proof: unified-core.spec.ts |
 | data-thread-create | threads | exercised | fires only on interaction; proof: butler.spec.ts |
