@@ -10,7 +10,7 @@ we can call the workflow ready for a pilot.
 
 | Area | Status | What closes the gap |
 | --- | --- | --- |
-| [Website delivery](#website-live-2026-12-31) | Partial | Start with one Butler request. Return the reviewed five-page candidate and preview through the same request on the installed stack. |
+| [Website delivery](#website-live-2026-12-31) | Partial | Installed Studio returned the reviewed five-page candidate and previews in one request. Remaining: Butler-to-Forge handoff and publication claim review. |
 | [Daily-use pilot](#daily-use) | Open | Verify conversation quality, consent, delivery, recovery and capacity before expanding access. |
 | [Peer governance](#lattice-decentralization) | Open | Complete an authorized mission after Butler and the original coordinator stop. Prove independent cancellation and prevent duplicate publication. |
 | [Agent Factory](#capability-factory-live-tests-2026-12-30) | Partial | Exercise registration, grants and actual specialist outputs through the core API. |
@@ -27,9 +27,12 @@ we can call the workflow ready for a pilot.
 
 Forge built five pages on its first attempt in 170.2 seconds. Tests, review and
 browser checks passed. The exported patch passed all five acceptance tests in
-a fresh checkout. The installed Studio request stalled at the designer and
-developer. After the source change, both specialists stayed under the
-2,000-character limit and the reviewer approved one landing page in isolation.
+a fresh checkout. The installed Studio request initially stalled at the
+designer and developer, then exposed a single-page-only delivery gate. On
+December 31 the installed Studio path returned all five reviewed pages and
+authenticated previews through one Butler request. The overall item remains
+partial: the live binding did not enter Forge, and the generated 300+ agent
+claim is not publication-qualified.
 
 [Live results](docs/archive/gaps-evidence.md#website-live-2026-12-31) · [Original failure](docs/archive/gaps-evidence.md#butler-website-build-2026-12-30) · [Earlier design handoff](docs/archive/gaps-evidence.md#landing-page)
 

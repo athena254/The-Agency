@@ -1179,7 +1179,9 @@ def create_app(
 
         prefix = "/v1/requests/workspaces/{workspace_id}/{request_id}"
         application.get(prefix, dependencies=[Depends(verify_reader)])(get_workspace_work)
-        application.get(prefix + "/index.html", dependencies=[Depends(verify_reader)])(preview_page)
+        application.get(prefix + "/{page_name}", dependencies=[Depends(verify_reader)])(
+            preview_page
+        )
 
     @application.post(
         "/v1/message", response_model=MessageResponse, tags=["butler"], summary="Send a message"

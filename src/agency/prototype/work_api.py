@@ -193,14 +193,16 @@ async def get_workspace_work(request: Request, workspace_id: str, request_id: st
     return JSONResponse(content={**binding.public_view(), **progress})
 
 
-@router.get("/{workspace_id}/work/{request_id}/index.html")
-async def preview_page(request: Request, workspace_id: str, request_id: str) -> Response:
+@router.get("/{workspace_id}/work/{request_id}/{page_name}")
+async def preview_page(
+    request: Request, workspace_id: str, request_id: str, page_name: str
+) -> Response:
     from agency.work_page import PAGE_HEADERS
 
     binding = _authorized_binding(request, workspace_id, request_id)
     queue = getattr(request.app.state, "human_work_queue", None)
     html = (
-        queue.reviewed_page(binding)
+        queue.reviewed_page(binding, page_name)
         if queue is not None and hasattr(queue, "reviewed_page")
         else None
     )

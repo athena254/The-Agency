@@ -7,6 +7,48 @@ labels reflect the original reports. The final entry is dated January 5, 2027,
 after the December 31 review. Confirm its date and reproduce the issue before
 using it as release evidence.
 
+<a id="website-studio-installed-2026-12-31"></a>
+
+## 2026-12-31 — Installed Studio five-page delivery (STUDIO PATH CLOSED)
+
+Base revision `faf2d78f` plus the uncommitted multi-page delivery changes in
+`src/agency/work_page.py`, `src/agency/work_dispatch.py`,
+`src/agency/prototype/work_api.py` and `src/agency/butler/server.py`.
+
+- **Failure reproduced.** Installed requests `c82528d938864b2492b21a840c706f16`
+  and `e59eae1a893744979de8d74d13280ca1` completed every specialist and then
+  failed at `team.page` with `node_failed:ValueError`. The workspace page gate
+  accepted one HTML document and rejected page-to-page links, while the brief
+  requested five linked pages.
+- **Smallest fix.** Multi-page requests now accept a bounded JSON bundle of HTML
+  files, validate safe basenames and internal-only links, run the existing
+  browser check per page, and serve each reviewed file through the authenticated
+  preview route. Single-page behavior is unchanged. JSON Markdown fences are
+  tolerated, validation failures report fixed safety reasons, and blocked
+  revision status redacts the unapproved writer draft.
+- **Installed live pass.** Request `82e1f36dcf6b485c9fad1bda180f4aec` completed
+  in 44.7 seconds on the installed stack. All specialist nodes completed,
+  `team.page` completed, and `team.verify` returned `APPROVE`. The same request
+  reported `index.html`, `butler.html`, `forge.html`, `agents.html` and
+  `lattice.html`.
+- **Delivery verification.** All five authenticated preview URLs returned HTTP
+  200 with the sandbox CSP. Every link stayed within the returned page set, and
+  the Playwright layout check reported no issue for any page. Page bytes and
+  SHA-256 digests are in `verification.json` under
+  `~/agency-live-results/website-installed-fixed2-20261231-090040/`.
+- **Regression evidence.** `tests/test_work_page.py`,
+  `tests/test_butler_http_auth.py` and `tests/test_board_scope.py` finished with
+  **79 passed, 2 skipped**. Ruff check/format, strict mypy on the changed source
+  files and `git diff --check` passed.
+
+This closes the installed Studio delivery path only. The live binding still has
+`forge_job_id = null`, so the separate Butler-to-Forge handoff remains open.
+Telegram was disabled for this rerun because its verified tree pins predate the
+current source. The API reported its expected degraded `peer_authority: false`.
+The generated Agents page says “300+ specialist agents ... reached through
+Butler”, but the readiness audit has not qualified 300 executable identities;
+that claim is not approved for publication. No site was published.
+
 <a id="website-live-2026-12-31"></a>
 
 ## 2026-12-31 — Website delivery live checks (PARTIAL)

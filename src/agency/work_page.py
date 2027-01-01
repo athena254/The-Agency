@@ -7,12 +7,18 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 PAGE_LIMIT = 64000
+SITE_PAGE_LIMIT = 20
+SITE_LIMIT = 160000
 PAGE_HEADERS = {
     "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "private, no-store",
 }
+
+
+class PageValidationError(ValueError):
+    """The candidate is not a safe static page or page bundle."""
 
 
 def page_requested(message: str) -> bool:
@@ -26,11 +32,24 @@ def page_requested(message: str) -> bool:
     )
 
 
+def multi_page_requested(message: str) -> bool:
+    return page_requested(message) and bool(
+        re.search(
+            r"\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|"
+            r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|"
+            r"eighteen|nineteen|twenty|multiple|several|multi)[ -]pages?\b",
+            message,
+            re.IGNORECASE,
+        )
+    )
+
+
 class _Document(HTMLParser):
     """Check document structure. Browser isolation comes from PAGE_HEADERS."""
 
-    def __init__(self) -> None:
+    def __init__(self, allowed_links: set[str] | None = None) -> None:
         super().__init__()
+        self.allowed_links = allowed_links
         self.tags: set[str] = set()
         self.closed: set[str] = set()
         self.in_body = False
@@ -49,16 +68,23 @@ class _Document(HTMLParser):
             "link",
             "foreignobject",
         }:
-            raise ValueError("Only static pages are supported")
+            raise PageValidationError("Only static pages are supported")
         for name, raw in attrs:
             value = (raw or "").strip()
             if (
                 name.startswith("on")
                 or name in {"http-equiv", "srcset", "ping", "action", "formaction", "srcdoc"}
-                or (name in {"href", "xlink:href"} and not value.startswith("#"))
+                or (
+                    name in {"href", "xlink:href"}
+                    and not value.startswith("#")
+                    and (
+                        self.allowed_links is None
+                        or value.split("#", 1)[0] not in self.allowed_links
+                    )
+                )
                 or (name == "src" and not value.startswith("data:image/"))
             ):
-                raise ValueError("External or active content")
+                raise PageValidationError("External or active content")
         if tag in {"summary", "button"} or dict(attrs).get("role") == "button":
             self.actions += 1
         self.tags.add(tag)
@@ -75,7 +101,7 @@ class _Document(HTMLParser):
             self.text = True
 
 
-def checked_page(raw: str, *, brief: str = "") -> str:
+def checked_page(raw: str, *, brief: str = "", allowed_links: set[str] | None = None) -> str:
     html = raw.strip()
     if html.startswith("```html") and html.endswith("```"):
         html = html[7:-3].strip()
@@ -84,18 +110,43 @@ def checked_page(raw: str, *, brief: str = "") -> str:
         or not html.lower().startswith("<!doctype html>")
         or not html.lower().endswith("</html>")
     ):
-        raise ValueError("Expected a complete HTML file")
-    doc = _Document()
+        raise PageValidationError("Expected a complete HTML file")
+    doc = _Document(allowed_links)
     doc.feed(html)
     doc.close()
     if not doc.text or not {"html", "head", "title", "body", "h1"} <= doc.tags & doc.closed:
-        raise ValueError("Incomplete HTML document")
+        raise PageValidationError("Incomplete HTML document")
     if (
         re.search(r"\b(?:one|single)(?:\s+[\w-]+){0,3}\s+button\b", brief, re.IGNORECASE)
         and doc.actions != 1
     ):
-        raise ValueError("Expected exactly one action control")
+        raise PageValidationError("Expected exactly one action control")
     return html
+
+
+def checked_pages(raw: str, *, brief: str = "") -> dict[str, str]:
+    payload = raw.strip()
+    if payload.startswith("```json") and payload.endswith("```"):
+        payload = payload[7:-3].strip()
+    if len(payload) > SITE_LIMIT:
+        raise PageValidationError("Website is too large")
+    try:
+        pages = json.loads(payload)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise PageValidationError("Expected a JSON object of HTML pages") from exc
+    if not isinstance(pages, dict) or not 2 <= len(pages) <= SITE_PAGE_LIMIT:
+        raise PageValidationError("Expected a bounded multi-page website")
+    if "index.html" not in pages:
+        raise PageValidationError("Expected index.html")
+    for name, html in pages.items():
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*\.html", name):
+            raise PageValidationError("Invalid page filename")
+        if not isinstance(html, str):
+            raise PageValidationError("Expected HTML page content")
+    return {
+        name: checked_page(html, brief=brief, allowed_links=set(pages))
+        for name, html in pages.items()
+    }
 
 
 async def browser_check(html: str) -> str | None:

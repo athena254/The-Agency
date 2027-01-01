@@ -2,39 +2,32 @@
 
 [Quick start](#quick-start) | [Releases](https://github.com/athena254/The-Agency/releases) | [Changelog](CHANGELOG.md) | [Open gaps](gaps.md)
 
-The Agency is a prototype for an autonomous AI organization. You give Butler
-an outcome, a budget, and limits on what the team may do. The goal is for
-The Agency to assemble qualified agents for any digital domain, equip them
-with approved tools, and return verified work. You retain control over
-commitments, releases, and when the work stops.
+The Agency runs a team of AI agents on your own machine. Give Butler a brief
+and set a budget. You can follow the work in Mission Control, inspect what
+the team made and decide when to ship.
 
-For example, a team could research suppliers, model costs, and prepare a
-storefront while you are offline. Butler would bring you the evidence and
-ask for a decision before placing an order. [The mission](MISSION.md)
-describes this experience and the limits on autonomy.
+## From a brief to a working website
 
-Status: pre-production prototype. It has not been qualified for daily use, and
-it is not a deployed production runtime. Beta model/tool ingress is disabled.
-The legacy HTTP business routes return 503 by design until peer execution
-authorization exists. [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) records
-what is implemented, what was verified and at which revision. Treat everything
-else as planned.
+In a [December 31 live run](gaps.md#website-live-2026-12-31), one request
+to Butler came back with a reviewed five-page website. The owner could
+open each page in Studio and follow the links between pages before
+publishing anything.
 
-Each installation runs on one machine only, including production. The
-[approved design](docs/SPEC_SINGLE_HOST_LATTICE_MILESTONE.md) divides
-authority among four local validators on loopback. Many agents can share
-those validators. If the machine stops, the whole installation stops.
-See the [owner decisions](docs/OWNER_DECISIONS_D01_D05.md) for the rules
-and the [migration plan](docs/plans/2026-12-29-lattice-decentralization.md)
-for what remains before live work follows them.
+For code changes, Forge works in an isolated checkout and gives you a patch
+with the results of its tests and review. In a separate website build,
+Forge finished on the first attempt in under three minutes. We applied
+the patch to a fresh checkout and all five acceptance tests passed.
+Connecting the two workflows through Butler is still in progress.
 
-## What works today
+## Working with the team
 
-On December 31, 2026, a single Butler request returned a reviewed five-page
-website with authenticated previews through Studio. Forge also built a
-five-page site in a separate test. The installed Butler-to-Forge handoff
-still needs verification. See the [delivery results](gaps.md#website-live-2026-12-31)
-for the scope of both checks.
+- **Pick up where you left off.** Butler saves conversations and tasks.
+  [Agent memory](#agent-memory) keeps private context scoped to its owner.
+- **Check the work.** Open Mission Control in a browser to inspect tasks
+  and evidence. For a code change, [run the preview](#forge-runtime-checks-and-previews)
+  and compare the result with the brief.
+- **Decide what agents can do.** Set [tool permissions](#agent-tool-permissions)
+  for each role. Forge needs human approval to merge or release changes.
 
 ## Quick start
 
@@ -74,22 +67,33 @@ python -m mypy src/
 node --test tests/*.test.mjs
 ```
 
-## What works today
+## Running a private pilot
 
-- A single-owner pilot service over local HTTP: durable threads and tasks, three
-  read-only tools (calculator, utc_time, web_search), attempt quotas, and typed
-  receipts for verified work.
-- Two browser surfaces: the dependency-free pilot workspace and the Mission
-  Control console (React, built assets committed so a clone can serve it).
-- Forge, a bounded software factory. Inspection, a static security scan,
-  isolated test runs and review run as one pipeline with SQLite evidence. Forge
-  never authorizes its own merge or release. Shipping requires human approval.
-- Versioned agent, skill and workflow registries.
-- Scoped SQLite memory through AMS with local Markdown projections.
-- Two terminal UIs (`agency tui` and `forge`) and a bounded autonomous loop.
+The single-owner pilot stores threads, tasks and receipts locally. It limits
+attempts and includes three read-only tools (`calculator`, `utc_time` and
+`web_search`). Choose the lightweight pilot workspace or Mission Control.
+The repository includes the built React console, so you can try it without
+installing Node. The terminal interfaces are `agency tui` and `forge`.
 
-Isolation and security are implemented. They have not been independently
-audited. Do not treat this codebase as production-hardened.
+The Agency also includes versioned registries for agents, skills and
+workflows, plus a bounded autonomous loop. [The mission](MISSION.md)
+explains how the team should handle work across different domains.
+
+### Deployment status
+
+This is a pre-production pilot. Daily use and shared deployments still
+need [qualification](gaps.md). The isolation and security controls have
+not had an independent audit. Beta model and tool ingress stays disabled.
+Legacy HTTP business routes return 503 until peer execution is authorized.
+See [current implementation and test evidence](docs/CURRENT_STATE.md).
+
+Each installation runs on one machine only, including production. The
+[approved design](docs/SPEC_SINGLE_HOST_LATTICE_MILESTONE.md) divides
+authority among four local validators on loopback. Many agents can share
+those validators. If the machine stops, the whole installation stops.
+See the [owner decisions](docs/OWNER_DECISIONS_D01_D05.md) for the rules
+and the [migration plan](docs/plans/2026-12-29-lattice-decentralization.md)
+for what remains before live work follows them.
 
 ## Forge runtime checks and previews
 

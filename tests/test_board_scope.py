@@ -1741,11 +1741,102 @@ async def test_team_page_delivery(tmp_path, mode):
                 if mode == "oversized_specialist":
                     assert status["blocker"]["finding"] == "specialist_finding_too_long"
                     assert "writer" not in calls
+                if mode in ("plan", "script", "truncated"):
+                    assert status["blocker"]["finding"].startswith("page_invalid:")
                 assert response.status_code == 404
                 if mode in ("paid", "wrong_pool", "exhausted"):
                     assert calls.count("writer") == (3 if mode == "exhausted" else 1)
                     assert "backup" not in calls
                 assert ("reviewer" in calls) == (mode == "reject")
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_team_multi_page_delivery(tmp_path):
+    import json
+
+    from agency.work_dispatch import DomainTeam, Executor, WorkspaceDispatcher
+
+    store = _setup_store(tmp_path / "site.db")
+    team = DomainTeam(
+        {"product": ("po", ("design",)), "engineering": ("eo", ("css",))},
+        "writer",
+        "reviewer",
+    )
+    pages = {
+        "index.html": (
+            "<!doctype html><html><head><title>Home</title></head><body><h1>Home</h1>"
+            '<a href="about.html#details">About</a></body></html>'
+        ),
+        "about.html": (
+            "<!doctype html><html><head><title>About</title></head><body><h1>About</h1>"
+            '<p id="details">Details</p><a href="index.html">Home</a></body></html>'
+        ),
+    }
+    checked = []
+
+    def resolve(binding, agent):
+        async def model(message, context):
+            if agent in ("po", "eo"):
+                return "ADMIT"
+            if agent == "writer":
+                assert "JSON object" in message
+                return json.dumps(pages)
+            if agent == "reviewer":
+                assert "index.html" in context and "about.html" in context
+                return "APPROVE"
+            return "Accessible text"
+
+        return Executor(agent, model, "local", 0)
+
+    async def browser_check(html):
+        checked.append(html)
+
+    dispatcher = WorkspaceDispatcher(
+        store,
+        resolve,
+        team=team,
+        authorize=lambda executor: None,
+        page_check=browser_check,
+    )
+    app = _make_app(store, work_queue=dispatcher)
+    app.state.board_enabled = True
+    session = store.open_session("alice")
+    headers = {"Cookie": f"{COOKIE_NAME}={session.token}", "Origin": "http://127.0.0.1"}
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://127.0.0.1/api/workspaces/ws-one/",
+            headers=headers,
+        ) as c:
+            data = {
+                "request_id": "site",
+                "message": "Build a 2-page website with product and engineering",
+            }
+            assert (await c.post("work", json=data)).status_code == 202
+            await dispatcher.drain()
+            status = (await c.get("work/site")).json()
+            assert status["state"] == "completed"
+            assert status["artifact"] == "index.html"
+            assert status["artifacts"] == ["about.html", "index.html"]
+            assert status["preview_url"] == "/api/workspaces/ws-one/work/site/index.html"
+            assert (await c.get("work/site/index.html")).text == pages["index.html"]
+            assert (await c.get("work/site/about.html")).text == pages["about.html"]
+            assert checked == [pages["index.html"], pages["about.html"]]
+            bob = store.open_session("bob")
+            assert (
+                await c.get(
+                    "work/site/about.html",
+                    headers={"Cookie": f"{COOKIE_NAME}={bob.token}"},
+                )
+            ).status_code == 404
+            with sqlite3.connect(store.db_path) as db:
+                db.execute(
+                    "UPDATE wc_nodes SET finding=? WHERE node_id='team.page'",
+                    (json.dumps({"index.html": pages["index.html"]}),),
+                )
+            assert (await c.get("work/site/index.html")).status_code == 404
     finally:
         store.close()
 

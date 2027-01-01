@@ -117,7 +117,8 @@ async def test_sender_is_bound_not_spoofed(butler_env) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "kind", ["brief", "page", "single", "stats", "revise", "repeat", "paid", "revise_page"]
+    "kind",
+    ["brief", "page", "multipage", "single", "stats", "revise", "repeat", "paid", "revise_page"],
 )
 async def test_workspace_chat(tmp_path, monkeypatch, kind):
     from agency.work_dispatch import DomainTeam, Executor, Throttled, WorkspaceDispatcher
@@ -134,6 +135,10 @@ async def test_workspace_chat(tmp_path, monkeypatch, kind):
     html = (
         "<!doctype html><html><head><title>Bakery</title></head><body><h1>Bakery</h1></body></html>"
     )
+    pages = {
+        "index.html": html.replace("</body>", '<a href="about.html">About</a></body>'),
+        "about.html": html.replace("Bakery", "About"),
+    }
 
     def resolve(binding, agent="solo"):
         async def run(message, evidence):
@@ -145,6 +150,9 @@ async def test_workspace_chat(tmp_path, monkeypatch, kind):
                 return "ADMIT"
             if agent == "writer":
                 assert "40 buns" in evidence
+                if kind == "multipage":
+                    assert "JSON object" in message
+                    return json.dumps(pages)
                 if kind in ("revise", "repeat", "paid", "revise_page"):
                     draft = (
                         html.replace("Bakery", "Old") if kind == "revise_page" else "Original draft"
@@ -189,6 +197,7 @@ async def test_workspace_chat(tmp_path, monkeypatch, kind):
         "repeat": "Draft a launch memo with operations and marketing for 40 buns.",
         "paid": "Draft a launch memo with operations and marketing for 40 buns.",
         "revise_page": "Build a website with operations and marketing for 40 buns.",
+        "multipage": "Build a 2-page website with operations and marketing for 40 buns.",
         "brief": "Draft a launch memo with operations and marketing for 40 buns.",
         "page": "Build a website with operations and marketing for 40 buns.",
         "single": "How many buns in four tens?",
@@ -243,8 +252,14 @@ async def test_workspace_chat(tmp_path, monkeypatch, kind):
             assert status["state"] == "completed", status
             if kind == "stats":
                 assert not calls and status["answer"] == "3"
-            elif kind in ("page", "revise_page"):
-                assert (await c.get(status["preview_url"])).text == html
+            elif kind in ("page", "revise_page", "multipage"):
+                if kind == "multipage":
+                    assert status["artifacts"] == ["about.html", "index.html"]
+                    assert (await c.get(status["preview_url"])).text == pages["index.html"]
+                    about_url = status["preview_url"].replace("index.html", "about.html")
+                    assert (await c.get(about_url)).text == pages["about.html"]
+                else:
+                    assert (await c.get(status["preview_url"])).text == html
                 assert (await c.get(status["preview_url"], headers=bob)).status_code == 403
             else:
                 assert status["answer"] == (
