@@ -109,7 +109,7 @@ class ForgeJobRequest(BaseModel):
     scope: Literal["docs", "code"] | None = None
     authorize_code: bool = False
     #: Optional git ref to base the build worktree on (e.g. ``ide/<session>``).
-    base_ref: _BaseRef = ""
+    base_ref: _BaseRef | Literal[""] = ""
     board_snapshot: board_bridge.Snapshot | None = None
 
 

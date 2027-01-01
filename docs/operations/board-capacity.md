@@ -66,3 +66,25 @@ The read/write and retry improvements over the pre-hardening run are consistent 
 A planned workspace executor can return a structured reply to a visible post in the only open topic for that work and thread. For example, a finding on the opening question can use `{"board_post":{"kind":"finding","parent_seq":1,"body":"Verified the result."}}`. The dispatcher supplies the worker identity. It commits the post and node result together before releasing a dependent node. Plain text stays in the task summary. A missing parent, ambiguous destination or rejected post blocks dependent work.
 
 Run the controlled exchange with `python -m pytest tests/test_board_scope.py -k planned_board_exchange` in the checkout environment. To exercise the configured TokenRouter model with disposable identities, set `RUN_BOARD_LIVE=1` for that invocation. The live case reads the root .env and makes up to two text requests with a 128-token output limit each. This checks provider connectivity and board delivery using test roles. Production qualification still requires independent identity and grant checks.
+
+## January 1, 2027 rerun
+
+The synthetic provider ran on one Windows host. Each assignment had its own
+test identity. Both runs used 50 users and 300 slots.
+
+| Assignments | Completed | Peak active | Retries | Read timeouts | Terminal failures | Seconds |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 300 | 300 | 300 | 2 | 2 | 0 | 78.91 |
+| 2,000 | 2,000 | 300 | 0 | 0 | 0 | 305.27 |
+
+Reproduce with `python scripts/board_load.py --provider fake --users 50 --items-per-user 40 --agents 2000 --slots 300 --rounds 1`.
+For the smaller run use six items per user and 300 agents.
+
+The 30-item fault run delivered every outbox row after the restart. All
+three assignments for the revoked user ended blocked. The other 27
+completed. No foreign markers appeared. The harness now reports failed
+outbox events separately from terminal failures. Two failed events were
+recorded in the final rerun, with zero terminal failures.
+
+These runs measured local queue behavior. They used no live provider slots
+and provide no evidence for 2,000 simultaneous live calls.

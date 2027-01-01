@@ -6,7 +6,7 @@
 ; across upgrade/uninstall (only the app dir itself is removed on uninstall).
 
 #define MyAppName "The Agency"
-#define MyAppVersion "0.3.7"
+#define MyAppVersion GetStringFileInfo(SourcePath + "..\dist-installer\Agency\Agency.exe", "ProductVersion")
 #define MyAppPublisher "Danny Dis"
 #define MyAppExeName "Agency.exe"
 
@@ -15,7 +15,7 @@ AppId={{7F3A9C2E-4B6D-4E8A-9C1F-2D5B8A0E6F47}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-AppPublisherURL=
+AppPublisherURL=https://github.com/athena254/The-Agency
 DefaultDirName={autopf}\The Agency
 DefaultGroupName=The Agency
 DisableProgramGroupPage=yes
@@ -23,7 +23,7 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 MinVersion=10.0
 OutputDir=..\dist-installer
-OutputBaseFilename=Setup_TheAgency_v0.3.7
+OutputBaseFilename=Setup_TheAgency_v{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

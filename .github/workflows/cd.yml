@@ -71,11 +71,11 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --extra dev --extra preview
       - uses: actions/setup-node@v7
-        if: matrix.shard == 1
+        if: matrix.shard == 2
         with:
           node-version: "24"
-      - name: Install Playwright (browser journey, shard 1)
-        if: matrix.shard == 1
+      - name: Install Playwright (browser journey, shard 2)
+        if: matrix.shard == 2
         shell: bash
         working-directory: gui
         run: |
@@ -102,7 +102,7 @@ jobs:
           TEST_SHARD: ${{ matrix.shard }}
           TEST_SUBSHARD: ${{ matrix.subshard || '0' }}
         run: |
-          # Keep the browser journey on shard 1, where Chromium is installed.
+          # The first file has awk NR=1, so it runs on shard 2 (NR % 4 == shard - 1).
           journey=tests/test_forge_browser_journey.py
           mapfile -t ALL_TEST_FILES < <(find tests -type f -name 'test_*.py' ! -path "$journey" -print | LC_ALL=C sort)
           ALL_TEST_FILES=("$journey" "${ALL_TEST_FILES[@]}")

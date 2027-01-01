@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec: The Agency 0.3.7 -> dist-installer/Agency/Agency.exe (onedir).
+"""PyInstaller spec: The Agency -> dist-installer/Agency/Agency.exe (onedir).
 
 Onedir (not onefile) is deliberate: the supervisor re-execs itself per
 service (``Agency.exe --serve api|butler|pilot``), which is slow and fragile
@@ -16,12 +16,27 @@ under %LOCALAPPDATA%\\TheAgency and prompts for the key there.
 """
 
 import os
+import re
+import tomllib
+from pathlib import Path
+
+from PyInstaller.config import CONF
 
 from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 SRC = os.path.join(ROOT, "src")
 CONSOLE = os.environ.get("AGENCY_CONSOLE") == "1"
+
+version = tomllib.loads((Path(ROOT) / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+    raise ValueError("Expected a three-part release version")
+version_file = Path(CONF["workpath"]) / "agency-version.txt"
+template = (Path(SPECPATH) / "version_info.txt").read_text(encoding="utf-8")
+version_file.write_text(
+    template.format(version=version, numbers=tuple(map(int, version.split("."))) + (0,)),
+    encoding="utf-8",
+)
 
 datas = [
     # Built GUI static assets (prototype UI, pilot UI, Mission Control SPA).
@@ -88,7 +103,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    version=os.path.join(SPECPATH, "version_info.txt"),
+    version=str(version_file),
 )
 
 coll = COLLECT(

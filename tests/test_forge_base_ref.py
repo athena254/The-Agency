@@ -15,6 +15,11 @@ from tests._fake_paths import FAKE_REPO
 from tests.test_forge_orchestration import _report
 
 
+def test_default_base_ref_survives_wire_round_trip() -> None:
+    request = ForgeJobRequest(request_id="default-ref", title="Review", task="Review this patch")
+    assert ForgeJobRequest.model_validate_json(request.model_dump_json()) == request
+
+
 def test_forge_job_request_validates_base_ref() -> None:
     payload = ForgeJobRequest(
         request_id="ide-handoff",
